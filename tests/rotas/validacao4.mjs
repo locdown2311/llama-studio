@@ -12,7 +12,10 @@ export default [
   ['instala o pacote requests no python', ['code']],
   ['vê no site da kabum se a placa baixou de preço', ['web']],
   ['quais filmes estreiam no cinema essa semana?', []], // aceito: falta (não liga o navegador)
-  ['abre a calculadora do windows', []],
+  ['abre a calculadora do windows', ['pc']],
+  ['abre o bloco de notas e escreve uma lista de compras', ['pc']],
+  ['abre o powerpoint e cria um slide com o título Vendas', ['pc']],
+  ['abrir o word e escrever uma carta de apresentação', ['pc']],
   ['seleciona tudo e copia na janela do bloco de notas', []],
   ['limpa minha pasta de downloads, tira o que tem mais de 30 dias', ['files']],
   ['acha todas as fotos repetidas no meu pc', []],
