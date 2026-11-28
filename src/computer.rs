@@ -46,6 +46,7 @@ mod imp {
 
     pub fn run(ws: &Path, name: &str, a: &Value) -> Out {
         match name {
+            "computer_open" => open(s(a, "app")),
             "computer_windows" => Ok((list_windows(), vec![])),
             "computer_focus" => focus(a),
             "computer_elements" => elements(a),
@@ -117,6 +118,80 @@ mod imp {
             return None;
         }
         windows_list().into_iter().find(|(_, t)| t.to_lowercase().contains(&q)).map(|(h, _)| HWND(h as *mut _))
+    }
+
+    /// Nome falado -> o que o Windows abre com "start".
+    fn alias(app: &str) -> String {
+        let l = app.trim().to_lowercase();
+        let m = [
+            (&["bloco de notas", "bloco de nota", "notepad", "notas"][..], "notepad"),
+            (&["calculadora", "calculator", "calc"][..], "calc"),
+            (&["paint", "mspaint"][..], "mspaint"),
+            (&["explorador de arquivos", "explorador", "file explorer", "explorer", "meus arquivos"][..], "explorer"),
+            (&["gerenciador de tarefas", "task manager", "taskmgr"][..], "taskmgr"),
+            (&["prompt de comando", "cmd", "command prompt"][..], "cmd"),
+            (&["terminal", "windows terminal"][..], "wt"),
+            (&["powershell"][..], "powershell"),
+            (&["configurações", "configuracoes", "settings", "configurações do windows"][..], "ms-settings:"),
+            (&["word", "microsoft word"][..], "winword"),
+            (&["excel", "microsoft excel"][..], "excel"),
+            (&["powerpoint", "microsoft powerpoint"][..], "powerpnt"),
+            (&["chrome", "google chrome"][..], "chrome"),
+            (&["edge", "microsoft edge"][..], "msedge"),
+            (&["firefox"][..], "firefox"),
+            (&["vscode", "vs code", "visual studio code"][..], "code"),
+            (&["wordpad"][..], "wordpad"),
+            (&["ferramenta de captura", "snipping tool"][..], "snippingtool"),
+        ];
+        for (names, cmd) in m {
+            if names.contains(&l.as_str()) {
+                return cmd.to_string();
+            }
+        }
+        app.trim().to_string()
+    }
+
+    fn bring(h: HWND) {
+        unsafe {
+            if IsIconic(h).as_bool() {
+                let _ = ShowWindow(h, SW_RESTORE);
+            }
+            key_event(VK_MENU, false);
+            key_event(VK_MENU, true);
+            let _ = SetForegroundWindow(h);
+        }
+    }
+
+    /// Abre com o "start" do Windows (nomes, caminhos, URLs, ms-settings:) e espera a janela nova aparecer.
+    fn open(app: &str) -> Out {
+        use std::os::windows::process::CommandExt;
+        if app.trim().is_empty() {
+            return Err(L!("Diga o que abrir (app).", "Say what to open (app).").into());
+        }
+        let target = alias(app);
+        let before: std::collections::HashSet<isize> = windows_list().into_iter().map(|(h, _)| h).collect();
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", &target])
+            .creation_flags(0x0800_0000)
+            .spawn()
+            .map_err(|e| LF!("Não consegui abrir {}: {}", "Could not open {}: {}", app, e))?;
+        // janela nova em até ~10 s (apps da loja demoram mais na primeira vez)
+        for _ in 0..40 {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            if let Some((h, t)) = windows_list().into_iter().find(|(h, _)| !before.contains(h)) {
+                std::thread::sleep(std::time::Duration::from_millis(400));
+                bring(HWND(h as *mut _));
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                return Ok((LF!("Aberto: {} (janela {}, em primeiro plano). Pode digitar com computer_type.", "Opened: {} (window {}, in the foreground). You can type with computer_type.", t, h), vec![]));
+            }
+        }
+        // programa que reaproveita a janela que já estava aberta: procura pelo nome
+        let hint = app.trim().to_lowercase();
+        if let Some((h, t)) = windows_list().into_iter().find(|(_, t)| { let t = t.to_lowercase(); t.contains(&hint) || t.contains(&target.to_lowercase()) }) {
+            bring(HWND(h as *mut _));
+            return Ok((LF!("Já estava aberto: {} (janela {}, em primeiro plano).", "It was already open: {} (window {}, in the foreground).", t, h), vec![]));
+        }
+        Ok((LF!("Mandei abrir {}, mas nenhuma janela nova apareceu em 10 s. Veja com computer_windows.", "I asked to open {}, but no new window appeared in 10 s. Check with computer_windows.", app), vec![]))
     }
 
     fn focus(a: &Value) -> Out {

@@ -83,6 +83,8 @@ const DEFS: &[Def] = &[
     d("browser_eval", "browser", true, false, "Executa JavaScript na página aberta e devolve o resultado (JSON).",
       r#"{"type":"object","properties":{"code":{"type":"string","description":"Expressão ou função imediata"}},"required":["code"]}"#),
     // ---------------- computador
+    d("computer_open", "computer", true, false, "Abre um programa, arquivo, pasta ou site no computador do usuário e traz a janela nova para o primeiro plano (pronta para computer_type). Aceita nome (bloco de notas, calculadora, paint, word, excel, chrome...), caminho ou endereço.",
+      r#"{"type":"object","properties":{"app":{"type":"string","description":"Nome do programa, caminho de arquivo/pasta ou URL"}},"required":["app"]}"#),
     d("computer_windows", "computer", false, false, "Lista as janelas abertas no computador do usuário (id e título).", r#"{"type":"object","properties":{}}"#),
     d("computer_focus", "computer", true, false, "Traz uma janela para o primeiro plano, pelo id ou por parte do título.",
       r#"{"type":"object","properties":{"window":{"type":"string","description":"id ou parte do título"}},"required":["window"]}"#),
@@ -452,7 +454,7 @@ pub fn build_context(app: &App, ws: &Path, skill_ids: &[String], groups: &[Strin
         parts.push(L!("Navegador: as ferramentas browser_* controlam uma janela própria do Edge que o usuário vê. Leia a página (browser_read) e use os números dos elementos para clicar e digitar.", "Browser: the browser_* tools control a separate Edge window the user sees. Read the page (browser_read) and use the element numbers to click and type.").into());
     }
     if has("computer") {
-        parts.push(L!("Computador: as ferramentas computer_* controlam a área de trabalho do usuário. Prefira computer_elements (lista numerada) a coordenadas. Confirme o resultado depois de cada ação. Se o programa tem conector MCP (x64dbg, dnspy, Unity...), use as ferramentas do conector em vez de controlar a janela dele.", "Computer: the computer_* tools control the user's desktop. Prefer computer_elements (numbered list) over coordinates. Check the result after each action. If the program has an MCP connector (x64dbg, dnspy, Unity...), use the connector's tools instead of controlling its window.").into());
+        parts.push(L!("Computador: as ferramentas computer_* controlam a área de trabalho do usuário. Para abrir um programa use computer_open (já deixa a janela em primeiro plano; depois é só computer_type). Prefira computer_elements (lista numerada) a coordenadas. Confirme o resultado depois de cada ação. Se o programa tem conector MCP (x64dbg, dnspy, Unity...), use as ferramentas do conector em vez de controlar a janela dele.", "Computer: the computer_* tools control the user's desktop. To open a program use computer_open (it brings the window to the foreground; then just computer_type). Prefer computer_elements (numbered list) over coordinates. Check the result after each action. If the program has an MCP connector (x64dbg, dnspy, Unity...), use the connector's tools instead of controlling its window.").into());
     }
     if has("artifact") {
         parts.push(L!(

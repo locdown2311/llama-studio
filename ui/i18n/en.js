@@ -2892,4 +2892,8 @@ const I18N_EN = {
   "Etapas concluídas: {0} de {1}.": "Steps done: {0} of {1}.",
   "Meta: {0}": "Goal: {0}",
   "Salvo em {0}": "Saved to {0}",
+  "Abrir programas, ver janelas e elementos da tela, clicar, digitar e atalhos. Pede permissão, a não ser que você libere em Limites.": "Open programs, see windows and screen elements, click, type and shortcuts. Asks for permission unless you allow it in Limits.",
+  "Controle do computador sem pedir permissão": "Computer control without asking",
+  "Abrir programas, clicar, mover o mouse e digitar sem confirmar cada ação. Você vê o que acontece na tela; para interromper, use Parar.": "Open programs, click, move the mouse and type without confirming each action. You see what happens on screen; to interrupt, use Stop.",
+  "Permitir o controle do PC nesta conversa": "Allow PC control in this conversation",
 };

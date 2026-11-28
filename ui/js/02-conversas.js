@@ -4053,7 +4053,7 @@ function renderTool(tc, res, live) {
         h(
           "button.btn.sm",
           { onclick: () => answer("always") },
-          L("Sempre nesta conversa")
+          name.startsWith("computer_") ? L("Permitir o controle do PC nesta conversa") : L("Sempre nesta conversa")
         ),
 
         h(

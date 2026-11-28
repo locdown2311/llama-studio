@@ -57,6 +57,8 @@ pub fn def_en(name: &str) -> Option<(&'static str, &'static str)> {
         "browser_screenshot" => ("Takes a screenshot of the current page (saved in the screenshots folder). If the model can see images, the image is sent to it.", r#"{"type":"object","properties":{}}"#),
         "browser_eval" => ("Runs JavaScript on the open page and returns the result (JSON).",
             r#"{"type":"object","properties":{"code":{"type":"string","description":"Expression or immediately invoked function"}},"required":["code"]}"#),
+        "computer_open" => ("Opens a program, file, folder or site on the user's computer and brings the new window to the foreground (ready for computer_type). Accepts a name (notepad, calculator, paint, word, excel, chrome...), a path or an address.",
+            r#"{"type":"object","properties":{"app":{"type":"string","description":"Program name, file/folder path or URL"}},"required":["app"]}"#),
         "computer_windows" => ("Lists the windows open on the user's computer (id and title).", r#"{"type":"object","properties":{}}"#),
         "computer_focus" => ("Brings a window to the foreground, by id or part of the title.",
             r#"{"type":"object","properties":{"window":{"type":"string","description":"id or part of the title"}},"required":["window"]}"#),
@@ -126,7 +128,7 @@ pub fn def_en(name: &str) -> Option<(&'static str, &'static str)> {
 mod t {
     #[test]
     fn esquemas_validos() {
-        for n in ["analyze_image", "video_edit", "video_peaks", "video_thumbnail", "video_find", "video_check", "video_look", "video_captions", "video_scenes", "list_directory", "read_file", "search_files", "write_file", "create_directory", "edit_file", "run_command", "execute_code", "browser_navigate", "browser_read", "browser_click", "browser_type", "browser_press", "browser_back", "browser_screenshot", "browser_eval", "computer_windows", "computer_focus", "computer_elements", "computer_screenshot", "computer_click", "computer_type", "computer_key", "computer_scroll", "recall_history", "notebook", "ask_user", "search_knowledge", "artifact", "memory", "schedule", "list_chats", "send_to_chat", "update_todos", "search_tools", "explore", "multi_explore", "read_skill_file", "customize_ui"] {
+        for n in ["analyze_image", "video_edit", "video_peaks", "video_thumbnail", "video_find", "video_check", "video_look", "video_captions", "video_scenes", "list_directory", "read_file", "search_files", "write_file", "create_directory", "edit_file", "run_command", "execute_code", "browser_navigate", "browser_read", "browser_click", "browser_type", "browser_press", "browser_back", "browser_screenshot", "browser_eval", "computer_open", "computer_windows", "computer_focus", "computer_elements", "computer_screenshot", "computer_click", "computer_type", "computer_key", "computer_scroll", "recall_history", "notebook", "ask_user", "search_knowledge", "artifact", "memory", "schedule", "list_chats", "send_to_chat", "update_todos", "search_tools", "explore", "multi_explore", "read_skill_file", "customize_ui"] {
             let (_, p) = super::def_en(n).unwrap_or_else(|| panic!("sem inglês: {n}"));
             serde_json::from_str::<serde_json::Value>(p).unwrap_or_else(|e| panic!("{n}: {e}"));
         }

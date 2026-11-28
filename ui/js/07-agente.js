@@ -695,7 +695,9 @@ async function runAgent(conv) {
           S.waiting.delete(conv.id); renderConvList();
           if (ac.signal.aborted) { tmsg.status = 'denied'; tmsg.content = L('Cancelado pelo usuário.'); throw new DOMException('abort', 'AbortError'); }
           if (ans === 'deny') { tmsg.status = 'denied'; tmsg.isError = true; tmsg.content = L('O usuário negou a execução desta ferramenta. Pergunte como ele prefere seguir.'); scheduleRender(); continue; }
-          if (ans === 'always') conv.autoApprove = true;
+          // no computador, "sempre" libera só o controle do PC nesta conversa (abrir, clicar, digitar seguem sozinhos);
+          // gravar arquivos e comandos continuam pedindo
+          if (ans === 'always') { if (info.group === 'computer') conv.trustComputer = true; else conv.autoApprove = true; }
         }
         // em paralelo, na medida do possível: arquivos diferentes juntos; comandos independentes juntos;
         // trocar de tipo (arquivo -> comando) ou repetir um arquivo espera o que está rodando
