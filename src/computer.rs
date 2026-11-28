@@ -154,7 +154,7 @@ mod imp {
 
     pub fn run(ws: &Path, name: &str, a: &Value) -> Out {
         // Esc apertado há pouco: não continua mexendo no computador
-        if name != "computer_windows" && name != "computer_screenshot" && now_ms() - STOP_AT.load(Ordering::Relaxed) < 20_000 {
+        if !matches!(name, "computer_windows" | "computer_screenshot" | "computer_zoom") && now_ms() - STOP_AT.load(Ordering::Relaxed) < 20_000 {
             return Err(L!("O usuário apertou Esc para interromper o controle do computador. Pare e pergunte como ele quer seguir.", "The user pressed Esc to stop the computer control. Stop and ask how they want to go on.").into());
         }
         let label = match name {
@@ -165,12 +165,30 @@ mod imp {
             "computer_mouse" => L!("mouse", "mouse").to_string(),
             "computer_scroll" => L!("rolando", "scrolling").to_string(),
             "computer_focus" => L!("trocando de janela", "switching window").to_string(),
-            "computer_screenshot" | "computer_wait" => L!("olhando a tela", "looking at the screen").to_string(),
+            "computer_screenshot" | "computer_wait" | "computer_zoom" => L!("olhando a tela", "looking at the screen").to_string(),
             _ => String::new(),
         };
         if !label.is_empty() && name != "computer_windows" && name != "computer_elements" {
             show(&format!("{label} · {}", L!("Esc para parar", "Esc to stop")));
         }
+        let r = act(ws, name, a);
+        // última ação do passo: devolve como a tela ficou (o modelo confere antes de seguir)
+        if a.get("_shot").and_then(Value::as_bool).unwrap_or(false) {
+            if let Ok((text, mut imgs)) = r {
+                std::thread::sleep(std::time::Duration::from_millis(350));
+                return Ok(match screenshot(ws, &serde_json::json!({})) {
+                    Ok((t2, im)) => {
+                        imgs.extend(im);
+                        (format!("{text}\n{}", t2), imgs)
+                    }
+                    Err(_) => (text, imgs),
+                });
+            }
+        }
+        r
+    }
+
+    fn act(ws: &Path, name: &str, a: &Value) -> Out {
         match name {
             "computer_open" => open(s(a, "app")),
             "computer_windows" => Ok((list_windows(), vec![])),
@@ -187,6 +205,7 @@ mod imp {
                 Ok((LF!("Esperei {ms} ms.", "Waited {ms} ms."), vec![]))
             }
             "computer_click" => click(a),
+            "computer_zoom" => zoom(a),
             "computer_type" => {
                 type_text(s(a, "text"));
                 Ok(("Texto digitado.".into(), vec![]))
@@ -416,18 +435,23 @@ mod imp {
         } else {
             return Err(L!("Informe id (de computer_elements) ou x e y (da última captura).", "Pass id (from computer_elements) or x and y (from the last screenshot).").into());
         };
-        let right = s(a, "button") == "right";
-        let times = if a.get("double").and_then(Value::as_bool).unwrap_or(false) { 2 } else { 1 };
+        let button = s(a, "button");
+        let right = button == "right";
+        let (down, up) = match button { "right" => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP), "middle" => (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP), _ => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP) };
+        let times = n(a, "clicks").unwrap_or(if a.get("double").and_then(Value::as_bool).unwrap_or(false) { 2 } else { 1 }).clamp(1, 3);
+        // ctrl+clique, shift+clique...
+        let mods: Vec<VIRTUAL_KEY> = s(a, "modifiers").split('+').filter(|m| !m.trim().is_empty()).filter_map(|m| vk_of(m.trim())).collect();
         glide(x, y);
         std::thread::sleep(std::time::Duration::from_millis(40));
+        for m in &mods {
+            key_event(*m, false);
+        }
         for _ in 0..times {
-            if right {
-                mouse(MOUSEEVENTF_RIGHTDOWN, 0);
-                mouse(MOUSEEVENTF_RIGHTUP, 0);
-            } else {
-                mouse(MOUSEEVENTF_LEFTDOWN, 0);
-                mouse(MOUSEEVENTF_LEFTUP, 0);
-            }
+            mouse(down, 0);
+            mouse(up, 0);
+        }
+        for m in mods.iter().rev() {
+            key_event(*m, true);
         }
         std::thread::sleep(std::time::Duration::from_millis(300));
         Ok((LF!("Clique {}no {how}.", "{}lick on {how}.", if right { L!("direito ", "Right-c") } else { L!("", "C") }), vec![]))
@@ -578,19 +602,9 @@ mod imp {
         }
     }
 
-    fn screenshot(ws: &Path, a: &Value) -> Out {
+    /// Lê um retângulo da tela (pixels reais) e devolve JPEG reduzido para caber em max_edge, e a escala usada.
+    fn capture(x: i32, y: i32, w: i32, h: i32, max_edge: f64) -> Result<(Vec<u8>, usize, usize, f64), String> {
         unsafe {
-            let (mut x, mut y, mut w, mut h) = (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN), GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN));
-            // só a janela pedida (o jogo): imagem menor e mais nítida
-            if let Some(hw) = find_window(a) {
-                let mut r = RECT::default();
-                if GetWindowRect(hw, &mut r).is_ok() && r.right - r.left > 20 && r.bottom - r.top > 20 {
-                    (x, y, w, h) = (r.left, r.top, r.right - r.left, r.bottom - r.top);
-                }
-            }
-            if w <= 0 || h <= 0 {
-                return Err(L!("Não consegui medir a tela.", "Could not measure the screen.").into());
-            }
             let screen = GetDC(None);
             let mem = CreateCompatibleDC(Some(screen));
             let bmp = CreateCompatibleBitmap(screen, w, h);
@@ -609,9 +623,7 @@ mod imp {
             let _ = DeleteObject(bmp.into());
             let _ = DeleteDC(mem);
             ReleaseDC(None, screen);
-
-            // reduz para no máximo 1366 de largura (menos tokens para o modelo)
-            let scale = (w as f64 / 1366.0).max(1.0);
+            let scale = (w.max(h) as f64 / max_edge).max(1.0);
             let (ow, oh) = ((w as f64 / scale) as usize, (h as f64 / scale) as usize);
             let mut rgb = Vec::with_capacity(ow * oh * 3);
             for oy in 0..oh {
@@ -623,7 +635,38 @@ mod imp {
                 }
             }
             let mut jpg = Vec::new();
-            jpeg_encoder::Encoder::new(&mut jpg, 72).encode(&rgb, ow as u16, oh as u16, jpeg_encoder::ColorType::Rgb).map_err(|e| e.to_string())?;
+            jpeg_encoder::Encoder::new(&mut jpg, 75).encode(&rgb, ow as u16, oh as u16, jpeg_encoder::ColorType::Rgb).map_err(|e| e.to_string())?;
+            Ok((jpg, ow, oh, scale))
+        }
+    }
+
+    /// Lupa: um pedaço da última captura (x0, y0, x1, y1 nas coordenadas dela) em resolução cheia, para ler texto
+    /// pequeno. As coordenadas para clicar continuam sendo as da captura inteira.
+    fn zoom(a: &Value) -> Out {
+        let (x0, y0) = from_shot(n(a, "x0").ok_or("x0?")? as i32, n(a, "y0").ok_or("y0?")? as i32);
+        let (x1, y1) = from_shot(n(a, "x1").ok_or("x1?")? as i32, n(a, "y1").ok_or("y1?")? as i32);
+        let (x, y, w, h) = (x0.min(x1), y0.min(y1), (x1 - x0).abs().max(8), (y1 - y0).abs().max(8));
+        let (jpg, ow, oh, _) = capture(x, y, w, h, 1280.0)?;
+        use base64::Engine;
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&jpg);
+        Ok((LF!("Zoom ({ow}x{oh}) da região pedida. Para clicar, use as coordenadas da captura inteira, não as desta imagem.", "Zoom ({ow}x{oh}) of the requested region. To click, use the coordinates of the full screenshot, not this image's."), vec![format!("data:image/jpeg;base64,{b64}")]))
+    }
+
+    fn screenshot(ws: &Path, a: &Value) -> Out {
+        unsafe {
+            let (mut x, mut y, mut w, mut h) = (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN), GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN));
+            // só a janela pedida (o jogo): imagem menor e mais nítida
+            if let Some(hw) = find_window(a) {
+                let mut r = RECT::default();
+                if GetWindowRect(hw, &mut r).is_ok() && r.right - r.left > 20 && r.bottom - r.top > 20 {
+                    (x, y, w, h) = (r.left, r.top, r.right - r.left, r.bottom - r.top);
+                }
+            }
+            if w <= 0 || h <= 0 {
+                return Err(L!("Não consegui medir a tela.", "Could not measure the screen.").into());
+            }
+            // 1280 no lado maior: o tamanho que os modelos leem melhor sem gastar demais
+            let (jpg, ow, oh, scale) = capture(x, y, w, h, 1280.0)?;
             *SHOT.lock().unwrap() = (x, y, scale);
             let path = crate::browser::save_capture(ws, "tela", &jpg)?;
             use base64::Engine;

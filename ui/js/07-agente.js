@@ -629,11 +629,18 @@ async function runAgent(conv) {
           preAudit.set(tc.id, pr);
         }
       }
+      // controle do PC: a última ação do passo volta com uma captura (o modelo vê como ficou), e depois de uma
+      // ação que falhou as seguintes do mesmo passo não rodam (clicariam no lugar errado)
+      const PC_LOOK = new Set(['computer_screenshot', 'computer_zoom', 'computer_windows', 'computer_elements', 'computer_wait']);
+      const lastPcAct = [...msg.tool_calls].reverse().find((t) => t.function.name.startsWith('computer_') && !PC_LOOK.has(t.function.name))?.id;
+      const pcLooks = msg.tool_calls.some((t) => t.function.name === 'computer_screenshot');
+      let pcFailed = false;
       for (const tc of msg.tool_calls) {
         if (ac.signal.aborted) throw new DOMException('abort', 'AbortError');
         const info = meta[tc.function.name] || { source: tc.function.name.includes('__') ? 'mcp' : 'builtin', mutating: true };
         const tmsg = { role: 'tool', tool_call_id: tc.id, name: tc.function.name, content: '', status: 'pending', source: info.source, server: info.server };
         conv.messages.push(tmsg);
+        if (pcFailed && tc.function.name.startsWith('computer_')) { tmsg.status = 'error'; tmsg.isError = true; tmsg.content = L('Não executado: uma ação anterior no computador falhou neste passo.'); saveConvs(); scheduleRender(); continue; }
         if (tc.fix) noteOn(tmsg, L('[Nota do studio: ajustei esta chamada ({0}). Da próxima vez use os nomes e tipos do esquema.]', tc.fix.join('; ')));
         // chamada que não dá para executar como veio: o erro explica o que a ferramenta espera
         if (tc.bad) { tmsg.status = 'error'; tmsg.isError = true; tmsg.content = tc.bad; saveConvs(); scheduleRender(); continue; }
@@ -701,7 +708,8 @@ async function runAgent(conv) {
         }
         // em paralelo, na medida do possível: arquivos diferentes juntos; comandos independentes juntos;
         // trocar de tipo (arquivo -> comando) ou repetir um arquivo espera o que está rodando
-        const args0 = parseArgs(tc.function.arguments) ?? tc.function.arguments;
+        let args0 = parseArgs(tc.function.arguments) ?? tc.function.arguments;
+        if (tc.id === lastPcAct && !pcLooks && args0 && typeof args0 === 'object' && S.settings.pcAutoShot !== false) args0 = { ...args0, _shot: true };
         const kind = parKind(tc.function.name, info, args0);
         const pth = kind === 'file' ? String(args0?.path || '') : '';
         if (wave.length && (!kind || kind !== wave.kind || (pth && wave.paths.has(pth)))) await flushWave();
@@ -711,6 +719,7 @@ async function runAgent(conv) {
         if (ac.dead) return;
         tmsg.ms = performance.now() - ts;
         tmsg.content = r.content; tmsg.isError = r.isError; if (r.data) tmsg.data = r.data; tmsg.status = r.isError ? 'error' : 'ok';
+        if (r.isError && tc.function.name.startsWith('computer_')) pcFailed = true;
         if (r.data?.artifact) artAfterTool(conv, tmsg);
         if (r.images?.length) { tmsg._images = r.images; images.push({ name: tc.function.name, images: r.images }); }
         if (tc.function.name === 'search_tools' || tc.function.name === 'restore_tools' || tc.function.name === 'enable_tools') refetch = true;

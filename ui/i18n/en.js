@@ -2896,4 +2896,5 @@ const I18N_EN = {
   "Controle do computador sem pedir permissão": "Computer control without asking",
   "Abrir programas, clicar, mover o mouse e digitar sem confirmar cada ação. Você vê o que acontece na tela; para interromper, use Parar.": "Open programs, click, move the mouse and type without confirming each action. You see what happens on screen; to interrupt, use Stop.",
   "Permitir o controle do PC nesta conversa": "Allow PC control in this conversation",
+  "Não executado: uma ação anterior no computador falhou neste passo.": "Not executed: an earlier computer action failed in this step.",
 };
