@@ -50,13 +50,33 @@ mod imp {
             "computer_windows" => Ok((list_windows(), vec![])),
             "computer_focus" => focus(a),
             "computer_elements" => elements(a),
-            "computer_screenshot" => screenshot(ws),
+            "computer_screenshot" => screenshot(ws, a),
+            "computer_mouse" => mouse_tool(a),
+            "computer_wait" => {
+                let ms = n(a, "ms").unwrap_or(1000).clamp(50, 15000) as u64;
+                std::thread::sleep(std::time::Duration::from_millis(ms));
+                if a.get("screenshot").and_then(Value::as_bool).unwrap_or(false) {
+                    return screenshot(ws, a);
+                }
+                Ok((LF!("Esperei {ms} ms.", "Waited {ms} ms."), vec![]))
+            }
             "computer_click" => click(a),
             "computer_type" => {
                 type_text(s(a, "text"));
                 Ok(("Texto digitado.".into(), vec![]))
             }
-            "computer_key" => key_combo(s(a, "keys")).map(|_| (format!("Teclas enviadas: {}", s(a, "keys")), vec![])),
+            "computer_key" => {
+                // jogos: segurar a tecla (andar, correr) e repetir
+                let hold = n(a, "hold_ms").unwrap_or(0).clamp(0, 10000) as u64;
+                let times = n(a, "repeat").unwrap_or(1).clamp(1, 50);
+                for i in 0..times {
+                    key_combo_hold(s(a, "keys"), hold)?;
+                    if i + 1 < times {
+                        std::thread::sleep(std::time::Duration::from_millis(80));
+                    }
+                }
+                Ok((LF!("Teclas enviadas: {}{}{}", "Keys sent: {}{}{}", s(a, "keys"), if hold > 0 { format!(" ({hold} ms)") } else { String::new() }, if times > 1 { format!(" x{times}") } else { String::new() }), vec![]))
+            }
             "computer_scroll" => {
                 let amount = n(a, "amount").unwrap_or(-3) as i32;
                 if let (Some(x), Some(y)) = (n(a, "x"), n(a, "y")) {
@@ -297,7 +317,17 @@ mod imp {
     }
 
     fn key_event(vk: VIRTUAL_KEY, up: bool) {
-        let inp = INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, wScan: 0, dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) }, time: 0, dwExtraInfo: 0 } } };
+        // com o código de varredura (scan code): jogos que leem o teclado "cru" (DirectInput, raw input) também recebem
+        let scan = unsafe { MapVirtualKeyW(vk.0 as u32, MAPVK_VK_TO_VSC) } as u16;
+        let ext = matches!(vk, VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN | VK_INSERT | VK_DELETE | VK_HOME | VK_END | VK_PRIOR | VK_NEXT | VK_RCONTROL | VK_RMENU | VK_LWIN | VK_RWIN | VK_APPS | VK_DIVIDE | VK_NUMLOCK);
+        let mut flags = if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) };
+        if scan != 0 {
+            flags |= KEYEVENTF_SCANCODE;
+            if ext {
+                flags |= KEYEVENTF_EXTENDEDKEY;
+            }
+        }
+        let inp = INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, wScan: scan, dwFlags: flags, time: 0, dwExtraInfo: 0 } } };
         unsafe {
             SendInput(&[inp], std::mem::size_of::<INPUT>() as i32);
         }
@@ -357,27 +387,83 @@ mod imp {
         })
     }
 
-    fn key_combo(keys: &str) -> Result<(), String> {
-        let parts: Vec<VIRTUAL_KEY> = keys.split('+').map(|k| vk_of(k).ok_or(format!("Tecla desconhecida: {k}"))).collect::<Result<_, _>>()?;
+    fn key_combo_hold(keys: &str, hold: u64) -> Result<(), String> {
+        let parts: Vec<VIRTUAL_KEY> = keys.split('+').map(|k| vk_of(k.trim()).ok_or(format!("Tecla desconhecida: {k}"))).collect::<Result<_, _>>()?;
         if parts.is_empty() {
             return Err("Informe as teclas, ex.: ctrl+s".into());
         }
         for k in &parts {
             key_event(*k, false);
         }
+        std::thread::sleep(std::time::Duration::from_millis(hold.max(30)));
         for k in parts.iter().rev() {
             key_event(*k, true);
         }
-        std::thread::sleep(std::time::Duration::from_millis(150));
+        std::thread::sleep(std::time::Duration::from_millis(120));
         Ok(())
     }
 
-    fn screenshot(ws: &Path) -> Out {
+    /// Mouse para jogos e arrastar: mover (ponto da captura), mover relativo (câmera em 1ª pessoa), arrastar, apertar e soltar.
+    fn mouse_tool(a: &Value) -> Out {
+        let right = s(a, "button") == "right";
+        let (down, up) = if right { (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP) } else { (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP) };
+        let pause = |ms: u64| std::thread::sleep(std::time::Duration::from_millis(ms));
+        match s(a, "action") {
+            "move" => {
+                let (x, y) = (n(a, "x").ok_or("x?")? as i32, n(a, "y").ok_or("y?")? as i32);
+                let (px, py) = from_shot(x, y);
+                unsafe { let _ = SetCursorPos(px, py); }
+                Ok((LF!("Mouse em ({x}, {y}).", "Mouse at ({x}, {y})."), vec![]))
+            }
+            "move_by" => {
+                let (dx, dy) = (n(a, "dx").unwrap_or(0) as i32, n(a, "dy").unwrap_or(0) as i32);
+                // em passos pequenos: a câmera do jogo acompanha em vez de pular
+                let steps = ((dx.abs().max(dy.abs()) / 20).max(1)).min(60);
+                for i in 0..steps {
+                    let sx = dx * (i + 1) / steps - dx * i / steps;
+                    let sy = dy * (i + 1) / steps - dy * i / steps;
+                    let inp = INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dx: sx, dy: sy, mouseData: 0, dwFlags: MOUSEEVENTF_MOVE, time: 0, dwExtraInfo: 0 } } };
+                    unsafe { SendInput(&[inp], std::mem::size_of::<INPUT>() as i32); }
+                    pause(8);
+                }
+                Ok((LF!("Mouse movido ({dx}, {dy}).", "Mouse moved ({dx}, {dy})."), vec![]))
+            }
+            "drag" => {
+                let (x, y) = from_shot(n(a, "x").ok_or("x?")? as i32, n(a, "y").ok_or("y?")? as i32);
+                let (x2, y2) = from_shot(n(a, "x2").ok_or("x2?")? as i32, n(a, "y2").ok_or("y2?")? as i32);
+                unsafe { let _ = SetCursorPos(x, y); }
+                pause(60);
+                mouse(down, 0);
+                for i in 1..=20 {
+                    unsafe { let _ = SetCursorPos(x + (x2 - x) * i / 20, y + (y2 - y) * i / 20); }
+                    pause(15);
+                }
+                mouse(up, 0);
+                Ok((L!("Arrastado.", "Dragged.").into(), vec![]))
+            }
+            "down" => { mouse(down, 0); Ok((L!("Botão apertado.", "Button pressed.").into(), vec![])) }
+            "up" => { mouse(up, 0); Ok((L!("Botão solto.", "Button released.").into(), vec![])) }
+            "hold" => {
+                let ms = n(a, "ms").unwrap_or(500).clamp(30, 10000) as u64;
+                mouse(down, 0);
+                pause(ms);
+                mouse(up, 0);
+                Ok((LF!("Botão segurado {ms} ms.", "Button held {ms} ms."), vec![]))
+            }
+            _ => Err(L!("action: move, move_by, drag, down, up ou hold.", "action: move, move_by, drag, down, up or hold.").into()),
+        }
+    }
+
+    fn screenshot(ws: &Path, a: &Value) -> Out {
         unsafe {
-            let x = GetSystemMetrics(SM_XVIRTUALSCREEN);
-            let y = GetSystemMetrics(SM_YVIRTUALSCREEN);
-            let w = GetSystemMetrics(SM_CXVIRTUALSCREEN);
-            let h = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+            let (mut x, mut y, mut w, mut h) = (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN), GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN));
+            // só a janela pedida (o jogo): imagem menor e mais nítida
+            if let Some(hw) = find_window(a) {
+                let mut r = RECT::default();
+                if GetWindowRect(hw, &mut r).is_ok() && r.right - r.left > 20 && r.bottom - r.top > 20 {
+                    (x, y, w, h) = (r.left, r.top, r.right - r.left, r.bottom - r.top);
+                }
+            }
             if w <= 0 || h <= 0 {
                 return Err(L!("Não consegui medir a tela.", "Could not measure the screen.").into());
             }
