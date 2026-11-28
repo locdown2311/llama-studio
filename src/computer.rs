@@ -44,7 +44,133 @@ mod imp {
         a.get(k).and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)).or_else(|| v.as_str().and_then(|s| s.parse().ok())))
     }
 
+    // ------------------------------------------------------------------ cursor do agente
+    // Uma janela transparente, sempre por cima e que não recebe cliques, segue o cursor com um anel verde e o que o
+    // studio está fazendo ("digitando", "clicando"). Some 2,5 s depois da última ação. Esc durante o controle interrompe.
+    use std::sync::atomic::{AtomicI64, Ordering};
+    static LAST_ACT: AtomicI64 = AtomicI64::new(0);
+    static STOP_AT: AtomicI64 = AtomicI64::new(0);
+    static LABEL: Mutex<String> = Mutex::new(String::new());
+    static OVERLAY: std::sync::Once = std::sync::Once::new();
+    const OW: i32 = 260;
+    const OH: i32 = 76;
+    const KEY: windows::Win32::Foundation::COLORREF = windows::Win32::Foundation::COLORREF(0x00FF00FF);
+
+    fn now_ms() -> i64 {
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+    }
+
+    fn show(label: &str) {
+        *LABEL.lock().unwrap() = label.to_string();
+        LAST_ACT.store(now_ms(), Ordering::Relaxed);
+        OVERLAY.call_once(|| {
+            std::thread::spawn(|| unsafe { overlay_thread() });
+        });
+    }
+
+    unsafe extern "system" fn overlay_proc(h: HWND, msg: u32, wp: windows::Win32::Foundation::WPARAM, lp: windows::Win32::Foundation::LPARAM) -> windows::Win32::Foundation::LRESULT {
+        unsafe {
+            match msg {
+                WM_PAINT => {
+                    let mut ps = PAINTSTRUCT::default();
+                    let dc = BeginPaint(h, &mut ps);
+                    let bg = CreateSolidBrush(KEY);
+                    FillRect(dc, &RECT { left: 0, top: 0, right: OW, bottom: OH }, bg);
+                    let _ = DeleteObject(bg.into());
+                    // anel em volta da ponta do cursor (a janela fica com a ponta em 22, 22)
+                    let pen = CreatePen(PS_SOLID, 3, windows::Win32::Foundation::COLORREF(0x007A9D0F));
+                    let old_pen = SelectObject(dc, pen.into());
+                    let old_brush = SelectObject(dc, GetStockObject(NULL_BRUSH));
+                    let _ = Ellipse(dc, 6, 6, 38, 38);
+                    SelectObject(dc, old_brush);
+                    SelectObject(dc, old_pen);
+                    let _ = DeleteObject(pen.into());
+                    // etiqueta
+                    let label = LABEL.lock().map(|l| l.clone()).unwrap_or_default();
+                    let text: Vec<u16> = format!(" {label} ").encode_utf16().collect();
+                    let old_font = SelectObject(dc, GetStockObject(DEFAULT_GUI_FONT));
+                    SetBkMode(dc, OPAQUE);
+                    SetBkColor(dc, windows::Win32::Foundation::COLORREF(0x00563D0B));
+                    SetTextColor(dc, windows::Win32::Foundation::COLORREF(0x00FFFFFF));
+                    let _ = TextOutW(dc, 30, 40, &text);
+                    SelectObject(dc, old_font);
+                    let _ = EndPaint(h, &ps);
+                    windows::Win32::Foundation::LRESULT(0)
+                }
+                WM_TIMER => {
+                    let last = LAST_ACT.load(Ordering::Relaxed);
+                    let active = now_ms() - last < 2500;
+                    if active {
+                        // Esc enquanto o studio controla: interrompe
+                        if GetAsyncKeyState(VK_ESCAPE.0 as i32) as u16 & 0x8000 != 0 {
+                            STOP_AT.store(now_ms(), Ordering::Relaxed);
+                            *LABEL.lock().unwrap() = L!("interrompido (Esc)", "stopped (Esc)").to_string();
+                        }
+                        let mut p = windows::Win32::Foundation::POINT::default();
+                        let _ = GetCursorPos(&mut p);
+                        let _ = SetWindowPos(h, Some(HWND_TOPMOST), p.x - 22, p.y - 22, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                        let _ = InvalidateRect(Some(h), None, false);
+                    } else if IsWindowVisible(h).as_bool() {
+                        let _ = ShowWindow(h, SW_HIDE);
+                    }
+                    windows::Win32::Foundation::LRESULT(0)
+                }
+                _ => DefWindowProcW(h, msg, wp, lp),
+            }
+        }
+    }
+
+    unsafe fn overlay_thread() {
+        unsafe {
+            let cls = windows::core::w!("LlamaStudioAgentCursor");
+            let wc = WNDCLASSW { lpfnWndProc: Some(overlay_proc), lpszClassName: cls, ..Default::default() };
+            RegisterClassW(&wc);
+            let Ok(h) = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, cls, windows::core::w!(""), WS_POPUP, 0, 0, OW, OH, None, None, None, None) else { return };
+            let _ = SetLayeredWindowAttributes(h, KEY, 0, LWA_COLORKEY);
+            SetTimer(Some(h), 1, 30, None);
+            let mut msg = MSG::default();
+            while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+    }
+
+    /// Move o cursor deslizando (dá para acompanhar com o olho) em vez de pular.
+    fn glide(x: i32, y: i32) {
+        let mut p = windows::Win32::Foundation::POINT::default();
+        unsafe { let _ = GetCursorPos(&mut p); }
+        let dist = (((x - p.x).pow(2) + (y - p.y).pow(2)) as f64).sqrt();
+        let steps = ((dist / 40.0) as i32).clamp(1, 25);
+        for i in 1..=steps {
+            // começa e termina devagar
+            let t = i as f64 / steps as f64;
+            let e = t * t * (3.0 - 2.0 * t);
+            unsafe { let _ = SetCursorPos(p.x + ((x - p.x) as f64 * e) as i32, p.y + ((y - p.y) as f64 * e) as i32); }
+            std::thread::sleep(std::time::Duration::from_millis(12));
+        }
+        unsafe { let _ = SetCursorPos(x, y); }
+    }
+
     pub fn run(ws: &Path, name: &str, a: &Value) -> Out {
+        // Esc apertado há pouco: não continua mexendo no computador
+        if name != "computer_windows" && name != "computer_screenshot" && now_ms() - STOP_AT.load(Ordering::Relaxed) < 20_000 {
+            return Err(L!("O usuário apertou Esc para interromper o controle do computador. Pare e pergunte como ele quer seguir.", "The user pressed Esc to stop the computer control. Stop and ask how they want to go on.").into());
+        }
+        let label = match name {
+            "computer_open" => format!("{} {}", L!("abrindo", "opening"), s(a, "app")),
+            "computer_click" => L!("clicando", "clicking").to_string(),
+            "computer_type" => L!("digitando…", "typing…").to_string(),
+            "computer_key" => format!("{} {}", L!("tecla", "key"), s(a, "keys")),
+            "computer_mouse" => L!("mouse", "mouse").to_string(),
+            "computer_scroll" => L!("rolando", "scrolling").to_string(),
+            "computer_focus" => L!("trocando de janela", "switching window").to_string(),
+            "computer_screenshot" | "computer_wait" => L!("olhando a tela", "looking at the screen").to_string(),
+            _ => String::new(),
+        };
+        if !label.is_empty() && name != "computer_windows" && name != "computer_elements" {
+            show(&format!("{label} · {}", L!("Esc para parar", "Esc to stop")));
+        }
         match name {
             "computer_open" => open(s(a, "app")),
             "computer_windows" => Ok((list_windows(), vec![])),
@@ -292,9 +418,7 @@ mod imp {
         };
         let right = s(a, "button") == "right";
         let times = if a.get("double").and_then(Value::as_bool).unwrap_or(false) { 2 } else { 1 };
-        unsafe {
-            let _ = SetCursorPos(x, y);
-        }
+        glide(x, y);
         std::thread::sleep(std::time::Duration::from_millis(40));
         for _ in 0..times {
             if right {
@@ -412,7 +536,7 @@ mod imp {
             "move" => {
                 let (x, y) = (n(a, "x").ok_or("x?")? as i32, n(a, "y").ok_or("y?")? as i32);
                 let (px, py) = from_shot(x, y);
-                unsafe { let _ = SetCursorPos(px, py); }
+                glide(px, py);
                 Ok((LF!("Mouse em ({x}, {y}).", "Mouse at ({x}, {y})."), vec![]))
             }
             "move_by" => {
@@ -431,7 +555,7 @@ mod imp {
             "drag" => {
                 let (x, y) = from_shot(n(a, "x").ok_or("x?")? as i32, n(a, "y").ok_or("y?")? as i32);
                 let (x2, y2) = from_shot(n(a, "x2").ok_or("x2?")? as i32, n(a, "y2").ok_or("y2?")? as i32);
-                unsafe { let _ = SetCursorPos(x, y); }
+                glide(x, y);
                 pause(60);
                 mouse(down, 0);
                 for i in 1..=20 {
