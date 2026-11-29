@@ -194,10 +194,16 @@ async fn get_text(app: &App, url: &str, secs: u64) -> Result<(u16, String, Strin
 
 /* ---- buscadores ---- */
 
-async fn ddg(app: &App, q: &str) -> Result<Vec<Hit>, String> {
-    let (st, _, html) = get_text(app, &format!("https://html.duckduckgo.com/html/?q={}&kl=br-pt", enc(q)), 20).await?;
+async fn ddg(app: &App, q: &str, pt: bool) -> Result<Vec<Hit>, String> {
+    // região só quando a pergunta é em português: forçar "br-pt" numa busca técnica em inglês traz páginas brasileiras
+    // que mal têm a ver com as palavras-chave
+    let kl = if pt { "br-pt" } else { "wt-wt" };
+    let (st, _, html) = get_text(app, &format!("https://html.duckduckgo.com/html/?q={}&kl={kl}", enc(q)), 20).await?;
     if st != 200 {
         return Err(format!("DuckDuckGo {st}"));
+    }
+    if html.contains("anomaly-modal") || html.contains("challenge-form") {
+        return Err(L!("DuckDuckGo pediu verificação (muitas buscas seguidas)", "DuckDuckGo asked for a check (too many searches in a row)").into());
     }
     Ok(parse_ddg(&html))
 }
@@ -223,8 +229,9 @@ fn parse_ddg(html: &str) -> Vec<Hit> {
     out
 }
 
-async fn bing(app: &App, q: &str) -> Result<Vec<Hit>, String> {
-    let (st, _, html) = get_text(app, &format!("https://www.bing.com/search?q={}&setlang=pt-BR", enc(q)), 20).await?;
+async fn bing(app: &App, q: &str, pt: bool) -> Result<Vec<Hit>, String> {
+    let lang = if pt { "&setlang=pt-BR&cc=BR" } else { "&setlang=en" };
+    let (st, _, html) = get_text(app, &format!("https://www.bing.com/search?q={}{lang}", enc(q)), 20).await?;
     if st != 200 {
         return Err(format!("Bing {st}"));
     }
@@ -288,6 +295,82 @@ async fn searxng(app: &App, base: &str, q: &str) -> Result<Vec<Hit>, String> {
     }).collect())
 }
 
+/// A pergunta parece português? (acentos ou palavras comuns) — decide a região do buscador.
+fn looks_pt(q: &str) -> bool {
+    let l = q.to_lowercase();
+    if l.chars().any(|c| "ãõçáéíóúâêôà".contains(c)) {
+        return true;
+    }
+    const W: &[&str] = &["como", "que", "para", "qual", "quais", "onde", "quando", "melhor", "melhores", "preço", "não", "com", "sem", "uma", "dos", "das", "da", "na", "em", "é", "você", "pra", "brasil", "receita", "notícias"];
+    l.split(|c: char| !c.is_alphanumeric()).filter(|w| W.contains(w)).count() >= 1
+}
+
+fn fold(s: &str) -> String {
+    s.to_lowercase().chars().map(|c| match c {
+        'á' | 'à' | 'â' | 'ã' | 'ä' => 'a', 'é' | 'ê' | 'è' | 'ë' => 'e', 'í' | 'ì' | 'î' | 'ï' => 'i',
+        'ó' | 'ò' | 'ô' | 'õ' | 'ö' => 'o', 'ú' | 'ù' | 'û' | 'ü' => 'u', 'ç' => 'c', _ => c,
+    }).collect()
+}
+
+/// Palavras-chave da pergunta (sem as vazias) e as frases entre aspas, que precisam aparecer.
+fn keywords(q: &str) -> (Vec<String>, Vec<String>) {
+    const STOP: &[&str] = &["a", "o", "as", "os", "de", "do", "da", "dos", "das", "e", "em", "no", "na", "nos", "nas", "um", "uma", "para", "por", "com", "sem", "que", "como", "qual", "quais", "se", "ou", "ao", "the", "of", "and", "or", "to", "in", "on", "for", "with", "how", "what", "is", "are", "a", "an", "do", "does", "vs", "site"];
+    let f = fold(q);
+    let phrases: Vec<String> = f.split('"').enumerate().filter(|(i, p)| i % 2 == 1 && !p.trim().is_empty()).map(|(_, p)| p.trim().to_string()).collect();
+    let mut kw: Vec<String> = vec![];
+    for w in f.split(|c: char| !(c.is_alphanumeric() || c == '.' || c == '+' || c == '#' || c == '-')) {
+        let w = w.trim_matches(|c| c == '.' || c == '-');
+        if w.is_empty() || STOP.contains(&w) || w.contains(':') || (w.len() < 2 && !w.chars().all(|c| c.is_ascii_digit())) {
+            continue;
+        }
+        if !kw.iter().any(|k| k == w) {
+            kw.push(w.to_string());
+        }
+    }
+    (kw, phrases)
+}
+
+/// Quanto o resultado tem a ver com a pergunta: fração das palavras-chave no título/link/trecho (título vale mais).
+fn relevance(h: &Hit, kw: &[String], phrases: &[String]) -> f32 {
+    if kw.is_empty() {
+        return 1.0;
+    }
+    let (t, u, sn) = (fold(&h.title), fold(&h.url), fold(&h.snippet));
+    let mut got = 0.0;
+    for k in kw {
+        // palavras curtas só contam inteiras (senão "go" casa com "google")
+        let has = |s: &str| if k.len() <= 3 { s.split(|c: char| !c.is_alphanumeric() && c != '.' && c != '+' && c != '#').any(|w| w == k) } else { s.contains(k.as_str()) };
+        got += if has(&t) { 1.0 } else if has(&u) || has(&sn) { 0.7 } else { 0.0 };
+    }
+    let mut r = got / kw.len() as f32;
+    for p in phrases {
+        if !(t.contains(p.as_str()) || sn.contains(p.as_str())) {
+            r *= 0.4;
+        }
+    }
+    r
+}
+
+/// Junta duas listas alternando (mantém a ordem de cada buscador) e tira repetidos.
+fn merge(a: Vec<Hit>, b: Vec<Hit>) -> Vec<Hit> {
+    let mut out = vec![];
+    let mut seen = std::collections::HashSet::new();
+    let (mut a, mut b) = (a.into_iter(), b.into_iter());
+    loop {
+        let (x, y) = (a.next(), b.next());
+        if x.is_none() && y.is_none() {
+            break;
+        }
+        for h in [x, y].into_iter().flatten() {
+            let k = h.url.trim_end_matches('/').trim_start_matches("https://").trim_start_matches("http://").trim_start_matches("www.").to_string();
+            if seen.insert(k) {
+                out.push(h);
+            }
+        }
+    }
+    out
+}
+
 /// web_search: a lista de resultados (para o modelo) e os mesmos dados estruturados (para os cartões no chat).
 pub async fn search(app: &App, args: &Value) -> Result<(String, Value), String> {
     let q = args.get("query").and_then(Value::as_str).unwrap_or("").trim().to_string();
@@ -296,30 +379,52 @@ pub async fn search(app: &App, args: &Value) -> Result<(String, Value), String> 
     }
     let n = args.get("count").and_then(Value::as_u64).unwrap_or(8).clamp(1, 15) as usize;
     let cfg = app.cfg().web_search.clone();
-    let mut used = "duckduckgo";
+    let pt = looks_pt(&q);
+    let mut used = String::new();
     let mut errs = vec![];
     let mut hits = match cfg.provider.as_str() {
-        "brave" if !cfg.key.is_empty() => { used = "brave"; brave(app, &cfg.key, &q, n).await.unwrap_or_else(|e| { errs.push(e); vec![] }) }
-        "searxng" if !cfg.url.is_empty() => { used = "searxng"; searxng(app, &cfg.url, &q).await.unwrap_or_else(|e| { errs.push(e); vec![] }) }
+        "brave" if !cfg.key.is_empty() => { used = "brave".into(); brave(app, &cfg.key, &q, n.max(10)).await.unwrap_or_else(|e| { errs.push(e); vec![] }) }
+        "searxng" if !cfg.url.is_empty() => { used = "searxng".into(); searxng(app, &cfg.url, &q).await.unwrap_or_else(|e| { errs.push(e); vec![] }) }
         _ => vec![],
     };
-    if hits.is_empty() {
-        used = "duckduckgo";
-        hits = ddg(app, &q).await.unwrap_or_else(|e| { errs.push(e); vec![] });
+    let (kw, phrases) = keywords(&q);
+    let weak = |v: &[Hit]| v.iter().take(5).filter(|h| relevance(h, &kw, &phrases) >= 0.5).count() < 2;
+    if hits.is_empty() || weak(&hits) {
+        // sem chave: DuckDuckGo e Bing ao mesmo tempo, juntos — um cobre o que o outro erra
+        let (d, b) = tokio::join!(ddg(app, &q, pt), bing(app, &q, pt));
+        let d = d.unwrap_or_else(|e| { errs.push(e); vec![] });
+        let b = b.unwrap_or_else(|e| { errs.push(e); vec![] });
+        let mut names = vec![];
+        if !used.is_empty() && !hits.is_empty() { names.push(used.clone()); }
+        if !d.is_empty() { names.push("duckduckgo".into()); }
+        if !b.is_empty() { names.push("bing".into()); }
+        used = names.join("+");
+        hits = merge(merge(hits, d), b);
     }
-    if hits.is_empty() {
-        used = "bing";
-        hits = bing(app, &q).await.unwrap_or_else(|e| { errs.push(e); vec![] });
-    }
-    // sem repetidos
-    let mut seen = std::collections::HashSet::new();
-    hits.retain(|h| seen.insert(h.url.trim_end_matches('/').to_string()));
-    hits.truncate(n);
     if hits.is_empty() {
         return Err(if errs.is_empty() { LF!("Nada encontrado para \"{q}\".", "Nothing found for \"{q}\".") } else { LF!("A pesquisa falhou: {}", "The search failed: {}", errs.join("; ")) });
     }
+    // reordena pela relevância (estável: empate mantém a ordem do buscador) e descarta o que não tem nada a ver
+    let mut scored: Vec<(f32, usize, Hit)> = hits.into_iter().enumerate().map(|(i, h)| (relevance(&h, &kw, &phrases), i, h)).collect();
+    scored.sort_by(|a, b| {
+        let ka = (a.0 * 4.0).round() as i32; // faixas, para não bagunçar a ordem do buscador por diferenças pequenas
+        let kb = (b.0 * 4.0).round() as i32;
+        kb.cmp(&ka).then(a.1.cmp(&b.1))
+    });
+    let good = scored.iter().filter(|x| x.0 >= 0.34).count();
+    if good >= 3 {
+        scored.retain(|x| x.0 >= 0.34);
+    }
+    scored.truncate(n);
+    let low = scored.iter().filter(|x| x.0 >= 0.5).count() < 2;
+    let hits: Vec<Hit> = scored.into_iter().map(|x| x.2).collect();
     let text = hits.iter().enumerate().map(|(i, h)| format!("[{}] {}\n{}\n{}", i + 1, h.title, h.url, h.snippet)).collect::<Vec<_>>().join("\n\n");
-    let text = format!("{}\n\n{}", text, L!("Para ler uma página, use web_fetch com a URL. Ao responder, cite as fontes como [título](url).", "To read a page, use web_fetch with the URL. When answering, cite sources as [title](url)."));
+    let tip = if low {
+        L!("\n\nAtenção: poucos resultados têm as palavras-chave. Reformule com menos palavras e os termos exatos (nome do produto, versão, mensagem de erro entre aspas), em inglês se for assunto técnico, ou use site:dominio.com.", "\n\nNote: few results contain the keywords. Rephrase with fewer words and the exact terms (product name, version, error message in quotes), in English for technical topics, or use site:domain.com.")
+    } else {
+        ""
+    };
+    let text = format!("{}{}\n\n{}", text, tip, L!("Para ler uma página, use web_fetch com a URL. Ao responder, cite as fontes como [título](url).", "To read a page, use web_fetch with the URL. When answering, cite sources as [title](url)."));
     let data = json!({ "query": q, "engine": used, "results": hits.iter().map(|h| json!({"title": h.title, "url": h.url, "snippet": h.snippet})).collect::<Vec<_>>() });
     Ok((text, data))
 }
@@ -363,6 +468,21 @@ pub async fn fetch(app: &App, args: &Value) -> Result<(String, Value), String> {
 
 #[cfg(test)]
 mod t {
+    use super::{keywords, looks_pt, relevance, Hit};
+    #[test]
+    fn relevancia() {
+        let (kw, ph) = keywords("llama.cpp flash attention \"out of memory\"");
+        assert!(kw.contains(&"llama.cpp".to_string()) && kw.contains(&"flash".to_string()), "{kw:?}");
+        let bom = Hit { title: "llama.cpp: flash attention out of memory".into(), url: "https://github.com/ggml-org/llama.cpp/issues/1".into(), snippet: "".into() };
+        let ruim = Hit { title: "Lanterna flash em promoção".into(), url: "https://loja.com.br".into(), snippet: "Atenção às ofertas".into() };
+        assert!(relevance(&bom, &kw, &ph) > 0.9);
+        assert!(relevance(&ruim, &kw, &ph) < 0.34);
+        assert!(looks_pt("como configurar o llama.cpp"));
+        assert!(!looks_pt("llama.cpp flash attention vram"));
+        let (kw, _) = keywords("go generics tutorial");
+        let g = Hit { title: "Google Fonts".into(), url: "https://google.com".into(), snippet: "".into() };
+        assert!(relevance(&g, &kw, &[]) < 0.34);
+    }
     #[test]
     fn html_vira_texto() {
         let h = r#"<html><head><title>Teste &amp; cia</title><style>x{}</style></head><body><nav>menu</nav>
