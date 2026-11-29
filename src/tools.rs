@@ -417,6 +417,10 @@ pub fn build_context(app: &App, ws: &Path, skill_ids: &[String], groups: &[Strin
         parts.push(LF!("Data de hoje: {now}.", "Today's date: {now}."));
     }
     parts.push(LF!("Sistema do usuário: {}.", "User's system: {}.", if app::IS_WIN { "Windows" } else { std::env::consts::OS }));
+    parts.push(L!(
+        "Diagramas: para fluxos, etapas, estados, decisões ou arquitetura, escreva um bloco ```mermaid (flowchart LR/TD, stateDiagram-v2, sequenceDiagram) — a conversa mostra como diagrama. Use quando ajudar a explicar; rótulos curtos.",
+        "Diagrams: for flows, steps, states, decisions or architecture, write a ```mermaid block (flowchart LR/TD, stateDiagram-v2, sequenceDiagram) — the conversation shows it as a diagram. Use it when it helps explain; short labels."
+    ).into());
     if has("read") || has("write") || has("edit") || has("shell") {
         parts.push(LF!(
             "Pasta de trabalho: {}\nAs ferramentas de arquivo usam caminhos relativos a essa pasta e só escrevem dentro dela. Leia um arquivo antes de editá-lo.\nEconomize contexto: arquivo grande vem como sumário; leia só os trechos (offset/limit) e procure dentro dele com search_files. Para mudar, use edit_file (start_line/end_line ou edits), nunca reescreva o arquivo inteiro. Não leia arquivos pelo terminal (Get-Content, cat, type).", "Workspace: {}\nThe file tools use paths relative to this folder and only write inside it. Read a file before editing it.\nSave context: a large file comes as an outline; read only the parts you need (offset/limit) and search inside it with search_files. To change it, use edit_file (start_line/end_line or edits), never rewrite the whole file. Do not read files through the terminal (Get-Content, cat, type).",

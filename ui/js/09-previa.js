@@ -8,7 +8,7 @@
 
 const PREV = { code: new Set(), view: new Set() }; // blocos em que a pessoa escolheu ver o código / a prévia
 const PREV_SANDBOX = 'allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-pointer-lock';
-const PREV_LANGS = { html: 'html', htm: 'html', xhtml: 'html', svg: 'svg' };
+const PREV_LANGS = { html: 'html', htm: 'html', xhtml: 'html', svg: 'svg', mermaid: 'mermaid', mmd: 'mermaid' };
 
 /** O bloco é HTML/SVG que dá para ver? ('' quando não). */
 function prevLang(text, lang) {
@@ -24,6 +24,7 @@ function prevShows(key, text, lang) {
   if (PREV.code.has(key)) return false;
   if (PREV.view.has(key)) return true;
   if (lang === 'svg') return /<svg[\s>]/i.test(text);
+  if (lang === 'mermaid') return true;
   return /<(!doctype|html|body|head)[\s>]/i.test(text) || /<(style|script|canvas)[\s>]/i.test(text) || text.split('\n').length >= 15;
 }
 
@@ -41,7 +42,16 @@ function prevCodeParts(key, text, lang) {
 }
 
 /** O documento que vai no iframe: localStorage de mentira (a origem opaca não tem) e o aviso de altura. */
+/** Diagrama Mermaid (fluxograma, estados, sequência) como página: segue o tema claro/escuro do studio. */
+function mermaidPage(src) {
+  const dark = document.documentElement.dataset.theme === 'dark';
+  const code = src.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const bg = dark ? '#16171b' : '#ffffff';
+  return `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:${bg}}body{padding:14px;display:flex;justify-content:center;font-family:system-ui,sans-serif}.mermaid{margin:0}.mermaid svg{max-width:100%;height:auto}.err{color:#c44;font:13px ui-monospace,monospace;white-space:pre-wrap}</style></head><body><pre class="mermaid">${code}</pre><script>const go=()=>{const m=window.mermaid;m.initialize({startOnLoad:false,theme:${dark ? "'dark'" : "'neutral'"},securityLevel:'strict',themeVariables:{primaryColor:${dark ? "'#1f2126'" : "'#f0f2f4'"},primaryBorderColor:'#0f9d7a',edgeLabelBackground:'${bg}',lineColor:${dark ? "'#8f949e'" : "'#646a74'"},fontFamily:'system-ui,sans-serif'}});m.run({querySelector:'.mermaid'}).catch((e)=>{document.body.innerHTML='<div class=err>'+String(e.message||e).replace(/</g,'&lt;')+'</div>'})};const load=(u,next)=>{const t=document.createElement('script');t.src=u;t.onload=go;t.onerror=next;document.head.appendChild(t)};load(${JSON.stringify(location.origin + '/vendor/mermaid.min.js')},()=>load('https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js',()=>{}))</script></body></html>`;
+}
+
 function prevDoc(src, lang) {
+  if (lang === 'mermaid') { src = mermaidPage(src); lang = 'html'; }
   const shim = '<script>(()=>{try{localStorage.length}catch(e){const m=()=>{const d=new Map();return{getItem:k=>d.has(String(k))?d.get(String(k)):null,setItem:(k,v)=>{d.set(String(k),String(v))},removeItem:k=>{d.delete(String(k))},clear:()=>d.clear(),key:i=>[...d.keys()][i]??null,get length(){return d.size}}};for(const n of["localStorage","sessionStorage"])try{Object.defineProperty(window,n,{value:m(),configurable:true})}catch(_){}}})()<\/script>';
   const size = '<script>(()=>{const s=()=>{try{parent.postMessage({studioPrev:1,h:Math.ceil(Math.max(document.documentElement.getBoundingClientRect().height,document.body?document.body.getBoundingClientRect().bottom+parseFloat(getComputedStyle(document.body).marginBottom||0):0))},"*")}catch(_){}};addEventListener("load",s);try{new ResizeObserver(s).observe(document.documentElement)}catch(_){}setTimeout(s,60);setTimeout(s,700)})()<\/script>';
   // modo comentar: o studio liga por mensagem; um clique na página devolve qual elemento foi (seletor, tag, texto)
@@ -285,6 +295,12 @@ function mountPreviews() {
   for (const box of document.querySelectorAll('.html-prev:not([data-mounted])')) {
     const code = box.closest('.code');
     if (code && !code.classList.contains('show-prev')) continue;
+    // diagrama ainda chegando (resposta em andamento, último bloco): desenha quando terminar, sem piscar a cada pedaço
+    if (box.dataset.lang === 'mermaid' && S.runs.has(S.curId) && box.closest('#messages > [data-start]') === $('#messages')?.lastElementChild) {
+      if (!box.firstChild) box.append(h('div.prev-wait.muted.small', null, L('O diagrama aparece quando a resposta terminar.')));
+      continue;
+    }
+    box.innerHTML = '';
     box.dataset.mounted = '1';
     if (box.dataset.path) {
       box.append(h('div.prev-wait.muted.small', null, L('Montando a prévia...')));

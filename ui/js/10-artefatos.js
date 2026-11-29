@@ -11,10 +11,7 @@ const ART_KIND = () => ({ html: L('Página'), markdown: L('Documento'), svg: L('
 function artDoc(kind, src) {
   if (kind === 'html') return prevDoc(src, 'html');
   if (kind === 'svg') return prevDoc(src, 'svg');
-  if (kind === 'mermaid') {
-    const esc2 = src.replace(/&/g, '&amp;').replace(/</g, '&lt;');
-    return prevDoc(`<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;padding:16px;font-family:system-ui;background:#fff}</style></head><body><pre class="mermaid">${esc2}</pre><script type="module">import m from 'https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.esm.min.mjs';m.initialize({startOnLoad:true});</script></body></html>`, 'html');
-  }
+  if (kind === 'mermaid') return prevDoc(src, 'mermaid');
   return '';
 }
 
