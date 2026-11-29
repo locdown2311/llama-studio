@@ -2970,4 +2970,5 @@ const I18N_EN = {
   "Especificação: {0}": "Spec: {0}",
   "Executar a especificação: {0}": "Run the spec: {0}",
   "Especificação pronta": "Spec ready",
+  "Ir para o fim": "Go to the end",
 };

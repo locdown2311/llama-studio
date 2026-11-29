@@ -2488,3 +2488,10 @@ details.verify.warn summary svg { color: var(--warn); }
 .kb-acts .btn.sm { height: 26px; font-size: 12px; padding: 0 9px; }
 #procs-seg button { padding: 5px 12px; }
 .specbar .bg-text { flex: none; max-width: 40%; }
+
+/* rolagem: botão "ir para o fim" quando você está lendo mais acima */
+.to-end { position: absolute; left: 50%; bottom: 0; transform: translate(-50%, 8px); opacity: 0; pointer-events: none; z-index: 6; width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--line); background: var(--side); color: var(--text); display: grid; place-items: center; box-shadow: 0 3px 12px rgba(0,0,0,.18); cursor: pointer; transition: opacity .15s, transform .15s; }
+.to-end svg { width: 16px; height: 16px; }
+.to-end.on { opacity: 1; pointer-events: auto; transform: translate(-50%, 0); }
+.to-end.live::after { content: ""; position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.to-end:hover { background: var(--hover); }

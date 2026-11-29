@@ -21,6 +21,7 @@ async function send(now) {
   if (busy && editorEmpty()) { stop(); return; }
   let item = takeEditor();
   if (!item) return;
+  followBottom = true; // mandou mensagem: acompanha a resposta
   const conv = cur() || newConv();
   // /spec: especificação antes do código
   const sp = parseSpec(item.content);

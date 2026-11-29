@@ -1882,6 +1882,80 @@ function toBottom() {
   const el = $("#messages");
   el.scrollTop = el.scrollHeight;
   followBottom = true;
+  drawToEnd();
+}
+
+/* ---- rolagem: uma regra só ----
+   Seguindo o fim: qualquer mudança de altura (texto chegando, prévia/diagrama/imagem carregando, turno recolhendo)
+   mantém o fim à vista. Lendo mais acima: o que está no topo da tela fica exatamente onde está, cresça ou encolha o
+   que for, em cima ou embaixo. Só gestos da pessoa (roda, toque, teclado, barra) trocam entre os dois modos. */
+let scrollAnchor = null;
+
+function captureAnchor() {
+  const box = $("#messages");
+  if (!box || !box.clientHeight) return null;
+  const r = box.getBoundingClientRect();
+  // o elemento visível no topo (o mais específico: parágrafo, linha de ferramenta…), não o bloco inteiro
+  let el = null;
+  for (const dx of [0.5, 0.3, 0.7]) {
+    const hit = document.elementFromPoint(r.left + r.width * dx, r.top + 12);
+    if (hit && hit !== box && box.contains(hit)) { el = hit; break; }
+  }
+  const blk = el?.closest?.("[data-start]") ||
+    [...box.querySelectorAll(":scope > [data-start]")].find((b) => b.getBoundingClientRect().bottom > r.top);
+  if (!blk) return null;
+  return {
+    el, off: el ? el.getBoundingClientRect().top - r.top : 0,
+    key: blk.dataset.start, boff: blk.getBoundingClientRect().top - r.top,
+  };
+}
+
+function restoreAnchor(a) {
+  const box = $("#messages");
+  if (!a || !box) return;
+  const top = box.getBoundingClientRect().top;
+  let d = null;
+  if (a.el && a.el.isConnected && box.contains(a.el)) d = a.el.getBoundingClientRect().top - top - a.off;
+  else {
+    const blk = box.querySelector(`:scope > [data-start="${CSS.escape(String(a.key))}"]`);
+    if (blk) d = blk.getBoundingClientRect().top - top - a.boff;
+  }
+  if (d && Math.abs(d) >= 1) box.scrollTop += d;
+}
+
+const pinned = () => followBottom && !holdScroll();
+
+let sizeObs = null;
+function watchSizes() {
+  const box = $("#messages");
+  if (!box || typeof ResizeObserver === "undefined") return;
+  if (!sizeObs) {
+    sizeObs = new ResizeObserver(() => {
+      if (pinned()) box.scrollTop = box.scrollHeight;
+      else restoreAnchor(scrollAnchor);
+      scrollAnchor = captureAnchor();
+      drawToEnd();
+    });
+    sizeObs.observe(box);
+  }
+  for (const b of box.querySelectorAll(":scope > [data-start]")) {
+    if (!b._sizeWatched) { b._sizeWatched = true; sizeObs.observe(b); }
+  }
+}
+
+/** Botão "↓" quando você está lendo mais acima. */
+function drawToEnd() {
+  const box = $("#messages");
+  if (!box) return;
+  let b = $("#to-end");
+  const show = !followBottom && box.scrollHeight - box.scrollTop - box.clientHeight > 200;
+  if (!b) {
+    if (!show) return;
+    b = h("button.to-end#to-end", { type: "button", title: L("Ir para o fim"), "aria-label": L("Ir para o fim"), onclick: () => { box.scrollTo({ top: box.scrollHeight, behavior: "smooth" }); followBottom = true; setTimeout(drawToEnd, 400); } }, ic("down"));
+    box.parentElement.append(b);
+  }
+  b.classList.toggle("on", show);
+  if (show) b.classList.toggle("live", running(cur()));
 }
 
 function initScrollFollow() {
@@ -1933,7 +2007,14 @@ function initScrollFollow() {
     overClickable = false;
   });
 
-  el.addEventListener("keydown", mark);
+  el.addEventListener("keydown", (e) => {
+    mark();
+    if (["PageUp", "ArrowUp", "Home"].includes(e.key)) followBottom = false;
+  });
+  // arrastar no toque para baixo (conteúdo desce = lendo acima) solta o fim
+  let ty = 0;
+  el.addEventListener("touchstart", (e) => { ty = e.touches[0]?.clientY || 0; }, { passive: true });
+  el.addEventListener("touchmove", (e) => { if ((e.touches[0]?.clientY || 0) > ty + 4) followBottom = false; }, { passive: true });
 
   el.addEventListener(
     "scroll",
@@ -1942,6 +2023,8 @@ function initScrollFollow() {
 
       // arrastando a barra de rolagem (botão pressionado) também conta, por mais que demore
       if (pressing || Date.now() - userScrollAt < 800) followBottom = nearBottom();
+      scrollAnchor = captureAnchor();
+      drawToEnd();
     },
     { passive: true }
   );
@@ -2094,6 +2177,7 @@ function revealBlock(conv, start) {
   if (i >= 0) MSG_WINDOW.set(conv.id, Math.max(MSG_WINDOW.get(conv.id) || MSG_PAGE, all.length - i));
 }
 
+let renderedConv;
 function renderMessages(onlyLast) {
   const box = $("#messages");
 
@@ -2101,9 +2185,13 @@ function renderMessages(onlyLast) {
 
   const conv = cur();
 
-  const stick = onlyLast ? followBottom && !holdScroll() : true;
-
-  const top = box.scrollTop; // Agora isso não vai mais quebrar, pois box é garantido
+  // redesenho completo só vai para o fim ao trocar de conversa (ou se você já estava no fim): antes ele sempre
+  // descia, e qualquer evento (aprovação, fim da resposta, configuração) tirava você do ponto em que estava lendo
+  const switched = renderedConv !== (conv && conv.id);
+  renderedConv = conv && conv.id;
+  if (switched) followBottom = true;
+  const stick = switched || pinned();
+  const anchor = stick ? null : captureAnchor();
 
   if (!conv || !conv.messages.length) {
     box.innerHTML = "";
@@ -2144,9 +2232,6 @@ function renderMessages(onlyLast) {
     for (const e of $$(".think-body", box.lastElementChild))
       if (inner.get(e.dataset.key) !== false) e.scrollTop = e.scrollHeight;
 
-    // trocar o bloco não pode mexer na posição de quem está lendo mais acima
-
-    if (!stick) box.scrollTop = top;
   } else {
     box.innerHTML = "";
 
@@ -2199,6 +2284,10 @@ function renderMessages(onlyLast) {
   }
 
   if (stick) toBottom();
+  else restoreAnchor(anchor);
+  scrollAnchor = captureAnchor();
+  watchSizes();
+  drawToEnd();
 
   drawActivitySoon();
 }
