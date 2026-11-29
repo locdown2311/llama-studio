@@ -1787,13 +1787,38 @@ function splitThink(content) {
 
  */
 
+/* Passos já concluídos de uma resposta em andamento não mudam mais: em vez de recriar e comparar cada cartão de
+   ferramenta a cada quadro (numa tarefa longa, milhares de nós por quadro), o render vivo põe um marcador leve que
+   aponta para o elemento real, e o morph só confere que é o mesmo. */
+const FROZEN = new WeakMap(); // mensagem -> { sig, els }
+let FREEZE_OK = false; // só no redesenho do último bloco (morph)
+let FROZEN_PEND = [];
+
+function frozenPh(real) {
+  const ph = document.createElement(real.nodeName);
+  ph._frz = real;
+  return ph;
+}
+
+function unfreeze(node) {
+  if (node._frz) return node._frz;
+  if (node.nodeType === 1 && FREEZE_OK) {
+    for (const el of node.querySelectorAll(".tl-item")) if (el._frz) el.replaceWith(el._frz);
+  }
+  return node;
+}
+
 function morph(a, b) {
+  if (b._frz) {
+    if (a !== b._frz) a.replaceWith(b._frz);
+    return;
+  }
   if (
     a.nodeType !== b.nodeType ||
     a.nodeName !== b.nodeName ||
     (a.nodeType === 1 && a.dataset.id !== b.dataset.id)
   ) {
-    a.replaceWith(b);
+    a.replaceWith(unfreeze(b));
     return;
   }
 
@@ -1826,7 +1851,7 @@ function morph(a, b) {
 
   for (let i = 0; i < n; i++) morph(ak[i], bk[i]);
 
-  for (let i = n; i < bk.length; i++) a.appendChild(bk[i]);
+  for (let i = n; i < bk.length; i++) a.appendChild(unfreeze(bk[i]));
 
   for (let i = n; i < ak.length; i++) ak[i].remove();
 }
@@ -1882,7 +1907,8 @@ function toBottom() {
   const el = $("#messages");
   el.scrollTop = el.scrollHeight;
   followBottom = true;
-  drawToEnd();
+  const b = $("#to-end");
+  if (b && b.classList.contains("on")) b.classList.remove("on");
 }
 
 /* ---- rolagem: uma regra só ----
@@ -1931,8 +1957,8 @@ function watchSizes() {
   if (!box || typeof ResizeObserver === "undefined") return;
   if (!sizeObs) {
     sizeObs = new ResizeObserver(() => {
-      if (pinned()) box.scrollTop = box.scrollHeight;
-      else restoreAnchor(scrollAnchor);
+      if (pinned()) { box.scrollTop = box.scrollHeight; return; }
+      restoreAnchor(scrollAnchor);
       scrollAnchor = captureAnchor();
       drawToEnd();
     });
@@ -2177,6 +2203,36 @@ function revealBlock(conv, start) {
   if (i >= 0) MSG_WINDOW.set(conv.id, Math.max(MSG_WINDOW.get(conv.id) || MSG_PAGE, all.length - i));
 }
 
+/** O que, fora das mensagens, muda o desenho de qualquer bloco (configurações, tema, idioma, blocos de código abertos). */
+function globalSig(conv) {
+  return [codeKey(JSON.stringify(S.settings || {})), document.documentElement.dataset.theme, CODE_OPEN.size, S.approvals?.size || 0,
+    conv.id, conv.trustComputer ? 1 : 0, conv.compactCut || 0, S.curId, running(conv) ? 1 : 0, simpleMode() ? 1 : 0].join("~");
+}
+
+/** Assinatura de um bloco: muda quando qualquer coisa que ele desenha muda. */
+function blockSig(b, gsig) {
+  let s = gsig + "|" + b.type + b.start + ":" + b.msgs.length;
+  const ids = new Set();
+  for (const m of b.msgs) {
+    for (const [k, v] of Object.entries(m)) {
+      if (v == null) continue;
+      if (typeof v === "string") s += `|${k}${v.length}${v.length > 60 ? v.slice(0, 24) + v.slice(-24) : v}`;
+      else if (typeof v !== "object") s += `|${k}=${v}`;
+      else if (Array.isArray(v)) s += `|${k}[${v.length}]`;
+      else s += `|${k}{${Object.keys(v).length}}`;
+    }
+    for (const t of m.tool_calls || []) { ids.add(t.id); s += `|${t.id}:${(t.function?.arguments || "").length}`; }
+    if (m.tool_call_id) ids.add(m.tool_call_id);
+  }
+  // o que você abriu ou fechou dentro dele
+  const tag = "-" + b.start;
+  for (const set of [S.openTools, S.closedThink]) {
+    s += "#";
+    for (const k of set) if (ids.has(k) || k.endsWith(tag) || k.includes(tag + "-")) s += k + ",";
+  }
+  return s;
+}
+
 let renderedConv;
 function renderMessages(onlyLast) {
   const box = $("#messages");
@@ -2224,19 +2280,34 @@ function renderMessages(onlyLast) {
 
     // atualiza no lugar (sem trocar os elementos): cliques, seleção e rolagem continuam funcionando
 
-    morph(
-      box.lastElementChild,
-      renderBlock(blocks[blocks.length - 1], conv, true)
-    );
+    FREEZE_OK = true;
+    FROZEN_PEND = [];
+    try {
+      morph(
+        box.lastElementChild,
+        renderBlock(blocks[blocks.length - 1], conv, true)
+      );
+      // só elementos que estão de fato no documento entram no cache (o morph reaproveita os antigos)
+      for (const p of FROZEN_PEND) {
+        const els = [...box.lastElementChild.querySelectorAll(`.tl-item[data-fz="${p.key}"]`)];
+        if (els.length) FROZEN.set(p.m, { sig: p.sig, els });
+      }
+    } finally { FREEZE_OK = false; FROZEN_PEND = []; }
 
     for (const e of $$(".think-body", box.lastElementChild))
       if (inner.get(e.dataset.key) !== false) e.scrollTop = e.scrollHeight;
 
   } else {
-    box.innerHTML = "";
+    // redesenho completo: blocos que não mudaram são reaproveitados (mesmo elemento, sem recriar o markdown e os
+    // cartões); só o último bloco e os que mudaram são refeitos. Os que ficam no lugar nem saem do documento,
+    // então prévias (iframes) não recarregam e a rolagem não pula.
+    const old = new Map();
+    for (const el of box.querySelectorAll(":scope > [data-start]")) old.set(el.dataset.start, el);
+    const gsig = globalSig(conv);
+    const list = [];
 
     if (hidden)
-      box.append(
+      list.push(
         h(
           "div.msg-more",
           null,
@@ -2276,18 +2347,30 @@ function renderMessages(onlyLast) {
     blocks.forEach((b, i) => {
       if (cut && !marked && b.start >= cut) {
         marked = true;
-        box.append(compactMark(conv));
+        list.push(compactMark(conv));
       }
-
-      box.append(renderBlock(b, conv, i === blocks.length - 1));
+      const isLast = i === blocks.length - 1;
+      const sig = isLast ? null : blockSig(b, gsig);
+      const prev = old.get(String(b.start));
+      if (sig && prev && prev._sig === sig) list.push(prev);
+      else {
+        const el = renderBlock(b, conv, isLast);
+        el._sig = sig;
+        list.push(el);
+      }
     });
+
+    let at = box.firstChild;
+    for (const n of list) {
+      if (n === at) { at = at.nextSibling; continue; }
+      box.insertBefore(n, at);
+    }
+    while (at) { const nx = at.nextSibling; if (at._sizeWatched) sizeObs?.unobserve(at); at.remove(); at = nx; }
   }
 
   if (stick) toBottom();
-  else restoreAnchor(anchor);
-  scrollAnchor = captureAnchor();
+  else { restoreAnchor(anchor); scrollAnchor = captureAnchor(); drawToEnd(); }
   watchSizes();
-  drawToEnd();
 
   drawActivitySoon();
 }
@@ -2953,7 +3036,24 @@ function renderAI(b, conv, isLast) {
 
   let finalMd = null;
 
+  const DONE = new Set(["ok", "error", "denied", "skipped"]);
   assistants.forEach((m, ai) => {
+    // mensagem anterior, com todas as ferramentas concluídas: os passos dela não mudam mais
+    let sig = null;
+    if (live && FREEZE_OK && m !== last) {
+      const tcs = m.tool_calls || [];
+      const done = tcs.every((tc) => { const r = results.get(tc.id); return r && DONE.has(r.status || (r.isError ? "error" : "ok")); });
+      if (done) {
+        sig = [ai, (m.content || "").length, (m.reasoning || "").length, S.settings.showThinking ? 1 : 0, S.openTools.size, S.closedThink.size,
+          ...tcs.map((tc) => { const r = results.get(tc.id); return tc.id + ":" + (r.content || "").length + ":" + (r.status || "") + ":" + (r.ms ?? ""); })].join("|");
+        const f = FROZEN.get(m);
+        if (f && f.sig === sig) {
+          for (const el of f.els) steps.push(frozenPh(el));
+          return;
+        }
+      }
+    }
+    const from = steps.length;
     const sp = splitThink(m.content);
 
     const think = (m.reasoning || "") + (sp.think || "");
@@ -3049,6 +3149,12 @@ function renderAI(b, conv, isLast) {
           t
         )
       );
+    }
+    // marca os passos; depois do morph, os elementos que ficaram no documento com essa marca viram o cache
+    if (sig) {
+      const key = codeKey(sig);
+      for (const el of steps.slice(from)) el.dataset.fz = key;
+      FROZEN_PEND.push({ m, sig, key });
     }
   });
 

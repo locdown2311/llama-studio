@@ -437,6 +437,7 @@ function md(text) {
  * convertidos uma vez só (cache); a cada atualização só o trecho final é refeito.
  * Bloco de código ainda aberto vai como texto simples (sem colorir) até fechar.
  */
+const MDL = { prefix: '', html: '' };
 function mdLive(text) {
   if (!text) return '';
   let inFence = false; let cut = 0; let i = 0;
@@ -447,7 +448,14 @@ function mdLive(text) {
     else if (!inFence) cut = m.index + 2;
     i = re.lastIndex;
   }
-  const head = cut > 0 ? md(text.slice(0, cut)) : '';
+  // o começo já convertido não é refeito a cada parágrafo novo: só o pedaço entre o último corte e este
+  let head = '';
+  if (cut > 0) {
+    if (MDL.prefix && cut >= MDL.prefix.length && text.startsWith(MDL.prefix)) {
+      if (cut > MDL.prefix.length) { MDL.html += md(text.slice(MDL.prefix.length, cut)); MDL.prefix = text.slice(0, cut); }
+    } else { MDL.prefix = text.slice(0, cut); MDL.html = md(MDL.prefix); }
+    head = MDL.html;
+  }
   const tail = text.slice(cut);
   if (!tail) return head;
   const fenceOpen = /^(```|~~~)/m.test(tail) && (tail.match(/^(```|~~~)/gm) || []).length % 2 === 1;
