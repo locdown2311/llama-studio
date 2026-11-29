@@ -25,7 +25,7 @@ mod imp {
     use std::path::Path;
     use std::sync::Mutex;
     use windows::core::BOOL;
-    use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+    use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
     use windows::Win32::Graphics::Gdi::*;
     use windows::Win32::System::Com::*;
     use windows::Win32::UI::Accessibility::*;
@@ -996,7 +996,7 @@ mod imp {
                         let path = crate::browser::save_capture(ws, "tela", &jpg)?;
                         use base64::Engine;
                         let b64 = base64::engine::general_purpose::STANDARD.encode(&jpg);
-                        return Ok((LF!("Captura da janela-alvo \"{}\" ({ow}x{oh}) salva em {}. Use x e y desta imagem.", "Screenshot of the target window \"{}\" ({ow}x{oh}) saved to {}. Use x and y from this image.", window_title(hw), path), vec![format!("data:image/jpeg;base64,{b64}")]));
+                        return Ok((LF!("Captura da janela-alvo \"{}\" ({ow}x{oh}) salva em {}. Use x e y desta imagem.", "Screenshot of the target window \"{}\" ({ow}x{oh}) saved to {}. Use x and y from this image.", window_title(hw), path.display()), vec![format!("data:image/jpeg;base64,{b64}")]));
                     }
                 }
             }
