@@ -77,14 +77,29 @@ mod imp {
                     let bg = CreateSolidBrush(KEY);
                     FillRect(dc, &RECT { left: 0, top: 0, right: OW, bottom: OH }, bg);
                     let _ = DeleteObject(bg.into());
-                    // anel em volta da ponta do cursor (a janela fica com a ponta em 22, 22)
-                    let pen = CreatePen(PS_SOLID, 3, windows::Win32::Foundation::COLORREF(0x007A9D0F));
-                    let old_pen = SelectObject(dc, pen.into());
-                    let old_brush = SelectObject(dc, GetStockObject(NULL_BRUSH));
-                    let _ = Ellipse(dc, 6, 6, 38, 38);
-                    SelectObject(dc, old_brush);
-                    SelectObject(dc, old_pen);
-                    let _ = DeleteObject(pen.into());
+                    let agent = AGENT.lock().map(|g| g.3).unwrap_or(false);
+                    if agent {
+                        // cursor próprio: uma seta verde com borda branca (a ponta fica em 22, 22)
+                        let pts = |d: i32| [(22, 22), (22, 46 + d), (28, 40 + d), (33, 51 + d), (37, 49 + d), (32, 38 + d), (40, 38 + d)].map(|(x, y)| windows::Win32::Foundation::POINT { x, y });
+                        let pen = CreatePen(PS_SOLID, 2, windows::Win32::Foundation::COLORREF(0x00FFFFFF));
+                        let fill = CreateSolidBrush(windows::Win32::Foundation::COLORREF(0x007A9D0F));
+                        let old_pen = SelectObject(dc, pen.into());
+                        let old_brush = SelectObject(dc, fill.into());
+                        let _ = Polygon(dc, &pts(0));
+                        SelectObject(dc, old_brush);
+                        SelectObject(dc, old_pen);
+                        let _ = DeleteObject(pen.into());
+                        let _ = DeleteObject(fill.into());
+                    } else {
+                        // anel em volta da ponta do cursor (a janela fica com a ponta em 22, 22)
+                        let pen = CreatePen(PS_SOLID, 3, windows::Win32::Foundation::COLORREF(0x007A9D0F));
+                        let old_pen = SelectObject(dc, pen.into());
+                        let old_brush = SelectObject(dc, GetStockObject(NULL_BRUSH));
+                        let _ = Ellipse(dc, 6, 6, 38, 38);
+                        SelectObject(dc, old_brush);
+                        SelectObject(dc, old_pen);
+                        let _ = DeleteObject(pen.into());
+                    }
                     // etiqueta
                     let label = LABEL.lock().map(|l| l.clone()).unwrap_or_default();
                     let text: Vec<u16> = format!(" {label} ").encode_utf16().collect();
@@ -92,7 +107,7 @@ mod imp {
                     SetBkMode(dc, OPAQUE);
                     SetBkColor(dc, windows::Win32::Foundation::COLORREF(0x00563D0B));
                     SetTextColor(dc, windows::Win32::Foundation::COLORREF(0x00FFFFFF));
-                    let _ = TextOutW(dc, 30, 40, &text);
+                    let _ = TextOutW(dc, if agent { 44 } else { 30 }, 40, &text);
                     SelectObject(dc, old_font);
                     let _ = EndPaint(h, &ps);
                     windows::Win32::Foundation::LRESULT(0)
@@ -107,7 +122,8 @@ mod imp {
                             *LABEL.lock().unwrap() = L!("interrompido (Esc)", "stopped (Esc)").to_string();
                         }
                         let mut p = windows::Win32::Foundation::POINT::default();
-                        let _ = GetCursorPos(&mut p);
+                        let g = *AGENT.lock().unwrap();
+                        if g.3 { p.x = g.1; p.y = g.2; } else { let _ = GetCursorPos(&mut p); }
                         let _ = SetWindowPos(h, Some(HWND_TOPMOST), p.x - 22, p.y - 22, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
                         let _ = InvalidateRect(Some(h), None, false);
                     } else if IsWindowVisible(h).as_bool() {
@@ -133,6 +149,212 @@ mod imp {
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
+        }
+    }
+
+    // ------------------------------------------------------------------ cursor próprio
+    // No modo "cursor próprio" o studio não usa o seu mouse: clica pela acessibilidade do Windows (botões, menus,
+    // caixas) ou mandando a mensagem de clique direto para a janela, e digita mandando os caracteres para o campo.
+    // Um segundo cursor (a seta verde) mostra onde ele está agindo. Jogos e o que não aceita isso usam o mouse de
+    // verdade (real: true), e o seu cursor volta para onde estava.
+    static AGENT: Mutex<(isize, i32, i32, bool)> = Mutex::new((0, 0, 0, false));
+
+    fn agent_on(a: &Value) -> bool {
+        a.get("_agent").and_then(Value::as_bool).unwrap_or(false) && !a.get("real").and_then(Value::as_bool).unwrap_or(false)
+    }
+
+    fn agent_hwnd() -> Option<HWND> {
+        let h = AGENT.lock().unwrap().0;
+        (h != 0 && unsafe { IsWindow(Some(HWND(h as *mut _))).as_bool() }).then(|| HWND(h as *mut _))
+    }
+
+    fn set_agent_hwnd(h: HWND) {
+        AGENT.lock().unwrap().0 = h.0 as isize;
+    }
+
+    /// A seta verde desliza até o ponto (o seu cursor fica onde está).
+    fn agent_glide(x: i32, y: i32) {
+        let (sx, sy, was) = { let g = AGENT.lock().unwrap(); (g.1, g.2, g.3) };
+        let (sx, sy) = if was { (sx, sy) } else { let mut p = windows::Win32::Foundation::POINT::default(); unsafe { let _ = GetCursorPos(&mut p); } (p.x, p.y) };
+        let dist = (((x - sx).pow(2) + (y - sy).pow(2)) as f64).sqrt();
+        let steps = ((dist / 40.0) as i32).clamp(1, 25);
+        for i in 1..=steps {
+            let t = i as f64 / steps as f64;
+            let e = t * t * (3.0 - 2.0 * t);
+            { let mut g = AGENT.lock().unwrap(); g.1 = sx + ((x - sx) as f64 * e) as i32; g.2 = sy + ((y - sy) as f64 * e) as i32; g.3 = true; }
+            LAST_ACT.store(now_ms(), Ordering::Relaxed);
+            std::thread::sleep(std::time::Duration::from_millis(14));
+        }
+    }
+
+    fn root_of(h: HWND) -> HWND {
+        unsafe { GetAncestor(h, GA_ROOT) }
+    }
+
+    /// A janela-alvo de um ponto da tela: a do cursor próprio, se o ponto cai nela (mesmo coberta por outra), ou a
+    /// que está visível ali.
+    fn target_at(x: i32, y: i32) -> HWND {
+        unsafe {
+            if let Some(h) = agent_hwnd() {
+                let mut r = RECT::default();
+                if GetWindowRect(h, &mut r).is_ok() && x >= r.left && x < r.right && y >= r.top && y < r.bottom {
+                    return h;
+                }
+            }
+            let h = root_of(WindowFromPoint(windows::Win32::Foundation::POINT { x, y }));
+            set_agent_hwnd(h);
+            h
+        }
+    }
+
+    /// Clique pela acessibilidade: o menor elemento da janela que contém o ponto e sabe ser "apertado".
+    fn uia_click(h: HWND, x: i32, y: i32) -> Option<String> {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let uia: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
+            let root = uia.ElementFromHandle(h).ok()?;
+            let cond = uia.CreateTrueCondition().ok()?;
+            let arr = root.FindAll(TreeScope_Descendants, &cond).ok()?;
+            let mut best: Option<(i64, IUIAutomationElement)> = None;
+            for i in 0..arr.Length().unwrap_or(0).min(4000) {
+                let Ok(el) = arr.GetElement(i) else { continue };
+                let r: RECT = el.CurrentBoundingRectangle().unwrap_or_default();
+                if !(x >= r.left && x < r.right && y >= r.top && y < r.bottom) {
+                    continue;
+                }
+                let area = (r.right - r.left) as i64 * (r.bottom - r.top) as i64;
+                if best.as_ref().map(|b| area < b.0).unwrap_or(true) {
+                    best = Some((area, el));
+                }
+            }
+            let (_, el) = best?;
+            let name = el.CurrentName().map(|b| b.to_string()).unwrap_or_default();
+            if let Ok(p) = el.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId) {
+                if p.Invoke().is_ok() { return Some(name); }
+            }
+            if let Ok(p) = el.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId) {
+                if p.Toggle().is_ok() { return Some(name); }
+            }
+            if let Ok(p) = el.GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId) {
+                if p.Select().is_ok() { return Some(name); }
+            }
+            if let Ok(p) = el.GetCurrentPatternAs::<IUIAutomationExpandCollapsePattern>(UIA_ExpandCollapsePatternId) {
+                let st = p.CurrentExpandCollapseState().unwrap_or(ExpandCollapseState_Collapsed);
+                let ok = if st == ExpandCollapseState_Expanded { p.Collapse().is_ok() } else { p.Expand().is_ok() };
+                if ok { return Some(name); }
+            }
+            None
+        }
+    }
+
+    /// A janela filha mais funda sob o ponto (coordenadas de tela), dentro de h.
+    fn deep_child(h: HWND, x: i32, y: i32) -> HWND {
+        unsafe {
+            let mut cur = h;
+            for _ in 0..12 {
+                let mut p = windows::Win32::Foundation::POINT { x, y };
+                let _ = ScreenToClient(cur, &mut p);
+                let c = ChildWindowFromPointEx(cur, p, CWP_SKIPINVISIBLE | CWP_SKIPTRANSPARENT);
+                if c.is_invalid() || c == cur {
+                    break;
+                }
+                cur = c;
+            }
+            cur
+        }
+    }
+
+    fn post_click(h: HWND, x: i32, y: i32, button: &str, times: i64) {
+        unsafe {
+            let w = deep_child(h, x, y);
+            let mut p = windows::Win32::Foundation::POINT { x, y };
+            let _ = ScreenToClient(w, &mut p);
+            let lp = LPARAM((((p.y as u32 & 0xFFFF) << 16) | (p.x as u32 & 0xFFFF)) as isize);
+            let (down, up, dbl, mk) = match button {
+                "right" => (WM_RBUTTONDOWN, WM_RBUTTONUP, WM_RBUTTONDBLCLK, 0x0002usize),
+                "middle" => (WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MBUTTONDBLCLK, 0x0010usize),
+                _ => (WM_LBUTTONDOWN, WM_LBUTTONUP, WM_LBUTTONDBLCLK, 0x0001usize),
+            };
+            let _ = PostMessageW(Some(w), WM_MOUSEMOVE, WPARAM(0), lp);
+            for i in 0..times {
+                let _ = PostMessageW(Some(w), if i == 1 { dbl } else { down }, WPARAM(mk), lp);
+                let _ = PostMessageW(Some(w), up, WPARAM(0), lp);
+                std::thread::sleep(std::time::Duration::from_millis(40));
+            }
+        }
+    }
+
+    unsafe extern "system" fn child_cb(h: HWND, l: LPARAM) -> BOOL {
+        unsafe { (*(l.0 as *mut Vec<isize>)).push(h.0 as isize); }
+        BOOL(1)
+    }
+
+    fn class_of(h: HWND) -> String {
+        let mut buf = [0u16; 128];
+        let n = unsafe { GetClassNameW(h, &mut buf) };
+        String::from_utf16_lossy(&buf[..n.max(0) as usize])
+    }
+
+    /// Onde digitar sem tomar o foco: o campo com foco na janela-alvo, ou o primeiro campo de texto dela.
+    fn type_target(h: HWND) -> Option<HWND> {
+        unsafe {
+            let tid = GetWindowThreadProcessId(h, None);
+            let mut gi = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+            if GetGUIThreadInfo(tid, &mut gi).is_ok() && !gi.hwndFocus.is_invalid() && (gi.hwndFocus == h || IsChild(h, gi.hwndFocus).as_bool()) {
+                return Some(gi.hwndFocus);
+            }
+            let mut kids: Vec<isize> = vec![];
+            let _ = EnumChildWindows(Some(h), Some(child_cb), LPARAM(&mut kids as *mut _ as isize));
+            let edits = ["RichEditD2DPT", "RICHEDIT50W", "RichEdit20W", "Edit", "Scintilla", "_WwG"];
+            for want in edits {
+                if let Some(k) = kids.iter().find(|k| class_of(HWND(**k as *mut _)) == want) {
+                    return Some(HWND(*k as *mut _));
+                }
+            }
+            None
+        }
+    }
+
+    fn post_text(w: HWND, t: &str) {
+        for ch in t.chars() {
+            let mut buf = [0u16; 2];
+            let units: Vec<u16> = if ch == '\n' { vec![0x0D] } else { ch.encode_utf16(&mut buf).to_vec() };
+            for u in units {
+                unsafe { let _ = PostMessageW(Some(w), WM_CHAR, WPARAM(u as usize), LPARAM(1)); }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
+    }
+
+    fn post_key(w: HWND, vk: VIRTUAL_KEY) {
+        unsafe {
+            let scan = MapVirtualKeyW(vk.0 as u32, MAPVK_VK_TO_VSC) as isize;
+            let _ = PostMessageW(Some(w), WM_KEYDOWN, WPARAM(vk.0 as usize), LPARAM(1 | (scan << 16)));
+            let _ = PostMessageW(Some(w), WM_KEYUP, WPARAM(vk.0 as usize), LPARAM(1 | (scan << 16) | (0xC000_0000u32 as isize)));
+        }
+    }
+
+    /// Ação que precisa do mouse/teclado de verdade: faz na janela-alvo e devolve o seu cursor e a sua janela.
+    fn with_real<T>(h: Option<HWND>, f: impl FnOnce() -> T) -> T {
+        unsafe {
+            let mut keep = windows::Win32::Foundation::POINT::default();
+            let _ = GetCursorPos(&mut keep);
+            let prev = GetForegroundWindow();
+            if let Some(h) = h {
+                if prev != h {
+                    bring(h);
+                    std::thread::sleep(std::time::Duration::from_millis(150));
+                }
+            }
+            let r = f();
+            let _ = SetCursorPos(keep.x, keep.y);
+            if let Some(h) = h {
+                if prev != h && !prev.is_invalid() {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    bring(prev);
+                }
+            }
+            r
         }
     }
 
@@ -168,6 +390,9 @@ mod imp {
             "computer_screenshot" | "computer_wait" | "computer_zoom" => L!("olhando a tela", "looking at the screen").to_string(),
             _ => String::new(),
         };
+        // a seta própria aparece só no modo cursor próprio; no modo normal, o anel segue o seu cursor
+        let own = agent_on(a);
+        AGENT.lock().unwrap().3 = own;
         if !label.is_empty() && name != "computer_windows" && name != "computer_elements" {
             show(&format!("{label} · {}", L!("Esc para parar", "Esc to stop")));
         }
@@ -190,8 +415,19 @@ mod imp {
 
     fn act(ws: &Path, name: &str, a: &Value) -> Out {
         match name {
-            "computer_open" => open(s(a, "app")),
+            "computer_open" => {
+                let r = open(s(a, "app"));
+                // a janela que veio para a frente passa a ser o alvo do cursor próprio
+                set_agent_hwnd(unsafe { GetForegroundWindow() });
+                r
+            }
             "computer_windows" => Ok((list_windows(), vec![])),
+            "computer_focus" if agent_on(a) => {
+                // cursor próprio: só escolhe a janela-alvo, sem tirar a sua da frente
+                let h = find_window(a).ok_or(L!("Janela não encontrada. Use computer_windows para ver os títulos.", "Window not found. Use computer_windows to see the titles."))?;
+                set_agent_hwnd(h);
+                Ok((LF!("Janela-alvo do cursor próprio: {} (a sua janela continua na frente).", "Own-cursor target window: {} (your window stays in front).", window_title(h)), vec![]))
+            }
             "computer_focus" => focus(a),
             "computer_elements" => elements(a),
             "computer_screenshot" => screenshot(ws, a),
@@ -204,11 +440,41 @@ mod imp {
                 }
                 Ok((LF!("Esperei {ms} ms.", "Waited {ms} ms."), vec![]))
             }
-            "computer_click" => click(a),
+            "computer_click" if agent_on(a) && s(a, "modifiers").trim().is_empty() => agent_click(a),
+            "computer_click" => {
+                let h = agent_on(a).then(agent_hwnd).flatten();
+                if a.get("_agent").and_then(Value::as_bool).unwrap_or(false) { with_real(h, || click(a)) } else { click(a) }
+            }
             "computer_zoom" => zoom(a),
             "computer_type" => {
+                if agent_on(a) {
+                    if let Some(h) = agent_hwnd() {
+                        if let Some(w) = type_target(h) {
+                            post_text(w, s(a, "text"));
+                            return Ok((LF!("Texto digitado em \"{}\" pelo cursor próprio (sem tirar o foco da sua janela).", "Text typed into \"{}\" by the own cursor (without taking focus from your window).", window_title(h)), vec![]));
+                        }
+                        with_real(Some(h), || type_text(s(a, "text")));
+                        return Ok((LF!("Texto digitado em \"{}\" (a janela veio para a frente por um instante).", "Text typed into \"{}\" (the window came to the front for a moment).", window_title(h)), vec![]));
+                    }
+                }
                 type_text(s(a, "text"));
-                Ok(("Texto digitado.".into(), vec![]))
+                Ok((L!("Texto digitado.", "Text typed.").into(), vec![]))
+            }
+            "computer_key" if agent_on(a) && n(a, "hold_ms").unwrap_or(0) == 0 && !s(a, "keys").contains('+') && agent_hwnd().is_some() => {
+                // tecla simples (enter, tab, setas...) direto no campo, sem tirar o foco
+                let h = agent_hwnd().unwrap();
+                let vk = vk_of(s(a, "keys")).ok_or(LF!("Tecla desconhecida: {}", "Unknown key: {}", s(a, "keys")))?;
+                let w = type_target(h).unwrap_or(h);
+                for _ in 0..n(a, "repeat").unwrap_or(1).clamp(1, 50) {
+                    post_key(w, vk);
+                }
+                Ok((LF!("Tecla {} enviada pelo cursor próprio.", "Key {} sent by the own cursor.", s(a, "keys")), vec![]))
+            }
+            "computer_key" if agent_on(a) && agent_hwnd().is_some() && n(a, "hold_ms").unwrap_or(0) == 0 => {
+                // atalho (ctrl+s...): precisa do teclado de verdade; a janela vem para a frente e a sua volta depois
+                let h = agent_hwnd();
+                with_real(h, || key_combo_hold(s(a, "keys"), 0))?;
+                Ok((LF!("Atalho {} enviado (a janela veio para a frente por um instante).", "Shortcut {} sent (the window came to the front for a moment).", s(a, "keys")), vec![]))
             }
             "computer_key" => {
                 // jogos: segurar a tecla (andar, correr) e repetir
@@ -422,6 +688,32 @@ mod imp {
     fn from_shot(x: i32, y: i32) -> (i32, i32) {
         let (ox, oy, sc) = *SHOT.lock().unwrap();
         (ox + (x as f64 * sc).round() as i32, oy + (y as f64 * sc).round() as i32)
+    }
+
+    /// Clique do cursor próprio: a seta verde vai até o ponto; clica pela acessibilidade ou com a mensagem de clique
+    /// direto na janela. O seu mouse não sai do lugar.
+    fn agent_click(a: &Value) -> Out {
+        let (x, y) = if let Some(id) = n(a, "id") {
+            let list = ELEMENTS.lock().unwrap();
+            list.get((id - 1).max(0) as usize).copied().ok_or(L!("Elemento não encontrado. Chame computer_elements de novo.", "Element not found. Call computer_elements again."))?
+        } else if let (Some(x), Some(y)) = (n(a, "x"), n(a, "y")) {
+            from_shot(x as i32, y as i32)
+        } else {
+            return Err(L!("Informe id (de computer_elements) ou x e y (da última captura).", "Pass id (from computer_elements) or x and y (from the last screenshot).").into());
+        };
+        let h = target_at(x, y);
+        agent_glide(x, y);
+        let button = s(a, "button");
+        let times = n(a, "clicks").unwrap_or(if a.get("double").and_then(Value::as_bool).unwrap_or(false) { 2 } else { 1 }).clamp(1, 3);
+        if (button.is_empty() || button == "left") && times == 1 {
+            if let Some(name) = uia_click(h, x, y) {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                return Ok((LF!("Clique do cursor próprio em \"{}\" ({}).", "Own-cursor click on \"{}\" ({}).", name, window_title(h)), vec![]));
+            }
+        }
+        post_click(h, x, y, button, times);
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        Ok((LF!("Clique do cursor próprio em ({x}, {y}) de \"{}\". Se nada mudou na captura, este programa não aceita clique sem o mouse: repita com real: true.", "Own-cursor click at ({x}, {y}) on \"{}\". If nothing changed in the screenshot, this program does not accept clicks without the mouse: repeat with real: true.", window_title(h)), vec![]))
     }
 
     fn click(a: &Value) -> Out {
@@ -640,6 +932,45 @@ mod imp {
         }
     }
 
+    /// Como capture, mas da janela (mesmo atrás de outras).
+    fn capture_window(hw: HWND, w: i32, h: i32, max_edge: f64) -> Result<(Vec<u8>, usize, usize, f64), String> {
+        unsafe {
+            let screen = GetDC(None);
+            let mem = CreateCompatibleDC(Some(screen));
+            let bmp = CreateCompatibleBitmap(screen, w, h);
+            let old = SelectObject(mem, bmp.into());
+            // PrintWindow desenha a janela mesmo coberta por outras (2 = PW_RENDERFULLCONTENT, para apps modernos)
+            let _ = windows::Win32::Storage::Xps::PrintWindow(hw, mem, windows::Win32::Storage::Xps::PRINT_WINDOW_FLAGS(2));
+            let mut info = BITMAPINFO::default();
+            info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+            info.bmiHeader.biWidth = w;
+            info.bmiHeader.biHeight = -h;
+            info.bmiHeader.biPlanes = 1;
+            info.bmiHeader.biBitCount = 32;
+            info.bmiHeader.biCompression = BI_RGB.0;
+            let mut px = vec![0u8; (w * h * 4) as usize];
+            GetDIBits(mem, bmp, 0, h as u32, Some(px.as_mut_ptr() as *mut _), &mut info, DIB_RGB_COLORS);
+            SelectObject(mem, old);
+            let _ = DeleteObject(bmp.into());
+            let _ = DeleteDC(mem);
+            ReleaseDC(None, screen);
+            let scale = (w.max(h) as f64 / max_edge).max(1.0);
+            let (ow, oh) = ((w as f64 / scale) as usize, (h as f64 / scale) as usize);
+            let mut rgb = Vec::with_capacity(ow * oh * 3);
+            for oy in 0..oh {
+                let sy = ((oy as f64 * scale) as usize).min(h as usize - 1);
+                for ox in 0..ow {
+                    let sx = ((ox as f64 * scale) as usize).min(w as usize - 1);
+                    let i = (sy * w as usize + sx) * 4;
+                    rgb.extend_from_slice(&[px[i + 2], px[i + 1], px[i]]);
+                }
+            }
+            let mut jpg = Vec::new();
+            jpeg_encoder::Encoder::new(&mut jpg, 75).encode(&rgb, ow as u16, oh as u16, jpeg_encoder::ColorType::Rgb).map_err(|e| e.to_string())?;
+            Ok((jpg, ow, oh, scale))
+        }
+    }
+
     /// Lupa: um pedaço da última captura (x0, y0, x1, y1 nas coordenadas dela) em resolução cheia, para ler texto
     /// pequeno. As coordenadas para clicar continuam sendo as da captura inteira.
     fn zoom(a: &Value) -> Out {
@@ -655,6 +986,20 @@ mod imp {
     fn screenshot(ws: &Path, a: &Value) -> Out {
         unsafe {
             let (mut x, mut y, mut w, mut h) = (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN), GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN));
+            // cursor próprio sem janela pedida: a janela-alvo, mesmo que esteja atrás das suas
+            if agent_on(a) && find_window(a).is_none() {
+                if let Some(hw) = agent_hwnd() {
+                    let mut r = RECT::default();
+                    if GetWindowRect(hw, &mut r).is_ok() && r.right - r.left > 20 && r.bottom - r.top > 20 {
+                        let (jpg, ow, oh, scale) = capture_window(hw, r.right - r.left, r.bottom - r.top, 1280.0)?;
+                        *SHOT.lock().unwrap() = (r.left, r.top, scale);
+                        let path = crate::browser::save_capture(ws, "tela", &jpg)?;
+                        use base64::Engine;
+                        let b64 = base64::engine::general_purpose::STANDARD.encode(&jpg);
+                        return Ok((LF!("Captura da janela-alvo \"{}\" ({ow}x{oh}) salva em {}. Use x e y desta imagem.", "Screenshot of the target window \"{}\" ({ow}x{oh}) saved to {}. Use x and y from this image.", window_title(hw), path), vec![format!("data:image/jpeg;base64,{b64}")]));
+                    }
+                }
+            }
             // só a janela pedida (o jogo): imagem menor e mais nítida
             if let Some(hw) = find_window(a) {
                 let mut r = RECT::default();

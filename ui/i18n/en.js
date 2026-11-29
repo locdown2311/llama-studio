@@ -2897,4 +2897,6 @@ const I18N_EN = {
   "Abrir programas, clicar, mover o mouse e digitar sem confirmar cada ação. Você vê o que acontece na tela; para interromper, use Parar.": "Open programs, click, move the mouse and type without confirming each action. You see what happens on screen; to interrupt, use Stop.",
   "Permitir o controle do PC nesta conversa": "Allow PC control in this conversation",
   "Não executado: uma ação anterior no computador falhou neste passo.": "Not executed: an earlier computer action failed in this step.",
+  "Cursor próprio no controle do PC": "Own cursor for PC control",
+  "O studio age com uma seta verde dele, sem usar o seu mouse e sem tirar sua janela da frente: você continua usando o computador. Jogos e alguns programas ainda precisam do mouse de verdade (o modelo usa quando o clique não funciona, e o seu cursor volta para onde estava).": "The studio acts with its own green arrow, without using your mouse and without taking your window out of the front: you keep using the computer. Games and some programs still need the real mouse (the model uses it when the click does not work, and your cursor goes back where it was).",
 };

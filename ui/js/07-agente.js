@@ -710,6 +710,8 @@ async function runAgent(conv) {
         // trocar de tipo (arquivo -> comando) ou repetir um arquivo espera o que está rodando
         let args0 = parseArgs(tc.function.arguments) ?? tc.function.arguments;
         if (tc.id === lastPcAct && !pcLooks && args0 && typeof args0 === 'object' && S.settings.pcAutoShot !== false) args0 = { ...args0, _shot: true };
+        // cursor próprio: o studio age sem usar o seu mouse (você continua mexendo no seu)
+        if (tc.function.name.startsWith('computer_') && args0 && typeof args0 === 'object' && S.settings.pcOwnCursor !== false) args0 = { ...args0, _agent: true };
         const kind = parKind(tc.function.name, info, args0);
         const pth = kind === 'file' ? String(args0?.path || '') : '';
         if (wave.length && (!kind || kind !== wave.kind || (pth && wave.paths.has(pth)))) await flushWave();
