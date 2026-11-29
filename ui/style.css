@@ -2411,6 +2411,9 @@ details.verify.warn summary svg { color: var(--warn); }
 .more-btn, .bar .mic-btn, .bar .send, .bar .ctx-meter { flex-shrink: 0; }
 .composer { container-type: inline-size; }
 @container (max-width: 640px) {
+  /* recolhido e estreito: os ajustes ligados não aparecem soltos na barra (o número no botão Ajustes mostra quantos);
+     antes eles empurravam o microfone e o botão de parar para fora da caixa, por cima do painel do lado */
+  .bar-more:not(.open) .pick-wrap, .bar-more:not(.open) > #pick-plan { display: none !important; }
   /* aberto, o grupo de ajustes flutua acima da barra em vez de empurrar o resto para fora */
   .bar { position: relative; }
   .bar-more.open { display: flex; gap: 2px; position: absolute; left: 10px; bottom: calc(100% + 6px); z-index: 5; padding: 4px; border-radius: 10px; background: var(--side); border: 1px solid var(--line); }
@@ -2421,7 +2424,8 @@ details.verify.warn summary svg { color: var(--warn); }
   .bar { gap: 4px; padding-left: 8px; padding-right: 8px; }
   .bar .bar-btn.icon-only { padding: 0 6px; }
 }
-@container (max-width: 430px) {
+@container (max-width: 480px) {
+  .more-btn .more-chev { display: none; }
   .bar .ctx-meter span, .bar .nim-meter { display: none; }
   #pick-model b { max-width: 90px; }
 }
