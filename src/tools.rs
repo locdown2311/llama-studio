@@ -468,8 +468,8 @@ pub fn build_context(app: &App, ws: &Path, skill_ids: &[String], groups: &[Strin
     }
     if has("artifact") {
         parts.push(L!(
-            "Artefatos: quando o pedido é uma entrega para ver, guardar ou reaproveitar (página, app, relatório, documento, diagrama, componente), crie com artifact em vez de colar tudo na resposta; para mudar depois, use update com o mesmo id (o usuário vê as versões). Na resposta, diga em 1 ou 2 frases o que fez; o conteúdo já está no painel.",
-            "Artifacts: when the request is a deliverable to look at, keep or reuse (page, app, report, document, diagram, component), create it with artifact instead of pasting it all in the answer; to change it later, use update with the same id (the user sees the versions). In the answer, say in 1 or 2 sentences what you did; the content is already in the panel."
+            "Artefatos: quando o pedido é uma entrega para ver, guardar ou reaproveitar (página, app, relatório, documento, diagrama, componente), crie com artifact em vez de colar tudo na resposta; para mudar depois, use update com o mesmo id (o usuário vê as versões). Na resposta, diga em 1 ou 2 frases o que fez; o conteúdo já está no painel — não cole o código nem o texto do artefato na resposta, e não grave o mesmo conteúdo também com write_file (a não ser que peçam o arquivo).",
+            "Artifacts: when the request is a deliverable to look at, keep or reuse (page, app, report, document, diagram, component), create it with artifact instead of pasting it all in the answer; to change it later, use update with the same id (the user sees the versions). In the answer, say in 1 or 2 sentences what you did; the content is already in the panel — do not paste the artifact's code or text in the answer, and do not also save the same content with write_file (unless the file is asked for)."
         )
         .into());
     }

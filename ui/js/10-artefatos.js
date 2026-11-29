@@ -138,3 +138,32 @@ async function renderArtifactsPage() {
   q.addEventListener('input', draw);
   draw();
 }
+
+/** Se o modelo criou um artefato e também colou o mesmo código na resposta, o bloco repetido vira uma linha que
+    aponta para o artefato (some a cópia da tela e do contexto). Vale só para a vez atual. */
+function artDedupe(conv) {
+  const ms = conv.messages;
+  let start = ms.length - 1;
+  while (start > 0 && ms[start].role !== 'user') start--;
+  const arts = [];
+  for (let i = start; i < ms.length; i++) {
+    const m = ms[i];
+    if (m.role !== 'assistant' || !Array.isArray(m.tool_calls)) continue;
+    for (const t of m.tool_calls) {
+      if (t.function?.name !== 'artifact') continue;
+      const a = parseArgs(t.function.arguments) || {};
+      if ((a.action === 'create' || a.action === 'rewrite') && String(a.content || '').trim().length > 80) arts.push({ title: a.title || '', text: String(a.content).trim() });
+    }
+  }
+  if (!arts.length) return;
+  const norm = (x) => x.replace(/\s+/g, ' ').trim();
+  const same = (code) => arts.find((a) => { const x = norm(code), y = norm(a.text); return x.length > 80 && (x === y || (Math.min(x.length, y.length) / Math.max(x.length, y.length) > 0.9 && (x.startsWith(y.slice(0, 200)) || y.startsWith(x.slice(0, 200))))); });
+  for (let i = start; i < ms.length; i++) {
+    const m = ms[i];
+    if (m.role !== 'assistant' || typeof m.content !== 'string' || !m.content.includes('```')) continue;
+    m.content = m.content.replace(/```[^\n]*\n([\s\S]*?)```/g, (all, code) => {
+      const a = same(code);
+      return a ? L('_(o código está no artefato **{0}**, no painel ao lado)_', a.title || L('sem título')) : all;
+    });
+  }
+}

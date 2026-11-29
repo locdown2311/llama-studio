@@ -807,6 +807,7 @@ async function runAgent(conv) {
   } catch (e) {
     if (!(e.name === 'AbortError' || ac.signal.aborted)) conv.messages.push({ role: 'error', content: e.message || String(e) });
   } finally {
+    try { artDedupe(conv); } catch { /* só arrumação */ }
     // parada forçada: a conversa já foi liberada (e talvez já tenha outra resposta rodando)
     if (!ac.dead) finishRun(conv, ac);
     // meta: nesta tela, a próxima rodada vem daqui; no executor, quem encadeia é o executorRun
