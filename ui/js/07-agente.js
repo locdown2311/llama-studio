@@ -864,7 +864,35 @@ function useFollowup(conv, text) {
 }
 
 /** Fecha uma resposta: marca o que ficou pela metade, libera a conversa e segue a fila. */
+/** Título curto escrito por um modelo depois da primeira resposta (em vez das primeiras palavras do pedido). */
+async function autoTitle(conv) {
+  if (conv.titled || S.settings.autoTitle === false || EXECUTOR) return;
+  const ms = conv.messages;
+  const u = ms.find((m) => m.role === 'user');
+  const a = ms.find((m) => m.role === 'assistant' && splitThink(String(m.content || '')).text.trim());
+  if (!u || !a) return;
+  conv.titled = true;
+  const sys = L('Dê um título curto (2 a 6 palavras, sem aspas, sem ponto final, no idioma da conversa) que diga do que a conversa trata. Responda só o título.');
+  const user = L('Pedido: {0}\n\nResposta: {1}', String(u.content || '').slice(0, 1200), splitThink(String(a.content)).text.slice(0, 800));
+  try {
+    let out = '';
+    const p = apiFor('background');
+    if (p) {
+      const m = { content: '', reasoning: '', tool_calls: [] };
+      await streamApi([{ role: 'system', content: sys }, { role: 'user', content: user }], [], m, new AbortController().signal, () => {}, { _p: p, temperature: 0.2, max_tokens: 60, _timeout: 30000, _bg: true, _think: 'off' });
+      out = splitThink(m.content || '').text;
+    } else if (!running(conv)) {
+      out = await sideAsk(conv, sys, user, { maxTokens: 40 });
+    }
+    const t = String(out || '').split('\n').map((x) => x.trim()).find(Boolean)?.replace(/^["'“”*#\s]+|["'“”*.\s]+$/g, '').slice(0, 60);
+    if (t && t.length >= 3) { conv.title = t; saveConvs(); renderConvList(); renderChatTitle(); }
+  } catch { /* fica o título de antes */ }
+}
+
 function finishRun(conv, ac, forced) {
+  // terminou fora da sua vista: a lista mostra "pronta"
+  if (conv.id !== S.curId && !EXECUTOR) conv.unseen = true;
+  if (!ac.signal.aborted) setTimeout(() => autoTitle(conv), 300);
   {
     // só diz "cancelado pelo usuário" se foi o usuário; erro interno não é cancelamento
     const why = forced || (ac.signal.aborted ? L('Cancelado pelo usuário.') : L('Não executada: a resposta parou por um erro do studio (veja a mensagem abaixo).'));
@@ -1136,6 +1164,7 @@ async function reconcileBg() {
         const j = BG.jobs.get(id);
         if (j?.state === 'error' && j.note && id === S.curId && (!j.origin || j.origin === DEV_ID)) toast(j.note, 'err');
         else if (j?.state === 'done' && id !== S.curId && (!j.origin || j.origin === DEV_ID)) toast(L('Terminou: {0}', c.title));
+        if (j?.state === 'done' || j?.state === 'error') { if (id !== S.curId) c.unseen = true; setTimeout(() => autoTitle(c), 1500); }
         // a conversa não chegou com a resposta (sincronização falhou): usa o texto que o executor entregou
         const lastU = c.messages.map((m) => m.role).lastIndexOf('user');
         const answered = c.messages.slice(lastU + 1).some((m) => m.role === 'assistant' && (String(m.content || '').trim() || m.tool_calls?.length));

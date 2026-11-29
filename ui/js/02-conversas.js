@@ -193,6 +193,8 @@ function dropIfEmpty(keepId) {
 function selectConv(id) {
   if (S.sideDrawer) toggleSide(false);
   dropIfEmpty(id);
+  const sel = S.convs.find((x) => x.id === id);
+  if (sel?.unseen) { sel.unseen = false; saveConvs(); }
 
   setTimeout(() => {
     const c = cur();
@@ -277,11 +279,7 @@ function convRow(c, nested) {
 
     h("span.conv-name", null, c.title),
 
-    S.waiting.has(c.id)
-      ? h("span.wait-dot", { title: L("Esperando sua permissão") })
-      : running(c)
-      ? h("span.run-dot", { title: L("Respondendo em segundo plano") })
-      : null,
+    convState(c),
 
     h("button.icon-btn", {
       title: L("Etiquetas"),
@@ -703,6 +701,18 @@ function secHead(key, label, extra) {
     ),
     open,
   ];
+}
+
+/** A palavra de estado da conversa na lista: rodando, esperando você, pronta (terminou e você não viu), erro. */
+function convState(c) {
+  const w = (cls, text, title) => h("span.conv-st." + cls, { title: title || text }, text);
+  if (S.waiting.has(c.id)) return w("wait", L("esperando você"), L("Esperando sua permissão"));
+  if (running(c) || c.bg) return w("run", c.goal?.status === "active" ? L("meta {0}", c.goal.round + 1) : L("rodando"));
+  if (c.goal?.status === "review" || c.goal?.status === "stuck") return w("wait", L("conferir"), c.goal.why || "");
+  const last = [...c.messages].reverse().find((m) => m.role !== "notice");
+  if (last?.role === "error" && !last.limit) return w("err", L("erro"), String(last.content || "").slice(0, 200));
+  if (c.unseen && c.id !== S.curId) return w("done", L("pronta"), L("Terminou enquanto você estava em outra conversa"));
+  return null;
 }
 
 function renderConvList() {
@@ -1472,6 +1482,7 @@ function renameConv(c, row) {
     if (finished) return;
     finished = true;
     c.title = inp.value.trim() || c.title;
+    c.titled = true;
     saveConvs();
     renderConvList();
     renderChatTitle();
@@ -1583,6 +1594,7 @@ function fillConvMenu() {
           );
           if (t) {
             c.title = t;
+            c.titled = true;
             saveConvs();
             renderConvList();
             renderChatTitle();
@@ -3006,6 +3018,36 @@ function renderAI(b, conv, isLast) {
   if (waiting)
     steps.push(tlItem("wait.now", h("span.tl-dot"), waitProgress(last)));
 
+  // turno terminado com resposta final: o rastro inteiro vira uma linha ("Trabalhou 2 min · 14 passos · 3
+  // arquivos") que abre ao clicar; o que importa (a resposta) fica em destaque
+  const openKey = "tl-open-" + b.start;
+  const errN = toolMsgs.filter((m) => m.status === "error").length;
+  if (!live && toolCount && finalMd && S.settings.collapseTurns !== false && !S.openTools.has(openKey) && steps.length > 1) {
+    const dur = t0 && t1 && t1 - t0 > 1500 ? fmtMs(t1 - t0) : "";
+    const bits = [
+      dur ? L("Trabalhou {0}", dur) : L("Trabalhou"),
+      toolCount === 1 ? L("1 passo") : L("{0} passos", toolCount),
+      writes ? (writes === 1 ? L("1 arquivo alterado") : L("{0} arquivos alterados", writes)) : "",
+      errN ? (errN === 1 ? L("1 erro") : L("{0} erros", errN)) : "",
+    ].filter(Boolean);
+    card.append(
+      h(
+        "button.turn-sum" + (errN ? ".has-err" : ""),
+        { type: "button", title: L("Ver os passos"), onclick: () => { S.openTools.add(openKey); renderMessages(false); } },
+        h("span.turn-sum-ico", { html: svg("check") }),
+        h("span", null, bits.join(" · ")),
+        h("span.turn-sum-chev", { html: svg("down") })
+      )
+    );
+    steps.length = 0;
+    // a linha já diz a duração e os arquivos: sem a linha "Duração" (se não tiver aviso) e sem o rodapé
+    const stEl = card.querySelector(".ai-status");
+    if (stEl && !stEl.querySelector(".warn-chip")) stEl.remove();
+    card._collapsed = true;
+  } else if (!live && toolCount && finalMd && S.openTools.has(openKey) && steps.length > 1) {
+    card.append(h("button.turn-sum.open", { type: "button", onclick: () => { S.openTools.delete(openKey); renderMessages(false); } }, h("span.turn-sum-ico", { html: svg("list") }), h("span", null, L("Recolher os passos")), h("span.turn-sum-chev", { html: svg("up") })));
+  }
+
   if (steps.length) {
     const tl = h("div.tl" + (live ? ".live" : ""));
 
@@ -3045,7 +3087,7 @@ function renderAI(b, conv, isLast) {
     card.append(h("div.muted", null, L("Execução interrompida.")));
 
   // o rastro de ferramentas já mostra cada chamada: o rodapé só aparece quando arquivos mudaram
-  if (!live && toolCount && writes) {
+  if (!live && toolCount && writes && !card._collapsed) {
     const parts = [];
 
     if (reads)
@@ -3187,6 +3229,7 @@ function renderAI(b, conv, isLast) {
                 "button.chip",
                 {
                   onclick: (e) => {
+                    if (!S.openTools.has("tl-open-" + b.start)) { S.openTools.add("tl-open-" + b.start); renderMessages(false); }
                     $$(".tool", e.currentTarget.closest(".msg-ai")).forEach(
                       (t) => {
                         t.classList.add("open");

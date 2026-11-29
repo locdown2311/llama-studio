@@ -48,6 +48,8 @@ function renderSettings() {
     group(L('Como responde'),
       sw(L('Respostas enxutas'), L('Pede ao modelo para ir direto ao ponto, sem repetir o pedido nem resumir no fim o que já está na conversa.'), st.concise !== false, (v) => put({ concise: v })),
       sw(L('Mostrar o raciocínio do modelo'), L('Os blocos de "pensando" aparecem na conversa, recolhidos.'), st.showThinking, (v) => { put({ showThinking: v }); renderMessages(); }),
+      sw(L('Recolher os passos ao terminar'), L('Quando a resposta termina, as ferramentas usadas viram uma linha ("Trabalhou 2 min · 14 passos · 3 arquivos alterados") que abre ao clicar.'), st.collapseTurns !== false, (v) => { put({ collapseTurns: v }); renderMessages(false); }),
+      sw(L('Título automático'), L('Depois da primeira resposta, um modelo escreve um título curto para a conversa (usa a API de segundo plano, se houver). Renomear à mão desliga para aquela conversa.'), st.autoTitle !== false, (v) => put({ autoTitle: v })),
       sw(L('Sugestões de continuação'), L('No fim de cada resposta, 2 ou 3 botões com o próximo pedido provável (um toque envia). Gera com uma resposta curta da API de segundo plano, da API da conversa ou do modelo local.'), st.followups !== false, (v) => put({ followups: v })),
       sw(L('Comparar respostas de vez em quando'), L('Com outra API pronta, 1 em cada ~15 respostas sem ferramentas também é gerada por ela e você escolhe a melhor (no máximo uma vez a cada 10 minutos). O placar fica no menu da conversa.'), st.abAuto !== false, (v) => put({ abAuto: v }))),
     group(L('Aprender com a conversa'),

@@ -23,7 +23,7 @@ function setEditorText(text) { editor().textContent = text; focusEditor(true); }
 
 function makePill(p) {
   const kind = p.kind;
-  const label = kind === 'skill' ? L('Habilidade') : kind === 'mcp' ? L('Conector') : L('Arquivo');
+  const label = kind === 'skill' ? L('Habilidade') : kind === 'mcp' ? L('Conector') : kind === 'conv' ? L('Conversa') : L('Arquivo');
   const el = h('span.pill.pill-' + kind, { contenteditable: 'false', dataset: { kind, id: p.id || '', name: p.name || '' } }, h('span.k', null, label + ':'), h('span.v', null, p.name || ''));
   if (kind === 'file') {
     el.dataset.ref = p.ref;
@@ -97,6 +97,7 @@ function partsToContent(parts) {
     if (p.t === 'text') return p.v;
     if (p.kind === 'skill') return L('Habilidade:{0}', p.name);
     if (p.kind === 'mcp') return L('Conector:{0}', p.name);
+    if (p.kind === 'conv') return L('Conversa:{0}', p.name);
     return `"${p.path}"`;
   }).join('');
 }
@@ -122,7 +123,11 @@ function mentionItems(q) {
   for (const s of S.skills) if (!q || s.name.toLowerCase().includes(q) || s.id.includes(q)) items.push({ kind: 'skill', id: s.id, name: s.name, desc: s.description });
   for (const s of S.mcp) if (!q || s.name.toLowerCase().includes(q)) items.push({ kind: 'mcp', id: s.name, name: s.name, desc: s.status === 'connected' ? L('{0} ferramentas', s.tools.length) : statusInfo(s.status).label });
   for (const it of S.ws.cache.get('') || []) if (q && it.name.toLowerCase().includes(q)) items.push({ kind: 'file', name: it.name, path: it.path, dir: it.dir, desc: it.dir ? L('pasta do espaço de trabalho') : fmtSize(it.size) });
-  return items.slice(0, 12);
+  // outras conversas: o resumo delas entra como contexto
+  const convs = S.convs.filter((c) => c.id !== S.curId && c.messages?.length && (!q || String(c.title).toLowerCase().includes(q)))
+    .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, q ? 6 : 4);
+  for (const c of convs) items.push({ kind: 'conv', id: c.id, name: String(c.title).slice(0, 60), desc: L('conversa · {0}', fmtStamp(c.updatedAt || c.createdAt || Date.now())) });
+  return items.slice(0, 14);
 }
 
 function checkMention() {
@@ -153,13 +158,13 @@ function drawMention() {
     pop.append(h('div.pop-head', null, h('span', null, L('Prompts salvos')), h('button.btn.sm', { onmousedown: (e) => { e.preventDefault(); closeMention(); managePrompts(); } }, L('Gerenciar'))));
     if (!mention.items.length) { pop.append(h('div.pop-empty', null, L('Nenhum prompt com esse nome. Salve um pela mensagem enviada (Salvar como prompt) ou em Gerenciar.'))); return; }
   } else {
-    if (!mention.items.length) { pop.append(h('div.pop-empty', null, L('Nada encontrado. Crie habilidades e conectores no menu à esquerda.'))); return; }
+    if (!mention.items.length) { pop.append(h('div.pop-empty', null, L('Nada encontrado: habilidades, conectores, arquivos e conversas aparecem aqui.'))); return; }
     pop.append(h('div.pop-head', null, h('span', null, L('Inserir na mensagem'))));
   }
   mention.items.forEach((it, i) => {
-    const kindLbl = { skill: L('habilidade'), mcp: L('conector'), file: L('arquivo'), prompt: '/' + it.id }[it.kind];
+    const kindLbl = { skill: L('habilidade'), mcp: L('conector'), file: L('arquivo'), conv: L('conversa'), prompt: '/' + it.id }[it.kind];
     pop.append(h('button.menu-item' + (i === mention.index ? '.hl' : ''), { onmousedown: (e) => { e.preventDefault(); chooseMention(i); } },
-      ic(it.kind === 'prompt' ? 'bookmark' : it.kind === 'skill' ? 'sparkles' : it.kind === 'mcp' ? 'plug' : it.dir ? 'folder' : ftype(it.name).icon),
+      ic(it.kind === 'prompt' ? 'bookmark' : it.kind === 'skill' ? 'sparkles' : it.kind === 'mcp' ? 'plug' : it.kind === 'conv' ? 'chat' : it.dir ? 'folder' : ftype(it.name).icon),
       h('span.mi-main', null, h('b', null, it.name), it.desc ? h('span.mi-sub', null, it.desc) : null),
       h('span.kind.' + it.kind, null, kindLbl)));
   });

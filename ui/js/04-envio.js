@@ -11,7 +11,9 @@ function takeEditor() {
   const refs = parts.filter((p) => p.kind === 'file').map((p) => ({ name: p.name, path: p.path, dir: p.dir }));
   if (S.refs.some((r) => r.status === 'missing' && refPillEls(r).length)) toast(L('Arquivos não localizados ficaram de fora.'));
   editor().innerHTML = ''; S.refs = []; savedRange = null;
-  return { content, parts, refs };
+  // @conversa: o resumo vai junto (fixo nesta mensagem, mesmo que a outra conversa mude depois)
+  const convRefs = parts.filter((p) => p.kind === 'conv').map((p) => { const c = S.convs.find((x) => x.id === p.id); return c ? { id: c.id, title: c.title, text: convDigest(c) } : null; }).filter(Boolean);
+  return { content, parts, refs, ...(convRefs.length ? { convRefs } : {}) };
 }
 
 async function send(now) {
@@ -61,8 +63,8 @@ function partsToNodes(parts) {
 function editorEmpty() { return !readEditor().length; }
 
 async function submit(conv, item) {
-  const { content, parts, refs } = item;
-  conv.messages.push({ role: 'user', content, parts, refs, ts: Date.now(), ...(conv.plan ? { plan: true } : {}), ...(item.peer ? { peer: item.peer } : {}), ...(item.goal ? { goal: true } : {}) });
+  const { content, parts, refs, convRefs } = item;
+  conv.messages.push({ role: 'user', content, parts, refs, ...(convRefs ? { convRefs } : {}), ts: Date.now(), ...(conv.plan ? { plan: true } : {}), ...(item.peer ? { peer: item.peer } : {}), ...(item.goal ? { goal: true } : {}) });
   if (conv.title === 'Nova conversa' || conv.title === L('Nova conversa')) {
     const plain = parts.filter((p) => p.t === 'text').map((p) => p.v).join(' ').replace(/\s+/g, ' ').trim();
     conv.title = (plain || parts.map((p) => p.name).filter(Boolean).join(', ')).slice(0, 60);
@@ -474,7 +476,29 @@ function collectRefs(conv) {
 function userContent(m) {
   let c = m.content || '';
   if (m.refs?.length) c += L('{0}[Caminhos referenciados]\n', c ? '\n\n' : '') + m.refs.map((r) => `- ${r.path}${r.dir ? L(' (pasta)') : ''}`).join('\n');
+  for (const r of m.convRefs || []) c += '\n\n' + L('[Conversa citada: {0}]\n{1}\n[fim da conversa citada]', r.title, r.text);
   return c;
+}
+
+/** Resumo de uma conversa para citar em outra: pedidos, respostas finais e arquivos alterados, do fim para o começo
+    até ~6 mil caracteres (sem o rastro das ferramentas). */
+function convDigest(c) {
+  const out = [];
+  let size = 0;
+  const wrote = new Set();
+  for (const m of c.messages) if (m.role === 'tool' && m.status === 'ok' && FILE_MUT.has(m.name)) { const a = c.messages.flatMap((x) => x.tool_calls || []).find((t) => t.id === m.tool_call_id); const p = parseArgs(a?.function?.arguments)?.path; if (p) wrote.add(p); }
+  for (let i = c.messages.length - 1; i >= 0 && size < 6000; i--) {
+    const m = c.messages[i];
+    let line = '';
+    if (m.role === 'user') line = L('Usuário: {0}', String(m.content || '').replace(/\s+/g, ' ').slice(0, 500));
+    else if (m.role === 'assistant') { const t = splitThink(String(m.content || '')).text.trim(); if (t) line = L('Assistente: {0}', t.slice(0, 1200)); }
+    if (!line) continue;
+    out.unshift(line);
+    size += line.length;
+  }
+  if (c.summary) out.unshift(L('Resumo do começo: {0}', String(c.summary).slice(0, 1500)));
+  if (wrote.size) out.push(L('Arquivos alterados: {0}', [...wrote].slice(0, 30).join(', ')));
+  return out.join('\n');
 }
 
 /** Argumentos de uma chamada como JSON de objeto válido; senão '{}'. */
