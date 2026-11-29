@@ -49,13 +49,19 @@ async function renderProcsPage() {
   const page = $('#view-procs .page');
   if (!page) return;
   if (!page.firstChild) {
-    page.append(h('header.page-head', null, h('div', null, h('h1', null, L('Processos')), h('p.lead', null, L('O que está rodando agora e o que vai rodar: respostas, tarefas e metas em segundo plano, comandos, transcrições e tarefas agendadas.')))), h('div#procs-body'));
+    const seg = h('div.seg#procs-seg', null,
+      h('button', { type: 'button', dataset: { v: 'board' }, onclick: () => { store.set('procsView', 'board'); renderProcsPage(); } }, L('Quadro')),
+      h('button', { type: 'button', dataset: { v: 'list' }, onclick: () => { store.set('procsView', 'list'); renderProcsPage(); } }, L('Lista')));
+    page.append(h('header.page-head', null, h('div', null, h('h1', null, L('Processos')), h('p.lead', null, L('O que está rodando agora e o que vai rodar: respostas, tarefas e metas em segundo plano, comandos, transcrições e tarefas agendadas.'))), h('div.page-actions', null, seg)), h('div#procs-body'));
   }
   const body = $('#procs-body');
   let d;
   try { d = await procsLoad(); } catch (e) { body.innerHTML = ''; body.append(h('p.muted', null, e.message)); return; }
   drawProcsBadge();
   if (S.view !== 'procs') return;
+  const view = store.get('procsView', 'board');
+  $$('#procs-seg button').forEach((b) => b.classList.toggle('on', b.dataset.v === view));
+  if (view === 'board') { body.innerHTML = ''; body.append(procsBoard(d)); return; }
   const out = [];
   const sec = (title, rows, empty) => out.push(h('section.proc-sec', null, h('h3', null, title, rows.length ? h('span.proc-n', null, String(rows.length)) : null), rows.length ? h('div.proc-list', null, rows) : h('p.muted.small', null, empty)));
 
@@ -144,3 +150,66 @@ document.addEventListener('mouseover', (e) => {
   const d = e.target.closest?.('.tc-desc');
   if (d && !d.title && d.scrollHeight > d.clientHeight + 2) d.title = d.textContent;
 });
+
+/* ------------------------------------------------------------ quadro (kanban) */
+// Na fila · Rodando · Precisa de você · Pronto. Cada conversa aparece uma vez, na coluna mais urgente.
+function procsBoard(d) {
+  const cols = { queue: [], run: [], you: [], done: [] };
+  const seen = new Set();
+  const convOf = (id) => S.convs.find((x) => x.id === id);
+  const filesOf = (c) => {
+    if (!c) return [];
+    const lastU = c.messages.map((m) => m.role).lastIndexOf('user');
+    const ids = new Map(c.messages.slice(lastU + 1).flatMap((m) => m.tool_calls || []).map((t) => [t.id, t]));
+    const out = new Set();
+    for (const m of c.messages.slice(lastU + 1)) if (m.role === 'tool' && m.status === 'ok' && FILE_MUT.has(m.name)) { const p = parseArgs(ids.get(m.tool_call_id)?.function?.arguments)?.path; if (p) out.add(basename(p)); }
+    return [...out];
+  };
+  const card = (col, o) => {
+    if (o.conv) { if (seen.has(o.conv)) return; seen.add(o.conv); }
+    const c = o.conv ? convOf(o.conv) : null;
+    const files = o.files || filesOf(c);
+    cols[col].push(h('div.kb-card' + (o.tone ? '.t-' + o.tone : ''), null,
+      h('div.kb-top', null, h('span.kb-ico', { html: svg(o.icon || 'chat') }), h('b', { title: o.title }, o.title)),
+      o.sub ? h('div.kb-sub', null, o.sub) : null,
+      files.length ? h('div.kb-files', null, files.slice(0, 4).map((f) => h('span.kb-file', null, f)), files.length > 4 ? h('span.kb-file', null, '+' + (files.length - 4)) : null) : null,
+      h('div.kb-acts', null, ...(o.acts || []), c ? procBtn(L('Abrir'), () => { selectConv(c.id); setView('chat'); }) : null)));
+  };
+  const stop = (id) => procBtn(L('Parar'), () => { const c = convOf(id); if (c?.goal?.status === 'active') goalStopBtn(c); else if (c?.bg) bgStop(c); else S.runs.get(id)?.abort(); setTimeout(renderProcsPage, 500); });
+
+  // precisa de você
+  for (const id of S.waiting) { const c = convOf(id); if (c) card('you', { conv: id, title: c.title, sub: L('Esperando sua permissão'), icon: 'alert', tone: 'warn' }); }
+  for (const c of S.convs) if (c.goal && (c.goal.status === 'review' || c.goal.status === 'stuck')) card('you', { conv: c.id, title: c.goal.text, sub: L('Meta parada: {0}', c.goal.why || ''), icon: 'zap', tone: 'warn' });
+  for (const c of S.convs) if (c.spec?.status === 'ready') card('you', { conv: c.id, title: c.spec.title || c.title, sub: L('Especificação pronta para revisar'), icon: 'fileText', tone: 'warn', acts: [procBtn(L('Revisar'), () => { selectConv(c.id); setView('chat'); openArtifact(c.spec.artId); })] });
+  // rodando
+  for (const id of S.runs.keys()) { const c = convOf(id); if (c) card('run', { conv: id, title: c.goal?.status === 'active' ? c.goal.text : c.title, sub: bgStatus(c), icon: c.goal?.status === 'active' ? 'zap' : 'chat', tone: 'run', acts: [stop(id)] }); }
+  for (const j of d.jobs) {
+    const c = convOf(j.conv);
+    if (j.state === 'running') card('run', { conv: j.conv, title: c?.goal?.status === 'active' ? c.goal.text : (j.title || c?.title || j.conv), sub: (j.progress || L('Rodando')) + ' · ' + procAgo(Date.now() - j.created), icon: 'cloud', tone: 'run', acts: [stop(j.conv)] });
+    else if (j.state === 'queued') card('queue', { conv: j.conv, title: j.title || c?.title || j.conv, sub: L('Na fila há {0}', procAgo(Date.now() - j.created)), icon: 'clock', acts: [stop(j.conv)] });
+  }
+  for (const j of d.shell.filter((x) => x.state === 'running')) card('run', { title: j.cmd, sub: L('comando · {0}', procAgo(j.ms)), icon: 'terminal', tone: 'run', files: [], acts: [procBtn(L('Saída'), () => procShellOut(j)), procBtn(L('Encerrar'), async () => { await api('/api/shell/kill', { id: j.id }).catch(() => {}); renderProcsPage(); })] });
+  if (d.media?.current) card('run', { title: d.media.current, sub: L('Transcrevendo com o Whisper'), icon: 'mic', tone: 'run', files: [] });
+  // na fila
+  if (d.media?.queued) card('queue', { title: L('{0} transcrições', d.media.queued), sub: L('Esperando a vez'), icon: 'mic', files: [] });
+  for (const s of (S.schedules || []).filter((x) => x.on !== false)) { const e = d.sched[s.id] || {}; if (e.next && e.next - Date.now() < 86400000) card('queue', { title: s.name, sub: L('agendada · {0}', fmtStamp(e.next)), icon: 'clock', files: [], acts: [procBtn(L('Rodar agora'), () => schedRunNow(s.id))] }); }
+  // pronto (últimas 24 h)
+  const dayAgo = Date.now() - 86400000;
+  for (const c of S.convs) {
+    const last = [...c.messages].reverse().find((m) => m.role !== 'notice');
+    if (last?.role === 'error' && !last.limit && (c.updatedAt || 0) > dayAgo) card('you', { conv: c.id, title: c.title, sub: L('Terminou com erro: {0}', String(last.content || '').slice(0, 90)), icon: 'alert', tone: 'err' });
+  }
+  for (const j of d.jobs.filter((x) => x.state === 'done' || x.state === 'error')) { if ((j.finished || j.created) < dayAgo) continue; const c = convOf(j.conv); card('done', { conv: j.conv, title: j.title || c?.title || j.conv, sub: (j.state === 'done' ? L('Terminou') : L('Falhou')) + ' · ' + fmtStamp(j.finished || j.created), icon: j.state === 'done' ? 'check' : 'alert', tone: j.state === 'done' ? 'ok' : 'err' }); }
+  for (const c of S.convs) if (c.unseen) card('done', { conv: c.id, title: c.title, sub: L('Pronta (você ainda não viu)'), icon: 'check', tone: 'ok' });
+  for (const c of S.convs) if (c.goal?.status === 'done' && (c.goal.endedAt || 0) > dayAgo) card('done', { conv: c.id, title: c.goal.text, sub: L('Meta alcançada · {0}', fmtStamp(c.goal.endedAt)), icon: 'check', tone: 'ok' });
+  for (const j of d.shell.filter((x) => x.state !== 'running').slice(0, 4)) card('done', { title: j.cmd, sub: j.state === 'killed' ? L('encerrado') : L('código {0}', j.code ?? '?'), icon: 'terminal', tone: j.code === 0 ? 'ok' : 'err', files: [], acts: [procBtn(L('Saída'), () => procShellOut(j))] });
+
+  const col = (k, title, empty) => h('section.kb-col.c-' + k, null,
+    h('h3', null, title, cols[k].length ? h('span.proc-n', null, String(cols[k].length)) : null),
+    cols[k].length ? h('div.kb-list', null, cols[k]) : h('p.kb-empty', null, empty));
+  return h('div.kb-board', null,
+    col('queue', L('Na fila'), L('Nada esperando.')),
+    col('run', L('Rodando'), L('Nada rodando agora.')),
+    col('you', L('Precisa de você'), L('Nada pendente com você.')),
+    col('done', L('Pronto'), L('Nada terminado nas últimas 24 h.')));
+}
