@@ -1229,6 +1229,7 @@ const BG_VERBS = {
   analyze_image: 'Olhando uma imagem', update_todos: 'Organizando as etapas', send_to_chat: 'Conversando com outra conversa', memory: 'Guardando na memória',
 };
 function bgStatus(conv) {
+  if (conv.goal?.status === 'active' && conv.goal.checking) return L('Conferindo a meta');
   const ms = conv.messages;
   const lastU = ms.map((m) => m.role).lastIndexOf('user');
   const step = ms.slice(lastU + 1).filter((m) => m.role === 'assistant').length;

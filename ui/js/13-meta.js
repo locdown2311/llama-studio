@@ -59,7 +59,7 @@ function goalStart(conv, g) {
   drawGoalBar();
   const text = L('Objetivo (trabalhe até alcançar): {0}', g.text)
     + (g.check ? '\n' + L('Conferência: o comando `{0}` precisa terminar sem erro.', g.check) : '')
-    + '\n\n' + L('Você trabalha sozinho, em rodadas, até chegar lá: ninguém está olhando, então não pergunte; decida e siga. Comece montando um plano de etapas com update_todos e mantenha-o atualizado a cada rodada. Faça o que for preciso, confira o resultado e diga no fim o que falta, se faltar algo. O studio confere e, se não estiver pronto, pede a próxima rodada.');
+    + '\n\n' + L('Você trabalha sozinho, em rodadas, até chegar lá: ninguém está olhando, então não pergunte; decida e siga. Comece montando um plano de etapas com update_todos que cubra o objetivo INTEIRO (todas as fases, não só a primeira) e mantenha-o atualizado a cada rodada; não marque como feita uma etapa que só começou. Faça o que for preciso, confira o resultado e diga no fim o que falta, se faltar algo. O studio confere e, se não estiver pronto, pede a próxima rodada.');
   return { content: text, parts: [{ t: 'text', v: text }], refs: [], goal: true, bg: !g.here };
 }
 
@@ -129,21 +129,40 @@ async function goalJudge(conv, g, checkOut) {
   const plan = (conv.todos || []).map((t) => `[${t.status === 'done' ? 'x' : t.status === 'doing' ? '~' : ' '}] ${t.text}`).join('\n');
   const user = L('OBJETIVO:\n{0}\n\nRODADA: {1}\n\n{2}O QUE ACONTECEU (fim da conversa):\n{3}', g.text, goalRound(g),
     (checkOut ? L('CONFERÊNCIA (`{0}`): {1}\n{2}\n\n', g.check, checkOut.ok ? L('passou') : L('falhou'), checkOut.text) : '') + (plan ? L('PLANO DO AGENTE:\n{0}\n\n', plan) : ''), recent);
-  const p = apiFor('background') || mainApiForChat(conv)?.id;
-  const ask = async (extra) => {
-    if (p) {
-      // sem raciocínio e com folga: um modelo que pensa gastava os 400 tokens pensando e não escrevia o JSON
-      const m = { content: '', reasoning: '', tool_calls: [] };
-      await streamApi([{ role: 'system', content: sys + extra }, { role: 'user', content: user }], [], m, new AbortController().signal, () => {}, { _p: p, temperature: 0, max_tokens: 1500, _timeout: 120000, _bg: true, _think: 'off' });
-      const t = splitThink(m.content || '').text;
-      return /\{[\s\S]*\}/.test(t) ? t : t + '\n' + (m.reasoning || '');
-    }
-    return sideAsk(conv, sys + extra, user, { maxTokens: 800 });
+  // quem julga: a API de fundo e, se ela demorar ou falhar, a própria API da conversa (que acabou de responder).
+  // Cada tentativa tem prazo próprio e um prazo "duro" por fora: a meta nunca fica parada em "Conferindo".
+  const apis = [...new Set([apiFor('background'), mainApiForChat(conv)?.id].filter(Boolean))];
+  const ask = async (p, extra) => {
+    const ac = new AbortController();
+    g.checking = { api: apiLabel(apiById(p) || {}) || p, at: Date.now() };
+    drawGoalBar(); saveConvs();
+    const work = (async () => {
+      if (p) {
+        // sem raciocínio e com folga: um modelo que pensa gastava os 400 tokens pensando e não escrevia o JSON
+        const m = { content: '', reasoning: '', tool_calls: [] };
+        await streamApi([{ role: 'system', content: sys + extra }, { role: 'user', content: user }], [], m, ac.signal, () => {}, { _p: p, temperature: 0, max_tokens: 1500, _timeout: 75000, _bg: true, _think: 'off' });
+        const t = splitThink(m.content || '').text;
+        return /\{[\s\S]*\}/.test(t) ? t : t + '\n' + (m.reasoning || '');
+      }
+      return sideAsk(conv, sys + extra, user, { maxTokens: 800, signal: ac.signal });
+    })();
+    let timer;
+    const hard = new Promise((_, no) => { timer = setTimeout(() => { ac.abort(); no(new Error('prazo')); }, 90000); });
+    try { return await Promise.race([work, hard]); } finally { clearTimeout(timer); work.catch(() => {}); }
   };
   const parse = (out) => { try { const j = JSON.parse((String(out).match(/\{[\s\S]*\}/) || [''])[0]); return typeof j.done === 'boolean' ? j : null; } catch { return null; } };
   let j = null;
-  for (let i = 0; i < 2 && !j; i++) {
-    try { j = parse(await ask(i ? '\n\n' + L('Sua resposta anterior não veio no formato. Responda APENAS com o objeto JSON, sem texto antes ou depois.') : '')); } catch { /* tenta de novo */ }
+  const tries = apis.length ? apis.flatMap((p) => [[p, ''], [p, 'fmt']]) : [[null, ''], [null, 'fmt']];
+  let lastFmt = false;
+  for (const [p, kind] of tries) {
+    if (j) break;
+    // a segunda tentativa na mesma API só vale se a primeira respondeu fora do formato (não se falhou/demorou)
+    if (kind === 'fmt' && !lastFmt) continue;
+    try {
+      const out = await ask(p, kind ? '\n\n' + L('Sua resposta anterior não veio no formato. Responda APENAS com o objeto JSON, sem texto antes ou depois.') : '');
+      j = parse(out);
+      lastFmt = !j;
+    } catch { lastFmt = false; }
   }
   if (!j) return { done: false, unclear: true, reason: checkOut && !checkOut.ok ? L('a conferência falhou') : L('o juiz não respondeu no formato esperado'), next: '' };
   return { done: j.done === true, reason: String(j.reason || '').slice(0, 300) || L('sem motivo informado'), next: String(j.next || '').slice(0, 300) };
@@ -220,7 +239,7 @@ function drawGoalBar() {
   if (!bar) { bar = h('div.bgbar.goalbar#goalbar'); $('.composer-wrap')?.prepend(bar); }
   bar.innerHTML = '';
   bar.append(ic('target' in ICONS ? 'target' : 'flag' in ICONS ? 'flag' : 'sparkles'),
-    h('span.bg-text', { title: g.text }, (g.checking ? L('Conferindo a meta...') : L('Meta · {0}', goalState(g, c))) + ' · ' + g.text),
+    h('span.bg-text', { title: g.text }, (g.checking ? (g.checking.api ? L('Conferindo a meta com {0}...', g.checking.api) : L('Conferindo a meta...')) : L('Meta · {0}', goalState(g, c))) + ' · ' + g.text),
     h('span.spacer'),
     h('button.btn.sm', { type: 'button', onclick: (e) => goalStopBtn(c, e.currentTarget) }, L('Parar a meta')));
 }
