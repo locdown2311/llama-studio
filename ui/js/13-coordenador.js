@@ -272,13 +272,12 @@ function coordTick() {
     h('button' + (show ? '' : '.on'), { type: 'button', onclick: () => { S.coordView = null; coordTick(); renderMessages(false); } }, L('Conversa')),
     h('button' + (show ? '.on' : ''), { type: 'button', onclick: () => { S.coordView = conv.id; coordTick(); } }, L('Equipe'), run ? h('span.coord-dot', null, String(run)) : null));
   if (show && !coordT) coordT = setTimeout(() => { coordT = 0; drawCoordView(); }, 250);
+  if (S.view === 'coord') coordPageSoon();
 }
 // relógio dos cartões enquanto há gente trabalhando
 setInterval(() => { const c = cur(); if (coordShown(c) && (running(c) || c.bg)) drawCoordView(); }, 1000);
 
-function drawCoordView() {
-  const conv = cur();
-  const box = $('#coord-view');
+function drawCoordView(conv = cur(), box = $('#coord-view')) {
   if (!box || !conv?.coord || box.hidden) return;
   const co = conv.coord;
   const tasks = co.tasks || [];

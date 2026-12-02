@@ -384,9 +384,12 @@ function drawTodos() {
   if (!list.length) return;
   const done = list.filter((t) => t.status === 'done').length;
   const all = done === list.length;
-  const open = c.todosOpen ?? !all;
+  // aberta/fechada fica guardada nesta tela, não na conversa: numa meta em segundo plano o executor regrava a
+  // conversa a cada poucos segundos e a escolha voltava ao padrão (a lista reabria sozinha)
+  const shut = store.get('todosShut', {});
+  const open = c._planWait ? true : shut[c.id] !== undefined ? !shut[c.id] : (c.todosOpen ?? !all);
   const nowItem = list.find((t) => t.status === 'in_progress');
-  const head = h('button.td-head' + (c._planWait ? '.ask' : ''), { onclick: () => { c.todosOpen = !open; saveConvs(); drawTodos(); }, 'aria-expanded': String(open) },
+  const head = h('button.td-head' + (c._planWait ? '.ask' : ''), { onclick: () => { const m = store.get('todosShut', {}); m[c.id] = open; const ks = Object.keys(m); if (ks.length > 300) delete m[ks[0]]; store.set('todosShut', m); drawTodos(); }, 'aria-expanded': String(open) },
     h('span.td-ring', { html: (() => { const C = 2 * Math.PI * 6; return `<svg viewBox="0 0 16 16" width="16" height="16"><circle cx="8" cy="8" r="6" fill="none" stroke="var(--line-2)" stroke-width="2.2"/><circle cx="8" cy="8" r="6" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="${(done / list.length * C).toFixed(2)} ${C.toFixed(2)}" transform="rotate(-90 8 8)"/></svg>`; })() }),
     h('span.td-title', null, all ? L('Tarefas concluídas') : nowItem ? nowItem.text : L('Tarefas')),
     h('span.td-count', null, `${done}/${list.length}`),
