@@ -397,6 +397,7 @@ async function teamStep(st, msgs, tools, m, tctx, tmsg) {
       return;
     } catch (e) {
       if (tctx.signal.aborted) throw e;
+      if (e.local) throw e; // o studio é que caiu: trocar de API não adianta (nem pôr esta de castigo)
       apiCool(st.remote);
       const from = apiLabel(apiById(st.remote) || {});
       tmsg.apiErr = String(e.message || e).slice(0, 200);

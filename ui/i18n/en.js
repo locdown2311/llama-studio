@@ -3154,4 +3154,6 @@ const I18N_EN = {
   "mostrar menos": "show less",
   "mostrar mais": "show more",
   "eu": "me",
+  "O llama studio (servidor local) não respondeu: ele pode ter reiniciado, atualizado ou travado. A API não tem culpa; tente de novo em instantes.": "The llama studio (local server) did not respond: it may have restarted, updated or hung. The API is not at fault; try again shortly.",
+  "O servidor local do studio não respondeu; esperando ele voltar...": "The studio local server did not respond; waiting for it to come back...",
 };

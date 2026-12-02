@@ -295,7 +295,7 @@ async function streamApi(messages, tools, msg, signal, onDelta, extra = {}) {
     msg.via = msg._fallbackModel || apiById(extra._p)?.model || '';
   } catch (e) {
     if (signal?.aborted) throw e;
-    apiUse({ fails: 1 }, extra._p);
+    if (!e.local) apiUse({ fails: 1 }, extra._p); // servidor local fora não é falha da API
     if (late) throw new Error(L('a API {0} não respondeu em {1} s', apiLabel(apiById(extra._p) || {}), Math.round(_timeout / 1000)));
     throw e;
   } finally {
@@ -319,6 +319,19 @@ function looping(t) {
   return false;
 }
 
+/** O servidor local voltou? Testa a cada 2 s por até 90 s. */
+let studioDownAt = 0;
+async function waitStudio(signal, maxMs = 90000) {
+  const t0 = Date.now();
+  if (Date.now() - studioDownAt > 30000) { studioDownAt = Date.now(); if (!EXECUTOR) toast(L('O servidor local do studio não respondeu; esperando ele voltar...'), 'err'); }
+  while (Date.now() - t0 < maxMs) {
+    if (signal?.aborted) return false;
+    await new Promise((r) => setTimeout(r, 2000));
+    try { const r = await fetch('/', { method: 'HEAD', cache: 'no-store' }); if (r.ok || r.status < 500) return true; } catch { /* ainda fora */ }
+  }
+  return false;
+}
+
 async function streamRaw(messages, tools, msg, signal, onDelta, extra = {}) {
   const { _fixed, _remote, _p, _think, _bg, _effort, _thinkCap, ...rest } = extra;
   // return_progress: o llama-server conta quanto do prompt já leu (barra de progresso antes da 1ª palavra)
@@ -335,11 +348,25 @@ async function streamRaw(messages, tools, msg, signal, onDelta, extra = {}) {
     if (st.maxTokens !== '' && st.maxTokens != null && body.max_tokens == null) body.max_tokens = Number(st.maxTokens);
   }
 
-  const post = () => fetch(_remote ? '/remote/v1/chat/completions?p=' + encodeURIComponent(_p || '') + (_bg ? '&bg=1' : '') : '/v1/chat/completions', {
+  const post1 = () => fetch(_remote ? '/remote/v1/chat/completions?p=' + encodeURIComponent(_p || '') + (_bg ? '&bg=1' : '') : '/v1/chat/completions', {
     method: 'POST', signal,
     headers: { 'Content-Type': 'application/json', 'X-Studio': '1' },
     body: JSON.stringify(body),
   });
+  // "Failed to fetch" aqui não é a API: é o próprio studio (servidor local) que não respondeu (reiniciando,
+  // atualizando, PC acordando). Espera ele voltar e manda de novo, sem contar como falha da API.
+  const post = async () => {
+    for (let i = 0; ; i++) {
+      try { return await post1(); }
+      catch (e) {
+        if (signal?.aborted || !(e instanceof TypeError)) throw e;
+        if (i >= 2 || !(await waitStudio(signal))) {
+          const err = new Error(L('O llama studio (servidor local) não respondeu: ele pode ter reiniciado, atualizado ou travado. A API não tem culpa; tente de novo em instantes.'));
+          err.local = true; throw err;
+        }
+      }
+    }
+  };
   let res = await post();
   if (!res.ok) {
     let t = await res.text();
