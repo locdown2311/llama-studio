@@ -98,11 +98,35 @@ struct Job {
     started: u64,
 }
 
+/// A prévia (Remotion Studio) de um projeto. Sobe em segundo plano: a página acompanha pelo estado e pelo log,
+/// em vez de esperar um pedido que ficava preso até 60 s e às vezes devolvia antes do Studio estar pronto.
 struct Studio {
     project: String,
+    child: Option<tokio::process::Child>,
+    st: std::sync::Arc<Mutex<StudioState>>,
+}
+
+#[derive(Default)]
+struct StudioState {
     port: u16,
     pid: u32,
-    _child: tokio::process::Child,
+    ready: bool,
+    err: Option<String>,
+    /// fim da saída do Remotion (para mostrar o que deu errado)
+    log: String,
+    started: u64,
+    phase: String,
+}
+
+fn push_log(st: &Mutex<StudioState>, line: &str) {
+    let mut g = st.lock().unwrap();
+    g.log.push_str(line.trim_end());
+    g.log.push('\n');
+    if g.log.len() > 12000 {
+        let cut = g.log.len() - 8000;
+        let cut = (cut..g.log.len()).find(|i| g.log.is_char_boundary(*i)).unwrap_or(0);
+        g.log.drain(..cut);
+    }
 }
 
 fn now() -> u64 {
@@ -141,6 +165,18 @@ fn slug(name: &str) -> String {
         s.push(c);
     }
     s.trim_end_matches('-').chars().take(40).collect()
+}
+
+/// O projeto foi instalado em outro sistema (ex.: node_modules feito no Linux e aberto no Windows): faltam os
+/// binários nativos deste sistema (empacotador rspack e ffmpeg do Remotion) e a prévia e o render quebram.
+fn foreign_deps(dir: &Path) -> bool {
+    let plat = if cfg!(windows) { "win32-" } else if cfg!(target_os = "macos") { "darwin-" } else { "linux-" };
+    let missing = |scope: &str, prefix: &str| -> bool {
+        let Ok(rd) = std::fs::read_dir(dir.join("node_modules").join(scope)) else { return false };
+        let names: Vec<String> = rd.flatten().filter_map(|e| e.file_name().to_str().map(str::to_string)).filter(|n| n.starts_with(prefix)).collect();
+        !names.is_empty() && !names.iter().any(|n| n.starts_with(&format!("{prefix}{plat}")))
+    };
+    missing("@rspack", "binding-") || missing("@remotion", "compositor-")
 }
 
 fn npx() -> PathBuf {
@@ -215,7 +251,7 @@ impl Videos {
     pub async fn list(&self, app: &App) -> Value {
         ensure_editor_skill(app);
         let r = root(app);
-        let studio = self.studio.lock().unwrap().as_ref().map(|s| json!({ "project": s.project, "port": s.port }));
+        let studio = self.studio_json();
         let mut projects: Vec<(u64, Value)> = std::fs::read_dir(&r)
             .map(|rd| {
                 rd.flatten()
@@ -356,6 +392,11 @@ impl Videos {
         tokio::spawn(async move {
             // espera a listagem de composições (ou outro render) do mesmo projeto terminar
             let _g = lock.lock().await;
+            if foreign_deps(&dir) {
+                me.with_job(&job2, |j| j.log.push_str(&L!("O projeto foi instalado em outro sistema: instalando as dependências deste (npm install)...\n", "The project was installed on another system: installing this system's dependencies (npm install)...\n")));
+                let npm = crate::bins::which("npm").unwrap_or_else(|| PathBuf::from("npm"));
+                me.run(&job2, command(&npm, &["install", "--no-audit", "--no-fund"], &dir), |_| None).await;
+            }
             let progress = |line: &str| {
                 // "Rendering frames ━━━━ 34/300" e "Encoding ... 34/300": a última fração da linha
                 let frac = line.split_whitespace().rev().find_map(|w| {
@@ -726,38 +767,125 @@ impl Videos {
         }
     }
 
-    pub async fn studio_start(&self, app: &App, id: &str) -> Result<Value, String> {
+    /// Estado da prévia para a página. Se o Remotion fechou depois de pronto, vira erro (com o fim do log).
+    fn studio_json(&self) -> Option<Value> {
+        let mut g = self.studio.lock().unwrap();
+        let s = g.as_mut()?;
+        let exited = s.child.as_mut().map(|c| matches!(c.try_wait(), Ok(Some(_)))).unwrap_or(false);
+        let mut st = s.st.lock().unwrap();
+        if exited && st.err.is_none() {
+            st.ready = false;
+            st.err = Some(L!("O Remotion Studio fechou.", "Remotion Studio closed.").into());
+        }
+        let tail = |t: &str| { let n = t.len().saturating_sub(3000); let n = (n..t.len()).find(|i| t.is_char_boundary(*i)).unwrap_or(0); t[n..].to_string() };
+        Some(json!({
+            "project": s.project, "port": st.port, "ready": st.ready, "error": st.err, "phase": st.phase,
+            "secs": now().saturating_sub(st.started),
+            "log": if st.ready { String::new() } else { tail(&st.log) },
+        }))
+    }
+
+    /// Abre a prévia do projeto e volta na hora; a subida (esperar outro empacotamento do projeto, escolher a
+    /// porta, o Remotion empacotar) segue em segundo plano e aparece em studio_json.
+    pub async fn studio_start(self: &std::sync::Arc<Self>, app: &App, id: &str) -> Result<Value, String> {
         let dir = project_dir(app, id).ok_or_else(|| L!("Projeto não encontrado.", "Project not found.").to_string())?;
-        if let Some(s) = self.studio.lock().unwrap().as_ref() {
-            if s.project == id {
-                return Ok(json!({ "port": s.port, "project": id }));
+        {
+            let mut g = self.studio.lock().unwrap();
+            if let Some(s) = g.as_mut() {
+                let alive = s.child.as_mut().map(|c| matches!(c.try_wait(), Ok(None))).unwrap_or(true);
+                if s.project == id && alive && s.st.lock().unwrap().err.is_none() {
+                    drop(g);
+                    return Ok(self.studio_json().unwrap_or(Value::Null));
+                }
             }
         }
         self.studio_stop();
-        let port = (3100..3200).find(|p| std::net::TcpListener::bind(("127.0.0.1", *p)).is_ok()).ok_or_else(|| L!("Nenhuma porta livre entre 3100 e 3200.", "No free port between 3100 and 3200.").to_string())?;
-        let mut c = command(&npx(), &["--yes", "remotion", "studio", "--port", &port.to_string(), "--no-open"], &dir);
-        c.stdout(Stdio::null()).stderr(Stdio::null());
-        let child = c.spawn().map_err(|e| LF!("Não consegui abrir o Remotion Studio: {e}", "Could not open Remotion Studio: {e}"))?;
-        let pid = child.id().unwrap_or(0);
-        *self.studio.lock().unwrap() = Some(Studio { project: id.to_string(), port, pid, _child: child });
-        // espera ele responder (a primeira vez empacota o projeto e pode levar um tempo)
-        let url = format!("http://127.0.0.1:{port}/");
-        for _ in 0..120 {
-            if app.http.get(&url).timeout(Duration::from_secs(2)).send().await.is_ok() {
-                return Ok(json!({ "port": port, "project": id }));
+        let st = std::sync::Arc::new(Mutex::new(StudioState { started: now(), phase: L!("Esperando o projeto ficar livre", "Waiting for the project to be free").into(), ..Default::default() }));
+        *self.studio.lock().unwrap() = Some(Studio { project: id.to_string(), child: None, st: st.clone() });
+        let (me, http, lock) = (self.clone(), app.http.clone(), self.bundle_lock(id));
+        tokio::spawn(async move {
+            let current = |me: &Videos| me.studio.lock().unwrap().as_ref().is_some_and(|s| std::sync::Arc::ptr_eq(&s.st, &st));
+            let fail = |msg: String| { let mut g = st.lock().unwrap(); g.err = Some(msg); g.ready = false; };
+            // listar composições e renderizar usam o mesmo cache de empacotamento: dois ao mesmo tempo quebram o
+            // Remotion ("State lock mismatch"), e era um dos motivos de a prévia às vezes não abrir
+            let _g = lock.lock().await;
+            if !current(&me) { return; }
+            if foreign_deps(&dir) {
+                st.lock().unwrap().phase = L!("Instalando as dependências para este sistema (o projeto foi instalado em outro)", "Installing the dependencies for this system (the project was installed on another one)").into();
+                let npm = crate::bins::which("npm").unwrap_or_else(|| PathBuf::from("npm"));
+                let mut c = command(&npm, &["install", "--no-audit", "--no-fund"], &dir);
+                c.stdout(Stdio::null());
+                let ok = match c.output().await { Ok(o) => { push_log(&st, &String::from_utf8_lossy(&o.stderr)); o.status.success() } Err(e) => { push_log(&st, &e.to_string()); false } };
+                if !ok || foreign_deps(&dir) {
+                    return fail(L!("O projeto foi instalado em outro sistema e o npm install não conseguiu trazer as dependências deste. Apague a pasta node_modules do projeto e rode npm install nela.", "The project was installed on another system and npm install could not fetch this system's dependencies. Delete the project's node_modules folder and run npm install in it.").into());
+                }
+                if !current(&me) { return; }
             }
-            if self.studio.lock().unwrap().as_ref().map(|s| s.pid) != Some(pid) {
-                break;
+            let Some(port) = (3100..3200).find(|p| std::net::TcpListener::bind(("127.0.0.1", *p)).is_ok() && std::net::TcpListener::bind(("0.0.0.0", *p)).is_ok()) else {
+                return fail(L!("Nenhuma porta livre entre 3100 e 3200.", "No free port between 3100 and 3200.").into());
+            };
+            let mut c = command(&npx(), &["--yes", "remotion", "studio", "--port", &port.to_string(), "--no-open"], &dir);
+            c.env_remove("CI");
+            let mut child = match c.spawn() {
+                Ok(c) => c,
+                Err(e) => return fail(LF!("Não consegui abrir o Remotion Studio: {e}", "Could not open Remotion Studio: {e}")),
+            };
+            for out in [child.stdout.take().map(|o| Box::new(o) as Box<dyn tokio::io::AsyncRead + Unpin + Send>), child.stderr.take().map(|o| Box::new(o) as Box<dyn tokio::io::AsyncRead + Unpin + Send>)].into_iter().flatten() {
+                let st = st.clone();
+                tokio::spawn(async move {
+                    let mut lines = BufReader::new(out).lines();
+                    while let Ok(Some(l)) = lines.next_line().await { push_log(&st, &l); }
+                });
             }
-            tokio::time::sleep(Duration::from_millis(500)).await;
-        }
-        self.studio_stop();
-        Err(L!("O Remotion Studio não respondeu em 60 s. Rode \"npm run dev\" na pasta do projeto para ver o erro.", "Remotion Studio did not answer within 60 s. Run \"npm run dev\" in the project folder to see the error.").into())
+            {
+                let mut g = st.lock().unwrap();
+                g.port = port;
+                g.pid = child.id().unwrap_or(0);
+                g.phase = L!("Empacotando o projeto", "Bundling the project").into();
+            }
+            match me.studio.lock().unwrap().as_mut() {
+                Some(s) if std::sync::Arc::ptr_eq(&s.st, &st) => s.child = Some(child),
+                _ => { if let Some(p) = child.id() { kill_tree(p); } return; }
+            }
+            // pronto = a página de verdade (antes de empacotar, ele responde 503 "Studio is starting...", e a
+            // prévia abria nessa página, que não se atualiza)
+            let url = format!("http://127.0.0.1:{port}/");
+            let t0 = std::time::Instant::now();
+            loop {
+                if !current(&me) { return; }
+                let exited = me.studio.lock().unwrap().as_mut().and_then(|s| s.child.as_mut()).map(|c| matches!(c.try_wait(), Ok(Some(_)))).unwrap_or(false);
+                if exited {
+                    tokio::time::sleep(Duration::from_millis(300)).await; // o resto do log
+                    let log = st.lock().unwrap().log.clone();
+                    let why = short_err(&log);
+                    return fail(if why.trim().is_empty() { L!("O Remotion Studio fechou ao abrir.", "Remotion Studio closed while opening.").into() } else { why });
+                }
+                if let Ok(r) = http.get(&url).timeout(Duration::from_secs(3)).send().await {
+                    if r.status().is_success() {
+                        let body = r.text().await.unwrap_or_default();
+                        if !body.contains("Studio is starting") {
+                            let mut g = st.lock().unwrap();
+                            g.ready = true;
+                            g.phase.clear();
+                            return;
+                        }
+                    }
+                }
+                if t0.elapsed() > Duration::from_secs(300) {
+                    if let Some(s) = me.studio.lock().unwrap().as_mut() { if let Some(p) = s.child.as_ref().and_then(|c| c.id()) { kill_tree(p); } }
+                    return fail(L!("O Remotion Studio não ficou pronto em 5 min. Veja o log abaixo.", "Remotion Studio was not ready within 5 min. See the log below.").into());
+                }
+                tokio::time::sleep(Duration::from_millis(700)).await;
+            }
+        });
+        Ok(self.studio_json().unwrap_or(Value::Null))
     }
 
     pub fn studio_stop(&self) {
-        if let Some(s) = self.studio.lock().unwrap().take() {
-            kill_tree(s.pid);
+        if let Some(mut s) = self.studio.lock().unwrap().take() {
+            let pid = s.child.as_ref().and_then(|c| c.id()).unwrap_or(0);
+            if pid > 0 { kill_tree(pid); }
+            if let Some(c) = s.child.as_mut() { let _ = c.start_kill(); }
         }
     }
 

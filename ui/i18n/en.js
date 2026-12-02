@@ -3198,4 +3198,10 @@ const I18N_EN = {
   "+{0} passos anteriores": "+{0} earlier steps",
   "Visual limpo": "Clean look",
   "Passos de trabalho agrupados em blocos (\"6 passos · 4 comandos · pensou 3 vezes\") que abrem ao clicar, cada passo dito em português (o comando bruto fica a um clique), coluna da conversa mais estreita, barra lateral com os projetos recentes e menos ícones na caixa de texto.": "Work steps grouped in blocks (\"6 steps · 4 commands · thought 3 times\") that open on click, each step described in words (the raw command is one click away), a narrower chat column, a sidebar with recent projects and fewer icons in the message box.",
+  "A prévia não abriu.": "The preview did not open.",
+  "A prévia do Remotion Studio não abre. Erro: {0}\n\nFim do log:\n```\n{1}\n```\nDescubra a causa (rode video_check) e corrija.": "The Remotion Studio preview does not open. Error: {0}\n\nEnd of the log:\n```\n{1}\n```\nFind the cause (run video_check) and fix it.",
+  "Pedir para o agente corrigir": "Ask the agent to fix it",
+  "Abrindo a prévia": "Opening the preview",
+  "A primeira vez empacota o projeto e pode levar um ou dois minutos; projetos com muita mídia em public/ demoram mais.": "The first time bundles the project and can take a minute or two; projects with a lot of media in public/ take longer.",
+  "Ver o que o Remotion está fazendo": "See what Remotion is doing",
 };

@@ -47,11 +47,17 @@ async function renderVideos() {
 function pollVideos() {
   clearTimeout(VID.poll);
   if (S.view !== 'videos') return;
-  const busy = VID.data?.jobs?.some((j) => !j.done);
+  const sd = VID.data?.studio;
+  const busy = VID.data?.jobs?.some((j) => !j.done) || (sd && !sd.ready && !sd.error);
   VID.poll = setTimeout(async () => {
     if (S.view !== 'videos') return;
     const before = JSON.stringify(VID.data?.jobs || []);
+    const sShape = (x) => JSON.stringify(x ? [x.project, x.port, x.ready, x.error] : null);
+    const sBefore = sShape(VID.data?.studio);
     await loadVideos();
+    // prévia: mudou de estado (pronta, erro) = redesenha; só andou o log = troca só o texto
+    if (sShape(VID.data?.studio) !== sBefore) { drawVideos(true); pollVideos(); return; }
+    studioProgress();
     // redesenha só quando algo mudou; se só andou o progresso, troca só os cartões dos trabalhos
     // (redesenhar tudo recarregava a prévia e as miniaturas a cada 1,2 s: a tela piscava em branco)
     const shape = (js) => JSON.stringify((js || []).map((j) => [j.kind, j.project, j.out, j.started, j.done]));
@@ -162,10 +168,10 @@ function projectActions(p, d) {
     VID.busy = true; preview.disabled = true;
     try {
       if (live) await api('/api/videos/studio', { action: 'stop' });
-      else { VID.watch = null; toast(L('Abrindo o Remotion Studio... (a primeira vez empacota o projeto)')); await api('/api/videos/studio', { id: p.id }); }
+      else { VID.watch = null; await api('/api/videos/studio', { id: p.id }); }
       await loadVideos();
     } catch (e) { toast(e.message, 'err'); }
-    VID.busy = false; drawVideos();
+    VID.busy = false; drawVideos(); pollVideos();
   } }, ic(live ? 'stop' : 'play'), live ? L('Fechar prévia') : L('Abrir prévia'));
   const render = h('button.btn', { type: 'button', disabled: !p.ready || !comps?.length || rendering, title: comps === null ? L('Listando as composições...') : '', onclick: async () => {
     try { await api('/api/videos/render', { id: p.id, comp: sel.value }); await loadVideos(); drawVideos(true); pollVideos(); } catch (e) { toast(e.message, 'err'); }
@@ -187,7 +193,7 @@ function stageKey(p, d) {
   const live = d.studio?.project === p.id;
   const w = VID.watch?.project === p.id ? VID.watch : null;
   if (w) return `watch:${p.id}:${w.from}:${w.file}:${live}`;
-  if (live) return `live:${p.id}:${d.studio.port}`;
+  if (live) return `live:${p.id}:${d.studio.port}:${d.studio.ready ? 'r' : d.studio.error ? 'e' : 's'}`;
   return `idle:${p.id}:${!!p.ready}`;
 }
 
@@ -203,11 +209,28 @@ function stage(p, d) {
         h('button.btn.sm', { type: 'button', onclick: () => { VID.watch = null; drawVideos(); } }, ic('x'), live ? L('Voltar à prévia') : L('Fechar'))),
       h('div.vid-stage-media', null, media));
   }
+  if (live && d.studio.error) {
+    return h('div.vid-stage.idle', null, h('div.vid-stage-empty.vid-start', null, ic('alert'),
+      h('p', null, h('b', null, L('A prévia não abriu.')), ' ', d.studio.error),
+      d.studio.log ? h('pre.vid-start-log', null, d.studio.log.trim().split('\n').slice(-30).join('\n')) : null,
+      h('div.row', null,
+        h('button.btn.primary', { type: 'button', onclick: async () => { try { await api('/api/videos/studio', { action: 'stop' }); await api('/api/videos/studio', { id: p.id }); await loadVideos(); drawVideos(); pollVideos(); } catch (e) { toast(e.message, 'err'); } } }, ic('refresh' in ICONS ? 'refresh' : 'play'), L('Tentar de novo')),
+        h('button.btn', { type: 'button', onclick: () => videoChat(p, L('A prévia do Remotion Studio não abre. Erro: {0}\n\nFim do log:\n```\n{1}\n```\nDescubra a causa (rode video_check) e corrija.', d.studio.error, (d.studio.log || '').trim().split('\n').slice(-40).join('\n'))) }, ic('chat'), L('Pedir para o agente corrigir')))));
+  }
+  if (live && !d.studio.ready) {
+    return h('div.vid-stage.idle', null, h('div.vid-stage-empty.vid-start', null, h('span.vid-spin', { html: svg('loader', 'spin') }),
+      h('p', null, h('b#vid-start-phase', null, (d.studio.phase || L('Abrindo a prévia')) + '...'), ' ', h('span#vid-start-secs.muted', null, d.studio.secs ? fmtMs(d.studio.secs * 1000) : '')),
+      h('small.muted', null, L('A primeira vez empacota o projeto e pode levar um ou dois minutos; projetos com muita mídia em public/ demoram mais.')),
+      h('details.vid-start-more', null, h('summary', null, L('Ver o que o Remotion está fazendo')), h('pre.vid-start-log#vid-start-log', null, (d.studio.log || '').trim().split('\n').slice(-30).join('\n')))));
+  }
   if (live) {
-    const src = `http://127.0.0.1:${d.studio.port}/`;
+    // aberto por outro aparelho da rede: o Remotion escuta em todas as interfaces, então usa o mesmo endereço
+    const host = /^(127\.|localhost$|\[?::1\]?$)/.test(location.hostname) ? '127.0.0.1' : location.hostname;
+    const src = `http://${host}:${d.studio.port}/`;
     const frame = h('iframe#vid-frame', { src, allow: 'autoplay; fullscreen; clipboard-write', title: L('Prévia do Remotion Studio') });
     return h('div.vid-stage', null, frame,
       h('div.vid-preview-foot', null, h('small.muted', null, L('Remotion Studio na porta {0}. Atualiza sozinho quando o agente edita os arquivos.', d.studio.port)),
+        h('button.link.small', { type: 'button', onclick: () => { const f = $('#vid-frame'); if (f) f.src = src; } }, ic('refresh' in ICONS ? 'refresh' : 'play'), L('Recarregar')),
         h('a.small', { href: src, target: '_blank', rel: 'noopener' }, ic('external'), L('Abrir no navegador'))));
   }
   return h('div.vid-stage.idle', null, h('div.vid-stage-empty', null, ic('play'),
@@ -245,7 +268,8 @@ function rendersSection(p) {
 }
 
 /** Conversa ligada ao projeto: um projeto do studio com a pasta do vídeo, a habilidade do Remotion e a nota. */
-function videoChat(p) {
+function videoChat(p, text) {
+  const fill = () => { if (text) setTimeout(() => { setEditorText(text); $('#input')?.focus?.(); }, 60); };
   let proj = S.projects.find((x) => x.dir && x.dir.replace(/[\\/]+$/, '').toLowerCase() === String(p.path).replace(/[\\/]+$/, '').toLowerCase());
   if (!proj) {
     proj = { id: uid(), name: L('Vídeo: {0}', p.id), dir: p.path, instructions: VIDEO_NOTE, personaId: null, createdAt: Date.now(), open: true, video: p.id };
@@ -261,7 +285,7 @@ function videoChat(p) {
     // conversas de antes: o método de edição entra junto
     if (editor && last.auto?.skills && !last.auto.skills.includes(EDITOR_SKILL)) { last.auto.skills.push(EDITOR_SKILL); saveConvs(); }
     if (!last.personaId && S.personas.some((x) => x.id === 'diretor-de-video')) { last.personaId = 'diretor-de-video'; saveConvs(); }
-    selectConv(last.id); setView('chat'); return;
+    selectConv(last.id); setView('chat'); fill(); return;
   }
   const conv = newConv(proj.id);
   const sk = S.skills.some((s) => s.id === VIDEO_SKILL) ? [VIDEO_SKILL] : S.skills.filter((s) => /^remotion/i.test(s.id)).slice(0, 1).map((s) => s.id);
@@ -270,7 +294,7 @@ function videoChat(p) {
   // a personalidade de editor, se existir (o usuário pode trocar ou apagar)
   if (!conv.personaId && S.personas.some((x) => x.id === 'diretor-de-video')) conv.personaId = 'diretor-de-video';
   conv.title = L('Vídeo: {0}', p.id); saveConvs(); renderConvList();
-  setView('chat');
+  setView('chat'); fill();
 }
 
 /* ------------------------------------------------------------ cenas em equipe (ferramenta video_scenes) */
@@ -857,4 +881,13 @@ async function editCaptions(p, file) {
     foot: [count, h('span.spacer'), h('button.btn', { type: 'button', onclick: () => m.close() }, L('Cancelar')), save],
   });
   draw();
+}
+
+/** Prévia subindo: atualiza só a fase, o tempo e o log (sem redesenhar o palco). */
+function studioProgress() {
+  const sd = VID.data?.studio;
+  if (!sd || sd.ready || sd.error) return;
+  const ph = $('#vid-start-phase'); if (ph) ph.textContent = (sd.phase || L('Abrindo a prévia')) + '...';
+  const sc = $('#vid-start-secs'); if (sc) sc.textContent = sd.secs ? fmtMs(sd.secs * 1000) : '';
+  const lg = $('#vid-start-log'); if (lg) lg.textContent = (sd.log || '').trim().split('\n').slice(-30).join('\n');
 }
