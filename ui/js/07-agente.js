@@ -1242,6 +1242,7 @@ const BG_VERBS = {
 };
 function bgStatus(conv) {
   if (conv.goal?.status === 'active' && conv.goal.checking) return L('Conferindo a meta');
+  if (typeof coordOn === 'function' && coordOn(conv)) { const ph = coordPhase(conv); if (ph[0] === 'wait') return ph[1]; }
   const ms = conv.messages;
   const lastU = ms.map((m) => m.role).lastIndexOf('user');
   const step = ms.slice(lastU + 1).filter((m) => m.role === 'assistant').length;
@@ -1315,6 +1316,7 @@ function execTick() {
         const c = S.convs.find((y) => y.id === x.stop);
         if (run && c) { run.stopped = true; stop(c); }
       } else if (x.mail) coordMailIn(x.mail);
+      else if (x.coordAct) coordActIn(x.coordAct);
       else if (x.id) { const fn = S.approvals.get(x.id); if (fn) { S.approvals.delete(x.id); fn(x.a); } }
     }
   }, 1500);

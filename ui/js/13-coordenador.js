@@ -7,7 +7,8 @@
    O coordenador recebe só os relatórios: o contexto dele fica pequeno mesmo numa tarefa de horas. */
 'use strict';
 
-const COORD_STATUS = { fila: 'na fila', rodando: 'rodando', feita: 'feita', reprovada: 'reprovada', falhou: 'falhou', bloqueada: 'bloqueada' };
+const COORD_STATUS = { fila: 'na fila', rodando: 'rodando', feita: 'feita', reprovada: 'reprovada', falhou: 'falhou', bloqueada: 'bloqueada', cancelada: 'cancelada' };
+const COORD_ACS = new Map(); // conv:tarefa -> AbortController do trabalhador
 const COORD_ROLES = ['pesquisar', 'implementar', 'testar', 'revisar'];
 /** Passos de cada trabalhador (mesmo numa meta sem limite): tarefa grande demais volta cedo e o coordenador divide. */
 const COORD_STEPS = { pesquisar: 15, implementar: 40, testar: 20, revisar: 15 };
@@ -156,7 +157,7 @@ async function coordRun(args, tctx, tmsg) {
     s.status = 'running'; s.t0 = Date.now(); scheduleRender();
     let r;
     try { r = await runExplorer({ task: text + coordTeamBrief(conv, t) + '\n\n' + L('Você tem até {0} passos. Se não der para terminar, pare antes e diga no relatório o que já tem e o que ficou faltando (o coordenador cria outra tarefa).', coordSteps(t.role)), files: t.role === 'implementar' ? t.files : [], cmd: t.role !== 'pesquisar', team: { conv, id: team }, maxSteps: coordSteps(t.role) }, ctx, s, apiId, tmsg, `[${t.id}]`); }
-    catch (e) { if (tctx.signal.aborted) throw e; r = { content: String(e.message || e), isError: true }; }
+    catch (e) { if (ctx.signal.aborted) throw e; r = { content: String(e.message || e), isError: true }; }
     s.status = r.isError ? 'error' : 'ok'; s.content = r.content; s.t1 = Date.now(); scheduleRender();
     return r;
   };
@@ -168,9 +169,21 @@ async function coordRun(args, tctx, tmsg) {
       iso = await coordWtOpen(tctx, t);
       if (iso.err) { t.isoNote = iso.err; iso = null; }
     }
-    const ctx = iso ? { ...wctx, ws: iso.ws } : wctx;
+    // cada tarefa tem o próprio "parar" (você pode cancelar uma só pelo cartão)
+    const tac = new AbortController();
+    const onStop = () => tac.abort();
+    tctx.signal.addEventListener('abort', onStop);
+    COORD_ACS.set(conv.id + ':' + t.id, tac);
+    const ctx = { ...(iso ? { ...wctx, ws: iso.ws } : wctx), signal: tac.signal };
     try { await runTaskIn(t, apiId, ctx); }
+    catch (e) { if (tctx.signal.aborted) throw e; }
     finally {
+      tctx.signal.removeEventListener('abort', onStop);
+      COORD_ACS.delete(conv.id + ':' + t.id);
+      if (tac.signal.aborted && !tctx.signal.aborted) { t.status = 'cancelada'; t.why = L('cancelada por você'); }
+    }
+    // fecha a cópia (com a mudança aprovada já trazida para a sua pasta)
+    {
       if (iso) {
         let keep = false;
         if (t.status === 'feita') { const m = await coordWtMerge(tctx, iso, t); if (!m.ok) { t.status = 'falhou'; t.why = m.why; keep = !!m.keep; } else t.merged = m.files; }
@@ -204,17 +217,36 @@ async function coordRun(args, tctx, tmsg) {
       if (t.tries >= 2) { t.status = 'reprovada'; t.why = clipText(feedback, 200); break; }
     }
   };
-  for (let wave = 0; wave < 50 && !tctx.signal.aborted; wave++) {
-    // dependência que não vai mais acontecer: a tarefa fica bloqueada
-    for (const t of all) if (t.status === 'fila' && (t.deps || []).some((d) => ['falhou', 'reprovada', 'bloqueada'].includes(coordFind(conv, d)?.status))) { t.status = 'bloqueada'; t.why = L('depende de uma tarefa que não deu certo'); }
-    const ready = all.filter((t) => t.status === 'fila' && (!only || only.has(t.id)) && (t.deps || []).every((d) => coordFind(conv, d)?.status === 'feita'));
-    if (!ready.length) break;
-    // uma onda: tarefas que não dividem arquivos
-    const pick = [];
-    for (const t of ready) if (!pick.some((p) => coordClash(tctx.ws, p, t))) pick.push(t);
-    tmsg.phase = L('Onda {0}: {1} tarefa(s)', wave + 1, pick.length); scheduleRender();
-    await teamRun(pick.length, (i, apiId) => runTask(pick[i], apiId), tctx.signal);
+  // sem ondas: cada tarefa começa assim que as dependências dela terminam e há uma vaga numa API da equipe
+  // (antes, a próxima onda esperava a mais lenta da atual, mesmo com tarefas já liberadas)
+  const inflight = new Map(); // tarefa -> { p, api }
+  const pickApi = () => {
+    const team = apiForAll('explorer').filter((id) => !apiCooled(id));
+    if (!team.length) return inflight.size ? undefined : null; // sem equipe: o modelo local, uma por vez
+    const used = (id) => [...inflight.values()].filter((x) => x.api === id).length;
+    let best;
+    for (const id of team) if (used(id) < explorerConc(id) && (best === undefined || used(id) < used(best))) best = id;
+    return best;
+  };
+  const tasksNow = () => conv.coord.tasks; // você pode reordenar, editar ou refazer pelo painel enquanto roda
+  for (let guard = 0; guard < 500 && !tctx.signal.aborted; guard++) {
+    for (const t of tasksNow()) if (t.status === 'fila' && (t.deps || []).some((d) => ['falhou', 'reprovada', 'bloqueada', 'cancelada'].includes(coordFind(conv, d)?.status))) { t.status = 'bloqueada'; t.why = L('depende de uma tarefa que não deu certo'); }
+    for (const t of tasksNow()) {
+      if (t.status !== 'fila' || inflight.has(t) || (only && !only.has(t.id))) continue;
+      if (!(t.deps || []).every((d) => coordFind(conv, d)?.status === 'feita')) continue;
+      if ([...inflight.keys()].some((o) => coordClash(tctx.ws, o, t))) continue;
+      const api = pickApi();
+      if (api === undefined) break;
+      const p = runTask(t, api).catch(() => {}).finally(() => { inflight.delete(t); scheduleRender(); });
+      inflight.set(t, { p, api });
+    }
+    const queued = tasksNow().filter((t) => t.status === 'fila' && (!only || only.has(t.id))).length;
+    tmsg.phase = L('{0} trabalhando · {1} na fila', inflight.size, queued); scheduleRender();
+    if (!inflight.size) break;
+    // acorda quando alguma termina (ou a cada 2 s, para pegar mudanças feitas por você no painel)
+    await Promise.race([...[...inflight.values()].map((x) => x.p), new Promise((r) => setTimeout(r, 2000))]);
   }
+  if (tctx.signal.aborted) await Promise.allSettled([...inflight.values()].map((x) => x.p));
   delete tmsg.phase;
   // parou no meio: o que estava rodando volta para a fila (senão fica "trabalhando" para sempre no painel)
   if (tctx.signal.aborted) for (const t of all) if (t.status === 'rodando') t.status = 'fila';
@@ -276,6 +308,8 @@ function coordTick() {
   const show = has && coordShown(conv);
   $('#messages').hidden = show;
   $('#coord-view').hidden = !show;
+  // na Equipe, a faixa do coordenador já diz tudo: some com as barras e a lista de etapas de baixo
+  $('.composer-wrap')?.classList.toggle('coord-mode', show);
   if (!has) return;
   const run = (conv.coord.tasks || []).filter((t) => t.status === 'rodando').length;
   seg.innerHTML = '';
@@ -288,21 +322,57 @@ function coordTick() {
 // relógio dos cartões enquanto há gente trabalhando
 setInterval(() => { const c = cur(); if (coordShown(c) && (running(c) || c.bg)) drawCoordView(); }, 1000);
 
+/** O que o coordenador está fazendo agora. */
+function coordPhase(conv) {
+  const co = conv.coord;
+  if (!co) return ['', ''];
+  const ts = co.tasks || [];
+  const done = ts.filter((t) => t.status === 'feita').length;
+  if (co.status !== 'active') return ['end', conv.goal?.status === 'done' ? L('concluído') : L('parado')];
+  if (conv.goal?.checking) return ['check', L('conferindo se o objetivo foi alcançado')];
+  if (!(running(conv) || conv.bg)) return ['idle', L('parado')];
+  const run = [...conv.messages].reverse().find((m) => m.role === 'tool' && m.name === 'coord_run');
+  if (run?.status === 'running') return ['wait', L('Esperando a equipe · {0} de {1} feitas', done, ts.length)];
+  if (!ts.length) return ['plan', L('planejando')];
+  const lastTool = [...conv.messages].reverse().find((m) => m.role === 'tool');
+  if (lastTool?.name === 'coord_run') return ['read', L('lendo os relatórios e decidindo o próximo passo')];
+  return ['plan', L('planejando')];
+}
+
+/** Última decisão do coordenador: o último texto dele (ou o último plano). */
+function coordLastWord(conv) {
+  for (let i = conv.messages.length - 1; i >= 0; i--) {
+    const m = conv.messages[i];
+    if (m.role === 'user' && !m.hidden) break;
+    if (m.role === 'assistant') { const t = splitThink(m.content || '').text.trim(); if (t) return t.replace(/\s+/g, ' '); }
+  }
+  return '';
+}
+
 function drawCoordView(conv = cur(), box = $('#coord-view')) {
   if (!box || !conv?.coord || box.hidden) return;
   const co = conv.coord;
   const tasks = co.tasks || [];
   const subs = coordSubs(conv);
   const n = (st) => tasks.filter((t) => st.includes(t.status)).length;
-  const done = n(['feita']), bad = n(['reprovada', 'falhou', 'bloqueada']), runN = n(['rodando']);
+  const done = n(['feita']), bad = n(['reprovada', 'falhou', 'bloqueada', 'cancelada']), runN = n(['rodando']);
   const live = running(conv) || !!conv.bg;
-  const runMsg = [...conv.messages].reverse().find((m) => m.role === 'tool' && m.name === 'coord_run');
-  const phase = live && runMsg?.status === 'running' ? runMsg.phase : '';
   const apis = new Set(); for (const ss of subs.values()) for (const s of ss) if (s.status === 'running' && s.runOn?.api) apis.add(s.runOn.api);
+  const [pk, ptext] = coordPhase(conv);
+  const word = coordLastWord(conv);
+  const g = conv.goal;
+
+  // faixa do coordenador: o que ele está fazendo, a última decisão e o parar (substitui as barras de baixo)
+  const strip = h('div.cv-boss.p-' + pk, null,
+    h('span.cv-ico', { html: svg(live && pk !== 'idle' ? 'loader' : 'users', live && pk !== 'idle' ? 'spin' : '') }),
+    h('div.cv-boss-main', null,
+      h('div', null, h('b', null, L('Coordenador')), ' · ', h('span', null, ptext), g ? h('span.muted', null, ' · ' + L('rodada {0}', (g.round || 0) + 1)) : null),
+      word ? h('div.cv-boss-word', { title: word }, word) : null),
+    h('span.spacer'),
+    co.status === 'active' && g?.status === 'active' ? h('button.btn.sm', { type: 'button', onclick: (e) => goalStopBtn(conv, e.currentTarget) }, ic('stop'), L('Parar')) : null);
 
   const head = h('div.cv-head', null,
-    h('div.cv-title', null, h('span.cv-ico', { html: svg('layers') }), h('b', { title: co.text }, co.text || conv.title),
-      h('span.cv-state.' + (co.status === 'active' ? (live ? 'run' : 'idle') : 'end'), null, co.status === 'active' ? (live ? L('trabalhando') : L('parado')) : L('concluído'))),
+    h('div.cv-title', null, h('span.cv-ico', { html: svg('layers') }), h('b', { title: co.text }, co.text || conv.title)),
     h('div.cv-bar', null, h('i', { style: { width: (tasks.length ? Math.round(done * 100 / tasks.length) : 0) + '%' } })),
     h('div.cv-stats', null,
       h('span', null, L('{0} de {1} feitas', done, tasks.length)),
@@ -310,12 +380,12 @@ function drawCoordView(conv = cur(), box = $('#coord-view')) {
       bad ? h('span.bad', null, L('{0} com problema', bad)) : null,
       apis.size ? h('span', null, L('APIs: {0}', [...apis].join(', '))) : null,
       co.isolate ? h('span', { title: L('Cada implementação trabalha numa cópia própria do repositório (git worktree)') }, L('cópias isoladas')) : null,
-      phase ? h('span', null, phase) : null,
       h('span.spacer'),
-      h('span.muted', null, coordDur((co.endedAt || Date.now()) - co.at))));
+      h('span.muted', null, coordDur((co.endedAt || Date.now()) - co.at))),
+    strip);
 
   if (!tasks.length) {
-    box.replaceChildren(head, h('div.cv-empty', null, live ? [h('span', { html: svg('loader', 'spin') }), ' ', L('O coordenador está montando o plano: {0}', bgStatus(conv))] : L('Ainda sem tarefas.')));
+    box.replaceChildren(head, coordMailBox(conv));
     return;
   }
 
@@ -323,15 +393,22 @@ function drawCoordView(conv = cur(), box = $('#coord-view')) {
     ['fila', L('Na fila'), ['fila']],
     ['run', L('Trabalhando'), ['rodando']],
     ['done', L('Feitas'), ['feita']],
-    ['bad', L('Com problema'), ['reprovada', 'falhou', 'bloqueada']],
-  ];
-  const card = (t) => {
+    ['bad', L('Com problema'), ['reprovada', 'falhou', 'bloqueada', 'cancelada']],
+  ].filter(([k, , st]) => k !== 'bad' || tasks.some((t) => st.includes(t.status))); // coluna de problema só quando há
+  const depLabel = (t) => (t.deps || []).map((d) => { const x = coordFind(conv, d); return x?.status === 'feita' ? null : `${d} (${L(COORD_STATUS[x?.status] || 'na fila')})`; }).filter(Boolean);
+  const card = (t, compact) => {
     const ss = subs.get(t.id) || [];
     const s = ss.filter((x) => x.status === 'running').at(-1) || ss.at(-1);
-    const lastStep = s?._sub?.at(-1) || s?.sub?.at(-1);
+    const steps = s?._sub || s?.sub || [];
     const now = t.status === 'rodando' && s?.status === 'running';
     const reviews = ss.filter((x) => x.kind === L('Revisão') && x.status !== 'running');
     const rej = t.role === 'implementar' && (t.tries || 0) > 1;
+    const waits = t.status === 'fila' ? depLabel(t) : [];
+    const acts = coordCardActs(conv, t);
+    if (compact) return h('div.cv-card.compact.r-' + t.role, { onclick: () => coordTaskModal(conv, t) },
+      h('div.cv-top', null, h('span.cv-id', null, t.id), h('b', { title: t.title }, t.title),
+        t.role === 'implementar' && reviews.length ? h('span.cv-okmark', { html: svg('check'), title: L('revisado por {0}', reviews.at(-1).runOn?.api || '') }) : null,
+        s?.t0 ? h('span.muted.cv-dur', null, coordDur((s.t1 || Date.now()) - (ss[0]?.t0 || s.t0))) : null), acts);
     return h('div.cv-card.r-' + t.role + (now ? '.live' : '') + '.s-' + t.status, { onclick: () => coordTaskModal(conv, t) },
       h('div.cv-top', null, h('span.cv-id', null, t.id), h('b', { title: t.title }, t.title)),
       h('div.cv-meta', null,
@@ -339,24 +416,88 @@ function drawCoordView(conv = cur(), box = $('#coord-view')) {
         now && s.kind ? h('span.cv-kind', null, s.kind) : null,
         s?.runOn?.api ? h('span.cv-api', { title: teamBy(s) }, s.runOn.api) : null,
         now && s.steps ? h('span', null, L('passo {0}', s.steps)) : null,
-        s?.t0 ? h('span.muted', null, coordDur((now ? Date.now() : s.t1 || Date.now()) - s.t0)) : null),
-      now ? h('div.cv-doing', null, h('span', { html: svg('loader', 'spin') }), ' ', s.doing || lastStep?.summary || L('pensando')) : null,
-      t.deps?.length && t.status === 'fila' ? h('div.cv-sub', null, L('depois de {0}', t.deps.join(', '))) : null,
-      t.files?.length ? h('div.kb-files', null, t.files.slice(0, 3).map((f) => h('span.kb-file', null, basename(f))), t.files.length > 3 ? h('span.kb-file', null, '+' + (t.files.length - 3)) : null) : null,
+        s?.t0 ? h('span', null, coordDur((now ? Date.now() : s.t1 || Date.now()) - s.t0)) : null),
+      now ? h('div.cv-log', null, ...steps.slice(-3).map((x, i, a) => h('div.cv-step' + (i === a.length - 1 ? '.cur' : ''), null,
+        h('span', { html: svg(x.status === 'running' ? 'loader' : x.status === 'error' ? 'alert' : 'check', x.status === 'running' ? 'spin' : '') }),
+        h('span', null, (x.name || '') + (x.summary ? ' · ' + x.summary : '')))),
+        !steps.length ? h('div.cv-step.cur', null, h('span', { html: svg('loader', 'spin') }), h('span', null, s.doing || L('pensando'))) : null) : null,
+      t.status === 'fila' ? h('div.cv-sub', null, waits.length ? L('esperando {0}', waits.join(', ')) : L('pronta, esperando uma vaga')) : null,
       now && t.wt ? h('div.cv-sub', null, L('numa cópia própria do repositório')) : null,
+      t.files?.length ? h('div.kb-files', null, t.files.slice(0, 3).map((f) => h('span.kb-file', null, basename(f))), t.files.length > 3 ? h('span.kb-file', null, '+' + (t.files.length - 3)) : null) : null,
       t.status === 'feita' && t.role === 'implementar' && reviews.length ? h('div.cv-rev.ok', null, h('span', { html: svg('check') }), L('revisado por {0}', reviews.at(-1).runOn?.api || '') + (rej ? ' · ' + L('após correção') : '')) : null,
-      t.why && t.status !== 'feita' ? h('div.cv-rev.bad', null, h('span', { html: svg('alert') }), t.why) : null);
+      t.why && t.status !== 'feita' ? h('div.cv-rev.bad', null, h('span', { html: svg('alert') }), t.why) : null,
+      acts);
   };
-  const grid = h('div.cv-cols', null, ...cols.map(([k, title, st]) => {
+  const grid = h('div.cv-cols', { style: { gridTemplateColumns: cols.map(([k]) => k === 'done' ? 'minmax(0, .8fr)' : 'minmax(0, 1fr)').join(' ') } }, ...cols.map(([k, title, st]) => {
     const list = tasks.filter((t) => st.includes(t.status));
-    return h('div.cv-col.c-' + k, null, h('h3', null, title, h('span.proc-n', null, String(list.length))), ...list.map(card));
+    return h('div.cv-col.c-' + k, null, h('h3', null, title, h('span.proc-n', null, String(list.length))), ...list.map((t) => card(t, k === 'done')));
   }));
-  // o seu recado vai em duas cópias (equipe e coordenador): no painel aparece uma só
-  const mail = (co.mail || []).filter((x) => !(x.from === 'usuario' && x.to === 'coordenador')).slice(-12).reverse();
-  const mailBox = mail.length || co.status === 'active' ? h('div.cv-mail', null, h('h3', null, L('Recados da equipe'), h('span.proc-n', null, String((co.mail || []).length))),
-    ...(mail.length ? mail.map((x) => h('div.cv-msg', null, h('span.cv-id', null, x.from === 'usuario' ? L('você') : x.from), h('span.muted', null, '→ ' + x.to), h('span', null, x.text), h('span.muted.cv-when', null, fmtStamp(x.at))))
-      : [h('p.muted.small', { style: { margin: 0 } }, L('Nenhum recado até agora. O que você escrever na caixa de mensagem enquanto a equipe trabalha chega a todos.'))])) : null;
-  box.replaceChildren(head, grid, ...(mailBox ? [mailBox] : []));
+  box.replaceChildren(head, grid, coordMailBox(conv));
+}
+
+/** Recados: duas linhas cada (clique abre), com quem mandou; os seus em destaque. Embaixo, mandar um. */
+function coordMailBox(conv) {
+  const co = conv.coord;
+  const mail = (co.mail || []).filter((x) => !(x.from === 'usuario' && x.to === 'coordenador')).slice(-15).reverse();
+  if (!mail.length && co.status !== 'active') return h('span');
+  const who = (id) => { if (id === 'usuario') return L('você'); const b = String(id).replace(/-rev$/, ''); const t = coordFind(conv, b); return t ? `${id} · ${t.title}` : id; };
+  return h('div.cv-mail', null, h('h3', null, L('Recados da equipe'), h('span.proc-n', null, String(mail.length))),
+    ...(mail.length ? mail.map((x) => h('div.cv-msg' + (x.from === 'usuario' ? '.me' : ''), { onclick: (e) => e.currentTarget.classList.toggle('open') },
+      h('div.cv-msg-head', null, h('span.cv-id', null, x.from === 'usuario' ? L('você') : x.from), h('span.cv-who', null, who(x.from)), h('span.muted', null, '→ ' + (x.to === 'todos' ? L('todos') : who(x.to))), h('span.spacer'), h('span.muted.cv-when', null, fmtStamp(x.at))),
+      h('div.cv-msg-text', null, x.text)))
+      : [h('p.muted.small', { style: { margin: 0 } }, L('Nenhum recado até agora. O que você escrever na caixa de mensagem enquanto a equipe trabalha chega a todos.'))]));
+}
+
+/* ---- ações nos cartões ----
+   Na fila: passar na frente, editar o pedido, cancelar. Trabalhando: recado só para ele, cancelar.
+   Com problema ou feita: refazer. Em segundo plano, a ação vai pelo canal das permissões até o executor. */
+function coordCardActs(conv, t) {
+  if (conv.coord?.status !== 'active') return null;
+  const b = (icon, title, fn) => h('button.icon-btn.sm', { type: 'button', title, onclick: (e) => { e.stopPropagation(); fn(); } }, ic(icon));
+  const list = [];
+  if (t.status === 'fila') {
+    list.push(b('arrow-up' in ICONS ? 'arrow-up' : 'up', L('Passar na frente'), () => coordAct(conv, { act: 'front', task: t.id })));
+    list.push(b('edit' in ICONS ? 'edit' : 'pencil', L('Editar o pedido'), () => coordEditDialog(conv, t)));
+    list.push(b('x', L('Cancelar'), () => coordAct(conv, { act: 'cancel', task: t.id })));
+  } else if (t.status === 'rodando') {
+    list.push(b('chat', L('Recado só para este trabalhador'), () => coordMsgDialog(conv, t)));
+    list.push(b('stop', L('Cancelar'), () => coordAct(conv, { act: 'cancel', task: t.id })));
+  } else list.push(b('refresh' in ICONS ? 'refresh' : 'undo', L('Refazer'), () => coordAct(conv, { act: 'redo', task: t.id })));
+  return h('div.cv-acts', null, ...list);
+}
+
+function coordAct(conv, x) {
+  if (conv.bg && !EXECUTOR) api('/api/jobs/answer', { coordAct: { ...x, conv: conv.id } }).catch(() => {});
+  coordActApply(conv, x);
+}
+function coordActIn(x) { const c = S.convs.find((y) => y.id === x.conv); if (c?.coord) coordActApply(c, x); }
+function coordActApply(conv, x) {
+  const ts = conv.coord.tasks;
+  const t = coordFind(conv, x.task);
+  if (!t) return;
+  if (x.act === 'front') { ts.splice(ts.indexOf(t), 1); const i = ts.findIndex((y) => y.status === 'fila'); ts.splice(i < 0 ? ts.length : i, 0, t); }
+  else if (x.act === 'cancel') {
+    const ac = COORD_ACS.get(conv.id + ':' + t.id);
+    if (ac) ac.abort(); else { t.status = 'cancelada'; t.why = L('cancelada por você'); }
+  } else if (x.act === 'redo') { t.status = 'fila'; t.tries = 0; delete t.why; }
+  else if (x.act === 'edit' && x.detail) { t.detail = String(x.detail); if (t.status !== 'rodando') { t.status = 'fila'; t.tries = 0; delete t.why; } }
+  else if (x.act === 'mail' && x.text) (conv.coord.mail ||= []).push({ from: 'usuario', to: t.id, text: String(x.text), at: Date.now(), seen: [] });
+  coordSyncTodos(conv); saveConvs(); scheduleRender(); if (S.view === 'coord') coordPageSoon();
+}
+
+function coordEditDialog(conv, t) {
+  const ta = h('textarea.textarea', { rows: 8 }, t.detail || '');
+  const m = modal({ title: L('Editar o pedido de [{0}] {1}', t.id, t.title), wide: true, body: h('div.form', null, ta),
+    foot: [h('button.btn', { type: 'button', onclick: () => m.close() }, L('Cancelar')),
+      h('button.btn.primary', { type: 'button', onclick: () => { coordAct(conv, { act: 'edit', task: t.id, detail: ta.value }); m.close(); } }, L('Salvar'))] });
+}
+
+function coordMsgDialog(conv, t) {
+  const ta = h('textarea.textarea', { rows: 3, placeholder: L('Ex.: use a função X em vez de reescrever') });
+  const m = modal({ title: L('Recado para [{0}] {1}', t.id, t.title), body: h('div.form', null, ta, h('small.muted', null, L('Ele recebe no próximo passo.'))),
+    foot: [h('button.btn', { type: 'button', onclick: () => m.close() }, L('Cancelar')),
+      h('button.btn.primary', { type: 'button', onclick: () => { const v = ta.value.trim(); if (v) coordAct(conv, { act: 'mail', task: t.id, text: v }); m.close(); } }, L('Mandar'))] });
+  setTimeout(() => ta.focus(), 30);
 }
 
 /** Detalhe de uma tarefa: pedido, cada tentativa (quem, passos, relatório) e a revisão. */
