@@ -3218,4 +3218,6 @@ const I18N_EN = {
   "Abrir a página": "Open the page",
   "Miniatura de imagem nas respostas": "Image thumbnail in answers",
   "Quando a resposta usou imagens (capa das páginas lidas, miniaturas da pesquisa, imagens analisadas), uma miniatura aparece no canto da resposta; clicar abre todas.": "When the answer used images (cover of pages read, search thumbnails, analyzed images), a thumbnail appears in the corner of the answer; clicking opens them all.",
+  "{0} de {1} com fonte": "{0} of {1} sourced",
+  "{0} afirmações com fonte": "{0} claims sourced",
 };

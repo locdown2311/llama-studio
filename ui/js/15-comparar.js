@@ -238,13 +238,28 @@ function verifyPanel(conv, b) {
     const list = v.claims.filter((c) => c.status !== 'ok').map((c) => `- ${c.claim} (${lab[c.status]}${c.note ? ': ' + c.note : ''})`).join('\n');
     sendFollowup(conv, L('A verificação contra as páginas lidas apontou estas afirmações da sua última resposta:\n{0}\n\nPesquise e leia fontes para cada uma. Corrija ou remova o que não se confirmar e cite a fonte do que ficar. Reescreva a resposta inteira já corrigida.', list));
   };
-  return h('details.verify' + (bad.length ? '.warn' : '.good'), { open: bad.length > 0 },
-    h('summary', null, ic(bad.length ? 'alert' : 'check'), h('b', null, L('Verificação')), h('span.muted', null, ` ${sum || L('nenhuma afirmação verificável')}`)),
-    h('ul.verify-list', null, v.claims.map((c) => h('li.v-' + c.status, null, h('span.v-tag', null, lab[c.status]), h('span', null, c.claim),
+  // visual limpo: uma linha discreta (só o que tem problema), fechada até clicar; a lista com pontos coloridos
+  // em vez de etiquetas, problemas primeiro
+  const clean = cleanUI();
+  const key = 'verify-' + (b.start ?? '');
+  const probs = n('parcial') + n('sem_fonte') + n('contradiz');
+  const cleanSum = probs
+    ? [n('contradiz') && L('{0} contradiz', n('contradiz')), n('sem_fonte') && L('{0} sem fonte', n('sem_fonte')), n('parcial') && L('{0} em parte', n('parcial'))].filter(Boolean).join(' · ') + ' · ' + L('{0} de {1} com fonte', n('ok'), v.claims.length)
+    : v.claims.length ? L('{0} afirmações com fonte', v.claims.length) : L('nenhuma afirmação verificável');
+  const order = { contradiz: 0, sem_fonte: 1, parcial: 2, ok: 3 };
+  const claims = clean ? [...v.claims].sort((a, c) => (order[a.status] ?? 9) - (order[c.status] ?? 9)) : v.claims;
+  return h('details.verify' + (bad.length ? '.warn' : '.good') + (clean ? '.v-clean' : ''), {
+      open: clean ? S.openTools.has(key) : bad.length > 0,
+      ontoggle: clean ? (e) => { if (e.target.open) S.openTools.add(key); else S.openTools.delete(key); } : null,
+    },
+    clean
+      ? h('summary', null, ic(probs ? 'alert' : 'check'), h('span', null, L('Verificação')), h('span.v-sum', null, cleanSum), h('span.v-chev', { html: svg('chev') }))
+      : h('summary', null, ic(bad.length ? 'alert' : 'check'), h('b', null, L('Verificação')), h('span.muted', null, ` ${sum || L('nenhuma afirmação verificável')}`)),
+    h('ul.verify-list', null, claims.map((c) => h('li.v-' + c.status, { title: lab[c.status] }, clean ? h('span.v-dot') : h('span.v-tag', null, lab[c.status]), h('span', null, c.claim),
       c.note ? h('small.muted', null, ' — ' + c.note) : null,
       c.source && /^https?:/.test(c.source) ? h('a.small', { href: c.source, target: '_blank', rel: 'noopener' }, ' ↗') : null))),
     h('div.verify-acts', null,
-      v.claims.some((c) => c.status !== 'ok') ? h('button.btn.sm', { onclick: fix, disabled: running(conv) }, L('Pedir correção')) : null,
+      v.claims.some((c) => c.status !== 'ok') ? h(clean ? 'button.link.small' : 'button.btn.sm', { onclick: fix, disabled: running(conv) }, L('Pedir correção')) : null,
       h('small.muted', null, v.by ? L('conferido por {0}', v.by) : ''),
       h('span.spacer'),
       h('button.link.small', { onclick: () => { delete last.verify; verifyClaims(conv, b); } }, L('Conferir de novo'))));
