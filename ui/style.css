@@ -154,7 +154,7 @@ svg { display: block; flex: none; width: 16px; height: 16px; }
 /* ------------------------------------------------------------ geral */
 .view { display: none; flex: 1; min-width: 0; }
 .view.active { display: flex; }
-#view-skills.active, #view-mcp.active, #view-settings.active, #view-server.active, #view-personas.active, #view-tools.active, #view-calendar.active { overflow-y: auto; }
+#view-skills.active, #view-mcp.active, #view-settings.active, #view-server.active, #view-personas.active, #view-tools.active, #view-calendar.active, #view-procs.active, #view-artifacts.active, #view-coord.active { overflow-y: auto; }
 
 .btn {
   display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 13px;
