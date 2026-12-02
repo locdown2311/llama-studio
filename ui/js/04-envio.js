@@ -44,6 +44,8 @@ async function send(now) {
     if (busy || conv.bg) { toast(L('Espere esta resposta terminar para começar uma meta.'), 'err'); return; }
     item = goalStart(conv, g);
   }
+  // coordenação rodando: a mensagem vira recado para a equipe na hora
+  if (coordOn(conv) && (busy || conv.bg) && !co && !g && !sp) { coordUserMail(conv, item.content); return; }
   if (busy) { enqueue(conv, { ...item, ...(now ? { now: true } : {}) }); return; }
   // rodando em segundo plano: guarda aqui e manda quando a tarefa terminar (não abre outra tarefa na mesma conversa)
   if (conv.bg) { (conv._bgQueue ||= []).push(item); toast(L('Vai em seguida, quando a tarefa em segundo plano terminar.')); drawBgBar(); return; }

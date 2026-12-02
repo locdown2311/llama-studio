@@ -9,6 +9,9 @@
 
 const COORD_STATUS = { fila: 'na fila', rodando: 'rodando', feita: 'feita', reprovada: 'reprovada', falhou: 'falhou', bloqueada: 'bloqueada' };
 const COORD_ROLES = ['pesquisar', 'implementar', 'testar', 'revisar'];
+/** Passos de cada trabalhador (mesmo numa meta sem limite): tarefa grande demais volta cedo e o coordenador divide. */
+const COORD_STEPS = { pesquisar: 15, implementar: 40, testar: 20, revisar: 15 };
+function coordSteps(role) { const v = Number(S.settings.coordSteps?.[role]); return v > 0 ? v : COORD_STEPS[role] || 20; }
 /** O que o coordenador pode usar: ler um pouco, pesquisar, lembrar, e o quadro. Nada que escreva ou rode. */
 const COORD_KEEP_GROUPS = ['read', 'web', 'history', 'memory', 'kb', 'coord'];
 const COORD_TOOLS = new Set(['list_directory', 'read_file', 'search_files', 'web_search', 'web_fetch', 'recall_history', 'memory', 'search_knowledge', 'coord_plan', 'coord_run']);
@@ -31,7 +34,7 @@ function coordStart(conv, g) {
   S.coordView = conv.id; // abre direto no painel da equipe
   const item = goalStart(conv, g);
   const shown = L('Coordenar: {0}', g.text) + (g.check ? '\n' + L('Conferência: o comando `{0}` precisa terminar sem erro.', g.check) : '');
-  const how = L('Você é o coordenador: não edita arquivos nem roda comandos, delega. Leia só o necessário para planejar (de preferência mande uma tarefa de pesquisar). Monte com coord_plan um quadro que cubra o objetivo INTEIRO, em tarefas pequenas e verificáveis, cada uma com papel, detalhe completo (o trabalhador não vê esta conversa), dependências e, para implementar, os arquivos que ela pode mexer. Execute com coord_run, leia os relatórios, corrija o plano (tarefas novas ou detalhes melhores para as reprovadas) e rode de novo. Termine com testar e um resumo do que foi feito e do que falta. Ninguém está olhando: não pergunte, decida e siga.');
+  const how = L('Você é o coordenador: não edita arquivos nem roda comandos, delega. Leia só o necessário para planejar. Monte com coord_plan um quadro que cubra o objetivo INTEIRO, em tarefas pequenas e verificáveis, cada uma com papel, detalhe completo (o trabalhador não vê esta conversa), dependências e, para implementar, os arquivos que ela pode mexer. Divida bem: cada trabalhador tem poucos passos, então uma tarefa de pesquisar cobre UMA fonte ou pergunta (uma pasta, um formato, um site), nunca \"a pasta inteira e a web\"; prefira de 3 a 8 tarefas pequenas em paralelo a 2 grandes, e diga em cada uma onde procurar e o que trazer no relatório. Execute com coord_run, leia os relatórios (eles dizem o que ficou faltando), corrija o plano com tarefas novas e rode de novo. Termine com testar e um resumo do que foi feito e do que falta. Ninguém está olhando: não pergunte, decida e siga.');
   // na conversa aparece só o pedido; as instruções vão junto para o modelo (como no /spec)
   return { ...item, content: shown, parts: [{ t: 'text', v: shown }], specNote: how, coord: true };
 }
@@ -101,7 +104,7 @@ function coordClash(ws, a, b) {
 
 function coordWorkerTask(conv, t, feedback) {
   const head = {
-    pesquisar: L('Papel: pesquisador. Investigue e relate; não altere nada.'),
+    pesquisar: L('Papel: pesquisador. Investigue e relate; não altere nada. Achou algo que outra tarefa da equipe vai precisar (um caminho, um formato, um nome)? Mande já com team_message, sem esperar o fim.'),
     implementar: L('Papel: implementador. Faça a mudança só nos arquivos permitidos, compile ou teste o que mexeu com run_command e relate o que mudou.'),
     testar: L('Papel: testador. Rode o build e os testes (run_command), confira o comportamento pedido e relate o que passou e o que falhou, com a saída relevante. Não altere arquivos.'),
     revisar: L('Papel: revisor. Confira se o pedido foi cumprido, lendo o código e rodando o que precisar. Não altere arquivos.'),
@@ -151,7 +154,7 @@ async function coordRun(args, tctx, tmsg) {
   const work = async (t, s, apiId, text, ctx = wctx, team = t.id) => {
     s.status = 'running'; s.t0 = Date.now(); scheduleRender();
     let r;
-    try { r = await runExplorer({ task: text + coordTeamBrief(conv, t), files: t.role === 'implementar' ? t.files : [], cmd: t.role !== 'pesquisar', team: { conv, id: team } }, ctx, s, apiId, tmsg, `[${t.id}]`); }
+    try { r = await runExplorer({ task: text + coordTeamBrief(conv, t) + '\n\n' + L('Você tem até {0} passos. Se não der para terminar, pare antes e diga no relatório o que já tem e o que ficou faltando (o coordenador cria outra tarefa).', coordSteps(t.role)), files: t.role === 'implementar' ? t.files : [], cmd: t.role !== 'pesquisar', team: { conv, id: team }, maxSteps: coordSteps(t.role) }, ctx, s, apiId, tmsg, `[${t.id}]`); }
     catch (e) { if (tctx.signal.aborted) throw e; r = { content: String(e.message || e), isError: true }; }
     s.status = r.isError ? 'error' : 'ok'; s.content = r.content; s.t1 = Date.now(); scheduleRender();
     return r;
@@ -220,7 +223,7 @@ async function coordRun(args, tctx, tmsg) {
     + (t.isoNote ? `\n\n_${t.isoNote}_` : '')).join('\n\n---\n\n');
   const toMe = (conv.coord.mail || []).filter((x) => x.to === 'coordenador' && !x.read);
   toMe.forEach((x) => { x.read = true; });
-  const mailTxt = toMe.length ? '\n\n---\n\n' + L('Mensagens dos trabalhadores para você:') + '\n' + toMe.map((x) => `- [${x.from}] ${x.text}`).join('\n') : '';
+  const mailTxt = toMe.length ? '\n\n---\n\n' + L('Mensagens dos trabalhadores para você:') + '\n' + toMe.map((x) => `- [${x.from === 'usuario' ? L('usuário') : x.from}] ${x.text}`).join('\n') : '';
   return { content: reports + mailTxt + '\n\n---\n\n' + L('Quadro:') + '\n' + coordBoardText(conv) + '\n\n' + L('Corrija o plano para o que falhou ou foi reprovado (coord_plan com detalhe novo) e rode de novo; quando tudo estiver feito, teste e resuma.'), isError: false };
 }
 
@@ -340,9 +343,11 @@ function drawCoordView(conv = cur(), box = $('#coord-view')) {
     const list = tasks.filter((t) => st.includes(t.status));
     return h('div.cv-col.c-' + k, null, h('h3', null, title, h('span.proc-n', null, String(list.length))), ...list.map(card));
   }));
-  const mail = (co.mail || []).slice(-12).reverse();
-  const mailBox = mail.length ? h('div.cv-mail', null, h('h3', null, L('Recados da equipe'), h('span.proc-n', null, String((co.mail || []).length))),
-    ...mail.map((x) => h('div.cv-msg', null, h('span.cv-id', null, x.from), h('span.muted', null, '→ ' + x.to), h('span', null, x.text), h('span.muted.cv-when', null, fmtStamp(x.at))))) : null;
+  // o seu recado vai em duas cópias (equipe e coordenador): no painel aparece uma só
+  const mail = (co.mail || []).filter((x) => !(x.from === 'usuario' && x.to === 'coordenador')).slice(-12).reverse();
+  const mailBox = mail.length || co.status === 'active' ? h('div.cv-mail', null, h('h3', null, L('Recados da equipe'), h('span.proc-n', null, String((co.mail || []).length))),
+    ...(mail.length ? mail.map((x) => h('div.cv-msg', null, h('span.cv-id', null, x.from === 'usuario' ? L('você') : x.from), h('span.muted', null, '→ ' + x.to), h('span', null, x.text), h('span.muted.cv-when', null, fmtStamp(x.at))))
+      : [h('p.muted.small', { style: { margin: 0 } }, L('Nenhum recado até agora. O que você escrever na caixa de mensagem enquanto a equipe trabalha chega a todos.'))])) : null;
   box.replaceChildren(head, grid, ...(mailBox ? [mailBox] : []));
 }
 
@@ -399,7 +404,7 @@ function coordInbox(conv, me) {
     if ((x.seen ||= []).includes(me)) continue;
     x.seen.push(me); out.push(x);
   }
-  return out.length ? L('Recados da equipe:') + '\n' + out.map((x) => `- [${x.from}] ${x.text}`).join('\n') : '';
+  return out.length ? L('Recados da equipe:') + '\n' + out.map((x) => `- [${x.from === 'usuario' ? L('usuário (siga o que ele pedir)') : x.from}] ${x.text}`).join('\n') : '';
 }
 
 /** O que o trabalhador sabe da equipe ao começar: quem mais está trabalhando e em quê. */
@@ -462,4 +467,26 @@ async function coordWtMerge(tctx, iso, t) {
 
 async function coordWtClose(tctx, iso) {
   await coordSh(tctx, iso.top, `git worktree remove --force ${qp(iso.dir)}`);
+}
+
+/* ---- você fala com a equipe enquanto ela trabalha ----
+   Com a coordenação rodando, o que você manda vira recado para todos os trabalhadores (entra no próximo passo de
+   cada um) e para o coordenador (vai junto com os relatórios), em vez de esperar a rodada acabar. Em segundo plano,
+   segue pelo mesmo canal das permissões até o executor. */
+function coordUserMail(conv, text) {
+  text = String(text || '').trim();
+  if (!text) return false;
+  const add = (c) => { (c.coord.mail ||= []).push({ from: 'usuario', to: 'todos', text, at: Date.now(), seen: [] }, { from: 'usuario', to: 'coordenador', text, at: Date.now(), seen: [] }); saveConvs(); scheduleRender(); };
+  if (conv.bg && !EXECUTOR) api('/api/jobs/answer', { mail: { conv: conv.id, text } }).catch(() => {});
+  add(conv);
+  toast(L('Recado entregue à equipe: cada trabalhador recebe no próximo passo e o coordenador junto com os relatórios.'));
+  return true;
+}
+/** No executor: recado que veio da tela. */
+function coordMailIn(x) {
+  const c = S.convs.find((y) => y.id === x.conv);
+  if (!c?.coord) return;
+  if ((c.coord.mail || []).some((m) => m.from === 'usuario' && m.text === x.text && Date.now() - m.at < 60000)) return;
+  (c.coord.mail ||= []).push({ from: 'usuario', to: 'todos', text: x.text, at: Date.now(), seen: [] }, { from: 'usuario', to: 'coordenador', text: x.text, at: Date.now(), seen: [] });
+  saveConvs();
 }

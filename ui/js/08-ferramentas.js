@@ -583,7 +583,7 @@ async function runExplorerInner(args, tctx, tmsg, apiId, root = tmsg, who = '') 
     if (no) return { content: no, isError: true };
     return execTool('run_command', a, info, tctx, {});
   };
-  const max = typeof autonomous === 'function' && autonomous(tctx.conv) ? AUTO_STEPS : Math.max(3, Number(S.settings.explorerSteps) || 20);
+  const max = args.maxSteps > 0 ? args.maxSteps : typeof autonomous === 'function' && autonomous(tctx.conv) ? AUTO_STEPS : Math.max(3, Number(S.settings.explorerSteps) || 20);
   const seen = new Map(); // mesma chamada com os mesmos argumentos repetida: hora de fechar o relatório
   let loop = false;
   for (let step = 0; step <= max; step++) {

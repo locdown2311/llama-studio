@@ -1306,7 +1306,8 @@ function execTick() {
         const run = EXEC.running.get(x.stop);
         const c = S.convs.find((y) => y.id === x.stop);
         if (run && c) { run.stopped = true; stop(c); }
-      } else if (x.id) { const fn = S.approvals.get(x.id); if (fn) { S.approvals.delete(x.id); fn(x.a); } }
+      } else if (x.mail) coordMailIn(x.mail);
+      else if (x.id) { const fn = S.approvals.get(x.id); if (fn) { S.approvals.delete(x.id); fn(x.a); } }
     }
   }, 1500);
 }
