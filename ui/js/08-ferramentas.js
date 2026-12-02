@@ -518,11 +518,15 @@ async function runExplorerInner(args, tctx, tmsg, apiId, root = tmsg, who = '') 
   // trabalhador do coordenador (implementar/testar/revisar): também roda comandos (build, testes)
   const cmd = args.cmd === true && tctx.groups.includes('shell') && !tctx.plan;
   if (cmd) only.push('run_command');
+  // trabalhador do coordenador: recados para o resto da equipe
+  const team = args.team?.conv?.coord ? args.team : null;
+  if (team) only.push('team_message');
   if (writer) {
     if (tctx.groups.includes('write')) only.push('write_file', 'create_directory');
     if (tctx.groups.includes('edit')) only.push('edit_file', 'apply_edit');
   }
   const { tools } = await api('/api/tools', { groups: ['read', 'web', 'browser', 'history', ...(writer ? ['write', 'edit'] : []), ...(cmd ? ['shell'] : [])], mcp: [], skills: [], only });
+  if (team) tools.push(COORD_MAIL_TOOL);
   // conectores da conversa (decompilador, debugger...): o explorador usa as ferramentas que só leem
   const mcpMeta = {};
   if (tctx.mcp?.length) {
@@ -586,6 +590,8 @@ async function runExplorerInner(args, tctx, tmsg, apiId, root = tmsg, who = '') 
     if (tctx.signal.aborted) return { content: 'Cancelado.', isError: true };
     const last = step === max || loop;
     if (last) msgs.push({ role: 'user', content: loop ? L('Você está repetindo as mesmas chamadas. Escreva agora o relatório final com o que já encontrou.') : L('Limite de passos atingido. Escreva agora o relatório final com o que já encontrou.') });
+    // recados que chegaram da equipe entram antes do próximo passo
+    if (team && !last) { const inbox = coordInbox(team.conv, team.id); if (inbox) msgs.push({ role: 'user', content: inbox }); }
     const m = { content: '', reasoning: '', tool_calls: [] };
     tmsg.steps = step + 1; tmsg.stepAt = Date.now(); tmsg.doing = '';
     await teamStep(st, msgs, last ? [] : tools, m, tctx, tmsg);
@@ -614,6 +620,7 @@ async function runExplorerInner(args, tctx, tmsg, apiId, root = tmsg, who = '') 
       const run = () => (t.bad ? Promise.resolve({ content: t.bad, isError: true }) : !only.includes(t.function.name) ? Promise.resolve({ content: L('Ferramenta não disponível para o subagente. Use uma destas: {0}', only.join(', ')), isError: true })
         : FILE_MUT.has(t.function.name) ? write(t.function.name, a)
         : t.function.name === 'run_command' ? runCmd(a)
+        : t.function.name === 'team_message' && team ? Promise.resolve(coordMail(team.conv, team.id, a.to, a.text))
         : execTool(t.function.name, a, mcpMeta[t.function.name] || {}, tctx, {}))
         .then((r) => { results[i] = r; st.status = r.isError ? 'error' : 'ok'; scheduleRender(); });
       if (PARALLEL_READS.has(t.function.name)) pend.push(run());

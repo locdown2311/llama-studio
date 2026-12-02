@@ -2543,3 +2543,8 @@ details.verify.warn summary svg { color: var(--warn); }
 .cv-rev.ok { color: var(--ok); } .cv-rev.bad { color: var(--err); }
 .cv-modal { display: flex; flex-direction: column; gap: 10px; }
 .cv-try { border-top: 1px solid var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.cv-mail { background: var(--side); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+.cv-mail h3 { margin: 0 0 2px; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; display: flex; gap: 6px; align-items: center; }
+.cv-msg { display: flex; gap: 8px; font-size: 12.5px; align-items: baseline; }
+.cv-msg > span:nth-child(3) { flex: 1; min-width: 0; }
+.cv-when { font-size: 11px; flex: none; }

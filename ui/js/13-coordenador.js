@@ -19,11 +19,15 @@ function coordOn(conv) { return conv?.coord?.status === 'active'; }
 function parseCoord(raw) {
   const m = String(raw || '').trim().match(/^\/(?:coordenar|coord|coordinate)(?=\s|$)/i);
   if (!m) return null;
-  return parseGoal(String(raw).trim().replace(/^\/\S+/, '/meta'));
+  let isolate = S.settings.coordIsolate === true;
+  const txt = String(raw).trim().replace(/^\/\S+/, '/meta').replace(/--(?:isolar|isolate)\b/i, () => { isolate = true; return ''; }).replace(/--(?:junto|shared)\b/i, () => { isolate = false; return ''; });
+  const g = parseGoal(txt);
+  if (g) g.isolate = isolate;
+  return g;
 }
 
 function coordStart(conv, g) {
-  conv.coord = { text: g.text, at: Date.now(), tasks: [], status: 'active' };
+  conv.coord = { text: g.text, at: Date.now(), tasks: [], status: 'active', isolate: !!g.isolate, mail: [] };
   S.coordView = conv.id; // abre direto no painel da equipe
   const item = goalStart(conv, g);
   const shown = L('Coordenar: {0}', g.text) + (g.check ? '\n' + L('Conferência: o comando `{0}` precisa terminar sem erro.', g.check) : '');
@@ -144,21 +148,40 @@ async function coordRun(args, tctx, tmsg) {
     tmsg.subs.push(s); scheduleRender();
     return s;
   };
-  const work = async (t, s, apiId, text) => {
+  const work = async (t, s, apiId, text, ctx = wctx, team = t.id) => {
     s.status = 'running'; s.t0 = Date.now(); scheduleRender();
     let r;
-    try { r = await runExplorer({ task: text, files: t.role === 'implementar' ? t.files : [], cmd: t.role !== 'pesquisar' }, wctx, s, apiId, tmsg, `[${t.id}]`); }
+    try { r = await runExplorer({ task: text + coordTeamBrief(conv, t), files: t.role === 'implementar' ? t.files : [], cmd: t.role !== 'pesquisar', team: { conv, id: team } }, ctx, s, apiId, tmsg, `[${t.id}]`); }
     catch (e) { if (tctx.signal.aborted) throw e; r = { content: String(e.message || e), isError: true }; }
     s.status = r.isError ? 'error' : 'ok'; s.content = r.content; s.t1 = Date.now(); scheduleRender();
     return r;
   };
   const runTask = async (t, apiId) => {
     t.status = 'rodando'; coordSyncTodos(conv); saveConvs();
+    // cópia própria do repositório para quem implementa (com --isolar): build e testes não se atrapalham
+    let iso = null;
+    if (conv.coord.isolate && t.role === 'implementar') {
+      iso = await coordWtOpen(tctx, t);
+      if (iso.err) { t.isoNote = iso.err; iso = null; }
+    }
+    const ctx = iso ? { ...wctx, ws: iso.ws } : wctx;
+    try { await runTaskIn(t, apiId, ctx); }
+    finally {
+      if (iso) {
+        let keep = false;
+        if (t.status === 'feita') { const m = await coordWtMerge(tctx, iso, t); if (!m.ok) { t.status = 'falhou'; t.why = m.why; keep = !!m.keep; } else t.merged = m.files; }
+        if (!keep) await coordWtClose(tctx, iso);
+      }
+    }
+    ran.push(t);
+    coordSyncTodos(conv); saveConvs(); scheduleRender();
+  };
+  const runTaskIn = async (t, apiId, ctx) => {
     let feedback = '';
     for (;;) {
       t.tries = (t.tries || 0) + 1;
       const s = sub(t, { pesquisar: L('Pesquisa'), implementar: L('Implementação'), testar: L('Teste'), revisar: L('Revisão') }[t.role]);
-      const r = await work(t, s, apiId, coordWorkerTask(conv, t, feedback));
+      const r = await work(t, s, apiId, coordWorkerTask(conv, t, feedback), ctx);
       t.report = r.content; t.by = teamBy(s);
       if (r.isError) { t.status = 'falhou'; t.why = clipText(r.content, 160); break; }
       if (t.role !== 'implementar') {
@@ -168,7 +191,7 @@ async function coordRun(args, tctx, tmsg) {
       }
       // revisão independente de toda implementação
       const rs = sub(t, L('Revisão'));
-      const rv = await work({ ...t, role: 'revisar' }, rs, coordReviewerApi(apiId), coordReviewTask(conv, t, r.content));
+      const rv = await work({ ...t, role: 'revisar' }, rs, coordReviewerApi(apiId), coordReviewTask(conv, t, r.content), ctx, t.id + '-rev');
       const verdict = String(rv.content || '');
       t.review = clipText(verdict, 4000); t.reviewBy = teamBy(rs);
       const bad = !rv.isError && /(?:VEREDITO|VERDICT):\s*(?:REPROVADO|REJECTED)/i.test(verdict);
@@ -176,8 +199,6 @@ async function coordRun(args, tctx, tmsg) {
       feedback = verdict.split(/(?:VEREDITO|VERDICT):\s*(?:REPROVADO|REJECTED)\s*[-:—]?\s*/i)[1] || verdict;
       if (t.tries >= 2) { t.status = 'reprovada'; t.why = clipText(feedback, 200); break; }
     }
-    ran.push(t);
-    coordSyncTodos(conv); saveConvs(); scheduleRender();
   };
   for (let wave = 0; wave < 50 && !tctx.signal.aborted; wave++) {
     // dependência que não vai mais acontecer: a tarefa fica bloqueada
@@ -195,8 +216,12 @@ async function coordRun(args, tctx, tmsg) {
   if (tctx.signal.aborted) return { content: 'Cancelado.', isError: true };
   if (!ran.length) return { content: L('Nada para rodar: nenhuma tarefa na fila com as dependências feitas.') + '\n\n' + coordBoardText(conv), isError: false };
   const reports = ran.map((t) => `## [${t.id}] ${t.title} (${t.role} · ${t.by || ''}) — ${L(COORD_STATUS[t.status] || t.status)}\n${clipText(t.report || '', 3500)}`
-    + (t.review ? `\n\n**${L('Revisão')} (${t.reviewBy || ''}):** ${clipText(t.review, 1500)}` : '')).join('\n\n---\n\n');
-  return { content: reports + '\n\n---\n\n' + L('Quadro:') + '\n' + coordBoardText(conv) + '\n\n' + L('Corrija o plano para o que falhou ou foi reprovado (coord_plan com detalhe novo) e rode de novo; quando tudo estiver feito, teste e resuma.'), isError: false };
+    + (t.review ? `\n\n**${L('Revisão')} (${t.reviewBy || ''}):** ${clipText(t.review, 1500)}` : '')
+    + (t.isoNote ? `\n\n_${t.isoNote}_` : '')).join('\n\n---\n\n');
+  const toMe = (conv.coord.mail || []).filter((x) => x.to === 'coordenador' && !x.read);
+  toMe.forEach((x) => { x.read = true; });
+  const mailTxt = toMe.length ? '\n\n---\n\n' + L('Mensagens dos trabalhadores para você:') + '\n' + toMe.map((x) => `- [${x.from}] ${x.text}`).join('\n') : '';
+  return { content: reports + mailTxt + '\n\n---\n\n' + L('Quadro:') + '\n' + coordBoardText(conv) + '\n\n' + L('Corrija o plano para o que falhou ou foi reprovado (coord_plan com detalhe novo) e rode de novo; quando tudo estiver feito, teste e resuma.'), isError: false };
 }
 
 /** Fim da meta: o modo coordenador acaba junto. */
@@ -274,6 +299,7 @@ function drawCoordView() {
       runN ? h('span.run', null, L('{0} rodando', runN)) : null,
       bad ? h('span.bad', null, L('{0} com problema', bad)) : null,
       apis.size ? h('span', null, L('APIs: {0}', [...apis].join(', '))) : null,
+      co.isolate ? h('span', { title: L('Cada implementação trabalha numa cópia própria do repositório (git worktree)') }, L('cópias isoladas')) : null,
       phase ? h('span', null, phase) : null,
       h('span.spacer'),
       h('span.muted', null, coordDur((co.endedAt || Date.now()) - co.at))));
@@ -307,6 +333,7 @@ function drawCoordView() {
       now ? h('div.cv-doing', null, h('span', { html: svg('loader', 'spin') }), ' ', s.doing || lastStep?.summary || L('pensando')) : null,
       t.deps?.length && t.status === 'fila' ? h('div.cv-sub', null, L('depois de {0}', t.deps.join(', '))) : null,
       t.files?.length ? h('div.kb-files', null, t.files.slice(0, 3).map((f) => h('span.kb-file', null, basename(f))), t.files.length > 3 ? h('span.kb-file', null, '+' + (t.files.length - 3)) : null) : null,
+      now && t.wt ? h('div.cv-sub', null, L('numa cópia própria do repositório')) : null,
       t.status === 'feita' && t.role === 'implementar' && reviews.length ? h('div.cv-rev.ok', null, h('span', { html: svg('check') }), L('revisado por {0}', reviews.at(-1).runOn?.api || '') + (rej ? ' · ' + L('após correção') : '')) : null,
       t.why && t.status !== 'feita' ? h('div.cv-rev.bad', null, h('span', { html: svg('alert') }), t.why) : null);
   };
@@ -314,7 +341,10 @@ function drawCoordView() {
     const list = tasks.filter((t) => st.includes(t.status));
     return h('div.cv-col.c-' + k, null, h('h3', null, title, h('span.proc-n', null, String(list.length))), ...list.map(card));
   }));
-  box.replaceChildren(head, grid);
+  const mail = (co.mail || []).slice(-12).reverse();
+  const mailBox = mail.length ? h('div.cv-mail', null, h('h3', null, L('Recados da equipe'), h('span.proc-n', null, String((co.mail || []).length))),
+    ...mail.map((x) => h('div.cv-msg', null, h('span.cv-id', null, x.from), h('span.muted', null, '→ ' + x.to), h('span', null, x.text), h('span.muted.cv-when', null, fmtStamp(x.at))))) : null;
+  box.replaceChildren(head, grid, ...(mailBox ? [mailBox] : []));
 }
 
 /** Detalhe de uma tarefa: pedido, cada tentativa (quem, passos, relatório) e a revisão. */
@@ -323,9 +353,114 @@ function coordTaskModal(conv, t) {
   const body = h('div.cv-modal', null,
     h('div.cv-meta', null, h('span.cv-role', null, t.role), h('span', null, L(COORD_STATUS[t.status] || t.status)), t.deps?.length ? h('span', null, L('depois de {0}', t.deps.join(', '))) : null, t.files?.length ? h('span', null, t.files.join(', ')) : null),
     h('div.tool-sec-label', null, L('Pedido')), h('div.md', { html: md(t.detail || '') }),
+    ...(() => { const ms = (conv.coord.mail || []).filter((x) => x.from === t.id || x.to === t.id || x.from === t.id + '-rev'); return ms.length ? [h('div.tool-sec-label', null, L('Recados')), ...ms.map((x) => h('div.cv-msg', null, h('span.cv-id', null, x.from), h('span.muted', null, '→ ' + x.to), h('span', null, x.text)))] : []; })(),
+    t.merged?.length ? h('div.cv-sub', null, L('Trazido da cópia para a sua pasta: {0}', t.merged.join(', '))) : null,
     ...ss.map((s) => h('div.cv-try', null,
       h('div.tool-sec-label', null, `${s.kind || ''} · ${s.runOn ? teamBy(s) : ''} · ${s.status === 'running' ? L('trabalhando') : s.status === 'error' ? L('falhou') : L('terminou')}${s.t0 ? ' · ' + coordDur((s.t1 || Date.now()) - s.t0) : ''}`),
       (s._sub || s.sub || []).length ? h('div.substeps', null, ...(s._sub || s.sub).map((st) => h('div.substep.s-' + st.status, null, h('span', { html: svg(st.status === 'running' ? 'loader' : st.status === 'error' ? 'alert' : 'check', st.status === 'running' ? 'spin' : '') }), h('span.ss-name', null, st.name), h('span.ss-sub', null, st.summary || '')))) : null,
       s.content ? h('div.md.report', { html: md(s.content) }) : null)));
   modal({ title: `[${t.id}] ${t.title}`, wide: true, body });
+}
+
+/* ============================================================ equipe: mensagens entre trabalhadores
+   Cada trabalhador recebe team_message: manda um recado para outra tarefa (pelo id), para todos ou para o
+   coordenador. O recado entra no próximo passo de quem recebe (se ainda estiver trabalhando) e fica no painel;
+   os do coordenador vão junto com os relatórios. */
+const COORD_MAIL_TOOL = {
+  type: 'function',
+  function: {
+    name: 'team_message',
+    description: L('Manda um recado curto para outro membro da equipe: o id de outra tarefa (quem está fazendo ela recebe no próximo passo), "todos" ou "coordenador". Use para avisar algo que afeta o trabalho do outro (uma interface que você criou ou mudou, um arquivo que ele vai precisar, um problema que achou). Não use para conversa à toa.'),
+    parameters: { type: 'object', properties: { to: { type: 'string', description: L('id da tarefa, "todos" ou "coordenador"') }, text: { type: 'string' } }, required: ['to', 'text'] },
+  },
+};
+
+function coordMail(conv, from, to, text) {
+  const co = conv.coord;
+  if (!co) return { content: L('Sem equipe.'), isError: true };
+  to = String(to || '').trim().replace(/^\[|\]$/g, '');
+  text = String(text || '').trim().slice(0, 1500);
+  if (!text) return { content: L('Recado vazio.'), isError: true };
+  const known = to === 'todos' || to === 'all' || to === 'coordenador' || to === 'coordinator' || coordFind(conv, to);
+  if (!known) return { content: L('Não existe a tarefa {0}. Tarefas: {1}', to, (co.tasks || []).map((t) => t.id).join(', ')), isError: true };
+  const norm = to === 'all' ? 'todos' : to === 'coordinator' ? 'coordenador' : to;
+  (co.mail ||= []).push({ from, to: norm, text, at: Date.now(), seen: [] });
+  if (co.mail.length > 200) co.mail.splice(0, co.mail.length - 200);
+  saveConvs(); scheduleRender();
+  return { content: norm === 'coordenador' ? L('Recado guardado: o coordenador recebe junto com os relatórios.') : L('Recado entregue.'), isError: false };
+}
+
+/** Recados novos para este trabalhador (por tarefa; a revisão de uma tarefa recebe os da tarefa também). */
+function coordInbox(conv, me) {
+  const base = String(me).replace(/-rev$/, '');
+  const out = [];
+  for (const x of conv.coord?.mail || []) {
+    if (x.from === me || x.from === base) continue;
+    if (!(x.to === base || x.to === 'todos')) continue;
+    if ((x.seen ||= []).includes(me)) continue;
+    x.seen.push(me); out.push(x);
+  }
+  return out.length ? L('Recados da equipe:') + '\n' + out.map((x) => `- [${x.from}] ${x.text}`).join('\n') : '';
+}
+
+/** O que o trabalhador sabe da equipe ao começar: quem mais está trabalhando e em quê. */
+function coordTeamBrief(conv, t) {
+  const others = (conv.coord?.tasks || []).filter((x) => x.id !== t.id && ['rodando', 'fila', 'feita'].includes(x.status));
+  if (!others.length) return '';
+  return '\n\n' + L('Equipe (outras tarefas): {0}', others.slice(0, 15).map((x) => `[${x.id}] ${x.title} (${x.role}, ${L(COORD_STATUS[x.status] || x.status)}${x.files?.length ? ', ' + x.files.join(', ') : ''})`).join('; '))
+    + '\n' + L('Se algo do seu trabalho afetar outra tarefa, avise com team_message.');
+}
+
+/* ============================================================ cópia própria do repositório (git worktree)
+   Com --isolar, quem implementa trabalha numa worktree feita do estado atual da pasta (inclusive o que ainda não
+   foi commitado, via "git stash create"). Aprovada a tarefa, as mudanças voltam para a sua pasta como um patch
+   (git apply), sem commit no seu branch. Se não for repositório git, segue na pasta compartilhada. */
+async function coordSh(tctx, ws, command) {
+  try {
+    const r = await api('/api/tools/call', { name: 'run_command', arguments: { command }, ws, run: tctx.conv?.id }, { signal: tctx.signal });
+    const txt = String(r.content || '');
+    const m = txt.match(/^\[(?:código de saída|exit code) (\S+)/);
+    let body = txt.replace(/^\[[^\]]*\]\n?/, '');
+    if (/^\((?:sem saída|no output)\)$/.test(body.trim())) body = '';
+    const [out, err = ''] = body.split(/\n?\[stderr\]\n/);
+    return { ok: !r.isError && (!m || m[1] === '0'), out: out.trim(), err: err.trim() };
+  } catch (e) { return { ok: false, out: String(e.message || e) }; }
+}
+const qp = (p) => '"' + String(p).replace(/"/g, '') + '"';
+
+async function coordWtOpen(tctx, t) {
+  const ws = tctx.ws;
+  const root = await coordSh(tctx, ws, 'git rev-parse --show-toplevel');
+  if (!root.ok || !root.out) return { err: L('Não é um repositório git: a tarefa rodou na pasta compartilhada.') };
+  const top = root.out.split('\n').pop().trim();
+  const pre = (await coordSh(tctx, ws, 'git rev-parse --show-prefix')).out.split('\n').pop().trim().replace(/[\\/]+$/, '');
+  const common = (await coordSh(tctx, ws, 'git rev-parse --path-format=absolute --git-common-dir')).out.split('\n').pop().trim();
+  // o estado atual da pasta (arquivos rastreados, com o que não foi commitado); limpo = HEAD
+  let base = (await coordSh(tctx, top, 'git stash create')).out.split('\n').pop().trim();
+  if (!/^[0-9a-f]{7,40}$/.test(base)) base = (await coordSh(tctx, top, 'git rev-parse HEAD')).out.split('\n').pop().trim();
+  if (!/^[0-9a-f]{7,40}$/.test(base)) return { err: L('Repositório sem nenhum commit: a tarefa rodou na pasta compartilhada.') };
+  const dir = `${common || top + '/.git'}/studio-wt/${String(tctx.conv.id).slice(-8)}-${t.id}-${Date.now().toString(36)}`;
+  const add = await coordSh(tctx, top, `git worktree add --detach ${qp(dir)} ${base}`);
+  if (!add.ok) return { err: L('Não consegui criar a cópia (git worktree): {0}. A tarefa rodou na pasta compartilhada.', clipText(add.err || add.out, 200)) };
+  t.wt = dir;
+  return { top, dir, base, ws: pre ? dir + '/' + pre : dir };
+}
+
+/** Traz as mudanças aprovadas da cópia para a pasta (patch). */
+async function coordWtMerge(tctx, iso, t) {
+  await coordSh(tctx, iso.dir, 'git add -A');
+  const st = await coordSh(tctx, iso.dir, `git diff --cached --name-only ${iso.base}`);
+  const files = st.out.split('\n').map((x) => x.trim()).filter(Boolean);
+  if (!files.length) return { ok: true, files: [] };
+  const patch = `${iso.dir}/.studio.patch`;
+  const d = await coordSh(tctx, iso.dir, `git diff --cached --binary --output=${qp(patch)} ${iso.base}`);
+  if (!d.ok) return { ok: false, why: L('Não consegui gerar o patch: {0}', clipText(d.err || d.out, 160)) };
+  const ap = await coordSh(tctx, iso.top, `git apply --whitespace=nowarn ${qp(patch)}`);
+  if (!ap.ok) return { ok: false, keep: true, why: L('As mudanças não encaixaram na sua pasta (alguém mexeu nos mesmos arquivos?). A cópia ficou em {0} (patch: .studio.patch).', iso.dir) };
+  if (tctx.ws === S.ws.path) for (const f of files) markFresh(f);
+  return { ok: true, files };
+}
+
+async function coordWtClose(tctx, iso) {
+  await coordSh(tctx, iso.top, `git worktree remove --force ${qp(iso.dir)}`);
 }
