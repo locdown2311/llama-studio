@@ -277,6 +277,8 @@ function convRow(c, nested) {
         )
       : null,
 
+    cleanUI() ? h("span.conv-ico", { html: svg(c.coord ? "users" : "chat") }) : null,
+
     h("span.conv-name", null, c.title),
 
     convState(c),
@@ -736,7 +738,8 @@ function renderConvList() {
 
   const curProj = projectOf(cur());
 
-  const tb = tagBar();
+  // etiquetas: no visual limpo, a faixa só aparece com um filtro ligado (o filtro continua no menu das etiquetas)
+  const tb = cleanUI() && !tf ? null : tagBar();
   if (tb) box.append(tb);
 
   // projetos
@@ -764,9 +767,16 @@ function renderConvList() {
         )
       );
 
-    for (const p of [...S.projects].sort((a, b) =>
-      a.name.localeCompare(b.name, LOCALE)
-    )) {
+    // visual limpo: os projetos mais recentes primeiro e só alguns, com "ver todos"
+    const lastOf = (p) => Math.max(0, ...S.convs.filter((c) => c.projectId === p.id).map((c) => c.updatedAt || 0));
+    let projList = cleanUI() && !q && !tf
+      ? [...S.projects].sort((a, b) => lastOf(b) - lastOf(a))
+      : [...S.projects].sort((a, b) => a.name.localeCompare(b.name, LOCALE));
+    const PROJ_N = 6;
+    const extra = cleanUI() && !q && !tf && !S.allProj ? Math.max(0, projList.length - PROJ_N) : 0;
+    if (extra) projList = projList.filter((p, i) => i < PROJ_N || p.id === curProj?.id || S.convs.some((c) => c.projectId === p.id && running(c)));
+    const moreBtn = extra ? h("button.side-empty.link.proj-more", { onclick: () => { S.allProj = true; renderConvList(); } }, L("Ver todos os projetos ({0})", S.projects.length)) : cleanUI() && S.allProj && S.projects.length > PROJ_N && !q && !tf ? h("button.side-empty.link.proj-more", { onclick: () => { S.allProj = false; renderConvList(); } }, L("Mostrar só os recentes")) : null;
+    for (const p of projList) {
       const convs = S.convs
         .filter((c) => c.projectId === p.id && match(c))
         .sort((a, b) => b.updatedAt - a.updatedAt);
@@ -850,6 +860,7 @@ function renderConvList() {
           );
       }
     }
+    if (moreBtn) box.append(moreBtn);
   }
 
   // conversas sem projeto
@@ -1808,6 +1819,7 @@ let FROZEN_PEND = [];
 
 function frozenPh(real) {
   const ph = document.createElement(real.nodeName);
+  ph.className = 'tl-item'; // achável por unfreeze mesmo dentro de um grupo de passos
   ph._frz = real;
   return ph;
 }
@@ -3123,7 +3135,9 @@ function renderAI(b, conv, isLast) {
         h("div.think-body", { dataset: { key } }, think.trim())
       );
 
-      steps.push(tlItem("think" + (thinkingNow ? ".now" : ""), ic("brain"), d));
+      const ti = tlItem("think" + (thinkingNow ? ".now" : ""), ic("brain"), d);
+      ti._meta = { kind: "think", now: !!thinkingNow };
+      steps.push(ti);
     }
 
     const isFinal = m === last && !m.tool_calls?.length;
@@ -3147,8 +3161,7 @@ function renderAI(b, conv, isLast) {
 
       const st = [...t.classList].find((c) => c.startsWith("s-")) || "s-ok";
 
-      steps.push(
-        tlItem(
+      const ti = tlItem(
           "tool." + st,
           h("span", {
             html: svg(
@@ -3160,8 +3173,9 @@ function renderAI(b, conv, isLast) {
             ),
           }),
           t
-        )
-      );
+        );
+      ti._meta = { kind: "tool", name: tc.function?.name || "", ms: res?.ms, status: st.slice(2), t: res?.t || 0 };
+      steps.push(ti);
     }
     // marca os passos; depois do morph, os elementos que ficaram no documento com essa marca viram o cache
     if (sig) {
@@ -3262,7 +3276,7 @@ function renderAI(b, conv, isLast) {
     const key = "tl-all-" + b.start;
 
     const hideN =
-      !live && steps.length > 7 && !S.openTools.has(key) ? steps.length - 4 : 0;
+      !live && !cleanUI() && steps.length > 7 && !S.openTools.has(key) ? steps.length - 4 : 0;
 
     if (hideN)
       tl.append(
@@ -3279,7 +3293,8 @@ function renderAI(b, conv, isLast) {
         )
       );
 
-    steps.slice(hideN).forEach((x) => tl.append(x));
+    if (cleanUI()) groupSteps(steps.slice(hideN), b, live).forEach((x) => tl.append(x));
+    else steps.slice(hideN).forEach((x) => tl.append(x));
 
     card.append(tl);
   }
@@ -3622,6 +3637,7 @@ function renderTool(tc, res, live) {
     question: [h("span", { html: svg("chat") }), L("esperando sua resposta")],
   }[status];
   if (name === "ask_user") displayName = L("Pergunta");
+  else if (cleanUI() && source !== "mcp") displayName = toolVerb(name) || displayName;
 
   const head = h(
     "button.tool-head",
@@ -3642,7 +3658,7 @@ function renderTool(tc, res, live) {
 
     server ? h("span.tool-server", null, server) : null,
 
-    h("span.tool-sub", null, name === "ask_user" && res?.askA ? askSummary(res.askA, res) : toolSummary(name, args)),
+    h("span.tool-sub", { title: cleanUI() ? toolSummary(name, args) : null }, name === "ask_user" && res?.askA ? askSummary(res.askA, res) : cleanUI() ? cleanSummary(name, toolSummary(name, args)) : toolSummary(name, args)),
 
     res?.runOn ? runOnChip(res) : null,
 
@@ -4396,4 +4412,110 @@ function cacheInfo(b) {
   return h('span.muted' + (pct < 80 ? '.cache-low' : ''), {
     title: L('Contexto: {0} tokens reaproveitados do cache e {1} lidos de novo nesta resposta. Quanto mais perto de 100%, mais rápido cada passo começa.', c.toLocaleString(LOCALE), p.toLocaleString(LOCALE)),
   }, L('cache {0}%', pct));
+}
+
+/* ============================================================ visual limpo
+   Passos de trabalho entre duas falas do agente viram um bloco só ("6 passos · 4 comandos · pensou 3 vezes"),
+   fechado quando terminou e aberto mostrando os últimos passos enquanto roda; cada passo diz o que fez em
+   português, e o comando bruto, os argumentos e as imagens ficam a um clique. Configurações › Aparência desliga. */
+function cleanUI() { return S.settings.cleanUI !== false; }
+
+const TOOL_VERBS = {
+  run_command: 'Comando', read_file: 'Leu', list_directory: 'Listou', search_files: 'Buscou', write_file: 'Criou',
+  edit_file: 'Editou', apply_patch: 'Editou', delete_file: 'Apagou', move_file: 'Moveu', analyze_image: 'Olhou a imagem',
+  web_search: 'Pesquisou', web_fetch: 'Abriu a página', explore: 'Subagente', multi_explore: 'Subagentes',
+  update_todos: 'Plano', memory: 'Memória', recall_history: 'Lembrou', artifact: 'Artefato', coord_plan: 'Quadro',
+  coord_run: 'Equipe', ask_user: 'Pergunta', computer_screenshot: 'Olhou a tela', computer_click: 'Clicou',
+  computer_type: 'Digitou', computer_key: 'Tecla', computer_open: 'Abriu', computer_mouse: 'Mouse', computer_zoom: 'Aproximou',
+};
+function toolVerb(name) { const v = TOOL_VERBS[name]; return v ? L(v) : ''; }
+
+/** Resumo de uma linha: comando sem o "cd pasta &&" e cortado; o resto como veio. */
+function cleanSummary(name, text) {
+  let t = String(text || '').replace(/\s+/g, ' ').trim();
+  if (name === 'run_command') t = t.replace(/^cd\s+("[^"]*"|\S+)\s*(&&|;)\s*/i, '');
+  return t.length > 110 ? t.slice(0, 108) + '…' : t;
+}
+
+function stepCounts(items) {
+  const c = { cmd: 0, read: 0, edit: 0, web: 0, img: 0, sub: 0, pc: 0, other: 0, think: 0, err: 0, ms: 0 };
+  for (const el of items) {
+    const m = (el._frz || el)._meta;
+    if (!m) continue;
+    if (m.kind === 'think') { c.think++; continue; }
+    const n = m.name || '';
+    if (m.status === 'error') c.err++;
+    if (m.ms) c.ms += Number(m.ms) || 0;
+    if (n === 'run_command') c.cmd++;
+    else if (/^(read_file|list_directory|search_files|recall_history)$/.test(n)) c.read++;
+    else if (/^(write_file|edit_file|apply_patch|delete_file|move_file)$/.test(n)) c.edit++;
+    else if (/^web_/.test(n)) c.web++;
+    else if (n === 'analyze_image' || n === 'computer_screenshot') c.img++;
+    else if (/explore|coord_run/.test(n)) c.sub++;
+    else if (n.startsWith('computer_')) c.pc++;
+    else c.other++;
+  }
+  return c;
+}
+
+function stepSummary(c) {
+  const p = (n, one, many) => (n ? (n === 1 ? L(one) : L(many, n)) : '');
+  return [p(c.cmd, '1 comando', '{0} comandos'), p(c.read, '1 leitura', '{0} leituras'), p(c.edit, '1 edição', '{0} edições'),
+    p(c.web, '1 página', '{0} páginas'), p(c.img, '1 imagem', '{0} imagens'), p(c.sub, '1 subagente', '{0} subagentes'),
+    p(c.pc, '1 ação no PC', '{0} ações no PC'), p(c.other, '1 outra', '{0} outras'),
+    c.think ? (c.think === 1 ? L('pensou 1 vez') : L('pensou {0} vezes', c.think)) : '', p(c.err, '1 erro', '{0} erros')].filter(Boolean).join(' · ');
+}
+
+/** Agrupa os passos consecutivos (sem fala do agente no meio) num bloco que abre e fecha. */
+function groupSteps(items, b, live) {
+  const out = [];
+  let run = [];
+  let gi = 0;
+  // fala curta do agente ("Vou ler o arquivo.") fica dentro do bloco; uma explicação de verdade separa os blocos
+  const isSay = (el) => { const r = el._frz || el; return r.classList?.contains('k-say') && (r.textContent || '').trim().length >= 60; };
+  const flush = (lastRun) => {
+    if (!run.length) return;
+    const real = run.map((x) => x._frz || x);
+    const tools = real.filter((x) => x._meta?.kind === 'tool').length;
+    if (run.length < 2 && tools < 2) { out.push(...run); run = []; return; }
+    const key = 'grp-' + b.start + '-' + gi++;
+    const nowRun = live && lastRun;
+    const open = nowRun ? !S.closedThink.has(key) : S.openTools.has(key);
+    const c = stepCounts(run);
+    const n = run.filter((x) => (x._frz || x)._meta?.kind === 'tool').length;
+    const body = h('div.grp-body');
+    // rodando com muitos passos: só os últimos 5 (o resto a um clique)
+    const allKey = key + '-all';
+    let shown = run;
+    if (nowRun && run.length > 6 && !S.openTools.has(allKey)) {
+      shown = run.slice(-5);
+      body.append(h('button.grp-more', { type: 'button', onclick: (e) => { e.stopPropagation(); S.openTools.add(allKey); renderMessages(false); } }, L('+{0} passos anteriores', run.length - 5)));
+    }
+    shown.forEach((x) => body.append(x));
+    const g = h('div.grp' + (open ? '.open' : '') + (nowRun ? '.live' : '') + (c.err ? '.has-err' : ''),
+      null,
+      h('button.grp-head', {
+        type: 'button',
+        onclick: (e) => {
+          const el = e.currentTarget.parentElement;
+          const willOpen = !el.classList.contains('open');
+          el.classList.toggle('open', willOpen);
+          if (willOpen) { S.openTools.add(key); S.closedThink.delete(key); followBottom = false; } else { S.openTools.delete(key); S.closedThink.add(key); }
+        },
+      },
+        h('span.grp-chev', { html: svg('chev') }),
+        h('b', null, n === 1 ? L('1 passo') : L('{0} passos', n || run.length)),
+        h('span.grp-sum', null, stepSummary(c)),
+        h('span.spacer'),
+        nowRun ? h('span.grp-live', { html: svg('loader', 'spin') }) : c.ms > 1500 ? h('span.grp-ms', null, fmtMs(c.ms)) : null),
+      body);
+    out.push(g);
+    run = [];
+  };
+  items.forEach((el, i) => {
+    if (isSay(el)) { flush(false); out.push(el); return; }
+    run.push(el);
+  });
+  flush(true);
+  return out;
 }

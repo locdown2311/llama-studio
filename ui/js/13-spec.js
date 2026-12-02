@@ -69,7 +69,7 @@ function drawSpecBar() {
   if (!bar) { bar = h('div.bgbar.specbar#specbar'); $('.composer-wrap')?.prepend(bar); }
   bar.innerHTML = '';
   if (sp.status === 'drafting') {
-    bar.append(ic('fileText'), h('span.bg-text', { title: sp.text }, (running(c) || c.bg ? L('Escrevendo a especificação') : L('Especificação: a resposta não trouxe o artefato. Peça de novo ou continue a conversa.')) + ' · ' + sp.text), h('span.spacer'),
+    bar.append(ic('fileText'), h('span.bg-text', { title: sp.text }, (running(c) || c.bg ? L('Escrevendo a especificação') : L('Especificação: a resposta não trouxe o artefato. Peça de novo ou continue a conversa.')) + (cleanUI() ? '' : ' · ' + sp.text)), h('span.spacer'),
       h('button.btn.sm', { type: 'button', onclick: () => { c.spec = null; saveConvs(); drawSpecBar(); } }, L('Descartar')));
     return;
   }

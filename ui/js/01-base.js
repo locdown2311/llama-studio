@@ -596,6 +596,7 @@ function applyTheme() {
   let t = S.settings.theme;
   if (t === 'auto') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
   document.documentElement.setAttribute('data-theme', t);
+  document.documentElement.classList.toggle('clean', S.settings.cleanUI !== false);
 }
 
 /* ============================================================ navegação */

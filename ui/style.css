@@ -2623,3 +2623,49 @@ details.verify.warn summary svg { color: var(--warn); }
 .cv-msg-text { font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .cv-msg.open .cv-msg-text { display: block; }
 .cv-more { font-size: 11.5px; color: var(--accent-ink); align-self: flex-start; }
+
+/* ============================================================ visual limpo (html.clean) */
+.clean #messages > * { max-width: 780px; margin-left: auto; margin-right: auto; width: 100%; }
+/* linha do tempo sem as bolinhas: ícone pequeno e solto */
+.clean .tl-item::before, .clean .tl-more::before { display: none !important; }
+.clean .tl-item { gap: 8px; padding-bottom: 2px; }
+.clean .tl-node { width: 18px; height: 18px; margin-top: 6px; background: none !important; border: 0 !important; color: color-mix(in srgb, var(--text) 45%, transparent) !important; }
+.clean .tl-node::after { display: none !important; }
+.clean .k-tool.s-error .tl-node, .clean .k-tool.s-denied .tl-node { color: var(--err) !important; }
+.clean .k-tool.s-running .tl-node, .clean .k-tool.s-pending .tl-node, .clean .tl-item.now .tl-node { color: var(--accent) !important; }
+.clean .tl-node svg { width: 14px; height: 14px; }
+.clean .grp-body .tl-item { padding: 0; }
+.clean .tl-item.k-say .tl-node { display: none; }
+.clean .tl-item.k-say { padding: 6px 0; }
+.clean .tl-item.k-say .tl-body { font-size: 14.5px; line-height: 1.6; }
+/* ferramenta: verbo em português, resumo em fonte normal, tempo discreto; escudo só no hover */
+.clean .tool-head { gap: 8px; padding: 5px 6px; }
+.clean .tool-head .tool-ico { display: none; }
+.clean .tool-name { font-family: inherit; font-weight: 500; font-size: 13px; }
+.clean .tool-sub { font-family: inherit; font-size: 13px; color: color-mix(in srgb, var(--text) 62%, transparent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.clean .tool-state { font-size: 12px; color: color-mix(in srgb, var(--text) 48%, transparent); }
+.clean .tool:not(:hover) .audit-chip { display: none; }
+/* blocos de passos */
+.grp { border: 1px solid var(--line); border-radius: 10px; background: var(--side); margin: 4px 0; overflow: hidden; }
+.grp-head { width: 100%; display: flex; align-items: center; gap: 9px; padding: 9px 12px; border: 0; background: transparent; color: color-mix(in srgb, var(--text) 72%, transparent); font: inherit; font-size: 13px; text-align: left; cursor: pointer; min-width: 0; }
+.grp-head:hover { background: var(--hover); }
+.grp-head b { color: var(--text); font-weight: 600; flex: none; }
+.grp-sum { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.grp-head .spacer { flex: 1; }
+.grp-chev { display: inline-flex; transition: transform .15s; flex: none; }
+.grp-chev svg { width: 13px; height: 13px; transition: transform .15s; }
+.grp.open .grp-chev svg { transform: rotate(90deg); }
+.grp-ms { font-size: 12px; flex: none; color: color-mix(in srgb, var(--text) 50%, transparent); }
+.grp-live svg { width: 13px; height: 13px; color: var(--accent); display: block; }
+.grp-body { display: none; border-top: 1px solid var(--line); padding: 4px 8px 6px; flex-direction: column; gap: 1px; }
+.grp.open .grp-body { display: flex; }
+.grp.has-err .grp-head b { color: var(--err); }
+.grp-more { align-self: flex-start; border: 0; background: transparent; color: var(--accent-ink); font: inherit; font-size: 12.5px; padding: 4px 6px; cursor: pointer; }
+/* barra lateral */
+.clean .conv-ico { display: inline-flex; flex: none; color: color-mix(in srgb, var(--text) 45%, transparent); }
+.clean .conv-ico svg { width: 14px; height: 14px; }
+.clean .proj svg:first-child, .clean .proj > svg { color: #c9a54a; }
+.proj-more { margin: 2px 0 6px 10px; }
+/* caixa de texto: ajustes ligados ficam dentro de "Ajustes"; sem medidor do NIM */
+.clean .bar-more:not(.open) .pick-wrap, .clean .bar-more:not(.open) > #pick-plan { display: none !important; }
+.clean #nim-meter { display: none !important; }
