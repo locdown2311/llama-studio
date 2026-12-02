@@ -1121,6 +1121,15 @@ function drawBgBar() {
   else text = (j?.progress || L('Rodando {0}', where)) + ' · ' + took;
   if (c._bgQueue?.length) text += ' · ' + L('{0} mensagem(ns) na fila', c._bgQueue.length);
   bar.classList.toggle('warn', !!(stuck || quiet));
+  // visual limpo com meta ativa: uma faixa só ("Meta · rodada 1 · na fila no seu PC"); o Parar a meta para tudo
+  const gbar = $('#goalbar');
+  if (cleanUI() && gbar && !stuck) {
+    bar.remove();
+    gbar.querySelector('.goal-bg')?.remove();
+    gbar.querySelector('.bg-text')?.after(h('span.goal-bg', { title: L('Rodando {0}. Pode fechar o app: você recebe um aviso quando terminar.', where) }, h('span.spin', { html: svg('loader') }), text));
+    gbar.classList.toggle('warn', !!quiet);
+    return;
+  }
   bar.append(h('span.spin', { html: svg('loader') }),
     h('span.bg-text', { title: L('Rodando {0}. Pode fechar o app: você recebe um aviso quando terminar.', where) }, text),
     h('span.spacer'),

@@ -2848,6 +2848,12 @@ function renderUser(m, idx, conv) {
     }
   } else bubble.append(m.content || "");
 
+  // meta: mostra só o objetivo (ou o que falta, nas rodadas seguintes); as instruções ao modelo ficam a um clique
+  if (cleanUI() && m.goal) {
+    bubble.replaceChildren(...goalCard(m));
+    bubble.classList.add("goal-bubble");
+  }
+
   const imgRefs = (m.refs || []).filter(isImgRef);
 
   const thumbs = imgRefs.length
@@ -4589,4 +4595,23 @@ setInterval(() => {
 function shortDir(d) {
   const parts = String(d || '').split(/[\\/]/).filter(Boolean);
   return parts.length > 2 ? '…' + (d.includes('\\') ? '\\' : '/') + parts.slice(-2).join(d.includes('\\') ? '\\' : '/') : d;
+}
+
+function goalCard(m) {
+  const t = String(m.content || "");
+  const pre = L("Objetivo (trabalhe até alcançar): {0}", "");
+  const [head, ...more] = t.split("\n\n");
+  let label = L("Meta");
+  let main = head;
+  if (head.startsWith(pre)) main = head.slice(pre.length);
+  else {
+    const mm = /^\(([^)]*)\)\s*/.exec(head);
+    if (mm) { label = mm[1].replace(/,\s*/, " · "); main = head.slice(mm[0].length); }
+  }
+  const rest = more.join("\n\n").trim();
+  return [
+    h("div.goal-lab", null, ic("target" in ICONS ? "target" : "flag" in ICONS ? "flag" : "sparkles"), label),
+    h("div.goal-main", null, main.trim()),
+    rest ? h("details.goal-more", null, h("summary", null, L("Ver instruções enviadas ao modelo")), h("div.goal-rest", null, rest)) : null,
+  ].filter(Boolean);
 }

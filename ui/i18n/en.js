@@ -3213,4 +3213,6 @@ const I18N_EN = {
   "{0} quer ler {1}, fora da pasta de trabalho. Permitir?": "{0} wants to read {1}, outside the workspace. Allow?",
   "Perguntar antes de bloquear pastas fora da de trabalho": "Ask before blocking folders outside the workspace",
   "Quando o agente tenta ler ou gravar fora da pasta de trabalho, aparece um pedido no chat: Permitir (só essa vez), Liberar a pasta nesta conversa ou Negar. Desligado, o acesso é só recusado, como antes.": "When the agent tries to read or write outside the workspace, a request appears in the chat: Allow (just this once), Allow the folder in this chat, or Deny. When off, access is simply refused, as before.",
+  "Meta": "Goal",
+  "Ver instruções enviadas ao modelo": "See the instructions sent to the model",
 };
