@@ -4327,7 +4327,9 @@ function renderTool(tc, res, live) {
         h(
           "span",
           null,
-          source === "mcp"
+          res?.outside
+            ? L(res.outside.mode === "write" ? "O modelo quer gravar em {0}, que fica fora da pasta de trabalho. Permitir?" : "O modelo quer ler {0}, que fica fora da pasta de trabalho. Permitir?", res.outside.path)
+            : source === "mcp"
             ? L("Permitir que o modelo use {0} ({1})?", displayName, server)
             : name === "run_command"
             ? L("Permitir que o modelo execute este comando no seu computador?")
@@ -4350,7 +4352,7 @@ function renderTool(tc, res, live) {
           L("Negar")
         ),
 
-        source === "mcp" && server
+        source === "mcp" && server && !res?.outside
           ? h(
               "button.btn.sm",
               {
@@ -4371,7 +4373,7 @@ function renderTool(tc, res, live) {
         h(
           "button.btn.sm",
           { onclick: () => answer("always") },
-          name.startsWith("computer_") ? L("Permitir o controle do PC nesta conversa") : L("Sempre nesta conversa")
+          res?.outside ? L("Liberar {0} nesta conversa", shortDir(res.outside.dir)) : name.startsWith("computer_") ? L("Permitir o controle do PC nesta conversa") : L("Sempre nesta conversa")
         ),
 
         h(
@@ -4391,9 +4393,11 @@ function renderTool(tc, res, live) {
     };
     bodyEl.append(
       h("div.approval", null,
-        h("span", null, L("{0} quer {1}: {2}. Permitir?", ask.who || L("O subagente"), ask.name === "edit_file" ? L("editar") : ask.name === "create_directory" ? L("criar a pasta") : L("gravar"), ask.summary || "")),
+        h("span", null, ask.outside
+          ? L(ask.outside.mode === "write" ? "{0} quer gravar em {1}, fora da pasta de trabalho. Permitir?" : "{0} quer ler {1}, fora da pasta de trabalho. Permitir?", ask.who || L("O subagente"), ask.outside.path)
+          : L("{0} quer {1}: {2}. Permitir?", ask.who || L("O subagente"), ask.name === "edit_file" ? L("editar") : ask.name === "create_directory" ? L("criar a pasta") : L("gravar"), ask.summary || "")),
         h("button.btn.sm.danger", { onclick: () => answer("deny") }, L("Negar")),
-        h("button.btn.sm", { onclick: () => answer("always") }, L("Sempre nesta conversa")),
+        h("button.btn.sm", { onclick: () => answer("always") }, ask.outside ? L("Liberar {0} nesta conversa", shortDir(ask.outside.dir)) : L("Sempre nesta conversa")),
         h("button.btn.sm.primary", { onclick: () => answer("allow") }, L("Permitir"))));
   }
 
@@ -4580,3 +4584,9 @@ setInterval(() => {
   const c = cur();
   if (c && running(c) && document.querySelector('#messages .tool.s-running, #messages .tl-item.now')) scheduleRender();
 }, 1000);
+
+/** Pasta encurtada para botões: "…\\projetos\\site". */
+function shortDir(d) {
+  const parts = String(d || '').split(/[\\/]/).filter(Boolean);
+  return parts.length > 2 ? '…' + (d.includes('\\') ? '\\' : '/') + parts.slice(-2).join(d.includes('\\') ? '\\' : '/') : d;
+}

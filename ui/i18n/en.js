@@ -3204,4 +3204,13 @@ const I18N_EN = {
   "Abrindo a prévia": "Opening the preview",
   "A primeira vez empacota o projeto e pode levar um ou dois minutos; projetos com muita mídia em public/ demoram mais.": "The first time bundles the project and can take a minute or two; projects with a lot of media in public/ take longer.",
   "Ver o que o Remotion está fazendo": "See what Remotion is doing",
+  "O usuário não liberou esse caminho. Não tente chegar nele por outro caminho; siga dentro da pasta de trabalho ou pergunte a ele.": "The user did not allow that path. Do not try to reach it another way; stay inside the workspace or ask them.",
+  "O agente quer acessar uma pasta fora da de trabalho: {0}": "The agent wants to access a folder outside the workspace: {0}",
+  "O modelo quer gravar em {0}, que fica fora da pasta de trabalho. Permitir?": "The model wants to write to {0}, which is outside the workspace. Allow?",
+  "O modelo quer ler {0}, que fica fora da pasta de trabalho. Permitir?": "The model wants to read {0}, which is outside the workspace. Allow?",
+  "Liberar {0} nesta conversa": "Allow {0} in this chat",
+  "{0} quer gravar em {1}, fora da pasta de trabalho. Permitir?": "{0} wants to write to {1}, outside the workspace. Allow?",
+  "{0} quer ler {1}, fora da pasta de trabalho. Permitir?": "{0} wants to read {1}, outside the workspace. Allow?",
+  "Perguntar antes de bloquear pastas fora da de trabalho": "Ask before blocking folders outside the workspace",
+  "Quando o agente tenta ler ou gravar fora da pasta de trabalho, aparece um pedido no chat: Permitir (só essa vez), Liberar a pasta nesta conversa ou Negar. Desligado, o acesso é só recusado, como antes.": "When the agent tries to read or write outside the workspace, a request appears in the chat: Allow (just this once), Allow the folder in this chat, or Deny. When off, access is simply refused, as before.",
 };

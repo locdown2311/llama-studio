@@ -687,11 +687,13 @@ pub async fn call(app: &Arc<App>, ws: PathBuf, name: &str, args: Value, allow: &
         return out(Err(LF!("{name} é executada pela interface, não pelo servidor.", "{name} is run by the interface, not by the server.")));
     }
     if def(name).is_some() {
-        let allow: Vec<PathBuf> = allow.iter().map(PathBuf::from).collect();
+        // "w:<pasta>" = o usuário liberou gravar nessa pasta (fora da de trabalho); sem prefixo = só ler
+        let allow_w: Vec<PathBuf> = allow.iter().filter_map(|a| a.strip_prefix("w:")).map(PathBuf::from).collect();
+        let allow: Vec<PathBuf> = allow.iter().map(|a| PathBuf::from(a.strip_prefix("w:").unwrap_or(a))).collect();
         let app2 = app.clone();
         let name = name.to_string();
         let r = tokio::task::spawn_blocking(move || {
-            run_builtin(&app2, &ws, &name, &args, &allow).map_err(|err| {
+            run_builtin(&app2, &ws, &name, &args, &allow, &allow_w).map_err(|err| {
                 // caminho que não existe: aponta os parecidos (o modelo costuma errar a pasta ou uma letra)
                 let p = s(&args, "path");
                 if matches!(name.as_str(), "read_file" | "list_directory" | "edit_file" | "search_files") && !p.is_empty() && !err.contains("Acesso negado") && !err.contains("Access denied") {
@@ -1018,7 +1020,12 @@ fn resolve_read(app: &App, ws: &Path, p: &str, allow: &[PathBuf]) -> Result<Path
     {
         return Ok(full);
     }
-    Err(LF!("Acesso negado: \"{p}\" está fora da pasta de trabalho ({}).", "Access denied: \"{p}\" is outside the workspace ({}).", ws.display()))
+    Err(LF!("Acesso negado: \"{p}\" está fora da pasta de trabalho ({}).", "Access denied: \"{p}\" is outside the workspace ({}).", ws.display()) + &outside_mark("read", &full))
+}
+
+/// Marca no fim do erro de "fora da pasta": a interface pergunta ao usuário se libera e repete a chamada.
+fn outside_mark(mode: &str, full: &Path) -> String {
+    format!("\n[outside:{mode}:{}]", full.display())
 }
 
 /// Controlar pela tela um programa que tem conector (ex.: a janela do x64dbg) é lento e erra muito:
@@ -1103,11 +1110,18 @@ fn looks_failed(t: &str) -> bool {
 }
 
 pub(crate) fn resolve_write(ws: &Path, p: &str) -> Result<PathBuf, String> {
+    resolve_write_in(ws, p, &[])
+}
+
+fn resolve_write_in(ws: &Path, p: &str, allow_w: &[PathBuf]) -> Result<PathBuf, String> {
     let full = resolve(ws, p);
-    if !is_inside(ws, &full) || app::normalize(&full) == app::normalize(ws) {
+    if app::normalize(&full) == app::normalize(ws) {
         return Err(LF!("Só posso escrever dentro da pasta de trabalho ({}).", "I can only write inside the workspace ({}).", ws.display()));
     }
-    Ok(full)
+    if is_inside(ws, &full) || allow_w.iter().any(|a| is_inside(a, &full) && app::normalize(&full) != app::normalize(a)) {
+        return Ok(full);
+    }
+    Err(LF!("Só posso escrever dentro da pasta de trabalho ({}).", "I can only write inside the workspace ({}).", ws.display()) + &outside_mark("write", &full))
 }
 
 fn wildcard(pat: &str) -> regex_lite::Regex {
@@ -1127,7 +1141,7 @@ fn wildcard(pat: &str) -> regex_lite::Regex {
     regex_lite::Regex::new(&format!("(?i){}{}{}", if anchored { "^" } else { "" }, r, if anchored { "$" } else { "" })).unwrap()
 }
 
-fn run_builtin(app: &App, ws: &Path, name: &str, a: &Value, allow: &[PathBuf]) -> Result<String, String> {
+fn run_builtin(app: &App, ws: &Path, name: &str, a: &Value, allow: &[PathBuf], allow_w: &[PathBuf]) -> Result<String, String> {
     let e = |x: std::io::Error| x.to_string();
     match name {
         "list_directory" => {
@@ -1169,7 +1183,7 @@ fn run_builtin(app: &App, ws: &Path, name: &str, a: &Value, allow: &[PathBuf]) -
                 }
                 let mut out = Vec::new();
                 for p in &many {
-                    let one = run_builtin(app, ws, "read_file", &json!({"path": p}), allow);
+                    let one = run_builtin(app, ws, "read_file", &json!({"path": p}), allow, allow_w);
                     out.push(match one {
                         Ok(t) => format!("===== {p} =====\n{t}"),
                         Err(x) => format!("===== {p} =====\n{}: {x}", L!("Erro", "Error")),
@@ -1183,7 +1197,7 @@ fn run_builtin(app: &App, ws: &Path, name: &str, a: &Value, allow: &[PathBuf]) -
             if md.is_dir() {
                 let mut al = allow.to_vec();
                 al.push(file.clone());
-                return run_builtin(app, ws, "list_directory", &json!({"path": file.to_string_lossy()}), &al);
+                return run_builtin(app, ws, "list_directory", &json!({"path": file.to_string_lossy()}), &al, allow_w);
             }
             if md.len() > 20 * 1024 * 1024 {
                 return Err(LF!("Arquivo grande demais ({}). Procure dentro dele com search_files (content=regex, path=o arquivo) ou use run_command para filtrar.", "File too large ({}). Search inside it with search_files (content=regex, path=the file) or use run_command to filter.", fmt_size(md.len())));
@@ -1191,7 +1205,7 @@ fn run_builtin(app: &App, ws: &Path, name: &str, a: &Value, allow: &[PathBuf]) -
             read_text(&file, md.len(), a)
         }
         "write_file" => {
-            let file = resolve_write(ws, s(a, "path"))?;
+            let file = resolve_write_in(ws, s(a, "path"), allow_w)?;
             if let Some(p) = file.parent() {
                 std::fs::create_dir_all(p).map_err(e)?;
             }
@@ -1206,7 +1220,7 @@ fn run_builtin(app: &App, ws: &Path, name: &str, a: &Value, allow: &[PathBuf]) -
             Ok(format!("{}: {} ({}){hint}", if existed { L!("Substituído", "Replaced") } else { L!("Criado", "Created") }, rel_to(ws, &file), fmt_size(content.len() as u64)))
         }
         "edit_file" => {
-            let file = resolve_write(ws, s(a, "path"))?;
+            let file = resolve_write_in(ws, s(a, "path"), allow_w)?;
             let text = std::fs::read_to_string(&file).map_err(e)?;
             let crlf = text.contains("\r\n");
             let new = s(a, "new_text");
@@ -1279,7 +1293,7 @@ fn run_builtin(app: &App, ws: &Path, name: &str, a: &Value, allow: &[PathBuf]) -
             Ok(LF!("Editado: {} ({n} substituição(ões)){fz}{}", "Edited: {} ({n} replacement(s)){fz}{}", rel_to(ws, &file), if big_old { L!("\n[dica: para trocar um bloco grande, use start_line/end_line com só o texto novo; não precisa repetir o antigo]", "\n[tip: to replace a large block, use start_line/end_line with only the new text; no need to repeat the old one]") } else { "" }))
         }
         "create_directory" => {
-            let dir = resolve_write(ws, s(a, "path"))?;
+            let dir = resolve_write_in(ws, s(a, "path"), allow_w)?;
             std::fs::create_dir_all(&dir).map_err(e)?;
             Ok(LF!("Pasta criada: {}", "Folder created: {}", rel_to(ws, &dir)))
         }

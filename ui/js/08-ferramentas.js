@@ -143,7 +143,7 @@ async function execTool(name, args, info, tctx, tmsg) {
     if (name === 'read_file' && args?.path && args.offset == null && args.limit == null && tctx.conv && outlineGiven(tctx.conv, args.path, tmsg)) {
       const { next, total } = readCoverage(tctx.conv, args.path, tmsg);
       if (total && next > total) return { content: L('[Você já leu este arquivo inteiro nesta conversa (linhas 1-{0}); o conteúdo está mais acima. Use o que já tem, ou leia de novo só um trecho com offset/limit se ele mudou.]', total), isError: false };
-      const r = await api('/api/tools/call', { name, arguments: { ...args, offset: next, limit: 600 }, allow: tctx.refs, ws: tctx.ws }, { signal: tctx.signal });
+      const r = await api('/api/tools/call', { name, arguments: { ...args, offset: next, limit: 600 }, allow: allowOf(tctx), ws: tctx.ws }, { signal: tctx.signal });
       return { ...r, content: L('[O sumário deste arquivo já está mais acima. Seguem as linhas a partir da {0}, que você ainda não leu; continue com offset para o resto.]\n', next) + r.content };
     }
     if (name === 'execute_code') return await runCode(args?.code ?? '', tctx, tmsg);
@@ -184,7 +184,7 @@ async function execTool(name, args, info, tctx, tmsg) {
       tctx.conv.extraTools = [...new Set([...(tctx.conv.extraTools || []), ...r.tools.map((t) => t.name)])];
       return { content: L('Carregadas para os próximos passos:\n') + r.tools.map((t) => `- ${t.name} (${t.server}): ${t.description}`).join('\n'), isError: false };
     }
-    const body = { name, arguments: typeof args === 'string' ? args : JSON.stringify(args ?? {}), allow: tctx.refs, ws: tctx.ws };
+    const body = { name, arguments: typeof args === 'string' ? args : JSON.stringify(args ?? {}), allow: allowOf(tctx), ws: tctx.ws };
     // ponto de restauração: o servidor guarda o arquivo antes de mexer
     const owner = tmsg?._cpOwner || tmsg;
     if (FILE_MUT.has(name) && owner?.tool_call_id && tctx.conv) {
@@ -195,7 +195,22 @@ async function execTool(name, args, info, tctx, tmsg) {
     }
     // a conversa é dona dos comandos (o Parar encerra os dela); o pedido cai junto se a resposta for cancelada
     if (tctx.conv) body.run = tctx.conv.id;
-    const r = await api('/api/tools/call', body, { signal: tctx.signal });
+    let r = await api('/api/tools/call', body, { signal: tctx.signal });
+    // caminho fora da pasta de trabalho: pergunta se libera e repete (até 3 caminhos na mesma chamada)
+    for (let i = 0; i < 3 && r?.isError; i++) {
+      const m = OUTSIDE_RE.exec(r.content || '');
+      if (!m) break;
+      // em segundo plano sem ninguém olhando (modo autônomo sem limites) não para para perguntar
+      const canAsk = tctx.conv && S.settings.askOutside !== false && !(typeof autonomous === 'function' && autonomous(tctx.conv) && S.settings.autoUnlimited !== false);
+      const grant = canAsk ? await outsideGate(name, tctx, tmsg, m[1], m[2]) : null;
+      if (!grant) {
+        r = { ...r, content: r.content.replace(OUTSIDE_RE, '') + (canAsk ? '\n' + L('O usuário não liberou esse caminho. Não tente chegar nele por outro caminho; siga dentro da pasta de trabalho ou pergunte a ele.') : '') };
+        break;
+      }
+      body.allow = [...new Set([...(body.allow || []), grant])];
+      r = await api('/api/tools/call', body, { signal: tctx.signal });
+    }
+    if (r?.isError && typeof r.content === 'string') r.content = r.content.replace(OUTSIDE_RE, '');
     return r;
   } catch (e) {
     if (e.name === 'AbortError' || tctx.signal?.aborted) return { content: L('Cancelado pelo usuário.'), isError: true };
@@ -566,7 +581,7 @@ async function runExplorerInner(args, tctx, tmsg, apiId, root = tmsg, who = '') 
   // onde o subagente roda, para o cartão mostrar (API e modelo, ou local)
   tmsg.runOn = teamRunOn(st);
   tmsg.apiTokens = 0;
-  const cpOwner = { _cpOwner: root, tool_call_id: root.tool_call_id };
+  const cpOwner = { _cpOwner: root, tool_call_id: root.tool_call_id, _askRoot: root, _who: who };
   const write = async (name, a) => {
     if (!a?.path) return { content: L('Falta o path.'), isError: true };
     if (!inScope(tctx.ws, scope, a.path)) return { content: L('{0} está fora dos arquivos deste subagente ({1}). Escreva só neles.', a.path, asked.join(', ')), isError: true };
@@ -582,7 +597,7 @@ async function runExplorerInner(args, tctx, tmsg, apiId, root = tmsg, who = '') 
     const info = { source: 'builtin', mutating: true, group: 'shell' };
     const no = await subGate('run_command', a, info, tctx, root, who);
     if (no) return { content: no, isError: true };
-    return execTool('run_command', a, info, tctx, {});
+    return execTool('run_command', a, info, tctx, { _askRoot: root, _who: who });
   };
   const max = args.maxSteps > 0 ? args.maxSteps : typeof autonomous === 'function' && autonomous(tctx.conv) ? AUTO_STEPS : Math.max(3, Number(S.settings.explorerSteps) || 20);
   const seen = new Map(); // mesma chamada com os mesmos argumentos repetida: hora de fechar o relatório
@@ -622,7 +637,7 @@ async function runExplorerInner(args, tctx, tmsg, apiId, root = tmsg, who = '') 
         : FILE_MUT.has(t.function.name) ? write(t.function.name, a)
         : t.function.name === 'run_command' ? runCmd(a)
         : t.function.name === 'team_message' && team ? Promise.resolve(coordMail(team.conv, team.id, a.to, a.text))
-        : execTool(t.function.name, a, mcpMeta[t.function.name] || {}, tctx, {}))
+        : execTool(t.function.name, a, mcpMeta[t.function.name] || {}, tctx, { _askRoot: root, _who: who }))
         .then((r) => { results[i] = r; st.status = r.isError ? 'error' : 'ok'; scheduleRender(); });
       if (PARALLEL_READS.has(t.function.name)) pend.push(run());
       else { await Promise.all(pend); pend.length = 0; await run(); }
@@ -920,4 +935,50 @@ function askView(tc, res) {
   const wrap = h('div.askq', { dataset: { ask: id } });
   draw(wrap);
   return wrap;
+}
+
+/* ============================================================ caminhos fora da pasta de trabalho
+   As ferramentas de arquivo só leem e gravam dentro da pasta de trabalho (e nos anexos). Em vez de só bloquear,
+   o servidor marca o erro com [outside:read|write:<caminho>] e aqui o usuário decide: "Permitir" libera a
+   pasta só nesta chamada; "Liberar a pasta nesta conversa" guarda em conv.allowDirs ("w:" = também gravar). */
+const OUTSIDE_RE = /\n\[outside:(read|write):([^\]\n]+)\]\s*$/;
+
+function allowOf(tctx) {
+  return [...new Set([...(tctx.refs || []), ...(tctx.conv?.allowDirs || [])])];
+}
+
+function parentDir(p) {
+  const i = Math.max(p.lastIndexOf('\\'), p.lastIndexOf('/'));
+  return i > 0 ? p.slice(0, i) : p;
+}
+
+async function outsideGate(name, tctx, tmsg, mode, path) {
+  const conv = tctx.conv;
+  const dir = ['list_directory', 'search_files', 'create_directory'].includes(name) && mode === 'read' ? path : parentDir(path);
+  const entry = (mode === 'write' ? 'w:' : '') + dir;
+  const out = { mode, path, dir };
+  const root = tmsg?._askRoot;
+  const host = !root && (tmsg?.role === 'tool' ? tmsg : tmsg?._cpOwner?.role === 'tool' ? tmsg._cpOwner : null);
+  if (!root && !host) return null;
+  const id = host ? host.tool_call_id : 'out_' + uid();
+  const ask = root ? { id, who: tmsg._who, name, summary: path, outside: out } : null;
+  const prevStatus = host?.status;
+  if (host) { host.outside = out; host.status = 'approval'; } else (root.asks ||= []).push(ask);
+  S.waiting.add(conv.id); renderConvList(); scheduleRender();
+  plugHook?.('Notification', conv, { message: L('O agente quer acessar uma pasta fora da de trabalho: {0}', dir) });
+  if (conv.id !== S.curId || S.view !== 'chat') toast(L('"{0}" está esperando sua permissão', conv.title));
+  const ans = await waitApproval(id, tctx.signal);
+  if (host) { delete host.outside; host.status = prevStatus || 'running'; }
+  else { root.asks = (root.asks || []).filter((x) => x !== ask); if (!root.asks.length) delete root.asks; }
+  if (!conv.messages.some((m) => m.status === 'approval' || m.asks?.length)) S.waiting.delete(conv.id);
+  renderConvList(); scheduleRender();
+  if (tctx.signal?.aborted || ans === 'deny' || !ans) return null;
+  if (ans === 'always') {
+    // gravar libera ler também; a mesma pasta não entra duas vezes
+    const cur = (conv.allowDirs || []).filter((x) => x !== dir && x !== 'w:' + dir);
+    const had = (conv.allowDirs || []).includes('w:' + dir);
+    conv.allowDirs = [...cur, had ? 'w:' + dir : entry];
+    saveConvs();
+  }
+  return entry;
 }
