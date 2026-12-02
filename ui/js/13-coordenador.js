@@ -215,6 +215,8 @@ async function coordRun(args, tctx, tmsg) {
     await teamRun(pick.length, (i, apiId) => runTask(pick[i], apiId), tctx.signal);
   }
   delete tmsg.phase;
+  // parou no meio: o que estava rodando volta para a fila (senão fica "trabalhando" para sempre no painel)
+  if (tctx.signal.aborted) for (const t of all) if (t.status === 'rodando') t.status = 'fila';
   coordSyncTodos(conv); saveConvs();
   if (tctx.signal.aborted) return { content: 'Cancelado.', isError: true };
   if (!ran.length) return { content: L('Nada para rodar: nenhuma tarefa na fila com as dependências feitas.') + '\n\n' + coordBoardText(conv), isError: false };
@@ -228,7 +230,12 @@ async function coordRun(args, tctx, tmsg) {
 }
 
 /** Fim da meta: o modo coordenador acaba junto. */
-function coordEnd(conv) { if (conv.coord?.status === 'active') { conv.coord.status = 'done'; conv.coord.endedAt = Date.now(); } }
+function coordEnd(conv) {
+  if (conv.coord?.status !== 'active') return;
+  conv.coord.status = 'done'; conv.coord.endedAt = Date.now();
+  for (const t of conv.coord.tasks || []) if (t.status === 'rodando') t.status = 'fila';
+  coordSyncTodos(conv);
+}
 
 function coordItems(f) {
   if (f && !'coordenar'.startsWith(f) && !'coord'.startsWith(f)) return [];
@@ -490,3 +497,6 @@ function coordMailIn(x) {
   (c.coord.mail ||= []).push({ from: 'usuario', to: 'todos', text: x.text, at: Date.now(), seen: [] }, { from: 'usuario', to: 'coordenador', text: x.text, at: Date.now(), seen: [] });
   saveConvs();
 }
+
+// conversas de antes desta correção: tarefa presa em "rodando" numa coordenação que já acabou
+setTimeout(() => { for (const c of S.convs || []) if (c.coord && c.coord.status !== 'active') for (const t of c.coord.tasks || []) if (t.status === 'rodando') t.status = 'fila'; }, 3000);
