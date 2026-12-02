@@ -183,6 +183,7 @@ function goalEnd(conv, status, why) {
   const g = conv.goal;
   if (!g) return;
   g.status = status; g.endedAt = Date.now(); g.why = why;
+  coordEnd(conv);
   const todos = conv.todos || [];
   const made = todos.length ? ' ' + L('Etapas concluídas: {0} de {1}.', todos.filter((t) => t.status === 'done').length, todos.length) : '';
   conv.messages.push({ role: 'notice', icon: status === 'done' ? 'check' : 'alert', goalEnd: status, content: (status === 'done' ? L('Meta alcançada em {0} rodada(s): {1}', g.round + 1, why) : L('Meta parada ({0}): {1}', goalState(g), why)) + made });

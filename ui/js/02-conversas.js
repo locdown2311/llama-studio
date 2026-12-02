@@ -3568,7 +3568,7 @@ function renderTool(tc, res, live) {
       ".src-" +
       source +
       (open ? ".open" : "") +
-      ((name === "multi_explore" || name === "video_scenes") && res?.subs?.length ? ".multi" : "") +
+      ((name === "multi_explore" || name === "video_scenes" || name === "coord_run") && res?.subs?.length ? ".multi" : "") +
       (res?.asks?.length || status === "question" ? ".asking" : ""),
     { dataset: { id: key } }
   );
@@ -4015,7 +4015,7 @@ function renderTool(tc, res, live) {
     );
 
     for (const s of res.subs)
-      if (s.content && s.status !== "error" && name !== "video_scenes")
+      if (s.content && s.status !== "error" && name !== "video_scenes" && name !== "coord_run")
         bodyEl.append(
           h(
             "div.tool-sec",
@@ -4075,7 +4075,7 @@ function renderTool(tc, res, live) {
           collapse: true,
         }),
       });
-    else if ((name === "explore" || name === "multi_explore" || name === "video_scenes") && !res.isError)
+    else if ((name === "explore" || name === "multi_explore" || name === "video_scenes" || name === "coord_run" || name === "coord_plan") && !res.isError)
       inner = h("div.md.report", { html: md(content) });
     else if (name === "run_command") inner = h("pre.term", null, content);
     else inner = h("pre.result-text", null, content);

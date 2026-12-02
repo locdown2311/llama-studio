@@ -164,6 +164,8 @@ async function execTool(name, args, info, tctx, tmsg) {
     if (name === 'video_captions') return await runVideoCaptions(args || {}, tctx, tmsg);
     if (name === 'recall_history') return recallHistory(args || {}, tctx.conv);
     if (name === 'update_todos') return await updateTodos(tctx.conv, args, tctx.signal);
+    if (name === 'coord_plan') return coordPlan(tctx.conv, args || {});
+    if (name === 'coord_run') return await coordRun(args || {}, tctx, tmsg);
     if (name === 'ask_user') return await askUser(tctx, tmsg, args);
     if (name === 'memory') return runMemory(tctx, args || {});
     if (name === 'schedule') return runScheduleTool(tctx, args || {});
@@ -513,11 +515,14 @@ async function runExplorerInner(args, tctx, tmsg, apiId, root = tmsg, who = '') 
   const asked = writeScope(args);
   const scope = asked.length && subWriteOn(tctx) ? asked.map((p) => normPath(tctx.ws, p)) : [];
   const writer = scope.length > 0;
+  // trabalhador do coordenador (implementar/testar/revisar): também roda comandos (build, testes)
+  const cmd = args.cmd === true && tctx.groups.includes('shell') && !tctx.plan;
+  if (cmd) only.push('run_command');
   if (writer) {
     if (tctx.groups.includes('write')) only.push('write_file', 'create_directory');
     if (tctx.groups.includes('edit')) only.push('edit_file', 'apply_edit');
   }
-  const { tools } = await api('/api/tools', { groups: ['read', 'web', 'browser', 'history', ...(writer ? ['write', 'edit'] : [])], mcp: [], skills: [], only });
+  const { tools } = await api('/api/tools', { groups: ['read', 'web', 'browser', 'history', ...(writer ? ['write', 'edit'] : []), ...(cmd ? ['shell'] : [])], mcp: [], skills: [], only });
   // conectores da conversa (decompilador, debugger...): o explorador usa as ferramentas que só leem
   const mcpMeta = {};
   if (tctx.mcp?.length) {
@@ -535,7 +540,7 @@ async function runExplorerInner(args, tctx, tmsg, apiId, root = tmsg, who = '') 
   const sys = (writer
     ? L('Você é um subagente do llama studio. Faça a tarefa com as ferramentas que recebeu: leia o que precisar e crie ou edite só estes arquivos/pastas (caminhos relativos à pasta de trabalho): {0}. Fora deles a escrita é recusada. ', asked.join(', '))
       + L('Seja eficiente: procure antes de ler, leia só o necessário, prefira edit_file a reescrever um arquivo inteiro. Não faça perguntas. Quando terminar, responda com um relatório objetivo em português: ')
-      + L('o que mudou em cada arquivo, o que encontrou (com caminhos e trechos curtos) e o que ficou faltando.\n\n') + L('Use só as ferramentas que você recebeu (aqui não existem run_command, update_todos nem search_tools).\n\n')
+      + L('o que mudou em cada arquivo, o que encontrou (com caminhos e trechos curtos) e o que ficou faltando.\n\n') + (cmd ? L('Use só as ferramentas que você recebeu (aqui não existem update_todos nem search_tools).\n\n') : L('Use só as ferramentas que você recebeu (aqui não existem run_command, update_todos nem search_tools).\n\n'))
     : L('Você é um subagente explorador do llama studio. Investigue a tarefa usando só as ferramentas de leitura disponíveis. ')
       + L('Seja eficiente: procure antes de ler, leia só o necessário. Não faça perguntas. Quando terminar, responda com um relatório objetivo em português: ')
       + L('o que encontrou, com caminhos de arquivo, trechos curtos relevantes e URLs. Se algo não existir, diga.\n\n') + L('Use só as ferramentas que você recebeu (aqui não existem update_todos, search_tools nem nada que escreva).\n\n'))
@@ -546,7 +551,8 @@ async function runExplorerInner(args, tctx, tmsg, apiId, root = tmsg, who = '') 
   const noWrite = asked.length && !writer
     ? '\n\n' + (tctx.plan ? L('(Modo plano: nada pode ser alterado agora; só investigue.)') : L('(Escrita por subagentes desligada nesta conversa: só investigue e diga no relatório o que mudaria.)'))
     : '';
-  const msgs = [{ role: 'system', content: sys }, { role: 'user', content: args.task + (args.where ? L('\n\nComece por: {0}', args.where) : '') + noWrite }];
+  const cmdNote = cmd ? '\n\n' + L('Você também pode rodar comandos com run_command (compilar, testar, rodar scripts), na pasta de trabalho. Nada interativo nem que fique rodando para sempre; não use background.') : '';
+  const msgs = [{ role: 'system', content: sys + cmdNote }, { role: 'user', content: args.task + (args.where ? L('\n\nComece por: {0}', args.where) : '') + noWrite }];
   tmsg._sub = [];
   if (writer) tmsg.files = asked;
   // fora do slot da conversa (ela fica esperando o relatório e não pode perder o cache)
@@ -565,6 +571,13 @@ async function runExplorerInner(args, tctx, tmsg, apiId, root = tmsg, who = '') 
     const r = await execTool(name, a, info, tctx, cpOwner);
     if (!r.isError) { (tmsg.wrote ||= []).includes(a.path) || tmsg.wrote.push(a.path); if (tctx.ws === S.ws.path) markFresh(a.path); }
     return r;
+  };
+  const runCmd = async (a) => {
+    delete a.background;
+    const info = { source: 'builtin', mutating: true, group: 'shell' };
+    const no = await subGate('run_command', a, info, tctx, root, who);
+    if (no) return { content: no, isError: true };
+    return execTool('run_command', a, info, tctx, {});
   };
   const max = typeof autonomous === 'function' && autonomous(tctx.conv) ? AUTO_STEPS : Math.max(3, Number(S.settings.explorerSteps) || 20);
   const seen = new Map(); // mesma chamada com os mesmos argumentos repetida: hora de fechar o relatório
@@ -600,6 +613,7 @@ async function runExplorerInner(args, tctx, tmsg, apiId, root = tmsg, who = '') 
       tmsg._sub.push(st); scheduleRender();
       const run = () => (t.bad ? Promise.resolve({ content: t.bad, isError: true }) : !only.includes(t.function.name) ? Promise.resolve({ content: L('Ferramenta não disponível para o subagente. Use uma destas: {0}', only.join(', ')), isError: true })
         : FILE_MUT.has(t.function.name) ? write(t.function.name, a)
+        : t.function.name === 'run_command' ? runCmd(a)
         : execTool(t.function.name, a, mcpMeta[t.function.name] || {}, tctx, {}))
         .then((r) => { results[i] = r; st.status = r.isError ? 'error' : 'ok'; scheduleRender(); });
       if (PARALLEL_READS.has(t.function.name)) pend.push(run());

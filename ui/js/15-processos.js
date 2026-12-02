@@ -177,6 +177,15 @@ function procsBoard(d) {
   };
   const stop = (id) => procBtn(L('Parar'), () => { const c = convOf(id); if (c?.goal?.status === 'active') goalStopBtn(c); else if (c?.bg) bgStop(c); else S.runs.get(id)?.abort(); setTimeout(renderProcsPage, 500); });
 
+  // tarefas dos coordenadores ativos
+  for (const c of S.convs) if (c.coord?.status === 'active') for (const t of c.coord.tasks || []) {
+    const col = t.status === 'feita' ? 'done' : t.status === 'rodando' ? 'run' : ['reprovada', 'falhou', 'bloqueada'].includes(t.status) ? 'you' : 'queue';
+    cols[col].push(h('div.kb-card' + (col === 'run' ? '.t-run' : col === 'you' ? '.t-warn' : ''), null,
+      h('div.kb-top', null, h('span.kb-ico', { html: svg('users' in ICONS ? 'users' : 'layers') }), h('b', { title: t.title }, `[${t.id}] ${t.title}`)),
+      h('div.kb-sub', null, `${t.role} · ${L(COORD_STATUS[t.status] || t.status)}${t.why ? ' · ' + t.why : ''}`),
+      t.files?.length ? h('div.kb-files', null, t.files.slice(0, 4).map((f) => h('span.kb-file', null, basename(f)))) : null,
+      h('div.kb-acts', null, procBtn(L('Abrir'), () => { selectConv(c.id); setView('chat'); }))));
+  }
   // precisa de você
   for (const id of S.waiting) { const c = convOf(id); if (c) card('you', { conv: id, title: c.title, sub: L('Esperando sua permissão'), icon: 'alert', tone: 'warn' }); }
   for (const c of S.convs) if (c.goal && (c.goal.status === 'review' || c.goal.status === 'stuck')) card('you', { conv: c.id, title: c.goal.text, sub: L('Meta parada: {0}', c.goal.why || ''), icon: 'zap', tone: 'warn' });

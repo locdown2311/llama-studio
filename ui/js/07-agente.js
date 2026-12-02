@@ -405,6 +405,9 @@ async function runAgent(conv) {
     const groups = [...new Set([...enabledGroups(), ...(au.groups || [])])].filter((g) => TOOL_GROUPS.includes(g) && !(au.block || []).includes(g) && !(g === 'ask' && conv.noAsk));
     // conversa de um projeto de vídeo: a equipe escreve as cenas (video_scenes)
     if (projectOf(conv)?.video && !groups.includes('video')) groups.push('video');
+    // coordenador: os trabalhadores usam todos os grupos; ele mesmo fica só com ler, pesquisar e o quadro
+    const allGroups = [...groups];
+    if (coordOn(conv)) { for (let i = groups.length - 1; i >= 0; i--) if (!COORD_KEEP_GROUPS.includes(groups[i])) groups.splice(i, 1); if (!groups.includes('coord')) groups.push('coord'); }
     // base de conhecimento: vale quando o projeto ligou; outras conversas: só em projeto com mais de uma
     for (const [g, on] of [['kb', kbOn(conv)], ['peers', peersOn(conv) && S.settings.tools.peers !== false], ['memory', memOn()]]) {
       const at = groups.indexOf(g);
@@ -462,6 +465,7 @@ async function runAgent(conv) {
         }
         // analyze_image só com alguém que enxergue (o modelo da conversa ou uma API com visão)
         if (!visionOn(conv) && !visionQueue(mainApiForChat(conv)?.id).length) r.tools = (r.tools || []).filter((t) => t.function?.name !== 'analyze_image');
+        if (coordOn(conv)) r.tools = (r.tools || []).filter((t) => COORD_TOOLS.has(t.function?.name));
         return applyPrune(conv, r);
       });
     let [{ tools, meta, catalog, offered, savedTok }, ctx] = await Promise.all([
@@ -486,7 +490,7 @@ async function runAgent(conv) {
         askMsg.catalogIds = fresh;
       }
     } else conv.catalogBase = catalogSys;
-    const tctx = { signal: ac.signal, conv, refs, groups, ctxText: ctx.text, ws: wsOf(conv), mcp: sel.mcp || [] };
+    const tctx = { signal: ac.signal, conv, refs, groups, allGroups, ctxText: ctx.text, ws: wsOf(conv), mcp: sel.mcp || [] };
     const persona = personaOf(conv); const proj = projectOf(conv);
     const system = [
       S.settings.systemPrompt.trim(),
@@ -501,7 +505,7 @@ async function runAgent(conv) {
       conv.hookStart || '',
       askLevelNote(conv),
       groups.includes('memory') ? memNote(conv) : '',
-      offGroupsNote(groups, conv),
+      coordOn(conv) ? coordNote(conv) : offGroupsNote(groups, conv),
       conv.factsNote || '',
       ctx.text,
       catalogSys,
@@ -1245,14 +1249,14 @@ function bgStatus(conv) {
   if (pend) {
     const n = pend.function?.name || '';
     // subagentes: quantos terminaram, passos e o que o mais recente está fazendo
-    if (n === 'explore' || n === 'multi_explore') {
+    if (n === 'explore' || n === 'multi_explore' || n === 'coord_run') {
       const tm = ms.find((m) => m.role === 'tool' && m.tool_call_id === pend.id);
       const subs = tm?.subs || (tm ? [tm] : []);
       if (subs.length) {
         const ok = subs.filter((x) => x.status === 'ok' || x.status === 'error').length;
         const steps = subs.reduce((a, x) => a + (x.steps || 0), 0);
         const live = subs.filter((x) => x.status === 'running' && x.stepAt).sort((a, b) => b.stepAt - a.stepAt)[0];
-        return [n === 'multi_explore' ? L('Subagentes {0}/{1} prontos', ok, subs.length) : L('Subagente'), steps ? L('{0} passos', steps) : '', live?.doing || ''].filter(Boolean).join(' · ') + tag;
+        return [n === 'coord_run' ? L('Trabalhadores {0}/{1} prontos', ok, subs.length) : n === 'multi_explore' ? L('Subagentes {0}/{1} prontos', ok, subs.length) : L('Subagente'), steps ? L('{0} passos', steps) : '', live?.doing || ''].filter(Boolean).join(' · ') + tag;
       }
     }
     const v = BG_VERBS[n] ? L(BG_VERBS[n]) : n.startsWith('browser') ? L('Usando o navegador') : n.includes('__') ? L('Usando o conector {0}', n.split('__')[0]) : L('Usando {0}', n);

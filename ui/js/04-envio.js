@@ -30,8 +30,15 @@ async function send(now) {
     if (busy || conv.bg) { toast(L('Espere esta resposta terminar.'), 'err'); return; }
     item = specStart(conv, sp.text);
   }
+  // /coordenar: uma meta em que o agente coordena trabalhadores em vez de fazer ele mesmo
+  const co = sp ? null : parseCoord(item.content);
+  if (co) {
+    if (['parar', 'stop', 'cancelar', 'continuar', 'continue', 'retomar'].includes(co.text.toLowerCase()) || !co.text) { goalCommand(conv, '/meta ' + co.text); return; }
+    if (busy || conv.bg) { toast(L('Espere esta resposta terminar para começar.'), 'err'); return; }
+    item = coordStart(conv, co);
+  }
   // /meta (ou /goal): comandos da meta, ou começa uma
-  const g = sp ? null : parseGoal(item.content);
+  const g = sp || co ? null : parseGoal(item.content);
   if (g) {
     if (goalCommand(conv, item.content)) return;
     if (busy || conv.bg) { toast(L('Espere esta resposta terminar para começar uma meta.'), 'err'); return; }
