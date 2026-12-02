@@ -75,10 +75,7 @@ function renderCoordPage() {
 
 /** Retoma uma coordenação parada: volta o modo coordenador e manda a próxima rodada. */
 function coordResume(c) {
-  c.coord.status = 'active'; delete c.coord.endedAt;
-  if (c.goal) { c.goal.status = 'active'; if (c.goal.max) c.goal.round = Math.min(c.goal.round, c.goal.max - 1); }
-  saveConvs();
-  submit(c, { ...goalNext(c, L('Retomada por você.'), ''), noBg: false, bg: true });
+  goalCommand(c, '/meta continuar');
   setTimeout(renderCoordPage, 500);
 }
 

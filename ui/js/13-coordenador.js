@@ -17,7 +17,11 @@ function coordSteps(role) { const v = Number(S.settings.coordSteps?.[role]); ret
 const COORD_KEEP_GROUPS = ['read', 'web', 'history', 'memory', 'kb', 'coord'];
 const COORD_TOOLS = new Set(['list_directory', 'read_file', 'search_files', 'web_search', 'web_fetch', 'recall_history', 'memory', 'search_knowledge', 'coord_plan', 'coord_run']);
 
-function coordOn(conv) { return conv?.coord?.status === 'active'; }
+function coordOn(conv) {
+  // meta de coordenação retomada por um caminho que não religou o coordenador: religa (só a meta encerra o modo)
+  if (conv?.coord && conv.coord.status !== 'active' && conv.goal?.status === 'active') { conv.coord.status = 'active'; delete conv.coord.endedAt; }
+  return conv?.coord?.status === 'active';
+}
 
 /** "/coordenar ..." ou "/coord ...": as mesmas opções da meta (--conferir, --rodadas, --aqui). */
 function parseCoord(raw) {

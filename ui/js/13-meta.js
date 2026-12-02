@@ -38,7 +38,11 @@ function goalCommand(conv, raw) {
   if (['parar', 'stop', 'cancelar'].includes(word)) { if (conv?.goal) goalStopBtn(conv); return true; }
   if (['continuar', 'continue', 'retomar'].includes(word)) {
     if (conv?.goal && !running(conv) && !conv.bg) {
-      conv.goal.status = 'active'; if (conv.goal.max) conv.goal.round = Math.min(conv.goal.round, conv.goal.max - 1); saveConvs(); drawGoalBar();
+      conv.goal.status = 'active'; if (conv.goal.max) conv.goal.round = Math.min(conv.goal.round, conv.goal.max - 1);
+      // meta de coordenação: o modo coordenador volta junto (sem isso o painel dizia "parado" e o agente seguia
+      // com todas as ferramentas, fazendo ele mesmo em vez de delegar)
+      if (conv.coord && conv.coord.status !== 'active') { conv.coord.status = 'active'; delete conv.coord.endedAt; }
+      saveConvs(); drawGoalBar(); if (typeof coordTick === 'function') coordTick();
       submit(conv, { ...goalNext(conv, L('Retomada por você.'), ''), noBg: false, bg: true });
     }
     return true;
