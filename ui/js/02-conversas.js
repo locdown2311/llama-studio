@@ -3356,7 +3356,13 @@ function renderAI(b, conv, isLast) {
     card.append(tl);
   }
 
-  if (finalMd) card.append(finalMd);
+  if (finalMd) {
+    // imagens que a resposta usou (capa das páginas lidas, miniaturas da pesquisa, imagens analisadas): uma
+    // miniatura no canto da resposta, como no Claude; clicar abre todas
+    const imgs = S.settings.answerThumbs !== false ? turnImages(assistants, results, conv) : [];
+    if (imgs.length) finalMd.prepend(ansThumb(imgs));
+    card.append(finalMd);
+  }
 
   if (
     !live &&
@@ -4614,4 +4620,62 @@ function goalCard(m) {
     h("div.goal-main", null, main.trim()),
     rest ? h("details.goal-more", null, h("summary", null, L("Ver instruções enviadas ao modelo")), h("div.goal-rest", null, rest)) : null,
   ].filter(Boolean);
+}
+
+/* ------------------------------------------------------------ miniatura de imagem na resposta */
+function turnImages(assistants, results, conv) {
+  const out = [];
+  const seen = new Set();
+  const add = (o) => { if (o.src && !seen.has(o.src) && out.length < 12) { seen.add(o.src); out.push(o); } };
+  const later = [];
+  for (const m of assistants) for (const tc of m.tool_calls || []) {
+    const r = results.get(tc.id);
+    if (!r || r.isError) continue;
+    const n = tc.function?.name || '';
+    const d = r.data;
+    if (n === 'web_fetch' && d?.image) add({ src: d.image, href: d.url, title: d.title || d.url });
+    else if (n === 'web_search' && d?.results) d.results.filter((x) => x.image).slice(0, 4).forEach((x) => later.push({ src: x.image, href: x.url, title: x.title }));
+    else if (n === 'analyze_image') {
+      const a = parseArgs(tc.function.arguments) || {};
+      const p = a.path || a.file || '';
+      if (!p || /^https?:/i.test(p)) { if (p) add({ src: p, href: p, title: p }); continue; }
+      const data = S.imgData.get(p);
+      if (data === undefined) { loadImg(p, wsOf(conv)).then(() => scheduleRender()).catch(() => {}); continue; }
+      if (data) add({ src: data, path: p, title: p });
+    }
+  }
+  later.forEach(add);
+  return out;
+}
+
+function ansThumb(imgs) {
+  const first = imgs[0];
+  return h('button.ans-thumb', { type: 'button', dataset: { k: 'thumb' }, title: imgs.length > 1 ? L('{0} imagens', imgs.length) : first.title || '', onclick: () => imgGallery(imgs, 0) },
+    h('img', { src: first.src, alt: '', loading: 'lazy', referrerPolicy: 'no-referrer', onerror: (e) => e.target.closest('.ans-thumb')?.remove() }),
+    imgs.length > 1 ? h('span.ans-n', null, '+' + (imgs.length - 1)) : null);
+}
+
+/** Visualizador das imagens da resposta: a grande em cima, as outras embaixo; Esc ou clique fora fecha. */
+function imgGallery(imgs, i0) {
+  let i = i0;
+  const big = h('img.gal-big', { alt: '', referrerPolicy: 'no-referrer' });
+  const cap = h('div.gal-cap');
+  const strip = h('div.gal-strip');
+  const back = h('div.modal-back.gal-back', { onclick: (e) => { if (e.target === back) close(); } });
+  const show = (k) => {
+    i = (k + imgs.length) % imgs.length;
+    const it = imgs[i];
+    big.src = it.src;
+    cap.replaceChildren(...[h('span', null, it.title || ''),
+      it.href ? h('a', { href: it.href, target: '_blank', rel: 'noopener' }, ic('external' in ICONS ? 'external' : 'link'), L('Abrir a página')) : null,
+      it.path ? h('button.link', { type: 'button', onclick: () => api('/api/reveal', { path: it.path, ws: S.ws.path }).catch(() => {}) }, ic('folder'), L('Mostrar na pasta')) : null].filter(Boolean));
+    strip.querySelectorAll('img').forEach((x, j) => x.classList.toggle('on', j === i));
+  };
+  imgs.forEach((it, j) => strip.append(h('img', { src: it.src, alt: '', referrerPolicy: 'no-referrer', onclick: () => show(j) })));
+  const key = (e) => { if (e.key === 'Escape') close(); else if (e.key === 'ArrowRight') show(i + 1); else if (e.key === 'ArrowLeft') show(i - 1); };
+  function close() { back.remove(); document.removeEventListener('keydown', key); }
+  document.addEventListener('keydown', key);
+  back.append(h('div.gal', null, h('button.gal-x', { type: 'button', onclick: close, html: svg('x') }), big, cap, imgs.length > 1 ? strip : null));
+  document.body.append(back);
+  show(i);
 }

@@ -3215,4 +3215,7 @@ const I18N_EN = {
   "Quando o agente tenta ler ou gravar fora da pasta de trabalho, aparece um pedido no chat: Permitir (só essa vez), Liberar a pasta nesta conversa ou Negar. Desligado, o acesso é só recusado, como antes.": "When the agent tries to read or write outside the workspace, a request appears in the chat: Allow (just this once), Allow the folder in this chat, or Deny. When off, access is simply refused, as before.",
   "Meta": "Goal",
   "Ver instruções enviadas ao modelo": "See the instructions sent to the model",
+  "Abrir a página": "Open the page",
+  "Miniatura de imagem nas respostas": "Image thumbnail in answers",
+  "Quando a resposta usou imagens (capa das páginas lidas, miniaturas da pesquisa, imagens analisadas), uma miniatura aparece no canto da resposta; clicar abre todas.": "When the answer used images (cover of pages read, search thumbnails, analyzed images), a thumbnail appears in the corner of the answer; clicking opens them all.",
 };

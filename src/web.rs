@@ -13,14 +13,35 @@ use std::time::Duration;
 
 const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
 
+#[derive(Default)]
 pub struct Hit {
     pub title: String,
     pub url: String,
     pub snippet: String,
+    /// miniatura que o buscador devolve (Brave, SearXNG); vazia no DuckDuckGo
+    pub image: String,
 }
 
 /// Páginas lidas recentemente (url -> texto), para a verificação das afirmações conferir sem baixar de novo.
 static PAGES: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+/// Imagem de capa (og:image) das páginas lidas: a resposta do chat mostra uma miniatura no canto.
+static OG: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+/// A imagem de capa que a página declara (og:image / twitter:image), já com o endereço completo.
+fn og_image(html: &str, page: &str) -> String {
+    let head = &html[..html.len().min(200_000)];
+    let head = &head[..(0..=head.len()).rev().find(|i| head.is_char_boundary(*i)).unwrap_or(0)];
+    let re = regex_lite::Regex::new(r#"(?is)<meta\s[^>]*?(?:property|name)\s*=\s*["'](?:og:image(?::url|:secure_url)?|twitter:image(?::src)?)["'][^>]*>"#).unwrap();
+    let content = regex_lite::Regex::new(r#"(?is)content\s*=\s*["']([^"']+)["']"#).unwrap();
+    let Some(tag) = re.find(head) else { return String::new() };
+    let Some(c) = content.captures(tag.as_str()) else { return String::new() };
+    let u = c[1].trim().replace("&amp;", "&");
+    if u.starts_with("http://") || u.starts_with("https://") { return u; }
+    let origin = page.split('/').take(3).collect::<Vec<_>>().join("/");
+    if let Some(r) = u.strip_prefix("//") { return format!("https://{r}"); }
+    if u.starts_with('/') { return format!("{origin}{u}"); }
+    String::new()
+}
 
 pub fn remember(url: &str, text: &str) {
     let mut v = PAGES.lock().unwrap();
@@ -224,7 +245,7 @@ fn parse_ddg(html: &str) -> Vec<Hit> {
         if url.contains("duckduckgo.com/y.js") || !url.starts_with("http") {
             continue;
         }
-        out.push(Hit { title: strip_tags(&c[2]), url, snippet: c.get(4).map(|m| strip_tags(m.as_str())).unwrap_or_default() });
+        out.push(Hit { title: strip_tags(&c[2]), url, snippet: c.get(4).map(|m| strip_tags(m.as_str())).unwrap_or_default(), ..Default::default() });
     }
     out
 }
@@ -259,7 +280,7 @@ fn parse_bing(html: &str) -> Vec<Hit> {
         if !url.starts_with("http") {
             continue;
         }
-        out.push(Hit { title: strip_tags(&l[2]), url, snippet: para.captures(&c[1]).map(|p| strip_tags(&p[1])).unwrap_or_default() });
+        out.push(Hit { title: strip_tags(&l[2]), url, snippet: para.captures(&c[1]).map(|p| strip_tags(&p[1])).unwrap_or_default(), ..Default::default() });
     }
     out
 }
@@ -282,6 +303,7 @@ async fn brave(app: &App, key: &str, q: &str, n: usize) -> Result<Vec<Hit>, Stri
         title: strip_tags(x["title"].as_str().unwrap_or("")),
         url: x["url"].as_str().unwrap_or("").to_string(),
         snippet: strip_tags(x["description"].as_str().unwrap_or("")),
+        image: x["thumbnail"]["src"].as_str().unwrap_or("").to_string(),
     }).collect())
 }
 
@@ -292,6 +314,7 @@ async fn searxng(app: &App, base: &str, q: &str) -> Result<Vec<Hit>, String> {
         title: x["title"].as_str().unwrap_or("").to_string(),
         url: x["url"].as_str().unwrap_or("").to_string(),
         snippet: x["content"].as_str().unwrap_or("").to_string(),
+        image: x["thumbnail"].as_str().or(x["img_src"].as_str()).unwrap_or("").to_string(),
     }).collect())
 }
 
@@ -425,7 +448,7 @@ pub async fn search(app: &App, args: &Value) -> Result<(String, Value), String> 
         ""
     };
     let text = format!("{}{}\n\n{}", text, tip, L!("Para ler uma página, use web_fetch com a URL. Ao responder, cite as fontes como [título](url).", "To read a page, use web_fetch with the URL. When answering, cite sources as [title](url)."));
-    let data = json!({ "query": q, "engine": used, "results": hits.iter().map(|h| json!({"title": h.title, "url": h.url, "snippet": h.snippet})).collect::<Vec<_>>() });
+    let data = json!({ "query": q, "engine": used, "results": hits.iter().map(|h| { let mut o = json!({"title": h.title, "url": h.url, "snippet": h.snippet}); if !h.image.is_empty() { o["image"] = json!(h.image); } o }).collect::<Vec<_>>() });
     Ok((text, data))
 }
 
@@ -450,7 +473,17 @@ pub async fn fetch(app: &App, args: &Value) -> Result<(String, Value), String> {
             if st >= 400 {
                 return Err(LF!("A página respondeu {st}. Se ela exige login ou JavaScript, use o navegador (browser_navigate).", "The page answered {st}. If it needs login or JavaScript, use the browser (browser_navigate)."));
             }
-            let (ti, tx) = if ct.contains("html") || body.trim_start().starts_with('<') { html_text(&body) } else { (String::new(), body) };
+            let is_html = ct.contains("html") || body.trim_start().starts_with('<');
+            if is_html {
+                let img = og_image(&body, &url);
+                if !img.is_empty() {
+                    let mut o = OG.lock().unwrap();
+                    o.retain(|(u, _)| u != &url);
+                    o.push((url.clone(), img));
+                    if o.len() > 200 { o.remove(0); }
+                }
+            }
+            let (ti, tx) = if is_html { html_text(&body) } else { (String::new(), body) };
             remember(&url, &format!("{ti}\n{tx}"));
             (ti, tx)
         }
@@ -463,24 +496,34 @@ pub async fn fetch(app: &App, args: &Value) -> Result<(String, Value), String> {
     let part: String = chars[offset.min(chars.len())..end].iter().collect();
     let more = if end < chars.len() { LF!("\n\n[caracteres {offset}–{end} de {}; para continuar, web_fetch com offset={end}]", "\n\n[characters {offset}–{end} of {}; to continue, web_fetch with offset={end}]", chars.len()) } else { String::new() };
     let head = if title.is_empty() { format!("{url}\n\n") } else { format!("# {title}\n{url}\n\n") };
-    Ok((format!("{head}{part}{more}"), json!({ "url": url, "title": title, "chars": chars.len() })))
+    let image = OG.lock().unwrap().iter().find(|(u, _)| u == &url).map(|(_, i)| i.clone()).unwrap_or_default();
+    let mut data = json!({ "url": url, "title": title, "chars": chars.len() });
+    if !image.is_empty() { data["image"] = json!(image); }
+    Ok((format!("{head}{part}{more}"), data))
 }
 
 #[cfg(test)]
 mod t {
-    use super::{keywords, looks_pt, relevance, Hit};
+    use super::{keywords, looks_pt, og_image, relevance, Hit};
+    #[test]
+    fn capa_da_pagina() {
+        assert_eq!(og_image(r#"<head><meta content="/img/capa.jpg" property="og:image"></head>"#, "https://site.com/a/b"), "https://site.com/img/capa.jpg");
+        assert_eq!(og_image(r#"<meta name="twitter:image" content="https://x.com/i.png">"#, "https://site.com"), "https://x.com/i.png");
+        assert_eq!(og_image("<p>nada</p>", "https://site.com"), "");
+    }
+
     #[test]
     fn relevancia() {
         let (kw, ph) = keywords("llama.cpp flash attention \"out of memory\"");
         assert!(kw.contains(&"llama.cpp".to_string()) && kw.contains(&"flash".to_string()), "{kw:?}");
-        let bom = Hit { title: "llama.cpp: flash attention out of memory".into(), url: "https://github.com/ggml-org/llama.cpp/issues/1".into(), snippet: "".into() };
-        let ruim = Hit { title: "Lanterna flash em promoção".into(), url: "https://loja.com.br".into(), snippet: "Atenção às ofertas".into() };
+        let bom = Hit { title: "llama.cpp: flash attention out of memory".into(), url: "https://github.com/ggml-org/llama.cpp/issues/1".into(), snippet: "".into(), ..Default::default() };
+        let ruim = Hit { title: "Lanterna flash em promoção".into(), url: "https://loja.com.br".into(), snippet: "Atenção às ofertas".into(), ..Default::default() };
         assert!(relevance(&bom, &kw, &ph) > 0.9);
         assert!(relevance(&ruim, &kw, &ph) < 0.34);
         assert!(looks_pt("como configurar o llama.cpp"));
         assert!(!looks_pt("llama.cpp flash attention vram"));
         let (kw, _) = keywords("go generics tutorial");
-        let g = Hit { title: "Google Fonts".into(), url: "https://google.com".into(), snippet: "".into() };
+        let g = Hit { title: "Google Fonts".into(), url: "https://google.com".into(), snippet: "".into(), ..Default::default() };
         assert!(relevance(&g, &kw, &[]) < 0.34);
     }
     #[test]
