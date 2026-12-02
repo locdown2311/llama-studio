@@ -3149,4 +3149,9 @@ const I18N_EN = {
   "Ex.: use a função X em vez de reescrever": "E.g.: use function X instead of rewriting",
   "Ele recebe no próximo passo.": "It gets it on the next step.",
   "Mandar": "Send",
+  "coordenador": "coordinator",
+  "revisão": "review",
+  "mostrar menos": "show less",
+  "mostrar mais": "show more",
+  "eu": "me",
 };

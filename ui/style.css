@@ -2545,8 +2545,6 @@ details.verify.warn summary svg { color: var(--warn); }
 .cv-try { border-top: 1px solid var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 6px; }
 .cv-mail { background: var(--side); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
 .cv-mail h3 { margin: 0 0 2px; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; display: flex; gap: 6px; align-items: center; }
-.cv-msg { display: flex; gap: 8px; font-size: 12.5px; align-items: baseline; }
-.cv-msg > span:nth-child(3) { flex: 1; min-width: 0; }
 .cv-when { font-size: 11px; flex: none; }
 
 /* ---- página Coordenação ---- */
@@ -2604,11 +2602,24 @@ details.verify.warn summary svg { color: var(--warn); }
 @media (hover: none) { .cv-acts { display: flex; position: static; align-self: flex-end; box-shadow: none; } }
 .cv-acts .icon-btn { width: 24px; height: 24px; }
 .cv-acts .icon-btn svg { width: 13px; height: 13px; }
-.cv-msg { display: flex; flex-direction: column; gap: 3px; padding: 6px 8px; border-radius: 8px; cursor: pointer; font-size: 12.5px; }
-.cv-msg:hover { background: var(--hover); }
-.cv-msg.me { background: var(--accent-soft); }
-.cv-msg-head { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 12px; }
-.cv-who { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+
+/* recados: cartões */
+.cv-mail { gap: 8px; }
+.cv-msg { display: flex; gap: 10px; align-items: flex-start; }
+.cv-av { flex: none; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font: 600 11px var(--mono); color: #fff; background: #6b7280; text-transform: lowercase; }
+.cv-av.r-pesquisar { background: #3d8bd6; } .cv-av.r-implementar { background: var(--accent); }
+.cv-av.r-testar { background: #c98a12; } .cv-av.r-revisar { background: #8a5cd6; }
+.cv-msg.me .cv-av { background: var(--text); color: var(--bg, #fff); font-family: inherit; }
+.cv-bub { flex: 1; min-width: 0; background: var(--card); border: 1px solid var(--line); border-radius: 4px 12px 12px 12px; padding: 8px 12px 9px; display: flex; flex-direction: column; gap: 4px; }
+.cv-msg.long .cv-bub { cursor: pointer; }
+.cv-msg.long .cv-bub:hover { border-color: var(--accent-line); }
+.cv-msg.me .cv-bub { background: var(--accent-soft); border-color: var(--accent-line); }
+.cv-msg-head { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; }
+.cv-who { font-weight: 600; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.cv-to { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 9px; background: var(--hover); color: color-mix(in srgb, var(--text) 75%, transparent); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 45%; }
+.cv-to svg { width: 11px; height: 11px; flex: none; }
 .cv-msg-head .spacer { flex: 1; }
-.cv-msg-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.45; white-space: pre-wrap; }
+.cv-when { font-size: 11px; color: color-mix(in srgb, var(--text) 55%, transparent); flex: none; }
+.cv-msg-text { font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .cv-msg.open .cv-msg-text { display: block; }
+.cv-more { font-size: 11.5px; color: var(--accent-ink); align-self: flex-start; }

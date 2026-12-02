@@ -435,16 +435,36 @@ function drawCoordView(conv = cur(), box = $('#coord-view')) {
   box.replaceChildren(head, grid, coordMailBox(conv));
 }
 
-/** Recados: duas linhas cada (clique abre), com quem mandou; os seus em destaque. Embaixo, mandar um. */
+/** Recados: cartões com quem mandou (cor do papel), para quem e quando; duas linhas, clique abre e continua aberto
+    (o painel redesenha a cada segundo, então o "aberto" fica guardado aqui). Os seus em destaque. */
+const COORD_MAIL_OPEN = new Set();
 function coordMailBox(conv) {
   const co = conv.coord;
   const mail = (co.mail || []).filter((x) => !(x.from === 'usuario' && x.to === 'coordenador')).slice(-15).reverse();
   if (!mail.length && co.status !== 'active') return h('span');
-  const who = (id) => { if (id === 'usuario') return L('você'); const b = String(id).replace(/-rev$/, ''); const t = coordFind(conv, b); return t ? `${id} · ${t.title}` : id; };
+  const task = (id) => coordFind(conv, String(id).replace(/-rev$/, ''));
+  const name = (id) => { if (id === 'usuario') return L('você'); if (id === 'todos') return L('todos'); if (id === 'coordenador') return L('coordenador'); const t = task(id); return t ? t.title : id; };
+  const bubble = (x) => {
+    const k = x.at + '|' + x.from + '|' + x.to;
+    const me = x.from === 'usuario';
+    const t = task(x.from);
+    const long = String(x.text).length > 160 || String(x.text).split('\n').length > 2;
+    const el = h('div.cv-msg' + (me ? '.me' : '') + (COORD_MAIL_OPEN.has(k) ? '.open' : '') + (long ? '.long' : ''), {
+      onclick: () => { if (!long) return; if (COORD_MAIL_OPEN.has(k)) COORD_MAIL_OPEN.delete(k); else COORD_MAIL_OPEN.add(k); el.classList.toggle('open', COORD_MAIL_OPEN.has(k)); const mo = el.querySelector('.cv-more'); if (mo) mo.textContent = COORD_MAIL_OPEN.has(k) ? L('mostrar menos') : L('mostrar mais'); },
+    },
+      h('span.cv-av' + (t ? '.r-' + t.role : ''), { title: me ? L('você') : x.from }, me ? L('eu') : String(x.from).replace(/-rev$/, '')),
+      h('div.cv-bub', null,
+        h('div.cv-msg-head', null,
+          h('b.cv-who', { title: name(x.from) }, me ? L('você') : `${name(x.from)}${/-rev$/.test(x.from) ? ' · ' + L('revisão') : ''}`),
+          h('span.cv-to', null, h('span', null, '→'), x.to === 'todos' ? L('todos') : x.to === 'coordenador' ? L('coordenador') : `${x.to} · ${name(x.to)}`),
+          h('span.spacer'),
+          h('span.cv-when', null, fmtStamp(x.at))),
+        h('div.cv-msg-text', null, x.text),
+        long ? h('span.cv-more', null, COORD_MAIL_OPEN.has(k) ? L('mostrar menos') : L('mostrar mais')) : null));
+    return el;
+  };
   return h('div.cv-mail', null, h('h3', null, L('Recados da equipe'), h('span.proc-n', null, String(mail.length))),
-    ...(mail.length ? mail.map((x) => h('div.cv-msg' + (x.from === 'usuario' ? '.me' : ''), { onclick: (e) => e.currentTarget.classList.toggle('open') },
-      h('div.cv-msg-head', null, h('span.cv-id', null, x.from === 'usuario' ? L('você') : x.from), h('span.cv-who', null, who(x.from)), h('span.muted', null, '→ ' + (x.to === 'todos' ? L('todos') : who(x.to))), h('span.spacer'), h('span.muted.cv-when', null, fmtStamp(x.at))),
-      h('div.cv-msg-text', null, x.text)))
+    ...(mail.length ? mail.map(bubble)
       : [h('p.muted.small', { style: { margin: 0 } }, L('Nenhum recado até agora. O que você escrever na caixa de mensagem enquanto a equipe trabalha chega a todos.'))]));
 }
 
