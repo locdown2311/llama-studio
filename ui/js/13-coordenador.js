@@ -24,6 +24,7 @@ function parseCoord(raw) {
 
 function coordStart(conv, g) {
   conv.coord = { text: g.text, at: Date.now(), tasks: [], status: 'active' };
+  S.coordView = conv.id; // abre direto no painel da equipe
   const item = goalStart(conv, g);
   const shown = L('Coordenar: {0}', g.text) + (g.check ? '\n' + L('Conferência: o comando `{0}` precisa terminar sem erro.', g.check) : '');
   const how = L('Você é o coordenador: não edita arquivos nem roda comandos, delega. Leia só o necessário para planejar (de preferência mande uma tarefa de pesquisar). Monte com coord_plan um quadro que cubra o objetivo INTEIRO, em tarefas pequenas e verificáveis, cada uma com papel, detalhe completo (o trabalhador não vê esta conversa), dependências e, para implementar, os arquivos que ela pode mexer. Execute com coord_run, leia os relatórios, corrija o plano (tarefas novas ou detalhes melhores para as reprovadas) e rode de novo. Termine com testar e um resumo do que foi feito e do que falta. Ninguém está olhando: não pergunte, decida e siga.');
@@ -139,16 +140,16 @@ async function coordRun(args, tctx, tmsg) {
   tmsg.subs = [];
   const ran = [];
   const sub = (t, label) => {
-    const s = { tool_call_id: `${tmsg.tool_call_id}-${t.id}-${tmsg.subs.length}`, agentId: `c${tmsg.subs.length}`, status: 'queued', task: `${label} · [${t.id}] ${t.title}`, files: t.role === 'implementar' ? t.files : [] };
+    const s = { tool_call_id: `${tmsg.tool_call_id}-${t.id}-${tmsg.subs.length}`, agentId: `c${tmsg.subs.length}`, status: 'queued', task: `${label} · [${t.id}] ${t.title}`, files: t.role === 'implementar' ? t.files : [], taskId: t.id, kind: label };
     tmsg.subs.push(s); scheduleRender();
     return s;
   };
   const work = async (t, s, apiId, text) => {
-    s.status = 'running'; scheduleRender();
+    s.status = 'running'; s.t0 = Date.now(); scheduleRender();
     let r;
     try { r = await runExplorer({ task: text, files: t.role === 'implementar' ? t.files : [], cmd: t.role !== 'pesquisar' }, wctx, s, apiId, tmsg, `[${t.id}]`); }
     catch (e) { if (tctx.signal.aborted) throw e; r = { content: String(e.message || e), isError: true }; }
-    s.status = r.isError ? 'error' : 'ok'; s.content = r.content; scheduleRender();
+    s.status = r.isError ? 'error' : 'ok'; s.content = r.content; s.t1 = Date.now(); scheduleRender();
     return r;
   };
   const runTask = async (t, apiId) => {
@@ -204,4 +205,127 @@ function coordEnd(conv) { if (conv.coord?.status === 'active') { conv.coord.stat
 function coordItems(f) {
   if (f && !'coordenar'.startsWith(f) && !'coord'.startsWith(f)) return [];
   return [{ kind: 'prompt', id: 'coordenar', name: L('Coordenar: planejar e delegar para trabalhadores'), desc: L('Um coordenador divide o objetivo em tarefas e cada trabalhador faz uma, com revisão'), prompt: { id: 'coordenar', title: 'coordenar', text: '/coordenar ' } }];
+}
+
+/* ============================================================ painel da equipe
+   Na conversa coordenada, o cabeçalho ganha "Conversa | Equipe". A Equipe mostra o quadro ao vivo: cada tarefa com
+   o papel, a API que está trabalhando, o passo, o que está fazendo agora, o tempo e a revisão. Clicar abre os passos
+   e os relatórios de cada tentativa. */
+function coordSubs(conv) {
+  const by = new Map();
+  for (const m of conv.messages) if (m.role === 'tool' && m.name === 'coord_run') for (const s of m.subs || []) {
+    const id = s.taskId || (String(s.task).match(/\[([^\]]+)\]/) || [])[1];
+    if (!id) continue;
+    if (!by.has(id)) by.set(id, []);
+    by.get(id).push(s);
+  }
+  return by;
+}
+
+function coordDur(ms) {
+  const s = Math.max(0, Math.round(ms / 1000));
+  return s < 60 ? s + ' s' : s < 3600 ? Math.floor(s / 60) + ' min ' + String(s % 60).padStart(2, '0') + ' s' : Math.floor(s / 3600) + ' h ' + Math.floor((s % 3600) / 60) + ' min';
+}
+
+function coordShown(conv) { return !!conv?.coord && S.coordView === conv.id; }
+
+/** Chamado a cada desenho da conversa. */
+let coordT = 0;
+function coordTick() {
+  const conv = cur();
+  const seg = $('#coord-seg');
+  if (!seg) return;
+  const has = !!conv?.coord;
+  seg.hidden = !has;
+  const show = has && coordShown(conv);
+  $('#messages').hidden = show;
+  $('#coord-view').hidden = !show;
+  if (!has) return;
+  const run = (conv.coord.tasks || []).filter((t) => t.status === 'rodando').length;
+  seg.innerHTML = '';
+  seg.append(
+    h('button' + (show ? '' : '.on'), { type: 'button', onclick: () => { S.coordView = null; coordTick(); renderMessages(false); } }, L('Conversa')),
+    h('button' + (show ? '.on' : ''), { type: 'button', onclick: () => { S.coordView = conv.id; coordTick(); } }, L('Equipe'), run ? h('span.coord-dot', null, String(run)) : null));
+  if (show && !coordT) coordT = setTimeout(() => { coordT = 0; drawCoordView(); }, 250);
+}
+// relógio dos cartões enquanto há gente trabalhando
+setInterval(() => { const c = cur(); if (coordShown(c) && (running(c) || c.bg)) drawCoordView(); }, 1000);
+
+function drawCoordView() {
+  const conv = cur();
+  const box = $('#coord-view');
+  if (!box || !conv?.coord || box.hidden) return;
+  const co = conv.coord;
+  const tasks = co.tasks || [];
+  const subs = coordSubs(conv);
+  const n = (st) => tasks.filter((t) => st.includes(t.status)).length;
+  const done = n(['feita']), bad = n(['reprovada', 'falhou', 'bloqueada']), runN = n(['rodando']);
+  const live = running(conv) || !!conv.bg;
+  const runMsg = [...conv.messages].reverse().find((m) => m.role === 'tool' && m.name === 'coord_run');
+  const phase = live && runMsg?.status === 'running' ? runMsg.phase : '';
+  const apis = new Set(); for (const ss of subs.values()) for (const s of ss) if (s.status === 'running' && s.runOn?.api) apis.add(s.runOn.api);
+
+  const head = h('div.cv-head', null,
+    h('div.cv-title', null, h('span.cv-ico', { html: svg('layers') }), h('b', { title: co.text }, co.text || conv.title),
+      h('span.cv-state.' + (co.status === 'active' ? (live ? 'run' : 'idle') : 'end'), null, co.status === 'active' ? (live ? L('trabalhando') : L('parado')) : L('concluído'))),
+    h('div.cv-bar', null, h('i', { style: { width: (tasks.length ? Math.round(done * 100 / tasks.length) : 0) + '%' } })),
+    h('div.cv-stats', null,
+      h('span', null, L('{0} de {1} feitas', done, tasks.length)),
+      runN ? h('span.run', null, L('{0} rodando', runN)) : null,
+      bad ? h('span.bad', null, L('{0} com problema', bad)) : null,
+      apis.size ? h('span', null, L('APIs: {0}', [...apis].join(', '))) : null,
+      phase ? h('span', null, phase) : null,
+      h('span.spacer'),
+      h('span.muted', null, coordDur((co.endedAt || Date.now()) - co.at))));
+
+  if (!tasks.length) {
+    box.replaceChildren(head, h('div.cv-empty', null, live ? [h('span', { html: svg('loader', 'spin') }), ' ', L('O coordenador está montando o plano: {0}', bgStatus(conv))] : L('Ainda sem tarefas.')));
+    return;
+  }
+
+  const cols = [
+    ['fila', L('Na fila'), ['fila']],
+    ['run', L('Trabalhando'), ['rodando']],
+    ['done', L('Feitas'), ['feita']],
+    ['bad', L('Com problema'), ['reprovada', 'falhou', 'bloqueada']],
+  ];
+  const card = (t) => {
+    const ss = subs.get(t.id) || [];
+    const s = ss.filter((x) => x.status === 'running').at(-1) || ss.at(-1);
+    const lastStep = s?._sub?.at(-1) || s?.sub?.at(-1);
+    const now = t.status === 'rodando' && s?.status === 'running';
+    const reviews = ss.filter((x) => x.kind === L('Revisão') && x.status !== 'running');
+    const rej = t.role === 'implementar' && (t.tries || 0) > 1;
+    return h('div.cv-card.r-' + t.role + (now ? '.live' : '') + '.s-' + t.status, { onclick: () => coordTaskModal(conv, t) },
+      h('div.cv-top', null, h('span.cv-id', null, t.id), h('b', { title: t.title }, t.title)),
+      h('div.cv-meta', null,
+        h('span.cv-role', null, L({ pesquisar: 'pesquisa', implementar: 'implementa', testar: 'testa', revisar: 'revisa' }[t.role])),
+        now && s.kind ? h('span.cv-kind', null, s.kind) : null,
+        s?.runOn?.api ? h('span.cv-api', { title: teamBy(s) }, s.runOn.api) : null,
+        now && s.steps ? h('span', null, L('passo {0}', s.steps)) : null,
+        s?.t0 ? h('span.muted', null, coordDur((now ? Date.now() : s.t1 || Date.now()) - s.t0)) : null),
+      now ? h('div.cv-doing', null, h('span', { html: svg('loader', 'spin') }), ' ', s.doing || lastStep?.summary || L('pensando')) : null,
+      t.deps?.length && t.status === 'fila' ? h('div.cv-sub', null, L('depois de {0}', t.deps.join(', '))) : null,
+      t.files?.length ? h('div.kb-files', null, t.files.slice(0, 3).map((f) => h('span.kb-file', null, basename(f))), t.files.length > 3 ? h('span.kb-file', null, '+' + (t.files.length - 3)) : null) : null,
+      t.status === 'feita' && t.role === 'implementar' && reviews.length ? h('div.cv-rev.ok', null, h('span', { html: svg('check') }), L('revisado por {0}', reviews.at(-1).runOn?.api || '') + (rej ? ' · ' + L('após correção') : '')) : null,
+      t.why && t.status !== 'feita' ? h('div.cv-rev.bad', null, h('span', { html: svg('alert') }), t.why) : null);
+  };
+  const grid = h('div.cv-cols', null, ...cols.map(([k, title, st]) => {
+    const list = tasks.filter((t) => st.includes(t.status));
+    return h('div.cv-col.c-' + k, null, h('h3', null, title, h('span.proc-n', null, String(list.length))), ...list.map(card));
+  }));
+  box.replaceChildren(head, grid);
+}
+
+/** Detalhe de uma tarefa: pedido, cada tentativa (quem, passos, relatório) e a revisão. */
+function coordTaskModal(conv, t) {
+  const ss = coordSubs(conv).get(t.id) || [];
+  const body = h('div.cv-modal', null,
+    h('div.cv-meta', null, h('span.cv-role', null, t.role), h('span', null, L(COORD_STATUS[t.status] || t.status)), t.deps?.length ? h('span', null, L('depois de {0}', t.deps.join(', '))) : null, t.files?.length ? h('span', null, t.files.join(', ')) : null),
+    h('div.tool-sec-label', null, L('Pedido')), h('div.md', { html: md(t.detail || '') }),
+    ...ss.map((s) => h('div.cv-try', null,
+      h('div.tool-sec-label', null, `${s.kind || ''} · ${s.runOn ? teamBy(s) : ''} · ${s.status === 'running' ? L('trabalhando') : s.status === 'error' ? L('falhou') : L('terminou')}${s.t0 ? ' · ' + coordDur((s.t1 || Date.now()) - s.t0) : ''}`),
+      (s._sub || s.sub || []).length ? h('div.substeps', null, ...(s._sub || s.sub).map((st) => h('div.substep.s-' + st.status, null, h('span', { html: svg(st.status === 'running' ? 'loader' : st.status === 'error' ? 'alert' : 'check', st.status === 'running' ? 'spin' : '') }), h('span.ss-name', null, st.name), h('span.ss-sub', null, st.summary || '')))) : null,
+      s.content ? h('div.md.report', { html: md(s.content) }) : null)));
+  modal({ title: `[${t.id}] ${t.title}`, wide: true, body });
 }

@@ -2371,6 +2371,7 @@ function renderMessages(onlyLast) {
   if (stick) toBottom();
   else { restoreAnchor(anchor); scrollAnchor = captureAnchor(); drawToEnd(); }
   watchSizes();
+  coordTick();
 
   drawActivitySoon();
 }
