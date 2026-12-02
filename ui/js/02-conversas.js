@@ -1674,6 +1674,18 @@ function fillConvMenu() {
       {
         onclick: () => {
           closePops();
+          manualDialog(c);
+        },
+      },
+      ic("book"),
+      L("Manual do projeto")
+    ),
+
+    h(
+      "button.menu-item",
+      {
+        onclick: () => {
+          closePops();
           skillFromConv(c);
         },
       },

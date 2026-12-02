@@ -36,7 +36,7 @@ function coordStart(conv, g) {
   const shown = L('Coordenar: {0}', g.text) + (g.check ? '\n' + L('Conferência: o comando `{0}` precisa terminar sem erro.', g.check) : '');
   const how = L('Você é o coordenador: não edita arquivos nem roda comandos, delega. Leia só o necessário para planejar. Monte com coord_plan um quadro que cubra o objetivo INTEIRO, em tarefas pequenas e verificáveis, cada uma com papel, detalhe completo (o trabalhador não vê esta conversa), dependências e, para implementar, os arquivos que ela pode mexer. Divida bem: cada trabalhador tem poucos passos, então uma tarefa de pesquisar cobre UMA fonte ou pergunta (uma pasta, um formato, um site), nunca \"a pasta inteira e a web\"; prefira de 3 a 8 tarefas pequenas em paralelo a 2 grandes, e diga em cada uma onde procurar e o que trazer no relatório. Execute com coord_run, leia os relatórios (eles dizem o que ficou faltando), corrija o plano com tarefas novas e rode de novo. Termine com testar e um resumo do que foi feito e do que falta. Ninguém está olhando: não pergunte, decida e siga.');
   // na conversa aparece só o pedido; as instruções vão junto para o modelo (como no /spec)
-  return { ...item, content: shown, parts: [{ t: 'text', v: shown }], specNote: how, coord: true };
+  return { ...item, content: shown, parts: [{ t: 'text', v: shown }], specNote: how + (item.specNote ? '\n\n' + item.specNote : ''), coord: true };
 }
 
 /** Nota no prompt de sistema enquanto a conversa coordena. */
@@ -112,6 +112,7 @@ function coordWorkerTask(conv, t, feedback) {
   return [
     head,
     L('Objetivo geral (contexto): {0}', conv.coord?.text || ''),
+    manualNote(conv),
     L('Sua tarefa [{0}] {1}:\n{2}', t.id, t.title, t.detail),
     feedback ? L('A revisão anterior reprovou o trabalho:\n{0}\nCorrija isso.', feedback) : '',
   ].filter(Boolean).join('\n\n');

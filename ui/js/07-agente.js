@@ -453,6 +453,8 @@ async function runAgent(conv) {
     const skillCat = S.settings.skillCatalog !== false && S.skills.length > 0;
     if (!Array.isArray(conv.pruned)) conv.pruned = started ? [] : pruneList(conv);
     if (!started || typeof conv.factsNote !== 'string') conv.factsNote = started ? '' : factsNote(conv);
+    // manual do projeto: entra no começo da conversa (e de novo depois de uma passagem de bastão)
+    if (typeof conv.manualNote !== 'string') conv.manualNote = manualNote(conv);
     const fetchTools = () => api('/api/tools', { ...sel, skillCatalog: skillCat, skillTools: [...new Set([...sel.skills, ...(conv.usedSkills || [])])], apis: S.settings.apiTools === true, extra: conv.extraTools || [], lazy, eager: eagerList(sel.mcp, conv.auto?.eager || []), full: sel.mcp.filter((n) => mcpLoadOf(n) === 'eager') })
       .then((r) => {
         // numa API, o explore aponta para o multi_explore (a descrição padrão manda chamar explore várias vezes)
@@ -507,6 +509,7 @@ async function runAgent(conv) {
       groups.includes('memory') ? memNote(conv) : '',
       coordOn(conv) ? coordNote(conv) : offGroupsNote(groups, conv),
       conv.factsNote || '',
+      conv.manualNote || '',
       ctx.text,
       catalogSys,
     ].filter(Boolean).join('\n\n');
@@ -812,6 +815,7 @@ async function runAgent(conv) {
     if (!(e.name === 'AbortError' || ac.signal.aborted)) conv.messages.push({ role: 'error', content: e.message || String(e) });
   } finally {
     try { artDedupe(conv); } catch { /* só arrumação */ }
+    try { if (!ac.signal.aborted) manualAfterTurn(conv); } catch { /* aprender é extra */ }
     try { specAfterTurn(conv); } catch { /* idem */ }
     // parada forçada: a conversa já foi liberada (e talvez já tenha outra resposta rodando)
     if (!ac.dead) finishRun(conv, ac);
@@ -965,7 +969,7 @@ function estimateTokens(conv, system, tools) {
 }
 
 /** Mantém a conversa abaixo do limite: 1) encurta resultados antigos; 2) resume o começo. */
-async function maybeCompact(conv, system, tools, signal, force = false) {
+async function maybeCompact(conv, system, tools, signal, force = false, opts = {}) {
   const nCtx = ctxLimit(conv) || 32768;
   const limit = nCtx * (Number(S.settings.compactAt) || 75) / 100;
   if (!force && (!S.settings.autoCompact || estimateTokens(conv, system, tools) < limit)) return false;
@@ -976,6 +980,7 @@ async function maybeCompact(conv, system, tools, signal, force = false) {
   let shortened = 0;
   msgs.forEach((m, i) => { if (m.role === 'tool' && i < lastUser && !m.short && (m.content || '').length > 1500) { m.short = true; shortened++; } });
   if (!force && estimateTokens(conv, system, tools) < limit) { if (shortened) saveConvs(); return true; }
+  const handoff = !!opts.handoff;
 
   // etapa 2: resume e guarda só o final (cerca de 35% do limite).
   // Modo "meio": o primeiro pedido do usuário fica intacto no topo (é ele que define a tarefa).
@@ -992,7 +997,9 @@ async function maybeCompact(conv, system, tools, signal, force = false) {
     if (acc > budget) break;
     if ((msgs[i].role === 'user' && !msgs[i].hidden) || msgs[i].role === 'assistant') cut = i;
   }
-  if (cut >= msgs.length - 1) {
+  // passagem de bastão (entre rodadas de uma meta): resume TUDO; a próxima rodada começa só com o resumo
+  if (handoff) cut = msgs.length;
+  if (!handoff && cut >= msgs.length - 1) {
     // o final sozinho já é grande: guarda pelo menos o último passo
     for (let i = msgs.length - 1; i > from; i--) if (msgs[i].role === 'assistant' || (msgs[i].role === 'user' && !msgs[i].hidden)) { cut = i; break; }
   }
@@ -1018,9 +1025,10 @@ async function maybeCompact(conv, system, tools, signal, force = false) {
   conv._compacting = true; scheduleRender();
   try {
     let m = { content: '', reasoning: '', tool_calls: [] };
-    const sm = [{ role: 'system', content: SUMMARY_PROMPT }, { role: 'user', content: transcript }];
+    const sm = [{ role: 'system', content: handoff ? HANDOFF_PROMPT : SUMMARY_PROMPT }, { role: 'user', content: transcript }];
     let done = false;
-    const compactApi = apiFor('compact');
+    // passagem de bastão: sem API de compactação, usa a de fundo ou a da própria conversa (sem modelo local carregado)
+    const compactApi = apiFor('compact') || (handoff ? apiFor('background') || mainApiForChat(conv)?.id : null);
     if (compactApi) {
       try { await streamApi(sm, [], m, signal, null, { _p: compactApi }); done = true; }
       catch (e) { if (signal?.aborted) throw e; m = { content: '', reasoning: '', tool_calls: [] }; }

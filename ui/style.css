@@ -2567,3 +2567,15 @@ details.verify.warn summary svg { color: var(--warn); }
 .coord-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 60px 20px; text-align: center; }
 .coord-empty .cv-ico svg { width: 30px; height: 30px; }
 .coord-empty p { margin: 0; }
+/* ---- manual do projeto ---- */
+.pb { display: flex; flex-direction: column; gap: 12px; }
+.pb-sec { display: flex; flex-direction: column; gap: 4px; }
+.pb-sec .tool-sec-label { display: flex; align-items: center; gap: 6px; }
+.pb-item { display: flex; align-items: flex-start; gap: 4px; padding: 3px 4px 3px 8px; border-radius: 7px; border: 1px solid var(--line); background: var(--card); }
+.pb-text { flex: 1; min-width: 0; font-size: 13px; line-height: 1.45; padding: 3px 0; outline: 0; border-radius: 4px; }
+.pb-text:focus { background: var(--hover); }
+.pb-item .icon-btn { flex: none; width: 26px; height: 26px; }
+.pb-item .icon-btn svg { width: 14px; height: 14px; }
+.pb-item .icon-btn.on { color: var(--accent); }
+.pb-add { display: flex; gap: 6px; align-items: center; }
+.pb-add .input { flex: 1; }

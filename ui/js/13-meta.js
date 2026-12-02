@@ -60,7 +60,8 @@ function goalStart(conv, g) {
   const text = L('Objetivo (trabalhe até alcançar): {0}', g.text)
     + (g.check ? '\n' + L('Conferência: o comando `{0}` precisa terminar sem erro.', g.check) : '')
     + '\n\n' + L('Você trabalha sozinho, em rodadas, até chegar lá: ninguém está olhando, então não pergunte; decida e siga. Comece montando um plano de etapas com update_todos que cubra o objetivo INTEIRO (todas as fases, não só a primeira) e mantenha-o atualizado a cada rodada; não marque como feita uma etapa que só começou. Faça o que for preciso, confira o resultado e diga no fim o que falta, se faltar algo. O studio confere e, se não estiver pronto, pede a próxima rodada.');
-  return { content: text, parts: [{ t: 'text', v: text }], refs: [], goal: true, bg: !g.here };
+  const hint = planHint(conv, g.text);
+  return { content: text, parts: [{ t: 'text', v: text }], refs: [], goal: true, bg: !g.here, ...(hint ? { specNote: hint } : {}) };
 }
 
 /** Nesta tela (fora do executor): confere e, se faltar, manda a próxima rodada. */
@@ -100,6 +101,7 @@ async function goalAfterTurn(conv, aborted) {
     if (prev && prev2 && !verdict.unclear && [prev, prev2].every((x) => !x.done && !x.unclear && x.reason === verdict.reason && x.sig === sig)) { goalEnd(conv, 'stuck', L('Três rodadas seguidas sem avanço: {0}', verdict.reason)); return null; }
     g.round++;
     if (g.max && g.round >= g.max) { goalEnd(conv, 'limit', L('Chegou ao limite de {0} rodadas. Falta: {1}', g.max, verdict.reason)); return null; }
+    await goalHandoff(conv);
     return goalNext(conv, verdict.reason, verdict.next, checkOut);
   } catch (e) {
     goalEnd(conv, 'stopped', L('Não consegui conferir a meta: {0}', e.message));
@@ -183,6 +185,7 @@ function goalEnd(conv, status, why) {
   const g = conv.goal;
   if (!g) return;
   g.status = status; g.endedAt = Date.now(); g.why = why;
+  try { if (status === 'done') planSave(conv); manualAfterGoal(conv); } catch { /* aprender é extra */ }
   coordEnd(conv);
   const todos = conv.todos || [];
   const made = todos.length ? ' ' + L('Etapas concluídas: {0} de {1}.', todos.filter((t) => t.status === 'done').length, todos.length) : '';
