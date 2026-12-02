@@ -1820,6 +1820,7 @@ let FROZEN_PEND = [];
 function frozenPh(real) {
   const ph = document.createElement(real.nodeName);
   ph.className = 'tl-item'; // achável por unfreeze mesmo dentro de um grupo de passos
+  if (real.dataset?.k) ph.dataset.k = real.dataset.k;
   ph._frz = real;
   return ph;
 }
@@ -1832,29 +1833,35 @@ function unfreeze(node) {
   return node;
 }
 
+/** Atualiza `a` para ficar igual a `b` mexendo só no que mudou; devolve o nó que ficou no documento.
+ *  Filhos com data-k (passos, grupos) são casados pela chave, não pela posição: um passo novo no meio, ou um
+ *  grupo que se forma, não faz todos os de depois serem recriados (o que piscava, fechava o que estava aberto
+ *  e recarregava as prévias). */
 function morph(a, b) {
   if (b._frz) {
     if (a !== b._frz) a.replaceWith(b._frz);
-    return;
+    return b._frz;
   }
   if (
     a.nodeType !== b.nodeType ||
     a.nodeName !== b.nodeName ||
-    (a.nodeType === 1 && a.dataset.id !== b.dataset.id)
+    (a.nodeType === 1 && a.dataset.id !== b.dataset.id) ||
+    (a.nodeType === 1 && (a.dataset.k || '') !== (b.dataset.k || ''))
   ) {
-    a.replaceWith(unfreeze(b));
-    return;
+    const n = unfreeze(b);
+    a.replaceWith(n);
+    return n;
   }
 
   if (a.nodeType === 3 || a.nodeType === 8) {
     if (a.nodeValue !== b.nodeValue) a.nodeValue = b.nodeValue;
-    return;
+    return a;
   }
 
-  if (a.nodeType !== 1) return;
+  if (a.nodeType !== 1) return a;
 
   // prévia montada (iframe): tirar ou mexer recarregaria a página; mesma chave = fica como está
-  if (a.dataset.keep && a.dataset.keep === b.dataset.keep) return;
+  if (a.dataset.keep && a.dataset.keep === b.dataset.keep) return a;
 
   for (const { name } of [...a.attributes])
     if (!b.hasAttribute(name)) a.removeAttribute(name);
@@ -1871,6 +1878,8 @@ function morph(a, b) {
   const ak = [...a.childNodes];
   const bk = [...b.childNodes];
 
+  if (bk.some(morphKey)) { morphKeyed(a, ak, bk); return a; }
+
   const n = Math.min(ak.length, bk.length);
 
   for (let i = 0; i < n; i++) morph(ak[i], bk[i]);
@@ -1878,6 +1887,38 @@ function morph(a, b) {
   for (let i = n; i < bk.length; i++) a.appendChild(unfreeze(bk[i]));
 
   for (let i = n; i < ak.length; i++) ak[i].remove();
+  return a;
+}
+
+function morphKey(n) { return n.nodeType === 1 ? n.dataset.k || null : null; }
+
+function morphKeyed(a, ak, bk) {
+  const byKey = new Map();
+  const free = [];
+  for (const n of ak) { const k = morphKey(n); if (k && !byKey.has(k)) byKey.set(k, n); else free.push(n); }
+  const used = new Set();
+  let fi = 0;
+  let prev = null;
+  for (const bn of bk) {
+    const k = morphKey(bn);
+    let old = null;
+    if (k) { old = byKey.get(k) || null; if (old && used.has(old)) old = null; }
+    else {
+      for (let j = fi; j < free.length; j++) {
+        const f = free[j];
+        if (used.has(f) || f.nodeType !== bn.nodeType || f.nodeName !== bn.nodeName) continue;
+        old = f; if (j === fi) fi++; break;
+      }
+    }
+    let node;
+    if (old) { used.add(old); node = morph(old, bn); } else node = unfreeze(bn);
+    const want = prev ? prev.nextSibling : a.firstChild;
+    if (node !== want) a.insertBefore(node, want);
+    prev = node;
+  }
+  // o que sobrou (passos que sumiram) sai
+  let rest = prev ? prev.nextSibling : a.firstChild;
+  while (rest) { const nx = rest.nextSibling; rest.remove(); rest = nx; }
 }
 
 function blocksOf(conv) {
@@ -2101,7 +2142,7 @@ function scheduleRender() {
     sendRing();
     const cost = performance.now() - t0;
     RENDER.last = performance.now();
-    RENDER.gap = Math.min(250, Math.max(0, cost * 2.5));
+    RENDER.gap = Math.min(150, Math.max(0, cost * 1.5));
   });
   if (wait > 4) setTimeout(go, wait); else go();
 }
@@ -2377,7 +2418,13 @@ function renderMessages(onlyLast) {
       const sig = isLast ? null : blockSig(b, gsig);
       const prev = old.get(String(b.start));
       if (sig && prev && prev._sig === sig) list.push(prev);
-      else {
+      else if (isLast && prev && !switched) {
+        // o bloco que está rodando (ou o último) é atualizado no lugar: prévias não recarregam, a seleção e o que
+        // está aberto ficam, e nada pisca
+        const el = morph(prev, renderBlock(b, conv, true));
+        el._sig = null;
+        list.push(el);
+      } else {
         const el = renderBlock(b, conv, isLast);
         el._sig = sig;
         list.push(el);
@@ -3137,6 +3184,7 @@ function renderAI(b, conv, isLast) {
 
       const ti = tlItem("think" + (thinkingNow ? ".now" : ""), ic("brain"), d);
       ti._meta = { kind: "think", now: !!thinkingNow };
+      ti.dataset.k = "h:" + b.start + ":" + ai;
       steps.push(ti);
     }
 
@@ -3149,9 +3197,11 @@ function renderAI(b, conv, isLast) {
 
       if (isFinal) finalMd = mdEl;
       else
-        steps.push(
-          tlItem("say", ic("message" in ICONS ? "message" : "chat"), mdEl)
-        );
+      {
+        const si = tlItem("say", ic("message" in ICONS ? "message" : "chat"), mdEl);
+        si.dataset.k = "s:" + b.start + ":" + ai;
+        steps.push(si);
+      }
     }
 
     for (const tc of m.tool_calls || []) {
@@ -3175,6 +3225,7 @@ function renderAI(b, conv, isLast) {
           t
         );
       ti._meta = { kind: "tool", name: tc.function?.name || "", ms: res?.ms, status: st.slice(2), t: res?.t || 0 };
+      ti.dataset.k = "t:" + (tc.id || b.start + ":" + ai + ":" + steps.length);
       steps.push(ti);
     }
     // marca os passos; depois do morph, os elementos que ficaram no documento com essa marca viram o cache
@@ -3620,7 +3671,7 @@ function renderTool(tc, res, live) {
 
     audit: [h("span", { html: svg("loader", "spin") }), L("auditando")],
 
-    running: [h("span", { html: svg("loader", "spin") }), L("executando")],
+    running: [h("span", { html: svg("loader", "spin") }), res?._t0 && Date.now() - res._t0 > 1500 ? L("executando") + " · " + fmtMs(Date.now() - res._t0) : L("executando")],
 
     ok: [
       h("span", { html: svg("check") }),
@@ -4478,7 +4529,9 @@ function groupSteps(items, b, live) {
     const real = run.map((x) => x._frz || x);
     const tools = real.filter((x) => x._meta?.kind === 'tool').length;
     if (run.length < 2 && tools < 2) { out.push(...run); run = []; return; }
-    const key = 'grp-' + b.start + '-' + gi++;
+    const k0 = (run[0]._frz || run[0]).dataset?.k || b.start + '-' + gi;
+    gi++;
+    const key = 'grp-' + k0;
     const nowRun = live && lastRun;
     const open = nowRun ? !S.closedThink.has(key) : S.openTools.has(key);
     const c = stepCounts(run);
@@ -4493,7 +4546,7 @@ function groupSteps(items, b, live) {
     }
     shown.forEach((x) => body.append(x));
     const g = h('div.grp' + (open ? '.open' : '') + (nowRun ? '.live' : '') + (c.err ? '.has-err' : ''),
-      null,
+      { dataset: { k: 'g:' + k0 } },
       h('button.grp-head', {
         type: 'button',
         onclick: (e) => {
@@ -4519,3 +4572,11 @@ function groupSteps(items, b, live) {
   flush(true);
   return out;
 }
+
+/* enquanto a conversa aberta roda, o tempo das ferramentas em execução anda sozinho (antes ficava parado até o
+   próximo evento do modelo, e parecia travado) */
+setInterval(() => {
+  if (document.hidden || S.view !== 'chat') return;
+  const c = cur();
+  if (c && running(c) && document.querySelector('#messages .tool.s-running, #messages .tl-item.now')) scheduleRender();
+}, 1000);

@@ -662,7 +662,7 @@ async function runAgent(conv) {
         // leituras vão para a mesma fila paralela dos exploradores; o que altera algo espera elas terminarem
         if (PARALLEL_READS.has(tc.function.name) && !needsApproval(info, conv) && !shouldAudit(info, conv) && !hookAsk) {
           await flushWave();
-          tmsg.status = 'running'; scheduleRender();
+          tmsg.status = 'running'; tmsg._t0 = Date.now(); scheduleRender();
           const ts = performance.now();
           reads.push(execTool(tc.function.name, parseArgs(tc.function.arguments) ?? tc.function.arguments, info, tctx, tmsg).then((r) => {
             if (ac.dead) return; tmsg.ms = performance.now() - ts; tmsg.content = r.content; tmsg.isError = r.isError; if (r.data) tmsg.data = r.data; tmsg.status = r.isError ? 'error' : 'ok'; saveConvs(); scheduleRender();
@@ -671,12 +671,12 @@ async function runAgent(conv) {
         }
         if (tc.function.name === 'explore') {
           // vários explore no mesmo passo: rodam juntos no fim do passo, espalhados pela equipe (teamRun)
-          tmsg.status = 'running'; scheduleRender();
+          tmsg.status = 'running'; tmsg._t0 = Date.now(); scheduleRender();
           explores.push({ args: parseArgs(tc.function.arguments) || {}, tmsg, ts: performance.now() });
           continue;
         }
         if (tc.function.name === 'multi_explore') {
-          tmsg.status = 'running'; scheduleRender();
+          tmsg.status = 'running'; tmsg._t0 = Date.now(); scheduleRender();
           const ts = performance.now();
           parallel.push(runMultiExplore(parseArgs(tc.function.arguments) || {}, tctx, tmsg).then((r) => {
             if (ac.dead) return; tmsg.ms = performance.now() - ts; tmsg.content = r.content; tmsg.isError = r.isError; if (r.data) tmsg.data = r.data; tmsg.status = r.isError ? 'error' : 'ok'; saveConvs(); scheduleRender();
@@ -722,7 +722,7 @@ async function runAgent(conv) {
         const kind = parKind(tc.function.name, info, args0);
         const pth = kind === 'file' ? String(args0?.path || '') : '';
         if (wave.length && (!kind || kind !== wave.kind || (pth && wave.paths.has(pth)))) await flushWave();
-        tmsg.status = 'running'; scheduleRender();
+        tmsg.status = 'running'; tmsg._t0 = Date.now(); scheduleRender();
         const ts = performance.now();
         const finish = (r) => {
         if (ac.dead) return;
