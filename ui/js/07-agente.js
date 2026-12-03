@@ -562,12 +562,52 @@ async function runAgent(conv) {
         if (warmT) clearInterval(warmT);
         msg.t1 = Date.now();
         msg.tool_calls = msg.tool_calls.filter((t) => t && t.function?.name);
+        // a chamada veio escrita no texto (<tool_call>…, [TOOL_CALLS]…, call:x{…}): vira chamada de verdade
+        if (!msg.tool_calls.length && tools?.length && S.settings.healCalls !== false && !ac.signal.aborted) {
+          const hc = healToolCalls(msg.content, tools.map((t) => t.function?.name));
+          if (hc) {
+            msg.tool_calls = hc.calls.map((c) => ({ id: 'call_' + uid(), type: 'function', function: { name: c.name, arguments: JSON.stringify(c.args) } }));
+            msg.content = hc.text;
+            msg.healed = hc.calls.length;
+          }
+        }
         msg.tool_calls.forEach((t) => { if (!t.id) t.id = 'call_' + uid(); });
         if (!msg.tool_calls.length) delete msg.tool_calls;
+        // continuação de uma resposta cortada: junta com o pedaço anterior (uma resposta só na tela e no histórico)
+        if (g.contFrom && !msg.tool_calls?.length) {
+          const { prev, note } = g.contFrom;
+          msg.content = (prev.content || '') + (msg.content || '');
+          msg.reasoning = [prev.reasoning, msg.reasoning].filter(Boolean).join('\n\n');
+          msg.t0 = prev.t0 || msg.t0;
+          for (const x of [note, prev]) { const i = conv.messages.indexOf(x); if (i >= 0) conv.messages.splice(i, 1); }
+        }
+        g.contFrom = null;
         conv.updatedAt = Date.now(); saveConvs();
       }
       if (ac.dead) return;
       if (msg.looped) continue;
+      if (!msg.tool_calls?.length && S.settings.healCalls !== false && step < g.limit - 1 && !ac.signal.aborted) {
+        const said = splitThink(msg.content || '').text;
+        // cortada pelo limite de tamanho: continua (duas vezes no máximo)
+        if (msg.finish === 'length' && (g.lenCont = (g.lenCont || 0) + 1) <= 2) {
+          const note = { role: 'user', hidden: true, note: true, content: said.trim()
+            ? L('(Nota do studio: sua resposta foi cortada pelo limite de tamanho. Continue exatamente de onde parou, sem repetir o que já escreveu.)')
+            : L('(Nota do studio: você ficou sem espaço enquanto pensava, então nada saiu. Pare de pensar e aja: chame uma ferramenta ou responda agora. Se não couber tudo, entregue a primeira parte e continue depois.)') };
+          conv.messages.push(note);
+          if (said.trim()) g.contFrom = { prev: msg, note };
+          saveConvs(); scheduleRender();
+          continue;
+        }
+        // disse o que ia fazer ("vou pesquisar…") e parou sem chamar nada: pede para agir (até 3 vezes, e não se
+        // ele repetir a mesma frase)
+        if (tools?.length && healIntentWithoutAction(said) && (g.reprompts || 0) < HEAL_MAX_REPROMPTS && healNormRepeat(said) !== g.lastReprompt) {
+          g.reprompts = (g.reprompts || 0) + 1;
+          g.lastReprompt = healNormRepeat(said);
+          conv.messages.push({ role: 'user', hidden: true, note: true, content: L('(Nota do studio: você tem ferramentas ativas. Se uma ferramenta for necessária para atender o pedido ou para fazer o que você acabou de descrever, chame-a agora. Se nenhuma for necessária, dê a resposta final no formato pedido.)') });
+          saveConvs(); scheduleRender();
+          continue;
+        }
+      }
       if (!msg.tool_calls?.length) {
         // verificador determinístico (uma vez por resposta): fatos checados em código antes de concluir
         if (!g.preflown && step < g.limit - 2) {
@@ -806,10 +846,13 @@ async function runAgent(conv) {
         }
       }
       if (urgent.length) { saveConvs(); scheduleRender(); g.stop = ''; g.seen.clear(); g.errs.clear(); g.warned.clear(); }
-      if (g.stop) { conv.messages.push({ role: 'error', loop: true, content: L('Parei: {0}. Diga como prefere seguir, ou continue mesmo assim.', g.stop) }); break; }
+      if (g.stop) { conv.messages.push({ role: 'error', loop: true, content: L('Parei: {0}. Diga como prefere seguir, ou continue mesmo assim.', g.stop) }); await finalAnswer(conv, system, ac.signal); break; }
       guardBudget(conv, msg, g, step);
       if (refetch) { ({ tools, meta } = await fetchTools()); conv.ctxParts = ctxBreakdown(system, ctx.text, catalogSys, tools, meta, conv); }
-      if (step === g.limit - 1) conv.messages.push({ role: 'error', limit: true, content: g.limit > g.base ? L('Parei depois de {0} passos com ferramentas (o limite de {1} foi esticado porque a tarefa estava avançando).', g.limit, g.base) : L('Parei depois de {0} passos com ferramentas.', g.limit) });
+      if (step === g.limit - 1) {
+        conv.messages.push({ role: 'error', limit: true, content: g.limit > g.base ? L('Parei depois de {0} passos com ferramentas (o limite de {1} foi esticado porque a tarefa estava avançando).', g.limit, g.base) : L('Parei depois de {0} passos com ferramentas.', g.limit) });
+        await finalAnswer(conv, system, ac.signal);
+      }
     }
   } catch (e) {
     if (!(e.name === 'AbortError' || ac.signal.aborted)) conv.messages.push({ role: 'error', content: e.message || String(e) });
@@ -1570,4 +1613,19 @@ async function reviewFacts(conv) {
     st.ev[k] = [];
     teSet(st);
   } catch { /* fica para a próxima */ }
+}
+
+/** Parou por limite ou repetição: uma última chamada sem ferramentas, para nunca terminar sem resposta
+ *  (como o _FINAL_ANSWER_RETRY_NUDGE do Unsloth Studio, AGPL-3.0; ver NOTICE). */
+async function finalAnswer(conv, system, signal) {
+  if (S.settings.healCalls === false || signal?.aborted) return;
+  const note = { role: 'user', hidden: true, note: true, content: L('(Nota do studio: as ferramentas não estão mais disponíveis. Escreva sua resposta agora a partir dos resultados acima, em texto: o que foi feito, o que achou e o que falta.)') };
+  const fm = { role: 'assistant', content: '', reasoning: '', tool_calls: [], t0: Date.now(), finalNoTools: true };
+  conv.messages.push(note, fm);
+  scheduleRender();
+  try { await streamCompletion(conv, system, [], fm, signal); } catch (e) { if (signal?.aborted) throw e; }
+  fm.t1 = Date.now();
+  delete fm.tool_calls;
+  if (!splitThink(fm.content || '').text.trim()) conv.messages.splice(conv.messages.indexOf(note), 2);
+  saveConvs(); scheduleRender();
 }

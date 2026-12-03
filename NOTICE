@@ -1,0 +1,17 @@
+Llama Studio is licensed under the GNU General Public License v3.0 (see LICENSE).
+
+Portions of this project are adapted from Unsloth Studio
+(https://github.com/unslothai/unsloth, studio/ directory),
+Copyright 2026-present the Unsloth AI Inc. team, licensed under the
+GNU Affero General Public License v3.0 (AGPL-3.0-only). Those portions keep
+their AGPL-3.0 terms, as allowed by section 13 of the GPL-3.0. They are marked
+in the source with a comment naming Unsloth Studio:
+
+- ui/js/04-envio.js: text tool-call healing (healToolCalls and helpers) and the
+  agent-loop nudges, adapted from studio/backend/core/tool_healing.py and
+  studio/backend/core/inference/tool_call_parser.py
+- ui/js/07-agente.js: final answer without tools, continuation after a length
+  cut and the act-now re-prompt, adapted from
+  studio/backend/core/inference/llama_cpp.py and tool_call_parser.py
+
+The full AGPL-3.0 text is at https://www.gnu.org/licenses/agpl-3.0.txt

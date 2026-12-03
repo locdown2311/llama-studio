@@ -232,3 +232,5 @@ Bibliotecas de terceiros em `ui/vendor`: marked (MIT), DOMPurify (Apache-2.0/MPL
 ## Licença
 
 O Llama Studio é software livre, sob a [GNU GPL v3](LICENSE) ou posterior: você pode usar, estudar, mudar e redistribuir, e quem distribuir uma versão modificada precisa publicar o código dela sob a mesma licença.
+
+Partes adaptadas do [Unsloth Studio](https://github.com/unslothai/unsloth) (conserto de chamadas de ferramenta escritas como texto e os avisos do laço do agente) seguem sob a AGPL-3.0, como permite a seção 13 da GPL-3.0. Veja o [NOTICE](NOTICE).

@@ -939,3 +939,244 @@ function repairCalls(calls, tools) {
     if (fix.length) { tc.function.arguments = JSON.stringify(args); tc.fix = fix; }
   }
 }
+
+/* ============================================================ chamadas de ferramenta escritas como texto
+   Adaptado do Unsloth Studio (github.com/unslothai/unsloth: studio/backend/core/tool_healing.py e
+   studio/backend/core/inference/tool_call_parser.py), SPDX-License-Identifier: AGPL-3.0-only,
+   Copyright 2026-present the Unsloth AI Inc. team. Esta parte segue sob AGPL-3.0 (ver NOTICE).
+
+   Modelos locais e alguns da nuvem às vezes escrevem a chamada no texto em vez de usar o campo de
+   ferramentas: <tool_call>{json}</tool_call> (Hermes/Qwen), <function=x><parameter=k>v</parameter>
+   (Qwen3.5/MiniCPM), <arg_key>/<arg_value> (GLM), [TOOL_CALLS] (Mistral), os marcadores do DeepSeek e
+   do Kimi, <|tool_call_start|>[f(a=1)] (LFM), <invoke name=…> (MiniMax), call:x{k:<|"|>v<|"|>} (Gemma),
+   <|python_tag|>x.call(…) (Llama 3) e o JSON solto {"name":…,"parameters":…}. Aqui eles viram chamadas
+   de verdade. Como no original: o que está dentro do raciocínio (<think>, [THINK]) é ensaio e nunca vale;
+   exemplo dentro de bloco de código também não; formatos sem marcador (JSON solto, call:x{…}) só valem
+   para ferramentas ativas; chamada cortada no fim (sem fechar) é completada. */
+const HEAL_MAX_CALLS = 8; // como _MAX_TOOL_CALLS_PER_TURN: texto não tem a gramática como limite
+
+/** Fim do objeto/array balanceado que começa em `i` (respeita strings e escapes); -1 se não fecha. */
+function healBalancedEnd(t, i) {
+  const open = t[i];
+  if (open !== '{' && open !== '[') return -1;
+  const stack = [];
+  let str = false, esc = false;
+  for (let k = i; k < t.length; k++) {
+    const c = t[k];
+    if (str) { if (esc) esc = false; else if (c === '\\') esc = true; else if (c === '"') str = false; continue; }
+    if (c === '"') str = true;
+    else if (c === '{' || c === '[') stack.push(c);
+    else if (c === '}' || c === ']') { stack.pop(); if (!stack.length) return k; }
+  }
+  return -1;
+}
+
+/** Objeto JSON a partir de `i`; cortado no fim = fecha o que ficou aberto. Devolve [valor, fim]. */
+function healJsonAt(t, i, heal = true) {
+  const end = healBalancedEnd(t, i);
+  let src = end >= 0 ? t.slice(i, end + 1) : heal ? t.slice(i) : '';
+  if (!src) return [null, -1];
+  if (end < 0) {
+    const stack = [];
+    let str = false, esc = false;
+    for (const c of src) {
+      if (str) { if (esc) esc = false; else if (c === '\\') esc = true; else if (c === '"') str = false; continue; }
+      if (c === '"') str = true; else if (c === '{' || c === '[') stack.push(c); else if (c === '}' || c === ']') stack.pop();
+    }
+    src = src.replace(/,\s*$/, '') + (str ? '"' : '') + stack.reverse().map((c) => (c === '{' ? '}' : ']')).join('');
+  }
+  try { return [JSON.parse(src), end >= 0 ? end + 1 : t.length]; } catch { /* abaixo */ }
+  const v = repairJson(src);
+  return [v && typeof v === 'object' ? v : null, end >= 0 ? end + 1 : t.length];
+}
+
+/** Valor de <parameter>: JSON quando for número/lista/objeto/booleano; senão texto (só a quebra de linha que embrulha sai). */
+function healParamValue(v) {
+  const s = v.replace(/^\r?\n/, '').replace(/\r?\n$/, '');
+  const tr = s.trim();
+  if (/^(-?\d+(\.\d+)?([eE][+-]?\d+)?|true|false|null)$/.test(tr) || /^[[{]/.test(tr)) { try { return JSON.parse(tr); } catch { /* texto */ } }
+  return s;
+}
+
+/** Argumentos estilo Python/LFM: a="x", n=1, ok=True. */
+function healKwargs(src) {
+  const out = {};
+  const re = /([A-Za-z_]\w*)\s*=\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\[[^\]]*\]|\{[^}]*\}|[^,)\s]+)/g;
+  let m;
+  while ((m = re.exec(src))) {
+    let v = m[2];
+    if (/^'/.test(v)) v = JSON.stringify(v.slice(1, -1).replace(/\\'/g, "'"));
+    if (v === 'True') v = 'true'; else if (v === 'False') v = 'false'; else if (v === 'None') v = 'null';
+    try { out[m[1]] = JSON.parse(v); } catch { out[m[1]] = v; }
+  }
+  return out;
+}
+
+/** Argumentos do Gemma: chaves sem aspas e textos entre <|"|>…<|"|>. */
+function healGemmaArgs(src) {
+  const strs = [];
+  let s = src.replace(/<\|"\|>([\s\S]*?)(?:<\|"\|>|$)/g, (_, v) => { strs.push(v); return `"\u2063${strs.length - 1}\u2063"`; });
+  s = s.replace(/([{,]\s*)([A-Za-z_][\w.\-]*)\s*:/g, '$1"$2":');
+  s = s.replace(/:\s*([A-Za-z_][^,}\]"]*?)\s*(?=[,}\]])/g, (m0, v) => (/^(true|false|null)$/.test(v) ? m0 : ':' + JSON.stringify(v)));
+  s = s.replace(/\[([^\]"{]*)\]/g, (m0, body) => '[' + body.split(',').map((x) => x.trim()).filter(Boolean).map((x) => (/^(-?\d+(\.\d+)?|true|false|null)$/.test(x) ? x : JSON.stringify(x))).join(',') + ']');
+  let v = null;
+  try { v = JSON.parse(s); } catch { v = repairJson(s); }
+  const back = (x) => (typeof x === 'string' ? x.replace(/^\u2063(\d+)\u2063$/, (_, i) => strs[+i]) : Array.isArray(x) ? x.map(back) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, y]) => [k, back(y)])) : x);
+  return back(v || {});
+}
+
+/** Mesmo tamanho, sem raciocínio nem código: as posições continuam valendo para cortar o texto original. */
+function healMask(t) {
+  const blank = (m) => m.replace(/[^\n]/g, ' ');
+  return t
+    .replace(/<think>[\s\S]*?(<\/think>|$)/gi, blank)
+    .replace(/\[THINK\][\s\S]*?(\[\/THINK\]|$)/g, blank)
+    .replace(/```[\s\S]*?(```|$)/g, blank)
+    .replace(/`[^`\n]+`/g, blank);
+}
+
+/**
+ * Acha chamadas escritas no texto. Devolve { calls: [{name, args}], text } com o texto sem as chamadas,
+ * ou null. `enabled` = nomes das ferramentas ativas (os formatos sem marcador só valem para elas).
+ */
+function healToolCalls(content, enabled) {
+  const raw = String(content || '');
+  if (!raw.trim()) return null;
+  const en = new Set(enabled || []);
+  // um bloco ```json que embrulha só a chamada é a chamada (o modelo formatou), não um exemplo
+  const fence = /^\s*```(?:json|tool_call|xml)?[ \t]*\r?\n([\s\S]*?)\r?\n```\s*$/i.exec(raw);
+  const t = fence ? fence[1] : raw;
+  const m = healMask(t);
+  const calls = [];
+  const cuts = [];
+  const push = (name, args, a, b) => { if (name && calls.length < HEAL_MAX_CALLS) { calls.push({ name, args: args && typeof args === 'object' && !Array.isArray(args) ? args : {} }); cuts.push([a, b]); } };
+  const taken = (i) => cuts.some(([a, b]) => i >= a && i < b);
+  let r;
+
+  // Hermes / Qwen: <tool_call>{"name":…,"arguments":…}</tool_call>
+  const reHermes = /<tool_call>\s*\{/g;
+  while ((r = reHermes.exec(m))) {
+    const i = m.indexOf('{', r.index);
+    const [v, end] = healJsonAt(t, i);
+    if (!v) continue;
+    const close = t.indexOf('</tool_call>', end);
+    const stop = close >= 0 && !t.slice(end, close).trim() ? close + 12 : end;
+    push(v.name || v.function?.name, v.arguments ?? v.parameters ?? v.function?.arguments, r.index, stop);
+  }
+  // <function=x> / <function name="x"> (às vezes dentro de <tool_call>) e <invoke name="x"> (MiniMax)
+  const reFunc = /<(?:function(?:=([\w.\-]+)|\s+name="([\w.\-]+)")|invoke\s+name="([\w.\-]+)")>/g;
+  while ((r = reFunc.exec(m))) {
+    if (taken(r.index)) continue;
+    const name = r[1] || r[2] || r[3];
+    const closeRe = /<\/(?:function|invoke|tool_call)>|<function[=\s]|<invoke\s/g;
+    closeRe.lastIndex = r.index + r[0].length;
+    const c = closeRe.exec(m);
+    const bodyEnd = c ? c.index : t.length;
+    const body = t.slice(r.index + r[0].length, bodyEnd);
+    const args = {};
+    const reP = /<(?:parameter|param)(?:=([\w.\-]+)|\s+name="([\w.\-]+)")>([\s\S]*?)(?:<\/(?:parameter|param)>|(?=<(?:parameter|param)[=\s])|$)/g;
+    let p;
+    while ((p = reP.exec(body))) args[p[1] || p[2]] = healParamValue(p[3]);
+    if (!Object.keys(args).length && body.trim().startsWith('{')) Object.assign(args, healJsonAt(body, body.indexOf('{'))[0] || {});
+    let stop = c && /^<\//.test(c[0]) ? c.index + c[0].length : bodyEnd;
+    const tail = t.slice(stop).match(/^\s*<\/(?:tool_call|minimax:tool_call)>/);
+    if (tail) stop += tail[0].length;
+    const open = t.lastIndexOf('<tool_call>', r.index);
+    const start = open >= 0 && !t.slice(open + 11, r.index).trim() ? open : (t.lastIndexOf('<minimax:tool_call>', r.index) >= 0 && !t.slice(t.lastIndexOf('<minimax:tool_call>', r.index) + 19, r.index).trim() ? t.lastIndexOf('<minimax:tool_call>', r.index) : r.index);
+    push(name, args, start, stop);
+  }
+  // GLM: <tool_call>nome <arg_key>k</arg_key><arg_value>v</arg_value></tool_call>
+  const reGlm = /<tool_call>\s*([\w.\-]+)\s*(?=\n|<arg_key>|<\/tool_call>)/g;
+  while ((r = reGlm.exec(m))) {
+    if (taken(r.index)) continue;
+    const close = m.indexOf('</tool_call>', r.index);
+    const end = close >= 0 ? close : t.length;
+    const body = t.slice(r.index + r[0].length, end);
+    const args = {};
+    const reKv = /<arg_key>([\s\S]*?)<\/arg_key>\s*<arg_value>([\s\S]*?)(?:<\/arg_value>|$)/g;
+    let p;
+    while ((p = reKv.exec(body))) args[p[1].trim()] = healParamValue(p[2]);
+    push(r[1], args, r.index, close >= 0 ? close + 12 : t.length);
+  }
+  // Mistral: [TOOL_CALLS][{…}] ou [TOOL_CALLS]nome[ARGS]{…} (ou nome{…}), em sequência
+  const reMis = /\[TOOL_CALLS\]/g;
+  while ((r = reMis.exec(m))) {
+    if (taken(r.index)) continue;
+    let i = r.index + r[0].length;
+    while (/\s/.test(t[i] || '')) i++;
+    if (t[i] === '[') {
+      const [arr, end] = healJsonAt(t, i);
+      if (Array.isArray(arr)) for (const x of arr) push(x?.name, x?.arguments ?? x?.parameters, r.index, end);
+      continue;
+    }
+    const nm = /^([\w.\-]+)\s*(?:\[CALL_ID\][\w-]*\s*)?(?:\[ARGS\])?\s*/.exec(t.slice(i));
+    if (!nm || t[i + nm[0].length] !== '{') continue;
+    const [v, end] = healJsonAt(t, i + nm[0].length);
+    push(nm[1], v, r.index, end);
+  }
+  // DeepSeek: <｜tool▁call▁begin｜>(function<｜tool▁sep｜>)nome(<｜tool▁sep｜>|\n```json\n){…}<｜tool▁call▁end｜>
+  const reDs = /<｜tool▁call▁begin｜>\s*(?:function<｜tool▁sep｜>)?([\w.\-]+)\s*(?:<｜tool▁sep｜>)?\s*(?:```json\s*)?/g;
+  while ((r = reDs.exec(t))) {
+    if (m[r.index] !== '<') continue; // dentro do raciocínio ou de código
+    const i = t.indexOf('{', r.index + r[0].length - 1);
+    if (i < 0) continue;
+    const [v, end] = healJsonAt(t, i);
+    const close = t.indexOf('<｜tool▁call▁end｜>', end);
+    push(r[1], v, r.index, close >= 0 ? close + '<｜tool▁call▁end｜>'.length : end);
+  }
+  // Kimi: <|tool_call_begin|>functions.nome:0<|tool_call_argument_begin|>{…}<|tool_call_end|>
+  const reKimi = /<\|tool_call_begin\|>\s*(?:functions\.)?([\w.\-]+)(?::\d+)?\s*<\|tool_call_argument_begin\|>\s*/g;
+  while ((r = reKimi.exec(m))) {
+    const [v, end] = healJsonAt(t, r.index + r[0].length);
+    const close = t.indexOf('<|tool_call_end|>', end);
+    push(r[1], v, r.index, close >= 0 ? close + 17 : end);
+  }
+  // LFM: <|tool_call_start|>[nome(a="x"), outro(b=1)]<|tool_call_end|>
+  const reLfm = /<\|tool_call_start\|>\s*\[?([\s\S]*?)\]?\s*(?:<\|tool_call_end\|>|$)/g;
+  while ((r = reLfm.exec(m))) {
+    if (taken(r.index)) continue;
+    const body = t.slice(r.index, r.index + r[0].length);
+    const reC = /([\w.\-]+)\s*\(([\s\S]*?)\)(?=\s*(?:,|\]|<\||$))/g;
+    let p;
+    while ((p = reC.exec(body))) push(p[1], healKwargs(p[2]), r.index, r.index + r[0].length);
+  }
+  // Llama 3: <|python_tag|>nome.call(a="x")
+  const rePy = /<\|python_tag\|>\s*([\w.\-]+)\s*\.\s*call\s*\(([\s\S]*?)\)/g;
+  while ((r = rePy.exec(m))) push(r[1], healKwargs(r[2]), r.index, r.index + r[0].length);
+  // Gemma: <|tool_call>call:nome{…}<tool_call|> e, sem marcador, call:nome{…} (só ferramentas ativas)
+  const reGem = /(<\|tool_call>\s*)?(?<![\w])call\s*:\s*([\w.\-]+)\s*\{/g;
+  while ((r = reGem.exec(m))) {
+    if (taken(r.index) || (!r[1] && !en.has(r[2]))) continue;
+    const i = r.index + r[0].length - 1;
+    let end = healBalancedEnd(t, i);
+    const src = end >= 0 ? t.slice(i, end + 1) : t.slice(i) + '}';
+    end = end >= 0 ? end + 1 : t.length;
+    const close = t.indexOf('<tool_call|>', end);
+    push(r[2], healGemmaArgs(src), r.index, close >= 0 && !t.slice(end, close).trim() ? close + 12 : end);
+  }
+  // JSON solto no começo da resposta: {"name": "x", "parameters": {…}} (ou uma lista deles), só ferramentas ativas
+  if (!calls.length) {
+    const lead = /^\s*/.exec(m)[0].length;
+    if (m[lead] === '{' || m[lead] === '[') {
+      const [v, end] = healJsonAt(t, lead, false);
+      const list = Array.isArray(v) ? v : v ? [v] : [];
+      const ok = list.length && list.every((x) => x && typeof x === 'object' && en.has(x.name || x.function?.name) && (x.parameters || x.arguments || x.function?.arguments));
+      if (ok) for (const x of list) push(x.name || x.function?.name, x.parameters ?? x.arguments ?? x.function?.arguments, lead, end);
+    }
+  }
+  if (!calls.length) return null;
+  for (const c of calls) if (typeof c.args === 'string') c.args = repairJson(c.args) || {};
+  // texto que sobra: o original sem os trechos das chamadas (e sem as tags soltas que ficaram)
+  let text = fence ? '' : t;
+  if (!fence) for (const [a, b] of [...cuts].sort((x, y) => y[0] - x[0])) text = text.slice(0, a) + text.slice(b);
+  text = text.replace(/<\/?tool_call>|<\/?minimax:tool_call>|<\|tool_calls_section_(?:begin|end)\|>|<｜tool▁calls▁(?:begin|end)｜>/g, '').trim();
+  return { calls, text };
+}
+
+/* Os avisos do laço do agente (mesma origem e licença acima). */
+// O modelo diz o que vai fazer ("vou pesquisar…", "I'll check…") e termina sem chamar nada.
+const HEAL_INTENT = /(\b(i['’](ll|m going to|m gonna)|i am (going to|gonna)|i will|i shall)\b(?!\s+(?:not|never)\b)|\b(?:let me|allow me)\b(?!\s+(?:not|never|know)\b)|\b(?:vou|irei|preciso|deixa eu|deixe-me|vamos)\s+(?:\w+\s+){0,2}?(?:pesquisar|procurar|buscar|verificar|conferir|checar|ler|abrir|rodar|executar|chamar|usar|analisar|olhar|consultar|calcular|baixar|listar|criar|editar|escrever|testar|investigar)\b|\b(?:primeiro|em seguida|agora)\s*[,:]?\s+(?:vou|preciso|irei)\b|\bhere['’]?s (?:my |the |a )?(?:plan|approach)|\b(?:now i|next i)\b)/im;
+const HEAL_REPROMPT_MAX_CHARS = 2000;
+const HEAL_MAX_REPROMPTS = 3;
+function healIntentWithoutAction(text) { const s = String(text || '').trim(); return s.length > 0 && s.length < HEAL_REPROMPT_MAX_CHARS && HEAL_INTENT.test(s); }
+function healNormRepeat(t) { return String(t || '').toLowerCase().split(/\s+/).map((w) => w.replace(/[.,;:!?"'`()[\]{}<>‘’“”]+$/, '').replace(/^["'`([{‘“]+/, '') || w).join(' ').trim(); }
