@@ -268,6 +268,8 @@ function applyLayout() {
   const autoHid = !narrow && document.body.classList.contains('conv-empty') && !document.body.classList.contains('ws-force');
   $('#toggle-ws').classList.toggle('on', !hid && !autoHid);
   if (!MQ_SIDE.matches) S.sideDrawer = false;
+  // no computador a barra pode ficar recolhida (botão no topo dela; o de menu traz de volta)
+  document.body.classList.toggle('side-collapsed', !MQ_SIDE.matches && store.get('sideCollapsed', false));
   document.body.classList.toggle('side-open', S.sideDrawer);
   document.body.classList.toggle('ws-drawer', narrow && S.wsDrawer);
   $('#scrim').hidden = !((narrow && S.wsDrawer) || S.sideDrawer);
@@ -281,6 +283,30 @@ function toggleWs() {
   else store.set('wsHidden', !store.get('wsHidden', false));
   applyLayout();
 }
+function setSideCollapsed(on) { store.set('sideCollapsed', on); applyLayout(); }
+
+/** Arrastar a borda direita da barra muda a largura (200 a 440 px), e ela fica lembrada. */
+function initSideResize() {
+  const handle = $('#side-resize');
+  const w0 = store.get('sideW', 0);
+  if (w0) document.documentElement.style.setProperty('--side-w', w0 + 'px');
+  handle?.addEventListener('pointerdown', (e) => {
+    if (MQ_SIDE.matches) return;
+    e.preventDefault();
+    handle.setPointerCapture(e.pointerId);
+    document.body.classList.add('side-resizing');
+    const move = (ev) => {
+      const w = Math.max(200, Math.min(440, Math.round(ev.clientX)));
+      document.documentElement.style.setProperty('--side-w', w + 'px');
+      store.set('sideW', w);
+    };
+    const up = () => { handle.removeEventListener('pointermove', move); handle.removeEventListener('pointerup', up); document.body.classList.remove('side-resizing'); };
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', up);
+  });
+  handle?.addEventListener('dblclick', () => { store.set('sideW', 0); document.documentElement.style.removeProperty('--side-w'); });
+}
+
 function toggleSide(open) { S.sideDrawer = open ?? !S.sideDrawer; if (S.sideDrawer) S.wsDrawer = false; applyLayout(); }
 function closeDrawers() { if (S.sideDrawer || S.wsDrawer) { S.sideDrawer = false; S.wsDrawer = false; applyLayout(); } }
 

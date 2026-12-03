@@ -280,7 +280,8 @@ function convRow(c, nested) {
 
     cleanUI() ? h("span.conv-ico", { html: svg(c.coord ? "users" : "chat") }) : null,
 
-    h("span.conv-name", null, c.title),
+    // título e, embaixo, o começo da última resposta (acha a tarefa sem abrir)
+    h("span.conv-text", null, h("span.conv-name", null, c.title), nested ? null : convPreview(c)),
 
     convState(c),
 
@@ -706,6 +707,80 @@ function secHead(key, label, extra) {
   ];
 }
 
+/** Linha cinza com o começo da última resposta (sem markdown). */
+function convPreview(c) {
+  const m = [...(c.messages || [])].reverse().find((x) => x.role === "assistant" && String(x.content || "").trim());
+  if (!m) return null;
+  const t = splitThink(String(m.content)).text.replace(/```[\s\S]*?```/g, " ").replace(/[#*_`>|]+/g, "").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/\s+/g, " ").trim();
+  return t ? h("span.conv-prev", null, t.slice(0, 120)) : null;
+}
+
+/* ------------------------------------------------------------ Prioridade: o que espera você
+   No topo da lista: permissão pendente, meta ou coordenação para conferir, erro recente, robô com resultado novo e
+   tarefa que terminou enquanto você estava em outra. Sem nada: "Nada requer atenção". */
+function priorityItems() {
+  const out = [];
+  const day = Date.now() - 24 * 3600e3;
+  for (const c of S.convs) {
+    if (c.botId) continue;
+    if (S.waiting.has(c.id)) { out.push({ k: 0, ico: "alert", t: c.title, sub: L("Esperando sua permissão"), go: () => { selectConv(c.id); setView("chat"); } }); continue; }
+    if (c.goal?.status === "review" || c.goal?.status === "stuck") { out.push({ k: 1, ico: "target" in ICONS ? "target" : "check", t: c.title, sub: c.goal.status === "review" ? L("Pronta para conferir") : L("Parou sem avanço"), go: () => { selectConv(c.id); setView("chat"); } }); continue; }
+    const last = [...c.messages].reverse().find((m) => m.role !== "notice");
+    if (last?.role === "error" && !last.limit && (c.updatedAt || 0) > day) { out.push({ k: 2, ico: "alert", t: c.title, sub: L("Terminou com erro"), go: () => { selectConv(c.id); setView("chat"); } }); continue; }
+    if (c.unseen && c.id !== S.curId) out.push({ k: 4, ico: "check", t: c.title, sub: L("Terminou enquanto você estava fora"), go: () => { selectConv(c.id); setView("chat"); } });
+  }
+  for (const b of S.bots || []) {
+    const n = typeof botUnread === "function" ? botUnread(b) : 0;
+    if (n) out.push({ k: 3, ico: "bot" in ICONS ? "bot" : "sparkles", t: b.name, sub: n === 1 ? L("1 resultado novo") : L("{0} resultados novos", n), go: () => { S.botSel = b.id; setView("bots"); } });
+  }
+  return out.sort((a, b) => a.k - b.k).slice(0, 8);
+}
+
+function priorityBox(box) {
+  const items = priorityItems();
+  const [head, open] = secHead("priority", L("Prioridade"), items.length ? h("span.prio-n", null, String(items.length)) : null);
+  box.append(head);
+  if (!open) return;
+  if (!items.length) { box.append(h("div.side-empty.prio-none", null, L("Nada requer atenção"))); return; }
+  for (const it of items) box.append(h("button.prio", { type: "button", onclick: it.go, title: it.sub },
+    h("span.prio-ico", { html: svg(it.ico) }), h("span.conv-text", null, h("span.conv-name", null, it.t), h("span.conv-prev", null, it.sub))));
+}
+
+/* ------------------------------------------------------------ Primeiros passos (pé da barra)
+   Cinco coisas que mostram o studio a quem chega; cada uma se marca sozinha quando acontece. Some ao terminar ou
+   com "Dispensar". */
+let GS_TG = null;
+function gettingSteps() {
+  const usedModel = S.convs.some((c) => !c.botId && c.messages.some((m) => m.role === "assistant"));
+  return [
+    { t: L("Escolher um modelo"), sub: L("Um modelo no PC ou uma API (Groq, NVIDIA…)"), done: !!S.models?.models?.length, go: () => openSettings("api") },
+    { t: L("Fazer o primeiro pedido"), sub: L("Peça qualquer coisa na tela inicial"), done: usedModel, go: () => { newConv(); setView("chat"); focusEditor(true); } },
+    { t: L("Escolher a pasta de trabalho"), sub: L("Onde o studio lê e salva arquivos"), done: !!S.projects.length || (S.info?.recentWorkspaces || []).length > 1 || !!store.get("wsChosen", false), go: () => { newConv(); setView("chat"); setTimeout(() => $(".home-chip")?.click(), 100); } },
+    { t: L("Criar um robô"), sub: L("Um ajudante que trabalha sozinho no horário dele"), done: !!(S.bots || []).length, go: () => { setView("bots"); botNewDialog(); } },
+    { t: L("Falar com o studio pelo celular"), sub: L("Telegram ou a nuvem"), done: !!GS_TG || !!S.info?.cloud, go: () => { setView("bots"); telegramDialog(); } },
+  ];
+}
+
+function drawGettingStarted() {
+  const box = $("#getting-started");
+  if (!box) return;
+  if (GS_TG === null) { GS_TG = false; api("/api/telegram").then((r) => { GS_TG = !!r.paired; drawGettingStarted(); }).catch(() => {}); }
+  const steps = gettingSteps();
+  const done = steps.filter((x) => x.done).length;
+  box.hidden = store.get("gsHide", false) || done === steps.length;
+  if (box.hidden) { box.replaceChildren(); return; }
+  const open = !!S.gsOpen;
+  const C = 2 * Math.PI * 6;
+  box.replaceChildren(
+    h("button.gs-head", { type: "button", onclick: () => { S.gsOpen = !open; drawGettingStarted(); } },
+      h("span.gs-ring", { html: `<svg viewBox="0 0 16 16" width="15" height="15"><circle cx="8" cy="8" r="6" fill="none" stroke="var(--line-2)" stroke-width="2.2"/><circle cx="8" cy="8" r="6" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="${(done / steps.length * C).toFixed(2)} ${C.toFixed(2)}" transform="rotate(-90 8 8)"/></svg>` }),
+      h("b", null, L("Primeiros passos")), h("span.spacer"), h("span.gs-n", null, L("{0} de {1}", done, steps.length))),
+    open ? h("div.gs-list", null,
+      ...steps.map((x) => h("button.gs-item" + (x.done ? ".done" : ""), { type: "button", onclick: () => { S.gsOpen = false; x.go(); drawGettingStarted(); } },
+        h("span.gs-box", { html: x.done ? svg("check") : "" }), h("span.conv-text", null, h("span.conv-name", null, x.t), h("span.conv-prev", null, x.sub)))),
+      h("button.gs-hide", { type: "button", onclick: () => { store.set("gsHide", true); drawGettingStarted(); } }, L("Dispensar"))) : null);
+}
+
 /** A palavra de estado da conversa na lista: rodando, esperando você, pronta (terminou e você não viu), erro. */
 function convState(c) {
   const w = (cls, text, title) => h("span.conv-st." + cls, { title: title || text }, text);
@@ -742,6 +817,10 @@ function renderConvList() {
   // etiquetas: no visual limpo, a faixa só aparece com um filtro ligado (o filtro continua no menu das etiquetas)
   const tb = cleanUI() && !tf ? null : tagBar();
   if (tb) box.append(tb);
+
+  // o que espera você (fora de busca e filtro) e os primeiros passos, no pé
+  if (!q && !tf) priorityBox(box);
+  drawGettingStarted();
 
   // projetos
 

@@ -2,6 +2,34 @@
 'use strict';
 
 /* ============================================================ raciocínio por conversa e slot */
+/** Nome curto do esforço, para o chip ao lado do modelo. */
+const THINK_SHORT = () => ({ off: L('Rápido'), eco: L('Econômico'), sand: L('Equilibrado'), auto: L('Padrão'), on: L('Profundo') });
+
+/* aprovação da tarefa (chip na caixa): writes = só o que muda algo; all = tudo; never = nunca perguntar */
+const APPROVE_OPTS = () => [
+  ['writes', L('Pedir aprovação'), L('Pergunta antes de criar, editar ou apagar arquivos, rodar comandos e mexer em conectores.')],
+  ['all', L('Aprovar tudo'), L('Pergunta antes de qualquer ferramenta, até ler um arquivo.')],
+  ['never', L('Sem aprovação'), L('Faz tudo sem perguntar. Use em pastas de teste ou quando você confia na tarefa.')],
+];
+function approvalOf(c) {
+  if (c?.autoApprove) return 'never';
+  return c?.approval || S.settings.approval || 'writes';
+}
+function fillApprovePop() {
+  const pop = $('#pop-approve'); pop.innerHTML = '';
+  const c = cur(); const curv = approvalOf(c);
+  pop.append(h('div.pop-head', null, h('span', null, L('Aprovação nesta tarefa'))));
+  for (const [v, l, d] of APPROVE_OPTS()) {
+    pop.append(h('button.menu-item' + (v === curv ? '.on' : ''), { onclick: () => {
+      closePops();
+      if (!c) return;
+      c.approval = v; if (v !== 'never') c.autoApprove = false;
+      saveConvs(); updatePickers();
+    } }, ic(v === curv ? 'check' : v === 'never' ? 'zap' in ICONS ? 'zap' : 'circle' : 'shield'), h('span.mi-main', null, l, h('span.mi-sub', null, d))));
+  }
+  pop.append(h('div.pop-foot.muted.small', null, L('O padrão das tarefas novas fica em Configurações › Segurança.')));
+}
+
 const THINK_OPTS = [
   ['eco', L('Econômico'), L('Pensa no começo de cada pedido, quando algo falha e na conferência final; nos outros passos age direto. Gasta bem menos tokens.')],
   ['sand', L('Sanduíche'), L('Pensa forte no planejamento e na conferência final e pouco no meio (APIs: esforço baixo nos passos de execução). Melhor equilíbrio para tarefas longas.')],
@@ -467,7 +495,8 @@ function needsApproval(info, conv) {
     if (info.source === 'mcp') return !!info.mutating;
     return (info.source === 'builtin' || info.source === 'client') && !!info.mutating;
   }
-  const mode = S.settings.approval;
+  // a da tarefa (chip na caixa de mensagem) vale mais que a de Configurações
+  const mode = conv.approval || S.settings.approval;
   if (mode === 'never' || conv.autoApprove) return false;
   if (typeof autonomous === 'function' && autonomous(conv)) return false;
   // controle do computador automático (abrir, mover o mouse, digitar) se você liberou

@@ -3138,3 +3138,57 @@ body.conv-empty .composer { box-shadow: 0 2px 14px rgba(0, 0, 0, .05); border-ra
   .addon-grid { grid-template-columns: minmax(0, 1fr); }
   .addons-page > .seg { width: 100%; }
 }
+
+/* ================================================================ 3.1: Prioridade, Primeiros passos, prévia na lista */
+#side .conv { align-items: flex-start; }
+.conv-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.conv-text .conv-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conv-prev { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; }
+#side .conv .conv-ico { margin-top: 2px; }
+#side .conv .conv-st { margin-top: 1px; }
+.prio { display: flex; align-items: flex-start; gap: 8px; width: 100%; text-align: left; border: 0; background: transparent; padding: 6px 10px; border-radius: 8px; font: inherit; font-size: 13px; color: var(--text); cursor: pointer; }
+.prio:hover { background: var(--hover); }
+.prio-ico { flex: none; display: grid; margin-top: 2px; color: var(--warn, #d97706); }
+.prio-ico svg { width: 14px; height: 14px; }
+.prio-n { font-size: 10.5px; font-weight: 600; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: #fff; display: inline-grid; place-items: center; }
+.prio-none { padding: 4px 10px 8px; }
+.gs { border: 1px solid var(--line); border-radius: 10px; background: var(--card); overflow: hidden; }
+.gs[hidden] { display: none; }
+.gs-head { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; background: transparent; padding: 8px 10px; font: inherit; font-size: 12.5px; cursor: pointer; color: var(--text); }
+.gs-head:hover { background: var(--hover); }
+.gs-head .spacer { flex: 1; }
+.gs-ring { display: grid; }
+.gs-n { color: var(--muted); font-size: 11.5px; }
+.gs-list { display: flex; flex-direction: column; padding: 2px 4px 6px; border-top: 1px solid var(--line); }
+.gs-item { display: flex; align-items: flex-start; gap: 8px; text-align: left; border: 0; background: transparent; padding: 6px 6px; border-radius: 8px; font: inherit; font-size: 12.5px; cursor: pointer; color: var(--text); }
+.gs-item:hover { background: var(--hover); }
+.gs-item.done .conv-name { color: var(--muted); text-decoration: line-through; }
+.gs-box { flex: none; width: 15px; height: 15px; margin-top: 1px; border-radius: 50%; border: 1.5px solid var(--line-2); display: grid; place-items: center; }
+.gs-item.done .gs-box { background: var(--accent); border-color: var(--accent); }
+.gs-box svg { width: 10px; height: 10px; color: #fff; stroke-width: 3; }
+.gs-hide { align-self: flex-end; border: 0; background: none; color: var(--muted); font: inherit; font-size: 11.5px; cursor: pointer; padding: 4px 6px; }
+.gs-hide:hover { color: var(--text); }
+
+/* chips de aprovação e esforço na caixa */
+.bar-btn.chip-btn { display: inline-flex; align-items: center; gap: 5px; padding: 0 9px; font-size: 12.5px; color: var(--text-2); }
+.bar-btn.chip-btn svg { width: 14px; height: 14px; }
+.bar-btn.chip-btn.on { color: var(--text); }
+#pick-think { color: var(--muted); padding-left: 4px; }
+#pick-think.on { color: var(--accent-ink); }
+@media (max-width: 640px) { #pick-approve span { display: none; } }
+
+/* barra recolhível e com largura ajustável (computador) */
+#side-collapse { margin-left: 6px; color: var(--muted); }
+#side-collapse svg { transform: scaleX(-1); }
+#side-resize { display: none; }
+@media (min-width: 861px) {
+  #side { position: relative; width: var(--side-w, 260px) !important; }
+  #side-resize { display: block; position: absolute; top: 0; bottom: 0; right: -3px; width: 6px; cursor: col-resize; z-index: 5; }
+  #side-resize:hover, body.side-resizing #side-resize { background: color-mix(in srgb, var(--accent) 35%, transparent); }
+  body.side-resizing { cursor: col-resize; user-select: none; }
+  body.side-collapsed #side { display: none; }
+  body.side-collapsed #side-btn { display: grid; position: fixed; top: 12px; left: 12px; z-index: 50; }
+  body.side-collapsed .chat-head { padding-left: 60px; }
+  body.side-collapsed .page { padding-top: 60px; }
+}
+@media (max-width: 860px) { #side-collapse { display: none; } }

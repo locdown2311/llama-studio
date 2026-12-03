@@ -18,7 +18,9 @@
     <div class="side-top">
       <div class="logo"><span class="logo-mark">L</span>llama studio</div>
       <span class="ver" id="app-ver"></span>
+      <button class="icon-btn sm" id="side-collapse" type="button" title="Recolher a barra" aria-label="Recolher a barra"></button>
     </div>
+    <div id="side-resize" title="Arraste para mudar a largura"></div>
     <label class="search">
       <span class="search-ico"></span>
       <input id="search" placeholder="Pesquisar tarefas" autocomplete="off">
@@ -46,6 +48,7 @@
     </nav>
     <div class="side-scroll" id="conv-list"></div>
     <div class="side-foot">
+      <div class="gs" id="getting-started" hidden></div>
       <div class="server-status" id="server-status"></div>
       <button class="nav-item" data-view="settings"></button>
     </div>
@@ -86,8 +89,16 @@
               <div class="popover" id="pop-plus"></div>
             </div>
             <div class="pick-wrap">
+              <button class="bar-btn chip-btn" id="pick-approve"></button>
+              <div class="popover" id="pop-approve"></div>
+            </div>
+            <div class="pick-wrap">
               <button class="bar-btn" id="pick-model"></button>
               <div class="popover" id="pop-model"></div>
+            </div>
+            <div class="pick-wrap">
+              <button class="bar-btn chip-btn" id="pick-think"></button>
+              <div class="popover" id="pop-think"></div>
             </div>
             <button class="bar-btn more-btn" id="more-btn" type="button" aria-expanded="false"></button>
             <div class="bar-more" id="bar-more">
@@ -112,10 +123,6 @@
               <button class="bar-btn" id="pick-ws"></button>
               <div class="popover" id="pop-ws"></div>
             </div>
-            </div>
-            <div class="pick-wrap">
-              <button class="bar-btn" id="pick-think"></button>
-              <div class="popover" id="pop-think"></div>
             </div>
             <span class="spacer"></span>
             <span class="nim-meter" id="nim-meter" hidden></span>

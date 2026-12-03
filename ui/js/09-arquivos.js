@@ -400,7 +400,7 @@ async function chooseWorkspace() {
 async function setWorkspace(p) {
   try {
     const r = await api('/api/workspace', { path: p });
-    S.info.workspace = r.workspace;
+    S.info.workspace = r.workspace; store.set("wsChosen", true);
     S.ws.path = r.workspace; S.ws.expanded.clear(); S.ws.fresh.clear(); S.ws.cache.clear();
     store.set('wsExp:' + S.ws.path, []);
     S.info.recentWorkspaces = [r.workspace, ...(S.info.recentWorkspaces || []).filter((x) => x !== r.workspace)];

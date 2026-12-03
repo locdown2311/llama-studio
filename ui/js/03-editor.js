@@ -271,8 +271,19 @@ function updatePickers() {
   const pers = personaOf(c);
   iconBtn($('#pick-persona'), pers ? h('span.p-ava', { style: { background: pers.color } }, (pers.name[0] || '?').toUpperCase()) : ic('user'),
     pers ? L('Personalidade: {0}', pers.name) : L('Personalidade: nenhuma'), !!pers, 0, pers?.color);
+  // esforço ao lado do modelo, em palavras (como "GPT · Médio")
   const tk = thinkOf(c);
-  iconBtn($('#pick-think'), ic(tk === 'off' ? ('zap' in ICONS ? 'zap' : 'send') : 'brain'), L('Raciocínio: {0}', THINK_OPTS.find((o) => o[0] === tk)[1]), tk !== thinkDefault(), 0, tk === 'off' ? '#d99a1e' : 'var(--accent)');
+  const tb = $('#pick-think');
+  tb.classList.remove('icon-only'); tb.classList.toggle('on', tk !== thinkDefault());
+  tb.replaceChildren(h('span', null, THINK_SHORT()[tk] || tk));
+  tb.title = L('Raciocínio: {0}', THINK_OPTS.find((o) => o[0] === tk)[1]); tb.setAttribute('aria-label', tb.title);
+  // aprovação sempre à vista
+  const ap = approvalOf(c);
+  const ab = $('#pick-approve');
+  ab.parentElement.hidden = !!(c && typeof botOf === 'function' && botOf(c));
+  ab.classList.toggle('on', ap !== 'writes');
+  ab.replaceChildren(ic(ap === 'never' ? 'zap' in ICONS ? 'zap' : 'check' : 'shield'), h('span', null, APPROVE_OPTS().find((o) => o[0] === ap)?.[1] || ap));
+  ab.title = L('Quando o studio pede sua permissão nesta tarefa'); ab.setAttribute('aria-label', ab.title);
   const al = autoLevelOf(c);
   iconBtn($('#pick-auto'), ic(al === 'desligado' ? 'ban' : 'signpost'), L('Recursos automáticos: {0}', AUTO_LEVELS.find((o) => o[0] === al)[1]), al !== 'equilibrado', 0, al === 'desligado' ? 'var(--muted)' : al === 'liberal' ? '#d99a1e' : 'var(--accent)');
   const pl = planOf(c);

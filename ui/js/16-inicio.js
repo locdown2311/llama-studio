@@ -46,7 +46,10 @@ async function init() {
   MQ_WS.addEventListener('change', applyLayout); MQ_SIDE.addEventListener('change', applyLayout);
   $('#scrim').addEventListener('click', closeDrawers);
   $('#side-btn').innerHTML = svg('menu');
-  $('#side-btn').addEventListener('click', () => toggleSide());
+  $('#side-btn').addEventListener('click', () => (MQ_SIDE.matches ? toggleSide() : setSideCollapsed(false)));
+  $('#side-collapse').innerHTML = svg('panel');
+  $('#side-collapse').addEventListener('click', () => setSideCollapsed(true));
+  initSideResize();
   $('#ws-close').innerHTML = svg('x');
   $('#ws-close').addEventListener('click', closeDrawers);
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && (S.sideDrawer || S.wsDrawer) && !$('.modal-back')) closeDrawers(); });
@@ -92,6 +95,7 @@ async function init() {
   $('#pick-ws').addEventListener('click', () => togglePop('#pop-ws', fillWsPop));
   $('#ctx-meter').addEventListener('click', () => togglePop('#pop-ctx', fillCtxPop));
   $('#pick-think').addEventListener('click', () => togglePop('#pop-think', fillThinkPop));
+  $('#pick-approve').addEventListener('click', () => togglePop('#pop-approve', fillApprovePop));
   $('#pick-auto').addEventListener('click', () => togglePop('#pop-auto', fillAutoPop));
   $('#pick-plan').addEventListener('click', togglePlan);
   $('#more-btn').addEventListener('click', () => { store.set('barMore', !store.get('barMore', false)); drawMoreBtn(); });
