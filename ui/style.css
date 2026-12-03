@@ -2845,3 +2845,22 @@ details.cv-try.live > summary .cv-step-ico { color: var(--accent); }
 .cv-step-sum { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .cv-try-rep { border-top: 1px solid var(--line); padding: 8px 12px; }
 .cv-sec-label .muted { text-transform: none; letter-spacing: 0; font-weight: 400; }
+
+/* manager: metas e coordenações */
+.ci-kind { display: inline-flex; flex: none; color: var(--muted); }
+.ci-kind svg { width: 13px; height: 13px; }
+.coord-item.is-goal .ci-kind { color: #8b7cf6; }
+.ci-top { display: flex; gap: 6px; align-items: center; min-width: 0; }
+.goal-pane { display: flex; flex-direction: column; gap: 14px; }
+.goal-todo { display: flex; gap: 8px; align-items: baseline; font-size: 13px; padding: 2px 0; }
+.goal-todo svg { width: 13px; height: 13px; }
+.goal-todo.s-done { color: var(--text-2); }
+.goal-todo.s-done svg { color: #2f9e44; }
+.goal-log { display: flex; gap: 8px; align-items: baseline; font-size: 12.5px; padding: 3px 0; flex-wrap: wrap; }
+/* evidência e comentário nos cartões */
+.cv-shots { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+.cv-shot { width: 92px; height: 60px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); cursor: zoom-in; background: var(--hover); }
+.cv-shot.wait { display: inline-block; }
+.cv-modal .cv-shot { width: 150px; height: 96px; }
+.cv-comment-row { display: flex; gap: 8px; align-items: flex-end; }
+.cv-comment-row .textarea { flex: 1; min-height: 0; resize: vertical; font-size: 13px; }

@@ -527,6 +527,8 @@ async function runExplorerInner(args, tctx, tmsg, apiId, root = tmsg, who = '') 
   const web = tctx.groups.includes('web');
   if (web) only.push('web_search', 'web_fetch');
   if (tctx.groups.includes('browser') && (!web || S.settings.explorerBrowser === true)) only.push('browser_navigate', 'browser_read', 'browser_click', 'browser_back');
+  // testador da coordenação: navegador com captura, para anexar evidência ao cartão
+  if (args.evidence) only.push(...['browser_navigate', 'browser_read', 'browser_click', 'browser_back', 'browser_screenshot'].filter((n) => !only.includes(n)));
   if (tctx.groups.includes('history')) only.push('recall_history');
   const asked = writeScope(args);
   const scope = asked.length && subWriteOn(tctx) ? asked.map((p) => normPath(tctx.ws, p)) : [];
@@ -638,7 +640,12 @@ async function runExplorerInner(args, tctx, tmsg, apiId, root = tmsg, who = '') 
         : t.function.name === 'run_command' ? runCmd(a)
         : t.function.name === 'team_message' && team ? Promise.resolve(coordMail(team.conv, team.id, a.to, a.text))
         : execTool(t.function.name, a, mcpMeta[t.function.name] || {}, tctx, { _askRoot: root, _who: who }))
-        .then((r) => { results[i] = r; st.status = r.isError ? 'error' : 'ok'; scheduleRender(); });
+        .then((r) => {
+          results[i] = r; st.status = r.isError ? 'error' : 'ok';
+          // captura de tela: o caminho vai para o cartão (evidência)
+          if (!r.isError && /screenshot$/.test(t.function.name)) { const p = /(?:salva em|saved to)\s+(.+?)\s*$/im.exec(String(r.content || ''))?.[1]; if (p) (tmsg.shots ||= []).push(p); }
+          scheduleRender();
+        });
       if (PARALLEL_READS.has(t.function.name)) pend.push(run());
       else { await Promise.all(pend); pend.length = 0; await run(); }
     }
