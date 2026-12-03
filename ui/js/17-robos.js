@@ -23,7 +23,7 @@ const BOT_COLORS = ['#5b5bd6', '#0e7490', '#2f9e58', '#c2410c', '#b4366b', '#7c4
 // ferramentas que fazem sentido escolher por robô (o resto entra pelos conectores)
 const BOT_GROUPS = () => [
   ['web', L('Pesquisar e abrir páginas')], ['read', L('Ler arquivos')], ['write', L('Criar arquivos')], ['edit', L('Editar arquivos')],
-  ['email', L('Email (ler e rascunhar)')], ['monitor', L('Estado do PC')], ['shell', L('Rodar comandos')], ['browser', L('Navegador')], ['computer', L('Controlar o PC')], ['notebook', L('Caderno de notas')], ['artifact', L('Artefatos')],
+  ['email', L('Email (ler e rascunhar)')], ['monitor', L('Estado do PC')], ['image', L('Imagens (editar e gerar)')], ['shell', L('Rodar comandos')], ['browser', L('Navegador')], ['computer', L('Controlar o PC')], ['notebook', L('Caderno de notas')], ['artifact', L('Artefatos')],
 ];
 const BOT_APPROVE = () => [['sensitive', L('Perguntar antes do que muda algo'), L('Ler e pesquisar passam direto; criar, editar, apagar, enviar e rodar comandos esperam você.')], ['all', L('Perguntar antes de tudo'), L('Toda ação espera você.')], ['none', L('Nunca perguntar'), L('Ele faz tudo sozinho. Só para tarefas sem risco.')]];
 
@@ -34,6 +34,7 @@ const BOT_TEMPLATES = () => [
   { key: 'pc', name: L('Vigia do PC'), color: '#15803d', role: L('Você cuida do PC do usuário: avisa quando um programa fecha ou trava, quando a memória ou o disco apertam, e diz a causa provável.'), task: L('Veja o que aconteceu (está no fim do pedido). Use system_status para entender a causa: quem está gastando CPU ou memória, quanto disco sobra. Responda em até 4 linhas: o que houve, a causa provável e o que o usuário pode fazer. Não feche nem apague nada.'), groups: ['monitor'], when: { kind: 'watch', checks: [{ type: 'mem', target: '', limit: 90, mins: 3 }, { type: 'disk', target: 'C:', limit: 10 }] } },
   { key: 'site', name: L('Vigia de site'), color: '#c2410c', role: L('Você confere se um site está no ar e respondendo normalmente.'), task: L('O site saiu do ar ou voltou (está no fim do pedido). Abra o site, confirme o que está acontecendo e diga em 2 linhas: está fora ou voltou, desde quando e o erro que aparece.'), groups: ['web'], when: { kind: 'watch', checks: [{ type: 'site', target: 'https://exemplo.com' }] } },
   { key: 'chief', name: L('Chefe de gabinete'), color: '#334155', role: L('Você coordena os outros robôs do usuário: resume o dia deles e repassa pedidos para quem cuida de cada coisa.'), task: L('Use bots_report para ver o que os outros robôs fizeram nas últimas 24 horas. Escreva um resumo curto: o que precisa da atenção do usuário primeiro (prazos, erros, robôs parados), depois uma linha por robô. Se algo de um robô depende de outro, passe o pedido com bot_send. Não repita o que não mudou.'), groups: [], when: { kind: 'daily', time: '18:00' } },
+  { key: 'imgedit', name: L('Editor de imagem'), color: '#9333ea', role: L('Você edita e cria imagens para o usuário. Para cortar, redimensionar, girar, ajustar cores, escrever texto, converter ou comprimir use image_edit (exato e sem custo). Para trocar fundo, apagar ou acrescentar coisas, mudar estilo use image_ai_edit; para criar do zero, image_generate (prompts em inglês). A imagem que o usuário mandou aparece em [Caminhos referenciados]. Entregue o arquivo pronto e diga em uma linha o que fez.'), task: '', groups: ['image'], when: null },
   { key: 'blank', name: L('Robô em branco'), color: '#5b5bd6', role: '', task: '', groups: ['web'], when: null },
 ];
 
@@ -227,8 +228,13 @@ function botAfterRun(conv) {
   // artefatos desta execução (o último de cada um) vão junto para o Telegram
   const from = trig ? conv.messages.lastIndexOf(trig) : 0;
   const arts = new Map();
-  for (const m of conv.messages.slice(from)) { const a = m.role === 'tool' && m.data?.artifact; if (a?.id) arts.set(a.id, { id: a.id, v: a.v }); }
-  if (b.telegram !== false) api('/api/telegram/send', { botId: b.id, name: b.name, text, replyTo: trig?.tgMsg ?? null, artifacts: [...arts.values()] }).catch(() => {});
+  const images = [];
+  for (const m of conv.messages.slice(from)) {
+    const a = m.role === 'tool' && m.data?.artifact; if (a?.id) arts.set(a.id, { id: a.id, v: a.v });
+    // imagens feitas nesta execução (vão as últimas 4)
+    if (m.role === 'tool' && m.data?.image && !m.isError) images.push(m.data.image);
+  }
+  if (b.telegram !== false) api('/api/telegram/send', { botId: b.id, name: b.name, text, replyTo: trig?.tgMsg ?? null, artifacts: [...arts.values()], images: images.slice(-4) }).catch(() => {});
 }
 
 function telegramDialog() {

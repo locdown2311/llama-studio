@@ -3506,4 +3506,12 @@ const I18N_EN = {
   "Desarquivar": "Unarchive",
   "Arquivar": "Archive",
   "Nenhuma arquivada.": "Nothing archived.",
+  "Imagens (editar e gerar)": "Images (edit and generate)",
+  "Editor de imagem": "Image editor",
+  "Você edita e cria imagens para o usuário. Para cortar, redimensionar, girar, ajustar cores, escrever texto, converter ou comprimir use image_edit (exato e sem custo). Para trocar fundo, apagar ou acrescentar coisas, mudar estilo use image_ai_edit; para criar do zero, image_generate (prompts em inglês). A imagem que o usuário mandou aparece em [Caminhos referenciados]. Entregue o arquivo pronto e diga em uma linha o que fez.": "You edit and create images for the user. To crop, resize, rotate, adjust colors, write text, convert or compress use image_edit (exact and free). To change the background, remove or add things, change style use image_ai_edit; to create from scratch, image_generate (prompts in English). The image the user sent shows up under [Referenced paths]. Deliver the finished file and say in one line what you did.",
+  "Imagens": "Images",
+  "Editar imagens no PC (cortar, redimensionar, texto, cores, converter) e gerar ou editar com IA pelo FLUX da NVIDIA (usa a chave da API da NVIDIA).": "Edit images on the PC (crop, resize, text, colors, convert) and generate or edit with AI via NVIDIA's FLUX (uses the NVIDIA API key).",
+  "Editou a imagem": "Edited the image",
+  "Gerou a imagem": "Generated the image",
+  "Editou com IA": "Edited with AI",
 };

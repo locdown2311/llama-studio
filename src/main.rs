@@ -26,6 +26,7 @@ mod sandbox;
 mod llama;
 mod locate;
 mod email;
+mod imgtools;
 mod monitor;
 mod osnotify;
 mod tg;

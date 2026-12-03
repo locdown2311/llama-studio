@@ -181,6 +181,22 @@ pub async fn send(app: &App, v: &Value) -> Result<Value, String> {
     save(app, &st);
     // artefatos criados ou mudados nesta execução: código vai como texto formatado (ou arquivo, se grande),
     // página/SVG/documento vão como arquivo que o Telegram abre
+    // imagens que o robô fez (image_edit, image_generate...): como foto
+    for p in v["images"].as_array().cloned().unwrap_or_default().iter().filter_map(|p| p.as_str()).take(8) {
+        let path = std::path::Path::new(p);
+        let ok_ext = path.extension().is_some_and(|e| ["png", "jpg", "jpeg", "webp", "gif", "bmp"].contains(&e.to_string_lossy().to_lowercase().as_str()));
+        let Ok(bytes) = std::fs::read(path).map_err(|e| e.to_string()) else { continue };
+        if !ok_ext {
+            continue;
+        }
+        let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "imagem.jpg".into());
+        // foto (o Telegram comprime) até 10 MB; maior ou GIF vai como arquivo, sem perder qualidade
+        let as_photo = bytes.len() < 10_000_000 && !name.to_lowercase().ends_with(".gif");
+        let r = if as_photo { send_file(app, &tok, &chat, "sendPhoto", "photo", &name, &bytes, "").await } else { send_document(app, &tok, &chat, &name, &bytes, "").await };
+        if let Err(e) = r {
+            eprintln!("telegram: imagem: {e}");
+        }
+    }
     for a in v["artifacts"].as_array().cloned().unwrap_or_default().iter().take(6) {
         if let Err(e) = send_artifact(app, &tok, &chat, a["id"].as_str().unwrap_or(""), a["v"].as_u64()).await {
             eprintln!("telegram: artefato: {e}");
@@ -218,8 +234,13 @@ async fn send_artifact(app: &App, tok: &str, chat: &Value, id: &str, v: Option<u
     send_document(app, tok, chat, &fname, content.as_bytes(), &caption).await
 }
 
-/// sendDocument em multipart, montado à mão (sem a feature multipart do reqwest).
 async fn send_document(app: &App, tok: &str, chat: &Value, fname: &str, bytes: &[u8], caption: &str) -> Result<(), String> {
+    send_file(app, tok, chat, "sendDocument", "document", fname, bytes, caption).await
+}
+
+/// sendDocument/sendPhoto em multipart, montado à mão (sem a feature multipart do reqwest).
+#[allow(clippy::too_many_arguments)]
+async fn send_file(app: &App, tok: &str, chat: &Value, method: &str, field_name: &str, fname: &str, bytes: &[u8], caption: &str) -> Result<(), String> {
     let boundary = format!("----llamastudio{:x}", crate::app::now_ms());
     let mut body: Vec<u8> = vec![];
     let mut field = |name: &str, val: &str| {
@@ -228,12 +249,12 @@ async fn send_document(app: &App, tok: &str, chat: &Value, fname: &str, bytes: &
     field("chat_id", &chat.to_string().trim_matches('"').to_string());
     field("caption", &caption.chars().take(1000).collect::<String>());
     let fname_q = fname.replace('"', "'");
-    body.extend(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"document\"; filename=\"{fname_q}\"\r\nContent-Type: application/octet-stream\r\n\r\n").as_bytes());
+    body.extend(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{field_name}\"; filename=\"{fname_q}\"\r\nContent-Type: application/octet-stream\r\n\r\n").as_bytes());
     body.extend(bytes);
     body.extend(format!("\r\n--{boundary}--\r\n").as_bytes());
     let r = app
         .http
-        .post(format!("{}/bot{tok}/sendDocument", base()))
+        .post(format!("{}/bot{tok}/{method}", base()))
         .header("Content-Type", format!("multipart/form-data; boundary={boundary}"))
         .body(body)
         .timeout(Duration::from_secs(60))

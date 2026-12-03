@@ -4496,7 +4496,7 @@ const TOOL_VERBS = {
   update_todos: 'Plano', memory: 'Memória', recall_history: 'Lembrou', artifact: 'Artefato', coord_plan: 'Quadro',
   coord_run: 'Equipe', ask_user: 'Pergunta', computer_screenshot: 'Olhou a tela', computer_click: 'Clicou',
   computer_type: 'Digitou', computer_key: 'Tecla', computer_open: 'Abriu', computer_mouse: 'Mouse', computer_zoom: 'Aproximou',
-  email_list: 'Olhou os emails', email_read: 'Leu o email', email_draft: 'Rascunho', email_mark: 'Marcou', system_status: 'Olhou o PC', bot_send: 'Passou para outro robô', bots_report: 'Viu os outros robôs',
+  email_list: 'Olhou os emails', email_read: 'Leu o email', email_draft: 'Rascunho', email_mark: 'Marcou', system_status: 'Olhou o PC', image_edit: 'Editou a imagem', image_generate: 'Gerou a imagem', image_ai_edit: 'Editou com IA', bot_send: 'Passou para outro robô', bots_report: 'Viu os outros robôs',
 };
 function toolVerb(name) { const v = TOOL_VERBS[name]; return v ? L(v) : ''; }
 
@@ -4638,6 +4638,12 @@ function turnImages(assistants, results, conv) {
     const d = r.data;
     if (n === 'web_fetch' && d?.image) add({ src: d.image, href: d.url, title: d.title || d.url });
     else if (n === 'web_search' && d?.results) d.results.filter((x) => x.image).slice(0, 4).forEach((x) => later.push({ src: x.image, href: x.url, title: x.title }));
+    else if (/^image_(edit|generate|ai_edit)$/.test(n) && d?.image) {
+      const p = d.image;
+      const data = S.imgData.get(p);
+      if (data === undefined) { loadImg(p, wsOf(conv)).then(() => scheduleRender()).catch(() => {}); continue; }
+      if (data) add({ src: data, path: p, title: p });
+    }
     else if (n === 'analyze_image') {
       const a = parseArgs(tc.function.arguments) || {};
       const p = a.path || a.file || '';

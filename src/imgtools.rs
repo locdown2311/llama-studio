@@ -1,0 +1,555 @@
+//! Imagens para os robôs e o chat (grupo "image"):
+//! - image_edit: edições comuns no próprio PC (cortar, redimensionar, girar, cores, desfoque, texto, converter,
+//!   comprimir, juntar), com a crate `image`. Sem modelo de imagem e sem custo.
+//! - image_generate e image_ai_edit: geração e edição com IA pelo FLUX da NVIDIA (build.nvidia.com), usando a
+//!   chave da API da NVIDIA que já está em Configurações › API externa. Não é o formato da OpenAI: é o
+//!   /v1/genai/black-forest-labs/<modelo>, que devolve artifacts[0].base64 (JPEG).
+//!
+//! O resultado sempre vai para a pasta "imagens" do espaço de trabalho, com nome novo (a original fica intacta),
+//! e volta em data.image para a conversa mostrar a miniatura e o Telegram mandar a foto.
+
+use base64::Engine;
+use image::{imageops, DynamicImage, GenericImageView, ImageFormat, Rgba, RgbaImage};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use crate::app::App;
+
+const IMG_EXT: &[&str] = &["png", "jpg", "jpeg", "webp", "gif", "bmp"];
+
+fn now() -> u64 {
+    crate::app::now_ms() as u64
+}
+
+/// Caminho de uma imagem: absoluto (ex.: a foto que veio do Telegram) ou relativo ao espaço de trabalho.
+fn input_path(ws: &Path, p: &str) -> Result<PathBuf, String> {
+    let p = p.trim().trim_matches('"');
+    if p.is_empty() {
+        return Err(L!("Passe path (a imagem).", "Pass path (the image).").into());
+    }
+    let pb = PathBuf::from(p);
+    let full = if pb.is_absolute() { pb } else { ws.join(pb) };
+    let ext = full.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    if !IMG_EXT.contains(&ext.as_str()) {
+        return Err(LF!("{} não é uma imagem (png, jpg, webp, gif, bmp).", "{} is not an image (png, jpg, webp, gif, bmp).", full.display()));
+    }
+    if !full.is_file() {
+        return Err(LF!("Não achei {}.", "Couldn't find {}.", full.display()));
+    }
+    Ok(full)
+}
+
+/// Arquivo novo na pasta imagens/ do espaço de trabalho.
+fn output_path(ws: &Path, stem: &str, ext: &str) -> Result<PathBuf, String> {
+    let dir = ws.join("imagens");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let stem: String = stem.chars().map(|c| if c.is_alphanumeric() || "-_".contains(c) { c } else { '-' }).take(50).collect();
+    for i in 0..1000 {
+        let name = if i == 0 { format!("{stem}.{ext}") } else { format!("{stem}-{i}.{ext}") };
+        let p = dir.join(name);
+        if !p.exists() {
+            return Ok(p);
+        }
+    }
+    Ok(dir.join(format!("{stem}-{}.{ext}", now())))
+}
+
+fn load(p: &Path) -> Result<DynamicImage, String> {
+    // pelo conteúdo, não pela extensão (um PNG salvo como .jpg abre do mesmo jeito)
+    image::ImageReader::open(p)
+        .and_then(|r| r.with_guessed_format())
+        .map_err(|e| e.to_string())
+        .and_then(|r| r.decode().map_err(|e| e.to_string()))
+        .map_err(|e| LF!("Não consegui abrir a imagem: {e}", "Couldn't open the image: {e}"))
+}
+
+fn fmt_of(ext: &str) -> ImageFormat {
+    match ext {
+        "jpg" | "jpeg" => ImageFormat::Jpeg,
+        "webp" => ImageFormat::WebP,
+        "gif" => ImageFormat::Gif,
+        "bmp" => ImageFormat::Bmp,
+        _ => ImageFormat::Png,
+    }
+}
+
+/// Grava; JPEG com qualidade escolhida.
+fn save(img: &DynamicImage, p: &Path, quality: u8) -> Result<u64, String> {
+    let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let mut buf: Vec<u8> = vec![];
+    match ext.as_str() {
+        "jpg" | "jpeg" => {
+            let rgb = img.to_rgb8();
+            let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, quality.clamp(10, 100));
+            enc.encode_image(&rgb).map_err(|e| e.to_string())?;
+        }
+        e => {
+            img.write_to(&mut std::io::Cursor::new(&mut buf), fmt_of(e)).map_err(|e| e.to_string())?;
+        }
+    }
+    std::fs::write(p, &buf).map_err(|e| e.to_string())?;
+    Ok(buf.len() as u64)
+}
+
+fn num(v: &Value, k: &str) -> Option<f64> {
+    v[k].as_f64().or_else(|| v[k].as_str().and_then(|s| s.trim().trim_end_matches('%').replace(',', ".").parse().ok()))
+}
+
+/// Valor em pixels: número, ou "50%" do tamanho de referência.
+fn px(v: &Value, k: &str, of: u32) -> Option<u32> {
+    let pct = v[k].as_str().is_some_and(|s| s.trim().ends_with('%'));
+    num(v, k).map(|n| if pct { (n / 100.0 * of as f64).round() as u32 } else { n.max(0.0).round() as u32 })
+}
+
+fn color(s: &str) -> Rgba<u8> {
+    let s = s.trim().trim_start_matches('#').to_lowercase();
+    let named = match s.as_str() {
+        "white" | "branco" => "ffffff",
+        "black" | "preto" => "000000",
+        "red" | "vermelho" => "e53935",
+        "yellow" | "amarelo" => "fdd835",
+        "blue" | "azul" => "1e88e5",
+        "green" | "verde" => "43a047",
+        _ => s.as_str(),
+    };
+    let h = |i: usize| u8::from_str_radix(named.get(i..i + 2).unwrap_or("ff"), 16).unwrap_or(255);
+    if named.len() >= 6 { Rgba([h(0), h(2), h(4), 255]) } else { Rgba([255, 255, 255, 255]) }
+}
+
+/// Fonte do sistema para escrever texto (Windows: Segoe UI/Arial; Linux: DejaVu/Liberation).
+fn font() -> Result<ab_glyph::FontVec, String> {
+    let cands = [
+        r"C:\Windows\Fonts\segoeuib.ttf",
+        r"C:\Windows\Fonts\arialbd.ttf",
+        r"C:\Windows\Fonts\arial.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf",
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+    ];
+    for c in cands {
+        if let Ok(b) = std::fs::read(c) {
+            if let Ok(f) = ab_glyph::FontVec::try_from_vec(b) {
+                return Ok(f);
+            }
+        }
+    }
+    Err(L!("Não achei uma fonte no sistema para escrever o texto.", "Couldn't find a system font to write the text.").into())
+}
+
+fn draw_text(img: &DynamicImage, o: &Value) -> Result<DynamicImage, String> {
+    let text = o["text"].as_str().unwrap_or("").to_string();
+    if text.trim().is_empty() {
+        return Err(L!("text: o que escrever.", "text: what to write.").into());
+    }
+    let f = font()?;
+    let (w, h) = img.dimensions();
+    let size = num(o, "size").unwrap_or((h.min(w) as f64 / 12.0).max(14.0)) as f32;
+    let scale = ab_glyph::PxScale::from(size);
+    let (tw, th) = imageproc::drawing::text_size(scale, &f, &text);
+    let margin = (size * 0.6) as i32;
+    let pos = o["position"].as_str().unwrap_or("bottom");
+    let x = match pos {
+        p if p.contains("left") => margin,
+        p if p.contains("right") => w as i32 - tw as i32 - margin,
+        _ => (w as i32 - tw as i32) / 2,
+    };
+    let y = match pos {
+        p if p.starts_with("top") => margin,
+        p if p.starts_with("center") || p == "middle" => (h as i32 - th as i32) / 2,
+        _ => h as i32 - th as i32 - margin * 2,
+    };
+    let (x, y) = (px(o, "x", w).map(|v| v as i32).unwrap_or(x), px(o, "y", h).map(|v| v as i32).unwrap_or(y));
+    let mut rgba: RgbaImage = img.to_rgba8();
+    let c = color(o["color"].as_str().unwrap_or("white"));
+    // contorno escuro (ou claro, se o texto for escuro) para ler em qualquer fundo
+    let dark = (c[0] as u32 + c[1] as u32 + c[2] as u32) < 300;
+    let outline = if dark { Rgba([255, 255, 255, 255]) } else { Rgba([0, 0, 0, 255]) };
+    if o["outline"].as_bool() != Some(false) {
+        let t = (size / 16.0).max(1.0) as i32;
+        for dx in -t..=t {
+            for dy in -t..=t {
+                if dx != 0 || dy != 0 {
+                    imageproc::drawing::draw_text_mut(&mut rgba, outline, x + dx, y + dy, scale, &f, &text);
+                }
+            }
+        }
+    }
+    imageproc::drawing::draw_text_mut(&mut rgba, c, x, y, scale, &f, &text);
+    Ok(DynamicImage::ImageRgba8(rgba))
+}
+
+/// Uma operação. `extra` = imagens para juntar (já abertas).
+fn apply(img: DynamicImage, o: &Value, extra: &[DynamicImage]) -> Result<DynamicImage, String> {
+    let (w, h) = img.dimensions();
+    let op = o["op"].as_str().unwrap_or("").to_lowercase();
+    Ok(match op.as_str() {
+        "crop" => {
+            let x = px(o, "x", w).unwrap_or(0).min(w.saturating_sub(1));
+            let y = px(o, "y", h).unwrap_or(0).min(h.saturating_sub(1));
+            let cw = px(o, "width", w).unwrap_or(w - x).min(w - x).max(1);
+            let ch = px(o, "height", h).unwrap_or(h - y).min(h - y).max(1);
+            // "aspect": "1:1" corta o maior pedaço central nessa proporção
+            if let Some((a, b)) = o["aspect"].as_str().and_then(|s| s.split_once(':')).and_then(|(a, b)| Some((a.trim().parse::<f64>().ok()?, b.trim().parse::<f64>().ok()?))) {
+                let want = a / b;
+                let (nw, nh) = if (w as f64 / h as f64) > want { ((h as f64 * want) as u32, h) } else { (w, (w as f64 / want) as u32) };
+                img.crop_imm((w - nw) / 2, (h - nh) / 2, nw.max(1), nh.max(1))
+            } else {
+                img.crop_imm(x, y, cw, ch)
+            }
+        }
+        "resize" => {
+            let nw = px(o, "width", w);
+            let nh = px(o, "height", h);
+            let filter = imageops::FilterType::Lanczos3;
+            match (nw, nh, o["fit"].as_str().unwrap_or("contain")) {
+                (Some(a), Some(b), "fill") => img.resize_to_fill(a.max(1), b.max(1), filter),
+                (Some(a), Some(b), "stretch") => img.resize_exact(a.max(1), b.max(1), filter),
+                (Some(a), Some(b), _) => img.resize(a.max(1), b.max(1), filter),
+                (Some(a), None, _) => img.resize(a.max(1), u32::MAX, filter),
+                (None, Some(b), _) => img.resize(u32::MAX, b.max(1), filter),
+                _ => return Err(L!("resize: passe width e/ou height (pixels ou \"50%\").", "resize: pass width and/or height (pixels or \"50%\").").into()),
+            }
+        }
+        "rotate" => match num(o, "degrees").unwrap_or(90.0).rem_euclid(360.0) as u32 {
+            90 => img.rotate90(),
+            180 => img.rotate180(),
+            270 => img.rotate270(),
+            0 => img,
+            d => {
+                let r = imageproc::geometric_transformations::rotate_about_center(&img.to_rgba8(), (d as f32).to_radians(), imageproc::geometric_transformations::Interpolation::Bilinear, imageproc::geometric_transformations::Border::Constant(Rgba([255, 255, 255, 0])));
+                DynamicImage::ImageRgba8(r)
+            }
+        },
+        "flip" => {
+            if o["direction"].as_str().unwrap_or("horizontal").starts_with('v') {
+                img.flipv()
+            } else {
+                img.fliph()
+            }
+        }
+        "brightness" => img.brighten(num(o, "value").unwrap_or(20.0).clamp(-100.0, 100.0) as i32 * 255 / 100),
+        "contrast" => img.adjust_contrast(num(o, "value").unwrap_or(20.0).clamp(-100.0, 100.0) as f32),
+        "saturation" => {
+            // mistura com o cinza: 0 = cinza, 100 = original, 200 = o dobro
+            let k = (num(o, "value").unwrap_or(50.0).clamp(-100.0, 100.0) / 100.0 + 1.0) as f32;
+            let mut rgba = img.to_rgba8();
+            for p in rgba.pixels_mut() {
+                let g = 0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32;
+                for i in 0..3 {
+                    p[i] = (g + (p[i] as f32 - g) * k).clamp(0.0, 255.0) as u8;
+                }
+            }
+            DynamicImage::ImageRgba8(rgba)
+        }
+        "grayscale" | "gray" => DynamicImage::ImageLuma8(img.to_luma8()),
+        "invert" => {
+            let mut i = img;
+            i.invert();
+            i
+        }
+        "blur" => img.blur(num(o, "sigma").unwrap_or(3.0).clamp(0.1, 50.0) as f32),
+        "sharpen" => img.unsharpen(num(o, "sigma").unwrap_or(1.5).clamp(0.1, 10.0) as f32, num(o, "threshold").unwrap_or(2.0) as i32),
+        "text" => draw_text(&img, o)?,
+        "border" => {
+            let t = px(o, "size", w.min(h)).unwrap_or(20);
+            let c = color(o["color"].as_str().unwrap_or("white"));
+            let mut canvas = RgbaImage::from_pixel(w + 2 * t, h + 2 * t, c);
+            imageops::overlay(&mut canvas, &img.to_rgba8(), t as i64, t as i64);
+            DynamicImage::ImageRgba8(canvas)
+        }
+        "combine" => {
+            if extra.is_empty() {
+                return Err(L!("combine: passe images (as outras imagens).", "combine: pass images (the other images).").into());
+            }
+            let vertical = o["direction"].as_str().unwrap_or("horizontal").starts_with('v');
+            let all: Vec<DynamicImage> = std::iter::once(img).chain(extra.iter().cloned()).collect();
+            // mesma altura (lado a lado) ou mesma largura (um embaixo do outro)
+            let all: Vec<DynamicImage> = if vertical {
+                let tw = all.iter().map(|i| i.width()).min().unwrap_or(1);
+                all.into_iter().map(|i| i.resize(tw, u32::MAX, imageops::FilterType::Lanczos3)).collect()
+            } else {
+                let th = all.iter().map(|i| i.height()).min().unwrap_or(1);
+                all.into_iter().map(|i| i.resize(u32::MAX, th, imageops::FilterType::Lanczos3)).collect()
+            };
+            let gap = px(o, "gap", 1000).unwrap_or(0);
+            let (cw, ch) = if vertical {
+                (all[0].width(), all.iter().map(|i| i.height()).sum::<u32>() + gap * (all.len() as u32 - 1))
+            } else {
+                (all.iter().map(|i| i.width()).sum::<u32>() + gap * (all.len() as u32 - 1), all[0].height())
+            };
+            let mut canvas = RgbaImage::from_pixel(cw, ch, color(o["color"].as_str().unwrap_or("white")));
+            let mut off = 0i64;
+            for i in &all {
+                if vertical {
+                    imageops::overlay(&mut canvas, &i.to_rgba8(), 0, off);
+                    off += i.height() as i64 + gap as i64;
+                } else {
+                    imageops::overlay(&mut canvas, &i.to_rgba8(), off, 0);
+                    off += i.width() as i64 + gap as i64;
+                }
+            }
+            DynamicImage::ImageRgba8(canvas)
+        }
+        "" => return Err(L!("Cada operação precisa de op.", "Each operation needs op.").into()),
+        x => return Err(LF!("Operação desconhecida: {x}.", "Unknown operation: {x}.")),
+    })
+}
+
+fn image_edit(ws: &Path, args: &Value) -> Result<(String, Value), String> {
+    let src = input_path(ws, args["path"].as_str().unwrap_or(""))?;
+    let mut img = load(&src)?;
+    let (w0, h0) = img.dimensions();
+    let ops = args["operations"].as_array().cloned().unwrap_or_default();
+    let others: Vec<DynamicImage> = args["images"].as_array().map(|a| a.iter().filter_map(|p| p.as_str()).map(|p| input_path(ws, p).and_then(|p| load(&p))).collect::<Result<Vec<_>, _>>()).transpose()?.unwrap_or_default();
+    if ops.is_empty() && args["format"].is_null() && args["max_kb"].is_null() {
+        return Err(L!("Passe operations (lista de {op, ...}), format ou max_kb.", "Pass operations (a list of {op, ...}), format or max_kb.").into());
+    }
+    let mut done = vec![];
+    for o in &ops {
+        img = apply(img, o, &others)?;
+        done.push(o["op"].as_str().unwrap_or("?").to_string());
+    }
+    let src_ext = src.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_else(|| "png".into());
+    let mut ext = args["format"].as_str().map(|f| f.trim().trim_start_matches('.').to_lowercase()).unwrap_or(src_ext);
+    if ext == "jpeg" {
+        ext = "jpg".into();
+    }
+    if !IMG_EXT.contains(&ext.as_str()) {
+        return Err(L!("format: png, jpg, webp, gif ou bmp.", "format: png, jpg, webp, gif or bmp.").into());
+    }
+    // JPEG não tem transparência; comprimir para um tamanho só dá com JPEG
+    let max_kb = args["max_kb"].as_u64();
+    if max_kb.is_some() && ext != "jpg" {
+        ext = "jpg".into();
+    }
+    let stem = src.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "imagem".into());
+    let out = output_path(ws, &format!("{stem}-editada"), &ext)?;
+    let mut q = num(args, "quality").unwrap_or(88.0) as u8;
+    let mut size = save(&img, &out, q)?;
+    if let Some(kb) = max_kb {
+        // abaixa a qualidade e, se não bastar, diminui a imagem
+        while size > kb * 1024 && q > 35 {
+            q -= 8;
+            size = save(&img, &out, q)?;
+        }
+        while size > kb * 1024 && img.width() > 200 {
+            img = img.resize((img.width() as f64 * 0.85) as u32, u32::MAX, imageops::FilterType::Lanczos3);
+            size = save(&img, &out, q)?;
+        }
+    }
+    let (w, h) = img.dimensions();
+    let text = LF!(
+        "Imagem salva em {} ({}x{} → {w}x{h}, {} KB{}). Operações: {}. A original não foi mudada.",
+        "Image saved to {} ({}x{} → {w}x{h}, {} KB{}). Operations: {}. The original was not changed.",
+        out.display(),
+        w0,
+        h0,
+        size / 1024 + 1,
+        if ext == "jpg" { format!(", JPEG {q}%") } else { String::new() },
+        if done.is_empty() { L!("nenhuma (só converter)", "none (convert only)").to_string() } else { done.join(", ") }
+    );
+    Ok((text, json!({ "image": out.to_string_lossy() })))
+}
+
+/* ---------------------------------------------------------------- FLUX na NVIDIA */
+
+/// A chave da NVIDIA (a API externa cujo endereço é da NVIDIA).
+fn nvidia_key(app: &App) -> Result<String, String> {
+    let cfg = app.cfg();
+    cfg.api_providers
+        .iter()
+        .filter(|p| p.base.contains("nvidia.com"))
+        .flat_map(|p| std::iter::once(p.key.clone()).chain(p.keys.iter().cloned()))
+        .find(|k| !k.trim().is_empty())
+        .ok_or_else(|| L!("Nenhuma API da NVIDIA em Configurações › API externa. Adicione uma com a sua chave nvapi-... (a mesma serve para o FLUX).", "No NVIDIA API in Settings › External API. Add one with your nvapi-... key (the same key works for FLUX).").into())
+}
+
+fn genai_base() -> String {
+    std::env::var("STUDIO_NVIDIA_GENAI").unwrap_or_else(|_| "https://ai.api.nvidia.com/v1/genai".into())
+}
+
+async fn flux(app: &App, model: &str, body: Value, extra_header: Option<(&str, String)>) -> Result<Vec<u8>, String> {
+    let key = nvidia_key(app)?;
+    let mut rq = app
+        .http
+        .post(format!("{}/black-forest-labs/{model}", genai_base()))
+        .header("Authorization", format!("Bearer {key}"))
+        .header("Accept", "application/json")
+        .header("Content-Type", "application/json")
+        .body(body.to_string())
+        .timeout(Duration::from_secs(180));
+    if let Some((k, v)) = extra_header {
+        rq = rq.header(k, v);
+    }
+    let r = rq.send().await.map_err(|e| LF!("Não consegui falar com a NVIDIA: {}", "Couldn't reach NVIDIA: {}", e.to_string().replace(&key, "***")))?;
+    let status = r.status();
+    let b = r.bytes().await.map_err(|e| e.to_string())?;
+    let v: Value = serde_json::from_slice(&b).unwrap_or_else(|_| json!({ "raw": String::from_utf8_lossy(&b).chars().take(300).collect::<String>() }));
+    if !status.is_success() {
+        let d = v["detail"].to_string();
+        let msg = if status.as_u16() == 401 || status.as_u16() == 403 {
+            L!("A NVIDIA recusou a chave (ou o modelo não está liberado para ela em build.nvidia.com).", "NVIDIA refused the key (or the model isn't enabled for it on build.nvidia.com).").to_string()
+        } else if status.as_u16() == 429 {
+            L!("Limite de pedidos da NVIDIA: espere um pouco.", "NVIDIA rate limit: wait a little.").to_string()
+        } else {
+            format!("NVIDIA {status}: {}", if d == "null" { v.to_string().chars().take(300).collect::<String>() } else { d.chars().take(400).collect::<String>() })
+        };
+        return Err(msg);
+    }
+    let a = &v["artifacts"][0];
+    match a["finishReason"].as_str() {
+        Some("CONTENT_FILTERED") => return Err(L!("A NVIDIA bloqueou a imagem pelo filtro de conteúdo.", "NVIDIA blocked the image with its content filter.").into()),
+        Some("ERROR") => return Err(L!("A NVIDIA não conseguiu gerar a imagem.", "NVIDIA couldn't generate the image.").into()),
+        _ => {}
+    }
+    let b64 = a["base64"].as_str().ok_or_else(|| LF!("Resposta sem imagem: {}", "Response without image: {}", v.to_string().chars().take(200).collect::<String>()))?;
+    base64::engine::general_purpose::STANDARD.decode(b64).map_err(|e| e.to_string())
+}
+
+/// Proporção → largura e altura aceitas pelo FLUX (múltiplos de 64, até 1344 de lado no schnell/dev).
+fn dims(aspect: &str) -> (u32, u32) {
+    match aspect.trim() {
+        "16:9" => (1344, 768),
+        "9:16" => (768, 1344),
+        "4:3" => (1152, 896),
+        "3:4" => (896, 1152),
+        "3:2" => (1216, 832),
+        "2:3" => (832, 1216),
+        _ => (1024, 1024),
+    }
+}
+
+async fn image_generate(app: &App, ws: &Path, args: &Value) -> Result<(String, Value), String> {
+    let prompt = args["prompt"].as_str().unwrap_or("").trim().to_string();
+    if prompt.is_empty() {
+        return Err(L!("Passe prompt (descreva a imagem, de preferência em inglês).", "Pass prompt (describe the image, preferably in English).").into());
+    }
+    let quality = args["quality"].as_str().unwrap_or("fast");
+    let (model, steps) = if quality == "best" { ("flux.1-dev", 30) } else { ("flux.1-schnell", 4) };
+    let (w, h) = dims(args["aspect"].as_str().unwrap_or("1:1"));
+    let mut body = json!({ "prompt": prompt, "width": w, "height": h, "steps": steps, "seed": args["seed"].as_u64().unwrap_or(0) });
+    if model == "flux.1-dev" {
+        body["mode"] = json!("base");
+        body["cfg_scale"] = json!(3.5);
+    }
+    let bytes = flux(app, model, body, None).await?;
+    let slug: String = prompt.chars().filter(|c| c.is_alphanumeric() || *c == ' ').take(30).collect::<String>().trim().replace(' ', "-").to_lowercase();
+    let out = output_path(ws, &format!("gerada-{}", if slug.is_empty() { "imagem".into() } else { slug }), "jpg")?;
+    std::fs::write(&out, &bytes).map_err(|e| e.to_string())?;
+    Ok((LF!("Imagem gerada ({model}, {w}x{h}) e salva em {}.", "Image generated ({model}, {w}x{h}) and saved to {}.", out.display()), json!({ "image": out.to_string_lossy() })))
+}
+
+/// Sobe a imagem como "asset" da NVIDIA (para modelos que não aceitam a imagem direto no pedido).
+async fn nvcf_asset(app: &App, bytes: &[u8]) -> Result<String, String> {
+    let key = nvidia_key(app)?;
+    let desc = "llama-studio";
+    let r = app
+        .http
+        .post("https://api.nvcf.nvidia.com/v2/nvcf/assets")
+        .header("Authorization", format!("Bearer {key}"))
+        .header("Content-Type", "application/json")
+        .header("Accept", "application/json")
+        .body(json!({ "contentType": "image/png", "description": desc }).to_string())
+        .timeout(Duration::from_secs(30))
+        .send()
+        .await
+        .map_err(|e| e.to_string().replace(&key, "***"))?;
+    let v: Value = serde_json::from_slice(&r.bytes().await.map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    let (Some(id), Some(url)) = (v["assetId"].as_str(), v["uploadUrl"].as_str()) else {
+        return Err(LF!("A NVIDIA não criou o envio da imagem: {}", "NVIDIA didn't create the image upload: {}", v.to_string().chars().take(200).collect::<String>()));
+    };
+    let up = app
+        .http
+        .put(url)
+        .header("Content-Type", "image/png")
+        .header("x-amz-meta-nvcf-asset-description", desc)
+        .body(bytes.to_vec())
+        .timeout(Duration::from_secs(60))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !up.status().is_success() {
+        return Err(LF!("Envio da imagem para a NVIDIA falhou ({}).", "Uploading the image to NVIDIA failed ({}).", up.status()));
+    }
+    Ok(id.to_string())
+}
+
+async fn image_ai_edit(app: &App, ws: &Path, args: &Value) -> Result<(String, Value), String> {
+    let src = input_path(ws, args["path"].as_str().unwrap_or(""))?;
+    let prompt = args["prompt"].as_str().unwrap_or("").trim().to_string();
+    if prompt.is_empty() {
+        return Err(L!("Passe prompt (o que mudar, de preferência em inglês).", "Pass prompt (what to change, preferably in English).").into());
+    }
+    // o Kontext trabalha até ~1568 de lado: reduz antes, em PNG
+    let img = load(&src)?;
+    let img = if img.width().max(img.height()) > 1568 { img.resize(1568, 1568, imageops::FilterType::Lanczos3) } else { img };
+    let mut png: Vec<u8> = vec![];
+    img.write_to(&mut std::io::Cursor::new(&mut png), ImageFormat::Png).map_err(|e| e.to_string())?;
+    let body = |image: String| json!({ "prompt": prompt, "image": image, "aspect_ratio": "match_input_image", "steps": 30, "cfg_scale": 3.5, "seed": args["seed"].as_u64().unwrap_or(0) });
+    let inline = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&png));
+    // 1º: a imagem direto no pedido; se a NVIDIA recusar, 2º: pelo envio de "asset"
+    let bytes = match flux(app, "flux.1-kontext-dev", body(inline), None).await {
+        Ok(b) => b,
+        Err(e1) if e1.starts_with("NVIDIA 4") => {
+            let id = nvcf_asset(app, &png).await.map_err(|e2| format!("{e1} / {e2}"))?;
+            flux(app, "flux.1-kontext-dev", body(format!("data:image/png;asset_id,{id}")), Some(("NVCF-INPUT-ASSET-REFERENCES", id.clone()))).await.map_err(|e2| format!("{e1} / {e2}"))?
+        }
+        Err(e) => return Err(e),
+    };
+    let stem = src.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "imagem".into());
+    let out = output_path(ws, &format!("{stem}-ia"), "jpg")?;
+    std::fs::write(&out, &bytes).map_err(|e| e.to_string())?;
+    Ok((LF!("Imagem editada com IA (FLUX Kontext) e salva em {}. A original não foi mudada. Confira o resultado: a IA pode mudar detalhes que não foram pedidos.", "Image edited with AI (FLUX Kontext) and saved to {}. The original was not changed. Check the result: the AI may change details that weren't asked for.", out.display()), json!({ "image": out.to_string_lossy() })))
+}
+
+pub async fn tool(app: &Arc<App>, ws: &Path, name: &str, args: &Value) -> Result<(String, Value), String> {
+    match name {
+        "image_edit" => {
+            let (ws, args) = (ws.to_path_buf(), args.clone());
+            tokio::task::spawn_blocking(move || image_edit(&ws, &args)).await.map_err(|e| e.to_string())?
+        }
+        "image_generate" => image_generate(app, ws, args).await,
+        "image_ai_edit" => image_ai_edit(app, ws, args).await,
+        _ => Err(format!("{name}?")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp() -> PathBuf {
+        let d = std::env::temp_dir().join(format!("imgt-{}", now()));
+        std::fs::create_dir_all(&d).unwrap();
+        let mut img = RgbaImage::from_pixel(400, 200, Rgba([200, 50, 50, 255]));
+        img.put_pixel(10, 10, Rgba([0, 0, 0, 255]));
+        DynamicImage::ImageRgba8(img).save(d.join("a.png")).unwrap();
+        d
+    }
+
+    #[test]
+    fn edita() {
+        let ws = tmp();
+        let (t, d) = image_edit(&ws, &json!({"path": "a.png", "operations": [{"op": "crop", "aspect": "1:1"}, {"op": "resize", "width": 100}, {"op": "grayscale"}, {"op": "rotate", "degrees": 90}, {"op": "border", "size": 10}], "format": "jpg"})).unwrap();
+        assert!(t.contains("120x120"), "{t}");
+        let out = PathBuf::from(d["image"].as_str().unwrap());
+        assert!(out.starts_with(ws.join("imagens")) && out.extension().unwrap() == "jpg");
+        let (_, d2) = image_edit(&ws, &json!({"path": "a.png", "operations": [{"op": "resize", "width": "50%"}], "max_kb": 5})).unwrap();
+        assert!(std::fs::metadata(d2["image"].as_str().unwrap()).unwrap().len() <= 5 * 1024);
+        let (t3, _) = image_edit(&ws, &json!({"path": "a.png", "operations": [{"op": "combine", "direction": "horizontal"}], "images": ["a.png"]})).unwrap();
+        assert!(t3.contains("800x200"), "{t3}");
+        assert!(image_edit(&ws, &json!({"path": "nao.png", "operations": [{"op": "grayscale"}]})).is_err());
+        assert!(image_edit(&ws, &json!({"path": "a.png", "operations": [{"op": "explodir"}]})).is_err());
+    }
+
+    #[test]
+    fn cores_e_tamanhos() {
+        assert_eq!(color("#ff0000"), Rgba([255, 0, 0, 255]));
+        assert_eq!(color("preto"), Rgba([0, 0, 0, 255]));
+        assert_eq!(px(&json!({"w": "50%"}), "w", 400), Some(200));
+        assert_eq!(dims("16:9"), (1344, 768));
+    }
+}

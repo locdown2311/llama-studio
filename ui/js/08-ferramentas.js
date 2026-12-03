@@ -24,6 +24,7 @@ const TOOL_INFO = {
   memory: { sec: L('Planejamento'), title: L('Memória'), short: L('memória'), desc: L('Guardar e esquecer fatos sobre você e o projeto entre conversas (Configurações → Memória).') },
   kb: { sec: L('Busca'), title: L('Base de conhecimento do projeto'), short: L('base de conhecimento'), desc: L('Liga em cada projeto (Configurar projeto): o modelo procura nos documentos escolhidos.') },
   email: { sec: L('Busca'), title: L('Email'), short: 'email', desc: L('Listar, ler, marcar e criar rascunhos nas contas de email ligadas em Robôs › Contas de email. Nunca envia: as respostas ficam nos Rascunhos.') },
+  image: { sec: L('Busca'), title: L('Imagens'), short: L('imagens'), desc: L('Editar imagens no PC (cortar, redimensionar, texto, cores, converter) e gerar ou editar com IA pelo FLUX da NVIDIA (usa a chave da API da NVIDIA).') },
   monitor: { sec: L('Busca'), title: L('Estado do PC'), short: 'pc', desc: L('Ver CPU, memória, discos e os programas que mais gastam, com aviso de janela travada.') },
   explore: { sec: L('Subagentes'), title: L('Subagentes exploradores'), short: 'exploradores', desc: L('Investigação com contexto próprio, vários em paralelo. Com a escrita ligada, também criam e editam os arquivos que o modelo der a cada um.') },
 };
