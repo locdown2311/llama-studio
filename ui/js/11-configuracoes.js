@@ -341,7 +341,8 @@ function drawSetNav(active) {
     nav.append(h('div.set-nav-group', null, title));
     for (const it of items) nav.append(h('button', { type: 'button', class: it.key === active ? 'on' : '', dataset: { id: it.key }, onclick: it.go }, ic(it.icon), h('span', null, it.t)));
   }
-  $('button.on', nav)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  // no celular a faixa rola de lado e a busca fica grudada à esquerda: centraliza a página aberta
+  $('button.on', nav)?.scrollIntoView({ block: 'nearest', inline: matchMedia('(max-width: 760px)').matches ? 'center' : 'nearest' });
 }
 
 /* ------------------------------------------------------------ API externa */

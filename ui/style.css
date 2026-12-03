@@ -2939,3 +2939,49 @@ details.cv-try.live > summary .cv-step-ico { color: var(--accent); }
 .coord-arch-toggle { display: flex; align-items: center; gap: 6px; margin-top: 6px; padding: 8px 10px; border: 0; background: none; color: var(--muted); font: inherit; font-size: 12.5px; cursor: pointer; border-radius: 8px; width: 100%; }
 .coord-arch-toggle:hover { background: var(--hover); color: var(--text); }
 .coord-arch-toggle svg { width: 14px; height: 14px; }
+
+/* ================================================================ celular primeiro (2.149)
+   No fim do arquivo de propósito: vários ajustes de tela grande acima (.set-layout.card-form, .bots-body...) tinham
+   mais peso que as regras de celular e quebravam o layout em duas colunas apertadas. */
+@media (max-width: 760px) {
+  .page { padding: 64px 16px calc(40px + env(safe-area-inset-bottom)); }
+  .page-head { flex-direction: column; align-items: stretch; gap: 12px; margin-bottom: 16px; }
+  .page-head > div:first-child { min-width: 0; }
+  .page-head h1 { font-size: 21px; }
+  .page-actions { flex-wrap: wrap; }
+  /* configurações: busca e páginas numa faixa que rola de lado, a página embaixo, inteira */
+  .set-layout, .set-layout.card-form { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .set-nav { position: sticky; top: 0; flex-direction: row; overflow-x: auto; scrollbar-width: none; border-right: 0; padding: 4px 0 8px; border-bottom: 1px solid var(--line); background: var(--bg); z-index: 5; }
+  .set-nav::-webkit-scrollbar { display: none; }
+  .set-nav button { flex: none; }
+  .set-nav-group { display: none; }
+  /* robôs: lista em cima, o escolhido embaixo */
+  .bots-body { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .bot-pane, .coord-main { scroll-margin-top: 60px; }
+  .bot-pane { padding: 14px; }
+  .bot-head { flex-wrap: wrap; }
+  .bot-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .bot-tpls { grid-template-columns: minmax(0, 1fr); }
+  /* seletores com muitas opções quebram linha em vez de espremer */
+  .seg { flex-wrap: wrap; max-width: 100%; }
+  .seg button { flex: 1 1 auto; white-space: nowrap; }
+  .watch-row .input:not(select):not([type=number]) { min-width: 0; flex-basis: 100%; }
+  .watch-row select.input { flex: 1; max-width: none !important; }
+  .coord-body { grid-template-columns: minmax(0, 1fr); }
+  .log-head { flex-wrap: wrap; }
+  pre, .log { max-width: 100%; overflow-x: auto; }
+}
+@media (max-width: 640px) {
+  /* janelas viram folhas que sobem de baixo, na largura toda */
+  .modal-back { padding: 0; place-items: end stretch; }
+  .modal, .modal.wide { width: 100%; max-width: 100%; min-width: 0; max-height: 92dvh; border-radius: 16px 16px 0 0; animation: sheet-up .18s ease-out; }
+  .modal-head { padding: 14px 12px 8px 16px; }
+  .modal-body { padding: 4px 16px 16px; }
+  .modal-foot { padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); border-radius: 0; flex-wrap: wrap; }
+  .modal-foot .btn { flex: 1 1 auto; justify-content: center; }
+  .modal .inline { flex-wrap: wrap; }
+  /* campos com menos de 16px fazem o iPhone dar zoom ao tocar */
+  input:not([type=checkbox]):not([type=radio]):not([type=range]), select, textarea, .input, .textarea { font-size: 16px; }
+  .mail-acc { flex-wrap: wrap; }
+}
+@keyframes sheet-up { from { transform: translateY(24px); opacity: .6; } to { transform: none; opacity: 1; } }

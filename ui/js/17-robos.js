@@ -272,7 +272,7 @@ function telegramDialog() {
       return;
     }
     const out = h('span.muted.small');
-    body.replaceChildren(
+    body.replaceChildren(...[
       h('p.small', null, L('Conectado: @{0} fala com {1}.', st.bot, st.who || L('você'))),
       st.error ? h('div.mail-err', null, st.error) : null,
       h('ul.mail-steps', null,
@@ -280,7 +280,7 @@ function telegramDialog() {
         h('li', null, L('Para pedir algo, responda a uma mensagem do robô, ou escreva "Nome: pedido". /robos lista todos.'))),
       h('div.inline', null,
         h('button.btn.sm', { type: 'button', onclick: async () => { out.textContent = L('Mandando…'); try { await api('/api/telegram/test', {}); out.textContent = L('Mandei uma mensagem de teste.'); } catch (e) { out.textContent = e.message; } } }, L('Testar')),
-        h('button.btn.sm', { type: 'button', onclick: async () => { if (!(await confirmBox(L('Desligar o Telegram? Os robôs param de mandar mensagens lá.'), L('Desligar'), true))) return; await api('/api/telegram/remove', {}); draw(); } }, L('Desligar')), out));
+        h('button.btn.sm', { type: 'button', onclick: async () => { if (!(await confirmBox(L('Desligar o Telegram? Os robôs param de mandar mensagens lá.'), L('Desligar'), true))) return; await api('/api/telegram/remove', {}); draw(); } }, L('Desligar')), out)].filter(Boolean));
   };
   draw();
   const m = modal({ title: 'Telegram', body, foot: [h('button.btn', { type: 'button', onclick: () => { clearTimeout(timer); m.close(); } }, L('Fechar'))] });
@@ -362,7 +362,7 @@ function botList() {
     const last = c?.messages.filter((m) => m.role === 'assistant' && String(m.content || '').trim()).at(-1);
     const [k, label] = botStatus(b);
     const un = botUnread(b);
-    return h('button.bot-item' + (b.id === S.botSel ? '.on' : ''), { type: 'button', onclick: () => { S.botSel = b.id; renderBotsPage(); } },
+    return h('button.bot-item' + (b.id === S.botSel ? '.on' : ''), { type: 'button', onclick: () => { S.botSel = b.id; renderBotsPage(); narrowScrollTo('#view-bots .bot-pane'); } },
       botAvatar(b),
       h('div.bot-item-main', null,
         h('div.bot-item-top', null, h('b', null, b.name), h('span.bot-state.' + k, null, label)),

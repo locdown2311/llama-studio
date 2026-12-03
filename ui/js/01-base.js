@@ -1,6 +1,15 @@
 /* llama studio - ícones, utilitários, tipos de arquivo, markdown, estado e navegação */
 'use strict';
 
+// null/undefined/false em append e replaceChildren viravam o texto "null" na tela (um "cond ? h(...) : null" esquecido);
+// aqui eles só são ignorados
+for (const P of [Element.prototype, DocumentFragment.prototype]) {
+  for (const k of ['append', 'prepend', 'replaceChildren']) {
+    const f = P[k];
+    P[k] = function (...a) { return f.apply(this, a.filter((x) => x != null && x !== false)); };
+  }
+}
+
 /* ============================================================ ícones */
 const ICONS = {
   users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
@@ -604,6 +613,12 @@ function applyTheme() {
 }
 
 /* ============================================================ navegação */
+/** No celular a lista e o painel ficam um embaixo do outro: ao escolher na lista, rola até o painel. */
+function narrowScrollTo(sel) {
+  if (!matchMedia('(max-width: 760px)').matches) return;
+  requestAnimationFrame(() => $(sel)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+}
+
 function setView(v) {
   S.view = v;
   if (S.sideDrawer) toggleSide(false);

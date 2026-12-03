@@ -98,7 +98,7 @@ function renderCoordPage() {
       const td = c.todos || [];
       const dn = td.filter((x) => x.status === 'done').length;
       const [k, label] = coordStateOf(c);
-      return h('button.coord-item.is-goal' + (c.id === S.coordSel ? '.on' : ''), { type: 'button', onclick: () => { S.coordSel = c.id; renderCoordPage(); } },
+      return h('button.coord-item.is-goal' + (c.id === S.coordSel ? '.on' : ''), { type: 'button', onclick: () => { S.coordSel = c.id; renderCoordPage(); narrowScrollTo('#view-coord .coord-main'); } },
         h('div.ci-top', null, h('span.ci-kind', { html: svg('target' in ICONS ? 'target' : 'flag' in ICONS ? 'flag' : 'check'), title: L('Meta') }), h('b', { title: g.text }, g.text || c.title), h('span.cv-state.' + k, null, label)),
         h('div.cv-bar', null, h('i', { style: { width: (td.length ? Math.round(dn * 100 / td.length) : 0) + '%' } })),
         h('div.ci-sub', null, [L('Meta'), goalRound(g), td.length ? L('etapas {0}/{1}', dn, td.length) : '', folder, fmtStamp(g.at)].filter(Boolean).join(' · ')));
@@ -107,7 +107,7 @@ function renderCoordPage() {
     const done = ts.filter((t) => t.status === 'feita').length;
     const [k, label] = coordStateOf(c);
     const runN = ts.filter((t) => t.status === 'rodando').length;
-    return h('button.coord-item' + (c.id === S.coordSel ? '.on' : ''), { type: 'button', onclick: () => { S.coordSel = c.id; renderCoordPage(); } },
+    return h('button.coord-item' + (c.id === S.coordSel ? '.on' : ''), { type: 'button', onclick: () => { S.coordSel = c.id; renderCoordPage(); narrowScrollTo('#view-coord .coord-main'); } },
       h('div.ci-top', null, h('span.ci-kind', { html: svg('users'), title: L('Coordenação') }), h('b', { title: c.coord.text }, c.coord.text || c.title), h('span.cv-state.' + k, null, label)),
       h('div.cv-bar', null, h('i', { style: { width: (ts.length ? Math.round(done * 100 / ts.length) : 0) + '%' } })),
       h('div.ci-sub', null, ts.length ? L('{0} de {1} feitas', done, ts.length) : L('montando o plano'), runN ? ' · ' + L('{0} rodando', runN) : '', folder ? ' · ' + folder : '', ' · ', fmtStamp(c.coord.at)));
