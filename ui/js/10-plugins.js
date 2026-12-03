@@ -246,3 +246,50 @@ async function renderPluginsPage(reload = true) {
   }
   root.append(h('p.small.muted', null, L('Compatível com o formato de plugins do Claude Code: skills/, commands/, agents/, hooks/hooks.json, .mcp.json e bin/. Ganchos rodam no bash (Git Bash no Windows) com CLAUDE_PLUGIN_ROOT, CLAUDE_PLUGIN_DATA e CLAUDE_PROJECT_DIR. Ganchos do tipo prompt/agent e servidores LSP ainda não são suportados.')));
 }
+
+/* ============================================================ 3.0: página Plugins (tudo que dá poderes ao studio)
+   Conectores, habilidades e plugins num lugar só, em grade com "Instalar", no estilo das lojas de apps. A configuração
+   detalhada de cada um continua em Configurações (botão Gerenciar). */
+let ADDONS_TAB = 'all';
+async function renderAddonsPage() {
+  const page = $('#view-addons .page');
+  if (!page) return;
+  const tabs = [['all', L('Tudo')], ['mcp', L('Conectores')], ['skills', L('Habilidades')], ['plugins', L('Plugins do Claude Code')]];
+  const seg = h('div.seg', null, tabs.map(([v, l]) => h('button', { type: 'button', class: ADDONS_TAB === v ? 'on' : '', onclick: () => { ADDONS_TAB = v; renderAddonsPage(); } }, l)));
+  const manage = (v) => () => setView(v);
+  const tile = (icon, name, desc, act, opts = {}) => h('div.addon' + (opts.off ? '.off' : ''), null,
+    h('div.addon-ico', { html: svg(icon in ICONS ? icon : 'puzzle') }),
+    h('div.addon-main', null, h('b', null, name, opts.badge ? h('span.addon-badge.' + (opts.badgeCls || ''), null, opts.badge) : null), h('span', null, desc || '')),
+    act);
+  const sec = (title, sub, items, more) => items.length || more ? h('section.addon-sec', null, h('div.addon-sec-head', null, h('h2', null, title), sub ? h('span.muted.small', null, sub) : null, h('span.spacer'), more), h('div.addon-grid', null, ...items)) : null;
+  const parts = [];
+  if (ADDONS_TAB === 'all' || ADDONS_TAB === 'mcp') {
+    const installed = (S.mcp || []).map((s) => {
+      const st = statusInfo(s.status);
+      return tile(s.config?.url ? 'globe' : 'plug', s.name, s.status === 'connected' ? L('{0} ferramentas', (s.tools || []).length) : st?.label || s.status,
+        h('button.btn.sm', { type: 'button', onclick: manage('mcp') }, L('Configurar')), { badge: s.status === 'connected' ? L('ligado') : s.status === 'disabled' ? L('desligado') : st?.label || '', badgeCls: s.status === 'connected' ? 'ok' : s.status === 'error' ? 'err' : '', off: s.status === 'disabled' });
+    });
+    const has = new Set((S.mcp || []).map((s) => s.name));
+    const avail = PRESETS.map((p) => {
+      const inst = [...has].some((n) => n === p.name || n.startsWith(p.name + '-'));
+      return tile(p.icon, p.title, p.desc, inst ? h('span.addon-done', null, ic('check'), L('Instalado')) : h('button.btn.sm', { type: 'button', onclick: () => usePreset(p) }, L('Instalar')));
+    });
+    parts.push(sec(L('Conectores'), L('Dão ferramentas novas ao modelo: navegador, GitHub, banco de dados, Notion…'), [...installed, ...avail], h('button.btn.sm.ghost', { type: 'button', onclick: () => editServer(null) }, ic('plus'), L('Adicionar outro'))));
+  }
+  if (ADDONS_TAB === 'all' || ADDONS_TAB === 'skills') {
+    const sk = (S.skills || []).map((s) => tile('sparkles', s.name || s.id, s.description || '', h('button.btn.sm', { type: 'button', onclick: manage('skills') }, L('Ver'))));
+    parts.push(sec(L('Habilidades'), L('Instruções prontas que o modelo segue quando o assunto aparece (SKILL.md).'), sk.length ? sk : [h('div.empty-card', null, L('Nenhuma habilidade ainda.'))], h('button.btn.sm.ghost', { type: 'button', onclick: manage('skills') }, ic('plus'), L('Criar ou importar'))));
+  }
+  if (ADDONS_TAB === 'all' || ADDONS_TAB === 'plugins') {
+    await loadPlugins();
+    const pl = (PLUG.plugins || []).map((p) => tile('puzzle', p.name, p.description || '', h('button.btn.sm', { type: 'button', onclick: manage('plugins') }, L('Configurar')), { badge: p.enabled ? L('ligado') : L('desligado'), badgeCls: p.enabled ? 'ok' : '', off: !p.enabled }));
+    parts.push(sec(L('Plugins do Claude Code'), L('Pacotes com habilidades, comandos /, agentes e conectores.'), pl.length ? pl : [h('div.empty-card', null, L('Nenhum plugin ainda. Adicione a loja oficial em Gerenciar.'))], h('button.btn.sm.ghost', { type: 'button', onclick: manage('plugins') }, ic('plus'), L('Adicionar loja'))));
+  }
+  page.replaceChildren(
+    h('header.page-head', null,
+      h('div', null, h('h1', null, L('Plugins')), h('p.lead', null, L('O que o studio sabe usar além do modelo. Instale com um toque; o resto se ajusta em Gerenciar.'))),
+      h('div.page-actions', null, h('button.btn', { type: 'button', onclick: manage('mcp') }, ic('gear'), L('Gerenciar')))),
+    seg, ...parts);
+  // conectores ainda conectando: redesenha quando terminarem
+  if ((S.mcp || []).some((s) => s.status === 'connecting')) setTimeout(() => { if (S.view === 'addons') renderAddonsPage(); }, 2000);
+}

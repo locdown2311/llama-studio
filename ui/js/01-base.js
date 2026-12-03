@@ -644,6 +644,7 @@ function setView(v) {
   if (v === 'procs') renderProcsPage();
   if (v === 'coord') renderCoordPage();
   if (v === 'bots') renderBotsPage();
+  if (v === 'addons') renderAddonsPage();
   if (v === 'videos') renderVideos();
   if (v === 'chat') { renderConvList(); setTimeout(() => focusEditor(), 20); }
 }

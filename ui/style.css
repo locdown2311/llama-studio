@@ -154,7 +154,7 @@ svg { display: block; flex: none; width: 16px; height: 16px; }
 /* ------------------------------------------------------------ geral */
 .view { display: none; flex: 1; min-width: 0; }
 .view.active { display: flex; }
-#view-skills.active, #view-mcp.active, #view-settings.active, #view-server.active, #view-personas.active, #view-tools.active, #view-calendar.active, #view-procs.active, #view-artifacts.active, #view-coord.active, #view-bots.active { overflow-y: auto; }
+#view-skills.active, #view-mcp.active, #view-settings.active, #view-server.active, #view-personas.active, #view-tools.active, #view-calendar.active, #view-procs.active, #view-artifacts.active, #view-coord.active, #view-bots.active, #view-addons.active { overflow-y: auto; }
 
 .btn {
   display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 13px;
@@ -3104,3 +3104,37 @@ body.conv-empty .composer { box-shadow: 0 2px 14px rgba(0, 0, 0, .05); border-ra
 .turn-sum:hover { color: var(--text) !important; }
 .turn-sum .turn-sum-ico svg { width: 13px; height: 13px; color: var(--accent); }
 .turn-sum .turn-sum-chev svg { width: 12px; height: 12px; }
+
+/* ================================================================ 3.0 etapa 4: páginas
+   Cabeçalho mais leve (título menor, texto cinza), cartões com borda fina e sem sombra, grade de Plugins. */
+.page-head h1 { font-size: 21px; font-weight: 600; letter-spacing: -.01em; }
+.page-head .lead, .page-head p.lead { font-size: 13.5px; color: var(--muted); max-width: 70ch; }
+.page { max-width: 1080px; }
+.addons-page > .seg { margin-bottom: 18px; }
+.addon-sec { margin-bottom: 26px; }
+.addon-sec-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+.addon-sec-head h2 { font-size: 15px; font-weight: 600; margin: 0; }
+.addon-sec-head .spacer { flex: 1; }
+.addon-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 4px 18px; }
+.addon { display: flex; align-items: center; gap: 12px; padding: 10px 8px; border-radius: 10px; min-width: 0; }
+.addon:hover { background: var(--hover); }
+.addon.off { opacity: .6; }
+.addon-ico { flex: none; width: 36px; height: 36px; border-radius: 9px; background: var(--field); display: grid; place-items: center; color: var(--text-2); }
+.addon-ico svg { width: 18px; height: 18px; }
+.addon-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.addon-main b { font-size: 13.5px; font-weight: 600; display: flex; align-items: center; gap: 6px; }
+.addon-main > span { font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.addon-badge { font-size: 10.5px; font-weight: 500; padding: 1px 6px; border-radius: 6px; background: var(--hover); color: var(--text-2); }
+.addon-badge.ok { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent-ink); }
+.addon-badge.err { background: color-mix(in srgb, var(--err) 14%, transparent); color: var(--err); }
+.addon .btn.sm { flex: none; }
+.addon-done { flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
+.addon-done svg { width: 13px; height: 13px; color: var(--accent); }
+.addon-grid > .empty-card { grid-column: 1 / -1; }
+/* cartões das outras páginas: borda fina, sem sombra */
+.bot-item, .coord-item, .art-tile, .bot-pane, .srv, .preset, .bot-tpl, .cv-card { box-shadow: none !important; }
+.bot-pane { border-radius: 12px; }
+@media (max-width: 760px) {
+  .addon-grid { grid-template-columns: minmax(0, 1fr); }
+  .addons-page > .seg { width: 100%; }
+}
