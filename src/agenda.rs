@@ -108,12 +108,21 @@ pub fn fire(app: &App, s: &Value) -> Result<String, String> {
         return Err(L!("A tarefa não tem pedido.", "The task has no request.").into());
     }
     let t = now();
-    let note = LF!(
-        "\n\n(Tarefa agendada \"{name}\", rodando sozinha: ninguém está olhando agora. Não pergunte; decida o que for preciso e diga no fim o que decidiu.)",
-        "\n\n(Scheduled task \"{name}\", running on its own: nobody is watching right now. Do not ask; decide what you need and say at the end what you decided.)"
-    );
+    let note = if s["via"].as_str() == Some("telegram") {
+        // o usuário mandou pelo Telegram: está no celular, lê a resposta lá
+        L!(
+            "\n\n(Mensagem do usuário pelo Telegram: ele lê a resposta no celular. Seja curto e direto; não pergunte o que dá para decidir sozinho.)",
+            "\n\n(Message from the user via Telegram: they read the answer on their phone. Be short and direct; don't ask what you can decide yourself.)"
+        )
+        .to_string()
+    } else {
+        LF!(
+            "\n\n(Tarefa agendada \"{name}\", rodando sozinha: ninguém está olhando agora. Não pergunte; decida o que for preciso e diga no fim o que decidiu.)",
+            "\n\n(Scheduled task \"{name}\", running on its own: nobody is watching right now. Do not ask; decide what you need and say at the end what you decided.)"
+        )
+    };
     let content = format!("{prompt}{note}");
-    let msg = json!({ "role": "user", "content": content, "parts": [{ "t": "text", "v": content }], "refs": [], "ts": t, "sched": id });
+    let msg = json!({ "role": "user", "content": content, "parts": [{ "t": "text", "v": content }], "refs": [], "ts": t, "sched": id, "via": s["via"], "tgMsg": s["tgMsg"] });
     // mesma conversa de sempre: acrescenta o pedido nela, se ainda existir
     if s["reuse"].as_bool() == Some(true) {
         if let Some(cid) = s["convId"].as_str().filter(|c| crate::uistate::valid_key(&format!("c-{c}"))) {

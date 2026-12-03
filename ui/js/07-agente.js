@@ -874,6 +874,7 @@ async function runAgent(conv) {
     try { artDedupe(conv); } catch { /* só arrumação */ }
     try { if (!ac.signal.aborted) manualAfterTurn(conv); } catch { /* aprender é extra */ }
     try { specAfterTurn(conv); } catch { /* idem */ }
+    try { if (conv.botId && !ac.signal.aborted) botAfterRun(conv); } catch { /* aviso é extra */ }
     // parada forçada: a conversa já foi liberada (e talvez já tenha outra resposta rodando)
     if (!ac.dead) finishRun(conv, ac);
     // meta: nesta tela, a próxima rodada vem daqui; no executor, quem encadeia é o executorRun

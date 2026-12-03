@@ -147,7 +147,7 @@ mod cred {
     }
 }
 
-fn secret_set(app: &App, id: &str, val: &str) {
+pub(crate) fn secret_set(app: &App, id: &str, val: &str) {
     #[cfg(windows)]
     {
         if cred::set(id, val) {
@@ -158,7 +158,7 @@ fn secret_set(app: &App, id: &str, val: &str) {
     file_secret_set(app, id, Some(val));
 }
 
-fn secret_get(app: &App, id: &str) -> Option<String> {
+pub(crate) fn secret_get(app: &App, id: &str) -> Option<String> {
     #[cfg(windows)]
     {
         if let Some(s) = cred::get(id) {
@@ -168,7 +168,7 @@ fn secret_get(app: &App, id: &str) -> Option<String> {
     file_secrets(app).get(id).and_then(|v| v.as_str()).map(String::from)
 }
 
-fn secret_del(app: &App, id: &str) {
+pub(crate) fn secret_del(app: &App, id: &str) {
     #[cfg(windows)]
     cred::del(id);
     file_secret_set(app, id, None);

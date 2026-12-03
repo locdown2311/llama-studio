@@ -40,7 +40,8 @@ const BOT_TEMPLATES = () => [
 /** A conversa (canal) do robô: criada na hora, sem trocar a tela. */
 function ensureBotConv(b) {
   let c = botConv(b);
-  if (c) return c;
+  // o servidor (Telegram) acha a conversa do robô por b.convId
+  if (c) { if (b.convId !== c.id) { b.convId = c.id; saveBots(); } return c; }
   c = { id: uid(), title: b.name, messages: [], createdAt: Date.now(), updatedAt: Date.now(), autoApprove: false, projectId: null, personaId: null, modelId: b.modelId || null, botId: b.id, botMemory: [], think: 'off' };
   S.convs.unshift(c);
   b.convId = c.id;
@@ -204,6 +205,76 @@ function runBotsReport(tctx, args) {
   return { content: out.join('\n\n') };
 }
 
+/* ============================================================ avisos: Windows e Telegram
+   Quando um robô termina, a notificação do Windows toca o som padrão (menos se você já está olhando para ele) e o
+   resultado vai para o seu Telegram, se estiver ligado. Roda onde o robô rodou: na tela ou no executor. */
+function botPlain(t) {
+  return String(t || '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/[*_`#>]+/g, '').replace(/\n{2,}/g, '\n').trim();
+}
+
+function botAfterRun(conv) {
+  const b = botOf(conv);
+  if (!b) return;
+  const last = conv.messages.at(-1);
+  if (!last || last.notified || !['assistant', 'error'].includes(last.role) || last.tool_calls?.length) return;
+  const text = last.role === 'error' ? L('Erro: {0}', String(last.content || '')) : splitThink(String(last.content || '')).text.trim();
+  if (!text) return;
+  last.notified = true;
+  saveConvs();
+  const trig = [...conv.messages].reverse().find((m) => m.role === 'user');
+  const looking = !EXECUTOR && document.hasFocus() && ((S.view === 'bots' && S.botSel === b.id) || (S.view === 'chat' && S.curId === conv.id));
+  if (b.notify !== false && !looking && trig?.via !== 'telegram') api('/api/os-notify', { title: b.name, body: botPlain(text) }).catch(() => {});
+  if (b.telegram !== false) api('/api/telegram/send', { botId: b.id, name: b.name, text, replyTo: trig?.tgMsg ?? null }).catch(() => {});
+}
+
+function telegramDialog() {
+  const body = h('div.mail-dlg');
+  let timer = null;
+  const draw = async () => {
+    let st;
+    try { st = await api('/api/telegram'); } catch (e) { body.replaceChildren(h('div.mail-err', null, e.message)); return; }
+    clearTimeout(timer);
+    const link = (href, text) => h('a', { href, target: '_blank', rel: 'noopener' }, text);
+    if (!st.connected) {
+      const tok = h('input.input', { type: 'password', placeholder: '123456789:AA…', autocomplete: 'off' });
+      const err = h('div.mail-err');
+      const go = h('button.btn.primary', { type: 'button', onclick: async () => {
+        go.disabled = true; err.textContent = L('Conferindo…');
+        try { await api('/api/telegram/token', { token: tok.value }); tok.value = ''; draw(); }
+        catch (e) { err.textContent = e.message; go.disabled = false; }
+      } }, L('Conectar'));
+      body.replaceChildren(
+        h('p.muted.small', null, L('Os robôs mandam os resultados para o seu Telegram, e você pode pedir coisas a eles de lá. Funciona enquanto o studio está aberto (na bandeja serve).')),
+        h('ol.mail-steps', null,
+          h('li', null, L('No Telegram, abra '), link('https://t.me/BotFather', '@BotFather'), L(', mande /newbot e escolha um nome (ex.: Meus Robôs).')),
+          h('li', null, L('Ele responde com um token (números, dois-pontos e letras). Cole aqui.'))),
+        h('div.field', null, h('label', null, L('Token do bot')), tok), err, h('div.inline', null, go));
+      return;
+    }
+    if (!st.paired) {
+      body.replaceChildren(
+        h('p.small', null, L('Bot @{0} conectado. Falta ligar o seu chat: abra o link abaixo no celular ou no computador e toque em Começar.', st.bot)),
+        h('div.inline', null, h('a.btn.primary', { href: st.link, target: '_blank', rel: 'noopener' }, L('Abrir no Telegram'))),
+        h('small.muted', null, L('O link leva um código só seu: mensagens de qualquer outra pessoa para esse bot são ignoradas.')),
+        h('div.muted.small', null, L('Esperando você tocar em Começar…')),
+        h('div.inline', null, h('button.btn.sm', { type: 'button', onclick: async () => { await api('/api/telegram/remove', {}); draw(); } }, L('Trocar o bot'))));
+      timer = setTimeout(() => { if (document.body.contains(body)) draw(); }, 3000);
+      return;
+    }
+    const out = h('span.muted.small');
+    body.replaceChildren(
+      h('p.small', null, L('Conectado: @{0} fala com {1}.', st.bot, st.who || L('você'))),
+      h('ul.mail-steps', null,
+        h('li', null, L('Cada robô manda o resultado quando termina (dá para desligar em Editar › Avisos).')),
+        h('li', null, L('Para pedir algo, responda a uma mensagem do robô, ou escreva "Nome: pedido". /robos lista todos.'))),
+      h('div.inline', null,
+        h('button.btn.sm', { type: 'button', onclick: async () => { out.textContent = L('Mandando…'); try { await api('/api/telegram/test', {}); out.textContent = L('Mandei uma mensagem de teste.'); } catch (e) { out.textContent = e.message; } } }, L('Testar')),
+        h('button.btn.sm', { type: 'button', onclick: async () => { if (!(await confirmBox(L('Desligar o Telegram? Os robôs param de mandar mensagens lá.'), L('Desligar'), true))) return; await api('/api/telegram/remove', {}); draw(); } }, L('Desligar')), out));
+  };
+  draw();
+  const m = modal({ title: 'Telegram', body, foot: [h('button.btn', { type: 'button', onclick: () => { clearTimeout(timer); m.close(); } }, L('Fechar'))] });
+}
+
 /* ---- não lidas: o que o robô postou depois da última vez que você abriu a conversa dele ---- */
 function botUnread(b) {
   const c = botConv(b);
@@ -249,6 +320,7 @@ function renderBotsPage() {
     h('header.page-head', null,
       h('div', null, h('h1', null, L('Robôs')), h('p.lead', null, L('Cada robô tem um trabalho só e trabalha sozinho, no horário dele ou quando você chama, inclusive com a janela fechada (o studio fica na bandeja). Ele posta o resultado na conversa dele; responda ali para corrigir, e ele anota no caderno.'))),
       h('div.page-actions', null,
+        h('button.btn', { type: 'button', onclick: () => telegramDialog() }, ic('plane'), 'Telegram'),
         h('button.btn', { type: 'button', onclick: () => emailAccountsDialog() }, ic('mail' in ICONS ? 'mail' : 'link'), L('Contas de email')),
         h('button.btn.primary', { type: 'button', onclick: () => botNewDialog() }, ic('plus'), L('Novo robô')))),
     S.bots.length ? h('div.bots-body', null, botList(), botPane(S.bots.find((b) => b.id === S.botSel))) : botEmpty());
@@ -416,6 +488,9 @@ function botEditDialog(b0, tpl) {
   let approve = b.approve || 'sensitive';
   const apBox = h('div.bot-checks', null, ...BOT_APPROVE().map(([v, l, d]) => h('label.kb-on', { title: d }, h('input', { type: 'radio', name: 'bot-ap', checked: approve === v, onchange: () => { approve = v; } }), h('span', null, l))));
   const perDay = h('input.input', { type: 'number', min: 0, max: 1000, value: b.perDay ?? 24, style: { maxWidth: '100px' } });
+  const ntf = h('input', { type: 'checkbox', checked: b.notify !== false });
+  const tgo = h('input', { type: 'checkbox', checked: b.telegram !== false });
+  const avisos = h('div.bot-checks', null, h('label.kb-on', null, ntf, h('span', null, L('Notificação do Windows com som'))), h('label.kb-on', null, tgo, h('span', null, L('Mandar no Telegram (se estiver ligado)'))));
   const def = b.modelId || convModel(null)?.id;
   const model = h('select.input', null, ...S.models.models.map((x) => h('option', { value: x.id, selected: x.id === def }, x.name || x.model)));
   const row = (label, el, hint) => h('div.field', null, h('label', null, label), el, hint ? h('small', null, hint) : null);
@@ -429,6 +504,7 @@ function botEditDialog(b0, tpl) {
       row(L('Ferramentas'), gBox, L('Só o que a função pede. Um robô de notícias não precisa rodar comandos.')),
       row(L('Conectores'), mBox),
       row(L('Aprovação'), apBox),
+      row(L('Avisos quando terminar'), avisos),
       row(L('Limite por dia'), perDay, L('Execuções por dia (as suas e as do horário). 0 = sem limite.')),
       row(L('Modelo'), model)),
     foot: [
@@ -447,7 +523,7 @@ function botEditDialog(b0, tpl) {
           checks.splice(0, checks.length, ...ok);
           if (checks.some((c) => c.type !== 'site')) gset.add('monitor');
         }
-        Object.assign(b, { name: nm, role: role.value.trim(), task: task.value.trim(), groups: [...gset], mcp: [...mset], approve, perDay: Math.max(0, Number(perDay.value) || 0), modelId: model.value || null });
+        Object.assign(b, { name: nm, role: role.value.trim(), task: task.value.trim(), groups: [...gset], mcp: [...mset], approve, perDay: Math.max(0, Number(perDay.value) || 0), modelId: model.value || null, notify: ntf.checked, telegram: tgo.checked });
         b.when = kind === 'manual' ? null : { kind, ...(kind === 'daily' || kind === 'weekly' ? { time: time.value || '08:00' } : {}), ...(kind === 'weekly' ? { days: [...days].sort() } : {}), ...(kind === 'hours' ? { every: Math.max(1, Math.min(720, Number(every.value) || 6)), from: b0?.when?.kind === 'hours' ? b0.when.from : Date.now() } : {}), ...(kind === 'email' ? { account: acct, filter: filter.value.trim(), every: Math.max(1, Math.min(60, Number(mins.value) || 2)) } : {}), ...(kind === 'watch' ? { checks: checks.map((c) => ({ ...c, target: String(c.target || '').trim() })) } : {}) };
         const i = S.bots.findIndex((x) => x.id === b.id);
         if (i >= 0) S.bots[i] = b; else S.bots.push(b);

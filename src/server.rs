@@ -113,6 +113,12 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/fork/remove", post(fork_remove))
         .route("/api/schedules/state", get(sched_state))
         .route("/api/schedules/run", post(sched_run))
+        .route("/api/os-notify", post(os_notify))
+        .route("/api/telegram", get(tg_status))
+        .route("/api/telegram/token", post(tg_token))
+        .route("/api/telegram/remove", post(tg_remove))
+        .route("/api/telegram/send", post(tg_send))
+        .route("/api/telegram/test", post(tg_test))
         .route("/api/email/accounts", get(email_accounts))
         .route("/api/email/add", post(email_add))
         .route("/api/email/remove", post(email_remove))
@@ -1264,6 +1270,25 @@ async fn sched_state(State(app): S) -> Res {
 async fn sched_run(State(app): S, b: Bytes) -> Res {
     let v = body(&b);
     ok(crate::agenda::run_now(&app, st(&v, "id")).map_err(bad)?)
+}
+async fn os_notify(b: Bytes) -> Res {
+    let v = body(&b);
+    ok(crate::osnotify::show(st(&v, "title"), st(&v, "body"), v["quiet"].as_bool() == Some(true)).await)
+}
+async fn tg_status(State(app): S) -> Res {
+    ok(crate::tg::status(&app))
+}
+async fn tg_token(State(app): S, b: Bytes) -> Res {
+    ok(crate::tg::set_token(&app, &body(&b)).await.map_err(bad)?)
+}
+async fn tg_remove(State(app): S) -> Res {
+    ok(crate::tg::remove(&app))
+}
+async fn tg_send(State(app): S, b: Bytes) -> Res {
+    ok(crate::tg::send(&app, &body(&b)).await.map_err(bad)?)
+}
+async fn tg_test(State(app): S) -> Res {
+    ok(crate::tg::test(&app).await.map_err(bad)?)
 }
 async fn email_accounts(State(app): S) -> Res {
     ok(crate::email::list_public(&app))
