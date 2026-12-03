@@ -1156,10 +1156,11 @@ async fn export_conv(State(app): S, b: Bytes) -> Res {
     }
     let dir = ws_of(&app, st(&v, "ws"))?.join("conversas");
     std::fs::create_dir_all(&dir).map_err(|e| bad(e.to_string()))?;
-    let mut target = dir.join(format!("{name}.md"));
+    let ext = if st(&v, "ext") == "html" { "html" } else { "md" };
+    let mut target = dir.join(format!("{name}.{ext}"));
     let mut i = 2;
     while target.exists() {
-        target = dir.join(format!("{name} ({i}).md"));
+        target = dir.join(format!("{name} ({i}).{ext}"));
         i += 1;
     }
     std::fs::write(&target, st(&v, "text")).map_err(|e| bad(e.to_string()))?;

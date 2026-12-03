@@ -37,6 +37,12 @@ async function init() {
   $('#conv-menu-btn').innerHTML = svg('more');
   $('#conv-menu-btn').addEventListener('click', () => togglePop('#pop-conv', fillConvMenu));
   $('#toggle-ws').innerHTML = svg('panel');
+  $('#results-btn').innerHTML = svg('layers');
+  $('#results-btn').addEventListener('click', () => { if ($('#ws').classList.contains('hidden')) toggleWs(); setWsTab('results'); });
+  $('#export-btn').innerHTML = svg('download');
+  $('#export-btn').addEventListener('click', () => togglePop('#pop-export', fillExportPop));
+  $('#ws-newtab').innerHTML = svg('plus');
+  $('#ws-newtab').addEventListener('click', (e) => newTabMenu(e.currentTarget));
   $('#ws-refresh').innerHTML = svg('refresh');
   $('#ws-open').innerHTML = svg('external');
   $('.drop-icon').innerHTML = svg('pin');
@@ -168,3 +174,52 @@ if (document.readyState === 'loading') {
 } else {
   init();
 }
+/* ------------------------------------------------------------ janela sem moldura (app de desktop)
+   O Windows não desenha a barra de título: a página põe os três botões no canto, arrasta a janela pelas
+   faixas de cabeçalho e redimensiona pelas bordas. Tudo chega ao programa por window.ipc. */
+(function frameless() {
+  if (!window.__studioFrameless || !window.ipc) return;
+  const send = (c) => { try { window.ipc.postMessage('win:' + c); } catch {} };
+  document.body.classList.add('frameless');
+  const G = {
+    min: '<svg viewBox="0 0 10 10"><path d="M0 5h10"/></svg>',
+    max: '<svg viewBox="0 0 10 10"><rect x=".5" y=".5" width="9" height="9"/></svg>',
+    restore: '<svg viewBox="0 0 10 10"><rect x=".5" y="2.5" width="7" height="7"/><path d="M2.5 2.5V.5h7v7h-2"/></svg>',
+    close: '<svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0 0 10"/></svg>',
+  };
+  const bMax = h('button.win-btn', { type: 'button', title: L('Maximizar'), 'aria-label': L('Maximizar'), html: G.max, onclick: () => send('max') });
+  document.body.append(h('div#win-ctrl', null,
+    h('button.win-btn', { type: 'button', title: L('Minimizar'), 'aria-label': L('Minimizar'), html: G.min, onclick: () => send('min') }),
+    bMax,
+    h('button.win-btn.close', { type: 'button', title: L('Fechar'), 'aria-label': L('Fechar'), html: G.close, onclick: () => send('close') })));
+  window.studioWinMax = (m) => {
+    document.body.classList.toggle('win-max', !!m);
+    bMax.innerHTML = m ? G.restore : G.max;
+    bMax.title = m ? L('Restaurar') : L('Maximizar');
+  };
+  // arrastar pelos cabeçalhos (fora de botões e campos); duplo clique maximiza
+  const DRAG = '.side-top, .chat-head, .ws-head, .page-head, #win-drag';
+  const NO = 'button, a, input, textarea, select, label, [contenteditable], [role=tab], .popover, .chip, .pick-wrap, h1 *, .conv-title';
+  const draggable = (t) => t.closest && t.closest(DRAG) && !t.closest(NO);
+  document.addEventListener('mousedown', (e) => {
+    if (e.button !== 0 || edge(e)) return;
+    if (draggable(e.target)) { e.preventDefault(); if (e.detail === 2) send('max'); else send('drag'); }
+  });
+  // redimensionar pelas bordas
+  const B = 5;
+  function edge(e) {
+    if (document.body.classList.contains('win-max')) return '';
+    const w = innerWidth, hh = innerHeight;
+    const v = e.clientY < B ? 'n' : e.clientY > hh - B ? 's' : '';
+    const s = e.clientX < B ? 'w' : e.clientX > w - B ? 'e' : '';
+    return v + s;
+  }
+  const CUR = { n: 'ns', s: 'ns', e: 'ew', w: 'ew', ne: 'nesw', sw: 'nesw', nw: 'nwse', se: 'nwse' };
+  let lastCur = '';
+  document.addEventListener('mousemove', (e) => {
+    const d = edge(e);
+    const c = d ? CUR[d] + '-resize' : '';
+    if (c !== lastCur) { document.documentElement.style.cursor = c; lastCur = c; }
+  }, { passive: true });
+  document.addEventListener('mousedown', (e) => { const d = edge(e); if (e.button === 0 && d) { e.preventDefault(); e.stopPropagation(); send('r:' + d); } }, true);
+})();

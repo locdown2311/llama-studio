@@ -5,7 +5,7 @@ use std::sync::Arc;
 use tao::dpi::LogicalSize;
 use tao::event::{Event, StartCause, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopWindowTarget};
-use tao::window::{Window, WindowBuilder};
+use tao::window::{ResizeDirection, Window, WindowBuilder};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use wry::{DragDropEvent, NewWindowResponse, WebContext, WebView, WebViewBuilder};
@@ -104,8 +104,13 @@ pub fn run(app: Arc<App>, url: String, start_hidden: bool) {
             return;
         }
         let icon = tao::window::Icon::from_rgba(include_bytes!("../assets/icon-64.rgba").to_vec(), 64, 64).ok();
-        let window = match WindowBuilder::new()
-            .with_title("llama studio")
+        let wb = WindowBuilder::new().with_title("llama studio").with_decorations(false);
+        #[cfg(windows)]
+        let wb = {
+            use tao::platform::windows::WindowBuilderExtWindows;
+            wb.with_undecorated_shadow(true)
+        };
+        let window = match wb
             .with_inner_size(LogicalSize::new(1400.0, 900.0))
             .with_min_inner_size(LogicalSize::new(720.0, 520.0))
             .with_window_icon(icon)
@@ -118,12 +123,20 @@ pub fn run(app: Arc<App>, url: String, start_hidden: bool) {
             }
         };
         let p_drop = proxy.clone();
+        let p_ipc = proxy.clone();
         let origin = url.trim_end_matches('/').to_string();
         let origin2 = origin.clone();
         let mut b = WebViewBuilder::new_with_web_context(ctx)
             .with_url(url.as_str())
             .with_background_color((248, 248, 250, 255))
             .with_devtools(cfg!(debug_assertions))
+            // janela sem moldura: a página desenha os botões e avisa por ipc
+            .with_initialization_script("window.__studioFrameless=1")
+            .with_ipc_handler(move |r| {
+                if let Some(c) = r.body().strip_prefix("win:") {
+                    let _ = p_ipc.send_event(UiMsg::Win(c.to_string()));
+                }
+            })
             .with_drag_drop_handler(move |e| {
                 let js = match e {
                     DragDropEvent::Enter { paths, .. } if !paths.is_empty() => "window.studioNativeDrag&&studioNativeDrag(true)".to_string(),
@@ -188,7 +201,40 @@ pub fn run(app: Arc<App>, url: String, start_hidden: bool) {
                     open_window(target, &mut ui, &mut web_context);
                 }
             }
-            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
+            Event::WindowEvent { event: WindowEvent::Resized(_), .. } => {
+                if let Some(u) = &ui {
+                    let _ = u.webview.evaluate_script(&format!("window.studioWinMax&&studioWinMax({})", u.window.is_maximized()));
+                }
+            }
+            Event::UserEvent(UiMsg::Win(c)) if c != "close" => {
+                if let Some(u) = &ui {
+                    let w = &u.window;
+                    match c.as_str() {
+                        "drag" => {
+                            let _ = w.drag_window();
+                        }
+                        "min" => w.set_minimized(true),
+                        "max" => w.set_maximized(!w.is_maximized()),
+                        r => {
+                            let d = match r.strip_prefix("r:").unwrap_or("") {
+                                "n" => Some(ResizeDirection::North),
+                                "s" => Some(ResizeDirection::South),
+                                "e" => Some(ResizeDirection::East),
+                                "w" => Some(ResizeDirection::West),
+                                "ne" => Some(ResizeDirection::NorthEast),
+                                "nw" => Some(ResizeDirection::NorthWest),
+                                "se" => Some(ResizeDirection::SouthEast),
+                                "sw" => Some(ResizeDirection::SouthWest),
+                                _ => None,
+                            };
+                            if let (Some(d), false) = (d, w.is_maximized()) {
+                                let _ = w.drag_resize_window(d);
+                            }
+                        }
+                    }
+                }
+            }
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } | Event::UserEvent(UiMsg::Win(_)) => {
                 if app.cfg().close_to_tray && tray.is_some() {
                     // destrói a WebView: libera memória enquanto o studio fica na bandeja
                     if let Some(u) = ui.take() {

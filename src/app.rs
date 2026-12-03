@@ -18,6 +18,8 @@ pub enum UiMsg {
     Show,
     Js(String),
     LlamaState(String),
+    /// botões e arrasto da janela sem moldura (min, max, close, drag, r:<lado>)
+    Win(String),
     Quit,
 }
 

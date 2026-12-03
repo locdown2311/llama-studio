@@ -1833,6 +1833,60 @@ function fillConvMenu() {
   );
 }
 
+/* ------------------------------------------------------------ ouvir e avaliar */
+const SPEAK = { msg: null };
+function speakText(text, msg) {
+  const s = window.speechSynthesis;
+  if (SPEAK.msg === msg) { s.cancel(); SPEAK.msg = null; renderMessages(false); return; }
+  s.cancel();
+  const plain = String(text).replace(/```[\s\S]*?```/g, ' ').replace(/[#*_`>|]+/g, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/https?:\/\/\S+/g, '').trim();
+  const u = new SpeechSynthesisUtterance(plain.slice(0, 20000));
+  u.lang = LOCALE;
+  const v = s.getVoices().find((x) => x.lang?.toLowerCase().startsWith(u.lang.slice(0, 2).toLowerCase()));
+  if (v) u.voice = v;
+  u.onend = u.onerror = () => { if (SPEAK.msg === msg) { SPEAK.msg = null; renderMessages(false); } };
+  SPEAK.msg = msg;
+  s.speak(u);
+  renderMessages(false);
+}
+
+/** 👍/👎 numa resposta: fica na mensagem e entra no Desempenho dos modelos. */
+function rateMsg(conv, msg, v) {
+  msg.rating = msg.rating === v ? 0 : v;
+  saveConvs(); renderMessages(false);
+  if (msg.rating) toast(msg.rating > 0 ? L('Obrigado! Isso entra no desempenho do modelo.') : L('Anotado. Diga na conversa o que faltou, que ele corrige.'));
+}
+
+/* ------------------------------------------------------------ exportar a tarefa */
+function convHtml(c) {
+  const esc = (s) => String(s).replace(/[&<>]/g, (x) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[x]);
+  const parts = c.messages.map((m) => {
+    if (m.role === 'user' && !m.hidden) return `<div class="u"><b>${esc(L('Você'))}</b><p>${esc(userContent(m)).replace(/\n/g, '<br>')}</p></div>`;
+    if (m.role === 'assistant') { const t = splitThink(String(m.content || '')).text.trim(); return t ? `<div class="a"><b>llama</b>${md(t)}</div>` : ''; }
+    return '';
+  }).join('');
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(c.title)}</title><style>body{font-family:system-ui,Segoe UI,Arial,sans-serif;max-width:760px;margin:32px auto;padding:0 20px;color:#1f2328;line-height:1.55}h1{font-size:22px}.u{background:#f2f2f3;border-radius:10px;padding:10px 14px;margin:18px 0}.a{margin:18px 0}b{display:block;font-size:12px;color:#6b7280;margin-bottom:4px}pre{background:#f6f8fa;padding:10px;border-radius:8px;overflow:auto}table{border-collapse:collapse}td,th{border:1px solid #ddd;padding:4px 8px}</style></head><body><h1>${esc(c.title)}</h1>${parts}</body></html>`;
+}
+
+function printConv(c) {
+  const f = h('iframe', { style: { position: 'fixed', width: '0', height: '0', border: '0', right: '0', bottom: '0' } });
+  document.body.append(f);
+  f.contentDocument.open(); f.contentDocument.write(convHtml(c)); f.contentDocument.close();
+  setTimeout(() => { try { f.contentWindow.focus(); f.contentWindow.print(); } catch (e) { toast(e.message, 'err'); } setTimeout(() => f.remove(), 60000); }, 300);
+}
+
+function fillExportPop() {
+  const pop = $('#pop-export'); pop.innerHTML = '';
+  const c = cur();
+  if (!c?.messages.length) { pop.append(h('div.pop-head', null, L('A tarefa ainda está vazia.'))); return; }
+  const item = (icon, t, sub, fn) => h('button.menu-item', { onclick: () => { closePops(); fn(); } }, ic(icon), h('span.mi-main', null, t, h('span.mi-sub', null, sub)));
+  pop.append(h('div.pop-head', null, L('Exportar a tarefa')),
+    item('file', L('Salvar como PDF'), L('Abre a janela de impressão: escolha "Salvar como PDF"'), () => printConv(c)),
+    item('download', L('Salvar como Markdown'), L('Um arquivo .md na pasta de trabalho'), () => exportConv(c)),
+    item('globe', L('Salvar como página'), L('Um arquivo .html que abre em qualquer navegador'), () => api('/api/export', { name: c.title, text: convHtml(c), ws: wsOf(c), ext: 'html' }).then((r) => { toast(L('Tarefa salva em ') + r.path); api('/api/reveal', { path: r.path, ws: wsOf(c) }).catch(() => {}); }).catch((e) => toast(e.message, 'err'))),
+    item('copy', L('Copiar tudo'), L('O texto da tarefa inteira'), () => navigator.clipboard.writeText(c.messages.filter((m) => m.role === 'user' || m.role === 'assistant').map((m) => (m.role === 'user' ? L('Você') : 'llama') + ':\n' + (m.role === 'user' ? userContent(m) : splitThink(String(m.content || '')).text)).join('\n\n')).then(() => toast(L('Copiado')))));
+}
+
 function exportConv(c) {
   const lines = [`# ${c.title}`, ""];
 
@@ -2242,6 +2296,7 @@ function renderChat() {
   if (S._wsForceId !== S.curId) document.body.classList.remove('ws-force');
   document.body.classList.toggle('conv-empty', empty);
   renderHomeExtras();
+  if (S.wsTab === 'results' && typeof drawResults === 'function') drawResults();
   if (typeof applyLayout === 'function') applyLayout();
 
   // painel da direita acompanha a conversa e o projeto atuais
@@ -3536,6 +3591,16 @@ function renderAI(b, conv, isLast) {
             ic("copy"),
             L("Copiar")
           ),
+
+          finalText.trim() && "speechSynthesis" in window
+            ? h("button.chip" + (SPEAK.msg === last ? ".on" : ""), { title: L("Ler a resposta em voz alta"), onclick: () => speakText(finalText, last) }, ic(SPEAK.msg === last ? "stop" : "volume" in ICONS ? "volume" : "mic"), SPEAK.msg === last ? L("Parar") : L("Ouvir"))
+            : null,
+
+          last && finalText.trim()
+            ? h("span.rate", null,
+                h("button.chip.icon" + (last.rating === 1 ? ".on" : ""), { title: L("Boa resposta"), "aria-label": L("Boa resposta"), onclick: () => rateMsg(conv, last, 1) }, ic("thumbsup" in ICONS ? "thumbsup" : "check")),
+                h("button.chip.icon" + (last.rating === -1 ? ".on.bad" : ""), { title: L("Resposta ruim"), "aria-label": L("Resposta ruim"), onclick: () => rateMsg(conv, last, -1) }, ic("thumbsdown" in ICONS ? "thumbsdown" : "x")))
+            : null,
 
           h(
             "button.chip",

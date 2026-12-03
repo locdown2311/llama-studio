@@ -11,12 +11,115 @@ function setWsTab(tab) {
   $('#ws-activity').hidden = tab !== 'activity';
   $('#ws-notebook').hidden = tab !== 'notebook';
   if ($('#ws-artifact')) $('#ws-artifact').hidden = tab !== 'artifact';
+  if ($('#ws-results')) $('#ws-results').hidden = tab !== 'results';
+  if ($('#ws-extra')) $('#ws-extra').hidden = tab !== 'extra';
+  if (tab === 'results') drawResults();
+  if (tab === 'extra') drawExtraTab();
   ws.classList.toggle('tab-artifact', tab === 'artifact');
   // a aba Artefato só aparece quando há um artefato aberto (no painel estreito não cabem as quatro)
   ws.classList.toggle('has-art', tab === 'artifact' || !!S.art?.data);
   if (tab === 'artifact') drawArtifactTab();
   if (tab === 'activity') drawActivity();
   if (tab === 'notebook') drawNotebook();
+}
+
+/* ------------------------------------------------------------ Resultados e Fontes (aba do painel)
+   O que a tarefa produziu (artefatos, imagens, arquivos que ela criou ou mudou) e o que ela usou (anexos, páginas
+   lidas, buscas). O "+" de cada lado: pedir um conteúdo novo, ou anexar uma fonte. */
+function convOutputs(c) {
+  const res = new Map(), src = new Map();
+  if (!c) return { res: [], src: [] };
+  const calls = new Map();
+  for (const m of c.messages) {
+    for (const tc of m.tool_calls || []) calls.set(tc.id, tc);
+    if (m.role === 'user') for (const r of m.refs || []) if (r.path) src.set('f:' + r.path, { kind: 'file', icon: isImgRef(r) ? 'image' : 'paperclip' in ICONS ? 'paperclip' : 'file', t: r.name || basename(r.path), sub: r.path, path: r.path });
+    if (m.role !== 'tool' || m.isError || m.status === 'error') continue;
+    const tc = calls.get(m.tool_call_id);
+    const name = m.name || tc?.function?.name || '';
+    const a = parseArgs(tc?.function?.arguments) || {};
+    const d = m.data || {};
+    if (d.artifact?.id) res.set('a:' + d.artifact.id, { kind: 'art', icon: 'layers', t: d.artifact.title || L('Artefato'), sub: L('Artefato · v{0}', d.artifact.v), id: d.artifact.id, v: d.artifact.v });
+    if (d.image) res.set('i:' + d.image, { kind: 'img', icon: 'image', t: basename(d.image), sub: d.image, path: d.image });
+    if (FILE_MUT.has(name) && a.path && name !== 'create_directory') res.set('f:' + a.path, { kind: 'file', icon: 'file', t: basename(a.path), sub: name === 'write_file' ? L('criado ou reescrito') : L('alterado'), path: a.path });
+    if (name === 'web_fetch' && (a.url || d.url)) src.set('u:' + (d.url || a.url), { kind: 'url', icon: 'globe', t: d.title || a.url, sub: d.url || a.url, url: d.url || a.url });
+    if (name === 'web_search' && a.query) src.set('q:' + a.query, { kind: 'q', icon: 'search', t: a.query, sub: L('busca na web') });
+    if (name.includes('__')) { const srv = name.split('__')[0]; src.set('m:' + srv, { kind: 'mcp', icon: 'plug', t: srv, sub: L('conector') }); }
+  }
+  return { res: [...res.values()].reverse(), src: [...src.values()].reverse() };
+}
+
+function openOutput(it, c) {
+  if (it.kind === 'art') { openArtifact(it.id, it.v); return; }
+  if (it.kind === 'url') { window.open(it.url, '_blank', 'noopener'); return; }
+  if (it.kind === 'img') { loadImg(it.path, wsOf(c)).then((src) => src && imgGallery([{ src, path: it.path, title: it.t }], 0)); return; }
+  if (it.path) {
+    const ws = wsOf(c) || S.ws.path || '';
+    const abs = /^([a-z]:[\\/]|\/)/i.test(it.path) ? it.path : (ws.replace(/[\\/]+$/, '') + '/' + it.path);
+    const rel = abs.startsWith(ws) ? abs.slice(ws.length).replace(/^[\\/]+/, '') : abs;
+    setWsTab('files');
+    previewFile({ name: basename(abs), path: abs, rel });
+  }
+}
+
+function drawResults() {
+  const box = $('#ws-results');
+  if (!box) return;
+  const c = cur();
+  const { res, src } = convOutputs(c);
+  const row = (it) => h('button.res-item', { type: 'button', title: it.sub || '', onclick: () => openOutput(it, c) }, h('span.res-ico', { html: svg(it.icon in ICONS ? it.icon : 'file') }), h('span.conv-text', null, h('span.conv-name', null, it.t), h('span.conv-prev', null, it.sub || '')));
+  const sec = (title, items, empty, plus) => h('section.res-sec', null,
+    h('div.res-head', null, h('b', null, title), items.length ? h('span.muted.small', null, String(items.length)) : null, h('span.spacer'), h('button.icon-btn.sm', { type: 'button', title: plus[0], 'aria-label': plus[0], html: svg('plus'), onclick: plus[1] })),
+    items.length ? h('div.res-list', null, ...items.map(row)) : h('div.res-empty', null, empty));
+  box.replaceChildren(
+    sec(L('Resultados'), res, L('Criar um conteúdo: peça uma página, um documento, uma imagem…'), [L('Pedir um conteúdo'), () => { setEditorText(L('Crie ')); focusEditor(true); }]),
+    sec(L('Fontes'), src, L('Anexe arquivos ou conecte aplicativos para a tarefa usar.'), [L('Anexar uma fonte'), () => { $('#plus-btn')?.click(); }]));
+}
+
+/* ------------------------------------------------------------ Nova aba: outra tarefa ou uma página, ao lado */
+function drawExtraTab() {
+  const box = $('#ws-extra');
+  if (!box) return;
+  const x = S.extraTab;
+  if (!x) { box.replaceChildren(h('div.res-empty', null, L('Escolha o que abrir em Nova aba.'))); return; }
+  if (x.kind === 'conv') {
+    const c = S.convs.find((y) => y.id === x.id);
+    if (!c) { box.replaceChildren(h('div.res-empty', null, L('Essa tarefa não existe mais.'))); return; }
+    const msgs = c.messages.filter((m) => (m.role === 'user' && !m.hidden) || (m.role === 'assistant' && splitThink(String(m.content || '')).text.trim()));
+    box.replaceChildren(
+      h('div.extra-head', null, h('b', null, c.title), h('span.spacer'), h('button.btn.sm', { type: 'button', onclick: () => selectConv(c.id) }, L('Abrir'))),
+      h('div.extra-conv', null, ...msgs.slice(-30).map((m) => h('div.extra-msg.' + m.role, null, m.role === 'user' ? h('div.extra-user', null, String(m.content || '').slice(0, 2000)) : h('div.md', { html: md(splitThink(String(m.content)).text.slice(0, 12000)) })))));
+    return;
+  }
+  if (x.kind === 'url') {
+    box.replaceChildren(
+      h('div.extra-head', null, h('span.conv-prev', { title: x.url }, x.url), h('span.spacer'), h('button.btn.sm', { type: 'button', onclick: () => window.open(x.url, '_blank', 'noopener') }, ic('external'), L('Abrir fora'))),
+      h('iframe.extra-frame', { src: x.url, sandbox: 'allow-scripts allow-same-origin allow-forms allow-popups', referrerpolicy: 'no-referrer' }),
+      h('small.muted.extra-note', null, L('Alguns sites não deixam abrir dentro de outro app; se ficar em branco, use Abrir fora.')));
+  }
+}
+
+function setExtraTab(x) {
+  S.extraTab = x;
+  const t = $('#ws-extra-tab');
+  t.hidden = !x;
+  if (x) {
+    const label = x.kind === 'conv' ? (S.convs.find((c) => c.id === x.id)?.title || L('Tarefa')) : (() => { try { return new URL(x.url).hostname; } catch { return x.url; } })();
+    t.replaceChildren(h('span', null, label.slice(0, 22)), h('span.ws-tab-x', { title: L('Fechar a aba'), onclick: (e) => { e.stopPropagation(); setExtraTab(null); setWsTab('files'); } }, '×'));
+    if (document.getElementById('ws').classList.contains('hidden')) toggleWs();
+    setWsTab('extra');
+  }
+}
+
+function newTabMenu(anchor) {
+  const recent = S.convs.filter((c) => !c.botId && c.id !== S.curId && c.messages.length).slice(0, 8);
+  const r = anchor.getBoundingClientRect();
+  const menu = h('div.ctx-menu.newtab-menu', { style: { left: Math.max(8, r.right - 280) + 'px', top: r.bottom + 4 + 'px' } },
+    h('div.pop-head', null, L('Nova aba')),
+    h('button.menu-item', { onclick: async () => { menu.remove(); const u = await promptBox(L('Página da web'), L('Endereço'), 'https://', L('Abrir')); if (u && /^https?:\/\/\S+$/i.test(u.trim())) setExtraTab({ kind: 'url', url: u.trim() }); } }, ic('globe'), L('Página da web…')),
+    recent.length ? h('div.pop-head', null, L('Outra tarefa')) : null,
+    ...recent.map((c) => h('button.menu-item', { onclick: () => { menu.remove(); setExtraTab({ kind: 'conv', id: c.id }); } }, ic('chat'), h('span.mi-main', null, c.title))));
+  document.body.append(menu);
+  setTimeout(() => document.addEventListener('mousedown', function off(e) { if (!menu.contains(e.target)) { menu.remove(); document.removeEventListener('mousedown', off); } }), 0);
 }
 
 let actTimer = 0;

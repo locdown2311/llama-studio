@@ -3192,3 +3192,49 @@ body.conv-empty .composer { box-shadow: 0 2px 14px rgba(0, 0, 0, .05); border-ra
   body.side-collapsed .page { padding-top: 60px; }
 }
 @media (max-width: 860px) { #side-collapse { display: none; } }
+
+/* ================================================================ 3.1: resultados e fontes, nova aba, avaliar */
+.ws-tabs { overflow-x: auto; scrollbar-width: none; }
+.ws-tabs::-webkit-scrollbar { display: none; }
+.ws-tabs button[hidden] { display: none; }
+#ws-extra-tab { display: inline-flex; align-items: center; gap: 6px; max-width: 170px; }
+#ws-extra-tab span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-tab-x { color: var(--muted); font-size: 14px; line-height: 1; padding: 0 2px; border-radius: 4px; }
+.ws-tab-x:hover { color: var(--text); background: var(--hover); }
+.ws-newtab { flex: none; width: 26px; height: 26px; border: 0; background: transparent; border-radius: 7px; color: var(--muted); display: grid; place-items: center; cursor: pointer; }
+.ws-newtab:hover { background: var(--hover); color: var(--text); }
+.ws-newtab svg { width: 14px; height: 14px; }
+#ws-results, #ws-extra { padding: 10px 12px; }
+.res-sec { margin-bottom: 18px; }
+.res-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; font-size: 13px; }
+.res-head .spacer { flex: 1; }
+.res-list { display: flex; flex-direction: column; }
+.res-item { display: flex; align-items: flex-start; gap: 9px; text-align: left; width: 100%; border: 0; background: transparent; border-radius: 8px; padding: 7px 8px; font: inherit; font-size: 13px; color: var(--text); cursor: pointer; }
+.res-item:hover { background: var(--hover); }
+.res-ico { flex: none; display: grid; color: var(--text-2); margin-top: 2px; }
+.res-ico svg { width: 15px; height: 15px; }
+.res-empty { font-size: 12.5px; color: var(--muted); padding: 6px 8px 2px; }
+.extra-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; min-width: 0; }
+.extra-head .spacer { flex: 1; }
+.extra-conv { display: flex; flex-direction: column; gap: 12px; font-size: 13.5px; }
+.extra-user { background: var(--user-bg); border-radius: 10px; padding: 8px 12px; white-space: pre-wrap; align-self: flex-end; max-width: 90%; }
+.extra-frame { width: 100%; height: calc(100vh - 170px); border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+.extra-note { display: block; margin-top: 6px; }
+.newtab-menu { position: fixed; z-index: 200; width: 280px; max-height: 60vh; overflow-y: auto; background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--sh-3); padding: 6px; }
+.rate { display: inline-flex; gap: 2px; }
+.chip.icon { padding-left: 6px; padding-right: 6px; }
+.chip.on { color: var(--accent-ink); }
+.chip.on.bad { color: var(--err); }
+.ws-tabs .ws-newtab { border: 0 !important; box-shadow: none !important; margin-left: auto; padding: 0; }
+
+/* ================================================================ janela sem moldura (desktop) */
+#win-ctrl { position: fixed; top: 0; right: 0; z-index: 900; display: flex; height: 34px; }
+.win-btn { width: 40px; height: 34px; border: 0; background: transparent; color: var(--text-2); display: grid; place-items: center; cursor: default; }
+.win-btn svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1; shape-rendering: crispEdges; }
+.win-btn:hover { background: var(--hover); color: var(--text); }
+.win-btn.close:hover { background: #c42b1c; color: #fff; }
+/* o que fica no canto de cima à direita abre espaço para os botões */
+body.frameless .ws-head { padding-right: 124px; }
+body.frameless #view-chat:has(#ws.hidden) .chat-head { padding-right: 128px; }
+body.frameless .page { padding-top: 44px; }
+body.frameless .side-top, body.frameless .chat-head, body.frameless .ws-head, body.frameless .page-head { user-select: none; -webkit-user-select: none; }
