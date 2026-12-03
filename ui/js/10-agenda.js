@@ -9,6 +9,7 @@ function saveSchedules() { store.set('schedules', S.schedules); uiFlush(); }
 const WEEKDAYS = () => [L('Dom'), L('Seg'), L('Ter'), L('Qua'), L('Qui'), L('Sex'), L('Sáb')];
 function describeWhen(w) {
   w = w || {};
+  if (w.kind === 'watch') return typeof describeWatch === 'function' ? describeWatch(w) : L('Quando algo acontecer');
   if (w.kind === 'email') return w.filter ? L('Quando chegar email ({0})', w.filter) : L('Quando chegar email');
   if (w.kind === 'hours') return Number(w.every) === 1 ? L('A cada hora') : L('A cada {0} horas', w.every);
   if (w.kind === 'once') return L('Uma vez, em {0}', w.at ? fmtStamp(w.at) : '?');

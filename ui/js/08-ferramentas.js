@@ -24,6 +24,7 @@ const TOOL_INFO = {
   memory: { sec: L('Planejamento'), title: L('Memória'), short: L('memória'), desc: L('Guardar e esquecer fatos sobre você e o projeto entre conversas (Configurações → Memória).') },
   kb: { sec: L('Busca'), title: L('Base de conhecimento do projeto'), short: L('base de conhecimento'), desc: L('Liga em cada projeto (Configurar projeto): o modelo procura nos documentos escolhidos.') },
   email: { sec: L('Busca'), title: L('Email'), short: 'email', desc: L('Listar, ler, marcar e criar rascunhos nas contas de email ligadas em Robôs › Contas de email. Nunca envia: as respostas ficam nos Rascunhos.') },
+  monitor: { sec: L('Busca'), title: L('Estado do PC'), short: 'pc', desc: L('Ver CPU, memória, discos e os programas que mais gastam, com aviso de janela travada.') },
   explore: { sec: L('Subagentes'), title: L('Subagentes exploradores'), short: 'exploradores', desc: L('Investigação com contexto próprio, vários em paralelo. Com a escrita ligada, também criam e editam os arquivos que o modelo der a cada um.') },
 };
 function enabledGroups() { return TOOL_GROUPS.filter((g) => S.settings.tools[g]); }
@@ -171,6 +172,8 @@ async function execTool(name, args, info, tctx, tmsg) {
     if (name === 'memory') return runMemory(tctx, args || {});
     if (name === 'schedule') return runScheduleTool(tctx, args || {});
     if (name === 'bot_memory') return runBotMemory(tctx, args || {});
+    if (name === 'bot_send') return runBotSend(tctx, args || {});
+    if (name === 'bots_report') return runBotsReport(tctx, args || {});
     if (name === 'search_knowledge') return await runSearchKnowledge(tctx, args || {});
     if (name === 'list_chats') return runListChats(tctx);
     if (name === 'send_to_chat') return await runSendToChat(tctx, tmsg, args || {});

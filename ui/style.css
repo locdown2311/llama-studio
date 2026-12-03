@@ -2929,3 +2929,8 @@ details.cv-try.live > summary .cv-step-ico { color: var(--accent); }
 
 .bot-clip { max-height: 320px; overflow: hidden; -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
 .bot-result button.link { margin-top: 4px; padding-left: 0; }
+
+/* vigia: condições */
+.watch-list { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.watch-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; width: 100%; }
+.watch-row .input:not(select):not([type=number]) { flex: 1; min-width: 160px; }

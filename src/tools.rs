@@ -73,6 +73,9 @@ const DEFS: &[Def] = &[
       r#"{"type":"object","properties":{"body":{"type":"string","description":"Texto do email"},"to":{"type":"string","description":"Destinatários (Nome <a@b.com>, c@d.com)"},"cc":{"type":"string"},"subject":{"type":"string"},"reply_to_uid":{"type":"integer","description":"uid do email que está respondendo"},"account":{"type":"string"},"folder":{"type":"string","description":"Pasta do email respondido (padrão inbox)"}},"required":["body"]}"#),
     d("email_mark", "email", true, false, "Marca emails como lidos ou não lidos, com ou sem estrela, ou move para o arquivo ou a lixeira.",
       r#"{"type":"object","properties":{"uids":{"type":"array","items":{"type":"integer"},"description":"uids de email_list"},"action":{"type":"string","enum":["read","unread","star","unstar","archive","trash"]},"account":{"type":"string"},"folder":{"type":"string","description":"Pasta onde estão (padrão inbox)"}},"required":["uids","action"]}"#),
+    // ---------------- estado do PC (robôs de vigia)
+    d("system_status", "monitor", false, false, "Como está o PC agora: CPU, memória, discos, há quanto tempo está ligado e os programas que mais gastam (com aviso de janela que não responde). Passe name para ver um programa específico.",
+      r#"{"type":"object","properties":{"name":{"type":"string","description":"Nome do programa (obs, chrome.exe...)"},"sort":{"type":"string","enum":["cpu","mem"]},"top":{"type":"integer","description":"Quantos programas (padrão 10)"}}}"#),
     // ---------------- navegador
     d("web_search", "web", false, false, "Pesquisa na web (sem abrir navegador) e devolve os resultados numerados com título, link e trecho. Use para fatos atuais, documentação, versões, erros conhecidos. Depois leia as páginas que importam com web_fetch.",
         r#"{"type":"object","properties":{"query":{"type":"string","description":"Palavras-chave curtas e exatas, não uma frase (ex.: llama.cpp flash attention vram). Termo exato ou mensagem de erro entre aspas; site:dominio.com para um site; inclua o ano para coisas recentes; assunto técnico funciona melhor em inglês. Se os resultados vierem fora do tema, reformule em vez de usar o que veio."},"count":{"type":"integer","description":"Quantos resultados (padrão 8, até 15)"}},"required":["query"]}"#),
@@ -134,6 +137,10 @@ const DEFS: &[Def] = &[
       r#"{"type":"object","properties":{"action":{"type":"string","enum":["create","list","delete"]},"name":{"type":"string","description":"Nome curto"},"prompt":{"type":"string","description":"O pedido completo que vai rodar"},"kind":{"type":"string","enum":["daily","weekly","hours","once"]},"time":{"type":"string","description":"HH:MM (daily e weekly)"},"days":{"type":"array","items":{"type":"integer"},"description":"weekly: 0 = domingo ... 6 = sábado"},"every":{"type":"integer","description":"hours: a cada quantas horas"},"at":{"type":"string","description":"once: AAAA-MM-DD HH:MM"},"same_chat":{"type":"boolean","description":"Sempre na mesma conversa"},"id":{"type":"string","description":"delete: id da tarefa"}},"required":["action"]}"#),
     d("bot_memory", "bot", false, true, "Robô: o seu caderno de preferências, que entra no seu prompt em toda execução. add guarda uma regra curta e duradoura que o usuário pediu ou corrigiu (ex.: \"Newsletters não são importantes\"); remove apaga pelo número; list mostra. Guarde só o que vale para as próximas vezes, nunca o resultado de uma execução.",
       r#"{"type":"object","properties":{"action":{"type":"string","enum":["add","remove","list"]},"text":{"type":"string","description":"Para add: a regra, numa frase"},"n":{"type":"integer","description":"Para remove: o número da regra (de list)"}},"required":["action"]}"#),
+    d("bot_send", "bot", false, true, "Robô: passa um pedido para outro robô (pelo nome). Ele acorda com o seu pedido e posta o resultado na conversa dele; você não espera a resposta. Use só para coisas da função dele.",
+      r#"{"type":"object","properties":{"bot":{"type":"string","description":"Nome do outro robô"},"message":{"type":"string","description":"O pedido, completo e claro (ele não vê a sua conversa)"}},"required":["bot","message"]}"#),
+    d("bots_report", "bot", false, true, "Robô: o que os outros robôs fizeram: para cada um, função, se está ligado, quando acorda, execuções de hoje, o que está pendente e os últimos resultados.",
+      r#"{"type":"object","properties":{"hours":{"type":"integer","description":"Só resultados das últimas N horas (padrão 24)"},"bot":{"type":"string","description":"Só este robô"}}}"#),
     d("list_chats", "peers", false, true, "Lista as outras conversas deste projeto: id, título, se está respondendo agora e do que tratam. Use antes de send_to_chat.",
       r#"{"type":"object","properties":{}}"#),
     d("send_to_chat", "peers", false, true, "Manda uma mensagem para outra conversa do mesmo projeto, como se fosse um pedido: ela responde com o modelo, as ferramentas e o contexto dela. Use para passar uma descoberta ou decisão, pedir algo que a outra conversa já sabe ou dividir o trabalho. Com wait_reply (padrão), espera a resposta dela (até 10 min) e a devolve aqui; sem, só entrega. Escreva a mensagem completa: a outra conversa não vê esta.",
@@ -597,6 +604,9 @@ pub async fn call(app: &Arc<App>, ws: PathBuf, name: &str, args: Value, allow: &
             Ok((text, data)) => { let mut o = out(Ok((text, vec![]))); o.data = Some(data); o }
             Err(e) => out(Err(e)),
         };
+    }
+    if name == "system_status" {
+        return out(crate::monitor::status(&args).await.map(|t| (t, vec![])));
     }
     if name.starts_with("email_") && def(name).is_some() {
         return out(crate::email::tool(app, name, &args).await.map(|t| (t, vec![])));

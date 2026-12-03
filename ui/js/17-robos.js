@@ -23,7 +23,7 @@ const BOT_COLORS = ['#5b5bd6', '#0e7490', '#2f9e58', '#c2410c', '#b4366b', '#7c4
 // ferramentas que fazem sentido escolher por robô (o resto entra pelos conectores)
 const BOT_GROUPS = () => [
   ['web', L('Pesquisar e abrir páginas')], ['read', L('Ler arquivos')], ['write', L('Criar arquivos')], ['edit', L('Editar arquivos')],
-  ['email', L('Email (ler e rascunhar)')], ['shell', L('Rodar comandos')], ['browser', L('Navegador')], ['computer', L('Controlar o PC')], ['notebook', L('Caderno de notas')], ['artifact', L('Artefatos')],
+  ['email', L('Email (ler e rascunhar)')], ['monitor', L('Estado do PC')], ['shell', L('Rodar comandos')], ['browser', L('Navegador')], ['computer', L('Controlar o PC')], ['notebook', L('Caderno de notas')], ['artifact', L('Artefatos')],
 ];
 const BOT_APPROVE = () => [['sensitive', L('Perguntar antes do que muda algo'), L('Ler e pesquisar passam direto; criar, editar, apagar, enviar e rodar comandos esperam você.')], ['all', L('Perguntar antes de tudo'), L('Toda ação espera você.')], ['none', L('Nunca perguntar'), L('Ele faz tudo sozinho. Só para tarefas sem risco.')]];
 
@@ -31,7 +31,9 @@ const BOT_TEMPLATES = () => [
   { key: 'email', name: L('Leitor de email'), color: '#b4366b', role: L('Você lê os emails do usuário, separa o que importa e prepara rascunhos de resposta. Nunca envia nada.'), task: L('Veja os emails novos. Para cada um que importa, diga em uma linha de quem é e o que quer; destaque o que tem prazo ou precisa de resposta. Agrupe propaganda e newsletters numa linha só no fim. Quando a resposta for simples e óbvia, deixe um rascunho com email_draft (reply_to_uid) e avise. Não marque nada como lido.'), groups: ['email'], when: { kind: 'email', every: 2 } },
   { key: 'news', name: L('Notícias da manhã'), color: '#0e7490', role: L('Você acompanha notícias para o usuário e entrega um resumo curto e confiável.'), task: L('Pesquise as notícias mais importantes das últimas 24 horas sobre tecnologia e IA e sobre o Brasil. Entregue no máximo 8 itens, um parágrafo curto cada, com o link da fonte. Nada de rumor sem fonte.'), groups: ['web'], when: { kind: 'daily', time: '08:00' } },
   { key: 'downloads', name: L('Organizador de Downloads'), color: '#a16207', role: L('Você mantém a pasta de downloads do usuário organizada, sem apagar nada.'), task: L('Olhe a pasta de trabalho (os downloads). Separe os arquivos soltos por tipo em subpastas (Documentos, Imagens, Instaladores, Compactados, Vídeos, Outros). Nunca apague: só mova. No fim, diga o que moveu e o que achou estranho (duplicados, arquivos enormes).'), groups: ['read', 'write', 'edit', 'shell'], when: { kind: 'daily', time: '20:00' } },
-  { key: 'site', name: L('Vigia de site'), color: '#c2410c', role: L('Você confere se um site está no ar e respondendo normalmente.'), task: L('Abra https://exemplo.com e confira se carrega, quanto demora e se o conteúdo parece normal. Só escreva um alerta se algo estiver errado; se estiver tudo bem, responda apenas "OK".'), groups: ['web'], when: { kind: 'hours', every: 1 } },
+  { key: 'pc', name: L('Vigia do PC'), color: '#15803d', role: L('Você cuida do PC do usuário: avisa quando um programa fecha ou trava, quando a memória ou o disco apertam, e diz a causa provável.'), task: L('Veja o que aconteceu (está no fim do pedido). Use system_status para entender a causa: quem está gastando CPU ou memória, quanto disco sobra. Responda em até 4 linhas: o que houve, a causa provável e o que o usuário pode fazer. Não feche nem apague nada.'), groups: ['monitor'], when: { kind: 'watch', checks: [{ type: 'mem', target: '', limit: 90, mins: 3 }, { type: 'disk', target: 'C:', limit: 10 }] } },
+  { key: 'site', name: L('Vigia de site'), color: '#c2410c', role: L('Você confere se um site está no ar e respondendo normalmente.'), task: L('O site saiu do ar ou voltou (está no fim do pedido). Abra o site, confirme o que está acontecendo e diga em 2 linhas: está fora ou voltou, desde quando e o erro que aparece.'), groups: ['web'], when: { kind: 'watch', checks: [{ type: 'site', target: 'https://exemplo.com' }] } },
+  { key: 'chief', name: L('Chefe de gabinete'), color: '#334155', role: L('Você coordena os outros robôs do usuário: resume o dia deles e repassa pedidos para quem cuida de cada coisa.'), task: L('Use bots_report para ver o que os outros robôs fizeram nas últimas 24 horas. Escreva um resumo curto: o que precisa da atenção do usuário primeiro (prazos, erros, robôs parados), depois uma linha por robô. Se algo de um robô depende de outro, passe o pedido com bot_send. Não repita o que não mudou.'), groups: [], when: { kind: 'daily', time: '18:00' } },
   { key: 'blank', name: L('Robô em branco'), color: '#5b5bd6', role: '', task: '', groups: ['web'], when: null },
 ];
 
@@ -67,6 +69,7 @@ function botNote(conv, b) {
     b.task?.trim() ? L('Sua tarefa de sempre (quando acordar sem pedido específico): {0}', b.task.trim()) : '',
     L('Quando o usuário corrigir você ou disser como prefere as coisas, guarde com bot_memory (add) para seguir nas próximas vezes.'),
     mem.length ? L('## Seu caderno (o que o usuário te ensinou)\n{0}', mem.map((x, i) => `${i + 1}. ${x}`).join('\n')) : '',
+    botOthersNote(b),
   ].filter(Boolean).join('\n');
 }
 
@@ -104,6 +107,101 @@ function runBotMemory(tctx, args) {
     return { content: L('Removido: {0}', x) };
   }
   return { content: mem.length ? mem.map((x, i) => `${i + 1}. ${x}`).join('\n') : L('Caderno vazio.') };
+}
+
+/* ============================================================ robôs conversando (fase 4)
+   bot_send passa um pedido a outro robô (que acorda pelo executor e posta na conversa dele); bots_report mostra o
+   que os outros fizeram, para o Chefe de gabinete resumir o dia. Um pedido carrega quantos saltos já deu: depois de
+   3 repasses seguidos o robô não pode mais repassar (evita robôs se chamando em círculo). */
+const BOT_MAX_HOPS = 3;
+
+/** Condições do vigia: [tipo, nome, dica do alvo (null = sem alvo), limite padrão (null = sem), unidade, alvo obrigatório]. */
+const WATCH_TYPES = () => [
+  ['proc_stop', L('Programa fechou ou caiu'), L('programa (ex.: obs64)'), null, '', true],
+  ['proc_hang', L('Programa travou (não responde)'), L('programa (ex.: obs64)'), null, '', true],
+  ['proc_start', L('Programa abriu'), L('programa (ex.: steam)'), null, '', true],
+  ['cpu', L('CPU alta por alguns minutos'), L('programa (ou vazio)'), 90, '%', false],
+  ['mem', L('Memória alta'), L('programa (ou vazio)'), 90, L('% do PC, ou MB do programa'), false],
+  ['disk', L('Disco quase cheio'), L('disco (ex.: C:)'), 10, L('GB livres'), true],
+  ['site', L('Site fora do ar'), 'https://…', null, '', true],
+];
+
+function describeWatch(w) {
+  const cs = (w.checks || []).map((c) => {
+    const t = WATCH_TYPES().find((x) => x[0] === c.type);
+    return t ? (t[1] + (c.target ? ': ' + c.target : '')) : c.type;
+  });
+  return cs.length ? cs.join(' · ') : L('Quando algo acontecer');
+}
+
+function botOthersNote(b) {
+  const others = S.bots.filter((x) => x.id !== b.id);
+  if (!others.length) return '';
+  return L('## Outros robôs do usuário\n{0}\nSe algo for trabalho de outro robô, passe com bot_send(bot, message) em vez de fazer você mesmo. Para ver o que eles fizeram, use bots_report.',
+    others.map((x) => `- ${x.name}${x.on === false ? ' (' + L('desligado') + ')' : ''}: ${(x.role || '').trim() || L('sem função descrita')}`).join('\n'));
+}
+
+function botFind(name) {
+  const n = String(name || '').trim().toLowerCase();
+  return S.bots.find((x) => x.name.toLowerCase() === n) || S.bots.find((x) => x.name.toLowerCase().includes(n) && n.length >= 3);
+}
+
+async function runBotSend(tctx, args) {
+  const from = tctx.conv?.botId && S.bots.find((x) => x.id === tctx.conv.botId);
+  if (!from) return { content: L('bot_send só existe na conversa de um robô.'), isError: true };
+  const to = botFind(args.bot);
+  if (!to) return { content: L('Robô "{0}" não existe. Robôs: {1}', args.bot, S.bots.filter((x) => x.id !== from.id).map((x) => x.name).join(', ') || L('nenhum')), isError: true };
+  if (to.id === from.id) return { content: L('Esse é você.'), isError: true };
+  if (to.on === false) return { content: L('{0} está desligado. Diga ao usuário.', to.name), isError: true };
+  const text = String(args.message || '').trim();
+  if (!text) return { content: L('Passe message.'), isError: true };
+  // quantos repasses o pedido que acordou este robô já tinha
+  const trig = [...(tctx.conv.messages || [])].reverse().find((m) => m.role === 'user');
+  const hop = (trig?.botHop || 0) + 1;
+  if (hop > BOT_MAX_HOPS) return { content: L('Este pedido já passou por {0} robôs; não repasse mais. Resolva ou diga ao usuário.', BOT_MAX_HOPS), isError: true };
+  tctx.sent = (tctx.sent || 0) + 1;
+  if (tctx.sent > 5) return { content: L('Já passou 5 pedidos nesta execução. Pare e resuma.'), isError: true };
+  const c = ensureBotConv(to);
+  if (running(c) || c.bg) return { content: L('{0} está trabalhando agora. Tente de novo mais tarde ou diga ao usuário.', to.name), isError: true };
+  const content = L('Pedido do robô {0}: {1}', from.name, text);
+  c.messages.push({ role: 'user', content, parts: [{ t: 'text', v: content }], refs: [], ts: Date.now(), botFrom: from.id, botHop: hop });
+  c.updatedAt = Date.now();
+  c.bg = { state: 'queued', at: Date.now() };
+  saveConvsNow(true);
+  try {
+    await uiFlush();
+    await api('/api/jobs/start', { conv: c.id, title: to.name, origin: typeof DEV_ID !== 'undefined' ? DEV_ID : '' });
+  } catch (e) {
+    c.bg = null; saveConvsNow(true);
+    return { content: L('Não consegui acordar {0}: {1}', to.name, e.message), isError: true };
+  }
+  return { content: L('Pedido entregue a {0}. Ele vai postar o resultado na conversa dele; não precisa esperar.', to.name) };
+}
+
+function runBotsReport(tctx, args) {
+  const me = tctx.conv?.botId;
+  const hours = Math.max(1, Math.min(24 * 14, Number(args.hours) || 24));
+  const since = Date.now() - hours * 3600e3;
+  let list = S.bots.filter((x) => x.id !== me);
+  if (args.bot) { const one = botFind(args.bot); list = one ? [one] : []; }
+  if (!list.length) return { content: args.bot ? L('Robô "{0}" não existe.', args.bot) : L('Não há outros robôs.') };
+  const day = new Date().toDateString();
+  const out = list.map((b) => {
+    const c = botConv(b);
+    const st = botStatus(b)[1];
+    const runs = c?.botRuns?.day === day ? c.botRuns.n : 0;
+    const res = (c?.messages || []).filter((m) => m.role === 'assistant' && String(m.content || '').trim() && (m.t1 || m.ts || 0) >= since);
+    const pending = (c?.messages || []).filter((m) => m.role === 'tool' && !String(m.content || '').trim()).length;
+    const last = res.slice(-3).map((m) => `  · ${fmtStamp(m.t1 || m.ts)}: ${clipText(splitThink(String(m.content)).text.replace(/\s+/g, ' '), 500)}`);
+    return [
+      `## ${b.name} — ${st}${b.on === false ? ' · ' + L('desligado') : ''}`,
+      L('Função: {0}', (b.role || '').trim() || '-'),
+      L('Quando: {0} · execuções hoje: {1}{2}', b.when ? describeWhen(b.when) : L('só quando chamado'), runs, b.perDay ? '/' + b.perDay : ''),
+      pending ? L('Esperando aprovação do usuário.') : '',
+      last.length ? L('Resultados (últimas {0} h):\n{1}', hours, last.join('\n')) : L('Nada nas últimas {0} h.', hours),
+    ].filter(Boolean).join('\n');
+  });
+  return { content: out.join('\n\n') };
 }
 
 /* ---- não lidas: o que o robô postou depois da última vez que você abriu a conversa dele ---- */
@@ -172,7 +270,7 @@ function botStatus(b) {
   const c = botConv(b);
   if (b.on === false) return ['off', L('desligado')];
   if (c && (running(c) || c.bg)) return ['run', L('trabalhando')];
-  return ['idle', b.when?.kind === 'email' ? L('vigiando o email') : b.when ? L('esperando') : L('manual')];
+  return ['idle', b.when?.kind === 'email' ? L('vigiando o email') : b.when?.kind === 'watch' ? L('vigiando') : b.when ? L('esperando') : L('manual')];
 }
 
 function botList() {
@@ -217,7 +315,7 @@ function botPane(b) {
     h('div.bot-facts', null,
       h('div', null, h('span.muted', null, L('Quando')), h('b', null, botWhenText(b.when))),
       h('div', null, h('span.muted', null, L('Hoje')), h('b', null, b.perDay ? L('{0} de {1} execuções', runs, b.perDay) : L('{0} execuções', runs))),
-      h('div', null, h('span.muted', null, L('Ferramentas')), h('b', null, [...(b.groups || []).map((g) => BOT_GROUPS().find((x) => x[0] === g)?.[1] || g), ...(b.mcp || [])].join(', ') || L('nenhuma'))),
+      h('div', null, h('span.muted', null, L('Ferramentas')), h('b', null, [...(b.groups || []).map((g) => BOT_GROUPS().find((x) => x[0] === g)?.[1] || g), ...(b.mcp || [])].join(', ') || L('só caderno e outros robôs'))),
       h('div', null, h('span.muted', null, L('Aprovação')), h('b', null, BOT_APPROVE().find((x) => x[0] === (b.approve || 'sensitive'))?.[1]))),
     h('div.bot-ask', null, ask, h('button.btn.sm', { type: 'button', disabled: busy, onclick: () => { botRunNow(b, ask.value); ask.value = ''; } }, ic('send' in ICONS ? 'send' : 'play'))),
     h('div.cv-sec', null, h('div.cv-sec-label', null, L('Últimos resultados')),
@@ -273,8 +371,24 @@ function botEditDialog(b0, tpl) {
   let acct = b.when?.account || '';
   const filter = h('input.input', { value: b.when?.filter || '', placeholder: L('Filtro opcional: ana@empresa.com, fatura, boleto') });
   const mins = h('input.input', { type: 'number', min: 1, max: 60, value: b.when?.every && b.when?.kind === 'email' ? b.when.every : 2, style: { maxWidth: '80px' } });
+  // vigia: lista de condições (programa fechou, CPU alta, site fora...)
+  const checks = b.when?.kind === 'watch' ? JSON.parse(JSON.stringify(b.when.checks || [])) : [{ type: 'proc_stop', target: '' }];
+  const drawChecks = () => {
+    const rows = checks.map((c, i) => {
+      const t = WATCH_TYPES().find((x) => x[0] === c.type) || WATCH_TYPES()[0];
+      const sel = h('select.input', { style: { maxWidth: '230px' }, onchange: (e) => { c.type = e.target.value; const nt = WATCH_TYPES().find((x) => x[0] === c.type); if (nt[3] != null) c.limit = nt[3]; else delete c.limit; drawWhen(); } }, ...WATCH_TYPES().map(([v, l]) => h('option', { value: v, selected: v === c.type }, l)));
+      const tg = t[2] ? h('input.input', { value: c.target || '', placeholder: t[2], oninput: (e) => { c.target = e.target.value; } }) : null;
+      const lim = t[3] != null ? h('input.input', { type: 'number', min: 0, value: c.limit ?? t[3], style: { maxWidth: '80px' }, title: t[4], oninput: (e) => { c.limit = Number(e.target.value); } }) : null;
+      return h('div.watch-row', null, sel, tg, lim, lim ? h('span.muted.small', null, t[4]) : null,
+        h('button.icon-btn.sm', { type: 'button', title: L('Remover'), 'aria-label': L('Remover'), onclick: () => { checks.splice(i, 1); drawWhen(); } }, ic('x')));
+    });
+    return h('div.watch-list', null, ...rows,
+      h('button.btn.sm', { type: 'button', onclick: () => { checks.push({ type: 'proc_stop', target: '' }); drawWhen(); } }, ic('plus'), L('Condição')),
+      h('small.muted', null, L('O studio confere isso a cada 15 segundos (sites a cada minuto), sem usar o modelo. O robô só acorda quando uma condição passa a valer, e no máximo uma vez a cada 30 minutos por condição. Programas: use o nome do processo (obs64, chrome, steam).')));
+  };
   const drawWhen = () => {
     whenBox.replaceChildren();
+    if (kind === 'watch') { whenBox.append(drawChecks()); return; }
     if (kind === 'email') {
       const accs = S.emailAccounts || [];
       if (!accs.length) {
@@ -291,7 +405,7 @@ function botEditDialog(b0, tpl) {
     if (kind === 'weekly') whenBox.append(dayBox, h('div.inline', null, h('span', null, L('às')), time));
     if (kind === 'hours') whenBox.append(h('div.inline', null, h('span', null, L('a cada')), every, h('span', null, L('horas'))));
   };
-  const seg = h('div.seg', null, [['manual', L('Só quando eu chamar')], ['daily', L('Todo dia')], ['weekly', L('Dias da semana')], ['hours', L('A cada N horas')], ['email', L('Quando chegar email')]].map(([v, l]) => h('button', { type: 'button', class: kind === v ? 'on' : '', onclick: (e) => { kind = v; e.currentTarget.parentElement.querySelectorAll('button').forEach((x) => x.classList.remove('on')); e.currentTarget.classList.add('on'); drawWhen(); } }, l)));
+  const seg = h('div.seg', null, [['manual', L('Só quando eu chamar')], ['daily', L('Todo dia')], ['weekly', L('Dias da semana')], ['hours', L('A cada N horas')], ['email', L('Quando chegar email')], ['watch', L('Quando algo acontecer')]].map(([v, l]) => h('button', { type: 'button', class: kind === v ? 'on' : '', onclick: (e) => { kind = v; e.currentTarget.parentElement.querySelectorAll('button').forEach((x) => x.classList.remove('on')); e.currentTarget.classList.add('on'); drawWhen(); } }, l)));
   drawWhen();
   if (!S.emailAccounts) loadEmailAccounts().then(() => { if (kind === 'email') drawWhen(); });
   // ferramentas e conectores
@@ -327,8 +441,14 @@ function botEditDialog(b0, tpl) {
           if (!(S.emailAccounts || []).length) { toast(L('Adicione uma conta de email primeiro.'), 'err'); return; }
           gset.add('email');
         }
+        if (kind === 'watch') {
+          const ok = checks.filter((c) => { const t = WATCH_TYPES().find((x) => x[0] === c.type); return t && (!t[5] || String(c.target || '').trim()); });
+          if (!ok.length) { toast(L('Escreva pelo menos uma condição completa (o programa, o disco ou o site).'), 'err'); return; }
+          checks.splice(0, checks.length, ...ok);
+          if (checks.some((c) => c.type !== 'site')) gset.add('monitor');
+        }
         Object.assign(b, { name: nm, role: role.value.trim(), task: task.value.trim(), groups: [...gset], mcp: [...mset], approve, perDay: Math.max(0, Number(perDay.value) || 0), modelId: model.value || null });
-        b.when = kind === 'manual' ? null : { kind, ...(kind === 'daily' || kind === 'weekly' ? { time: time.value || '08:00' } : {}), ...(kind === 'weekly' ? { days: [...days].sort() } : {}), ...(kind === 'hours' ? { every: Math.max(1, Math.min(720, Number(every.value) || 6)), from: b0?.when?.kind === 'hours' ? b0.when.from : Date.now() } : {}), ...(kind === 'email' ? { account: acct, filter: filter.value.trim(), every: Math.max(1, Math.min(60, Number(mins.value) || 2)) } : {}) };
+        b.when = kind === 'manual' ? null : { kind, ...(kind === 'daily' || kind === 'weekly' ? { time: time.value || '08:00' } : {}), ...(kind === 'weekly' ? { days: [...days].sort() } : {}), ...(kind === 'hours' ? { every: Math.max(1, Math.min(720, Number(every.value) || 6)), from: b0?.when?.kind === 'hours' ? b0.when.from : Date.now() } : {}), ...(kind === 'email' ? { account: acct, filter: filter.value.trim(), every: Math.max(1, Math.min(60, Number(mins.value) || 2)) } : {}), ...(kind === 'watch' ? { checks: checks.map((c) => ({ ...c, target: String(c.target || '').trim() })) } : {}) };
         const i = S.bots.findIndex((x) => x.id === b.id);
         if (i >= 0) S.bots[i] = b; else S.bots.push(b);
         const c = ensureBotConv(b);
