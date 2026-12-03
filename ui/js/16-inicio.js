@@ -44,6 +44,15 @@ async function init() {
   $('#ws-newtab').innerHTML = svg('plus');
   $('#ws-newtab').addEventListener('click', (e) => newTabMenu(e.currentTarget));
   $('#ws-refresh').innerHTML = svg('refresh');
+  // abas do painel: ícone sempre, nome só na aba aberta (cabe num painel estreito)
+  const WS_TAB_IC = { files: 'folder', activity: 'list', notebook: 'book', artifact: 'eye', results: 'sparkles' };
+  $$('.ws-tabs button[data-tab]').forEach((b) => {
+    const ico = WS_TAB_IC[b.dataset.tab]; if (!ico) return;
+    const t = b.textContent.trim();
+    b.title = t; b.setAttribute('aria-label', t);
+    b.replaceChildren(h('span.wt-i', { html: svg(ico) }), h('span.wt-l', null, t));
+  });
+  initWsResize();
   $('#ws-open').innerHTML = svg('external');
   $('.drop-icon').innerHTML = svg('pin');
   $('#plus-btn').innerHTML = svg('plus');
