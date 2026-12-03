@@ -114,6 +114,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/schedules/state", get(sched_state))
         .route("/api/schedules/run", post(sched_run))
         .route("/api/os-notify", post(os_notify))
+        .route("/api/image/test", post(image_test))
         .route("/api/telegram", get(tg_status))
         .route("/api/telegram/token", post(tg_token))
         .route("/api/telegram/remove", post(tg_remove))
@@ -1279,6 +1280,9 @@ async fn os_notify(State(app): S, b: Bytes) -> Res {
         return ok(json!({ "shown": true, "push": true }));
     }
     ok(crate::osnotify::show(st(&v, "title"), st(&v, "body"), v["quiet"].as_bool() == Some(true)).await)
+}
+async fn image_test(State(app): S, b: Bytes) -> Res {
+    ok(crate::imgtools::test(&app, &body(&b)).await.map_err(bad)?)
 }
 async fn tg_status(State(app): S) -> Res {
     ok(crate::tg::status(&app))

@@ -356,23 +356,26 @@ fn image_edit(ws: &Path, args: &Value) -> Result<(String, Value), String> {
 
 /* ---------------------------------------------------------------- FLUX na NVIDIA */
 
-/// A chave da NVIDIA (a API externa cujo endereço é da NVIDIA).
-fn nvidia_key(app: &App) -> Result<String, String> {
+/// O serviço de IA de imagem escolhido (nada implícito): a interface manda em `_image` {provider, api}, do robô ou
+/// de Configurações › Ferramentas. Devolve a chave da API externa escolhida.
+fn ai_key(app: &App, args: &Value) -> Result<String, String> {
+    let c = &args["_image"];
+    let provider = c["provider"].as_str().unwrap_or("none");
+    if provider != "nvidia" {
+        return Err(L!("A IA de imagem não está configurada. No robô: Editar › Imagens com IA. No chat: Configurações › Ferramentas › Imagens com IA.", "AI imaging isn't configured. For a bot: Edit › AI images. In chat: Settings › Tools › AI images.").into());
+    }
+    let id = c["api"].as_str().unwrap_or("");
     let cfg = app.cfg();
-    cfg.api_providers
-        .iter()
-        .filter(|p| p.base.contains("nvidia.com"))
-        .flat_map(|p| std::iter::once(p.key.clone()).chain(p.keys.iter().cloned()))
-        .find(|k| !k.trim().is_empty())
-        .ok_or_else(|| L!("Nenhuma API da NVIDIA em Configurações › API externa. Adicione uma com a sua chave nvapi-... (a mesma serve para o FLUX).", "No NVIDIA API in Settings › External API. Add one with your nvapi-... key (the same key works for FLUX).").into())
+    let p = cfg.api_providers.iter().find(|p| p.id == id).ok_or(L!("A API escolhida para a IA de imagem não existe mais. Escolha outra em Imagens com IA.", "The API chosen for AI images no longer exists. Pick another one under AI images."))?;
+    std::iter::once(p.key.clone()).chain(p.keys.iter().cloned()).find(|k| !k.trim().is_empty()).ok_or_else(|| LF!("A API \"{}\" não tem chave. Cole a chave em Configurações › API externa.", "The API \"{}\" has no key. Paste the key in Settings › External API.", p.name))
 }
 
 fn genai_base() -> String {
     std::env::var("STUDIO_NVIDIA_GENAI").unwrap_or_else(|_| "https://ai.api.nvidia.com/v1/genai".into())
 }
 
-async fn flux(app: &App, model: &str, body: Value, extra_header: Option<(&str, String)>) -> Result<Vec<u8>, String> {
-    let key = nvidia_key(app)?;
+async fn flux(app: &App, key: &str, model: &str, body: Value, extra_header: Option<(&str, String)>) -> Result<Vec<u8>, String> {
+    let key = key.to_string();
     let mut rq = app
         .http
         .post(format!("{}/black-forest-labs/{model}", genai_base()))
@@ -435,7 +438,8 @@ async fn image_generate(app: &App, ws: &Path, args: &Value) -> Result<(String, V
         body["mode"] = json!("base");
         body["cfg_scale"] = json!(3.5);
     }
-    let bytes = flux(app, model, body, None).await?;
+    let key = ai_key(app, args)?;
+    let bytes = flux(app, &key, model, body, None).await?;
     let slug: String = prompt.chars().filter(|c| c.is_alphanumeric() || *c == ' ').take(30).collect::<String>().trim().replace(' ', "-").to_lowercase();
     let out = output_path(ws, &format!("gerada-{}", if slug.is_empty() { "imagem".into() } else { slug }), "jpg")?;
     std::fs::write(&out, &bytes).map_err(|e| e.to_string())?;
@@ -443,8 +447,8 @@ async fn image_generate(app: &App, ws: &Path, args: &Value) -> Result<(String, V
 }
 
 /// Sobe a imagem como "asset" da NVIDIA (para modelos que não aceitam a imagem direto no pedido).
-async fn nvcf_asset(app: &App, bytes: &[u8]) -> Result<String, String> {
-    let key = nvidia_key(app)?;
+async fn nvcf_asset(app: &App, key: &str, bytes: &[u8]) -> Result<String, String> {
+    let key = key.to_string();
     let desc = "llama-studio";
     let r = app
         .http
@@ -478,6 +482,7 @@ async fn nvcf_asset(app: &App, bytes: &[u8]) -> Result<String, String> {
 }
 
 async fn image_ai_edit(app: &App, ws: &Path, args: &Value) -> Result<(String, Value), String> {
+    let key = ai_key(app, args)?;
     let src = input_path(ws, args["path"].as_str().unwrap_or(""))?;
     let prompt = args["prompt"].as_str().unwrap_or("").trim().to_string();
     if prompt.is_empty() {
@@ -491,11 +496,11 @@ async fn image_ai_edit(app: &App, ws: &Path, args: &Value) -> Result<(String, Va
     let body = |image: String| json!({ "prompt": prompt, "image": image, "aspect_ratio": "match_input_image", "steps": 30, "cfg_scale": 3.5, "seed": args["seed"].as_u64().unwrap_or(0) });
     let inline = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&png));
     // 1º: a imagem direto no pedido; se a NVIDIA recusar, 2º: pelo envio de "asset"
-    let bytes = match flux(app, "flux.1-kontext-dev", body(inline), None).await {
+    let bytes = match flux(app, &key, "flux.1-kontext-dev", body(inline), None).await {
         Ok(b) => b,
         Err(e1) if e1.starts_with("NVIDIA 4") => {
-            let id = nvcf_asset(app, &png).await.map_err(|e2| format!("{e1} / {e2}"))?;
-            flux(app, "flux.1-kontext-dev", body(format!("data:image/png;asset_id,{id}")), Some(("NVCF-INPUT-ASSET-REFERENCES", id.clone()))).await.map_err(|e2| format!("{e1} / {e2}"))?
+            let id = nvcf_asset(app, &key, &png).await.map_err(|e2| format!("{e1} / {e2}"))?;
+            flux(app, &key, "flux.1-kontext-dev", body(format!("data:image/png;asset_id,{id}")), Some(("NVCF-INPUT-ASSET-REFERENCES", id.clone()))).await.map_err(|e2| format!("{e1} / {e2}"))?
         }
         Err(e) => return Err(e),
     };
@@ -503,6 +508,14 @@ async fn image_ai_edit(app: &App, ws: &Path, args: &Value) -> Result<(String, Va
     let out = output_path(ws, &format!("{stem}-ia"), "jpg")?;
     std::fs::write(&out, &bytes).map_err(|e| e.to_string())?;
     Ok((LF!("Imagem editada com IA (FLUX Kontext) e salva em {}. A original não foi mudada. Confira o resultado: a IA pode mudar detalhes que não foram pedidos.", "Image edited with AI (FLUX Kontext) and saved to {}. The original was not changed. Check the result: the AI may change details that weren't asked for.", out.display()), json!({ "image": out.to_string_lossy() })))
+}
+
+/// Botão "Testar" de Imagens com IA: gera uma imagem pequena e devolve para a interface mostrar.
+pub async fn test(app: &App, v: &Value) -> Result<Value, String> {
+    let key = ai_key(app, &json!({ "_image": v }))?;
+    let t0 = std::time::Instant::now();
+    let bytes = flux(app, &key, "flux.1-schnell", json!({ "prompt": "a red apple on a white table, studio photo", "width": 768, "height": 768, "steps": 4, "seed": 0 }), None).await?;
+    Ok(json!({ "ok": true, "ms": t0.elapsed().as_millis() as u64, "image": format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(&bytes)) }))
 }
 
 pub async fn tool(app: &Arc<App>, ws: &Path, name: &str, args: &Value) -> Result<(String, Value), String> {

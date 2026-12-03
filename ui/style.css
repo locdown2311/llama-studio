@@ -2985,3 +2985,9 @@ details.cv-try.live > summary .cv-step-ico { color: var(--accent); }
   .mail-acc { flex-wrap: wrap; }
 }
 @keyframes sheet-up { from { transform: translateY(24px); opacity: .6; } to { transform: none; opacity: 1; } }
+
+/* imagens com IA */
+.imgai { display: flex; flex-direction: column; gap: 10px; }
+.imgai-out { display: flex; align-items: center; gap: 10px; }
+.imgai-out:empty { display: none; }
+.imgai-thumb { width: 72px; height: 72px; border-radius: 8px; object-fit: cover; border: 1px solid var(--line); }

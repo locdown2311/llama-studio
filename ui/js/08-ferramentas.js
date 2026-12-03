@@ -190,6 +190,8 @@ async function execTool(name, args, info, tctx, tmsg) {
       tctx.conv.extraTools = [...new Set([...(tctx.conv.extraTools || []), ...r.tools.map((t) => t.name)])];
       return { content: L('Carregadas para os próximos passos:\n') + r.tools.map((t) => `- ${t.name} (${t.server}): ${t.description}`).join('\n'), isError: false };
     }
+    // IA de imagem: o serviço escolhido (do robô ou de Configurações) vai junto; nada é adivinhado no servidor
+    if (/^image_(generate|ai_edit)$/.test(name) && args && typeof args === 'object') args = { ...args, _image: imageAiCfg(tctx.conv) };
     const body = { name, arguments: typeof args === 'string' ? args : JSON.stringify(args ?? {}), allow: allowOf(tctx), ws: tctx.ws };
     // ponto de restauração: o servidor guarda o arquivo antes de mexer
     const owner = tmsg?._cpOwner || tmsg;

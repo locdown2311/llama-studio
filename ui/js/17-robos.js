@@ -34,7 +34,7 @@ const BOT_TEMPLATES = () => [
   { key: 'pc', name: L('Vigia do PC'), color: '#15803d', role: L('Você cuida do PC do usuário: avisa quando um programa fecha ou trava, quando a memória ou o disco apertam, e diz a causa provável.'), task: L('Veja o que aconteceu (está no fim do pedido). Use system_status para entender a causa: quem está gastando CPU ou memória, quanto disco sobra. Responda em até 4 linhas: o que houve, a causa provável e o que o usuário pode fazer. Não feche nem apague nada.'), groups: ['monitor'], when: { kind: 'watch', checks: [{ type: 'mem', target: '', limit: 90, mins: 3 }, { type: 'disk', target: 'C:', limit: 10 }] } },
   { key: 'site', name: L('Vigia de site'), color: '#c2410c', role: L('Você confere se um site está no ar e respondendo normalmente.'), task: L('O site saiu do ar ou voltou (está no fim do pedido). Abra o site, confirme o que está acontecendo e diga em 2 linhas: está fora ou voltou, desde quando e o erro que aparece.'), groups: ['web'], when: { kind: 'watch', checks: [{ type: 'site', target: 'https://exemplo.com' }] } },
   { key: 'chief', name: L('Chefe de gabinete'), color: '#334155', role: L('Você coordena os outros robôs do usuário: resume o dia deles e repassa pedidos para quem cuida de cada coisa.'), task: L('Use bots_report para ver o que os outros robôs fizeram nas últimas 24 horas. Escreva um resumo curto: o que precisa da atenção do usuário primeiro (prazos, erros, robôs parados), depois uma linha por robô. Se algo de um robô depende de outro, passe o pedido com bot_send. Não repita o que não mudou.'), groups: [], when: { kind: 'daily', time: '18:00' } },
-  { key: 'imgedit', name: L('Editor de imagem'), color: '#9333ea', role: L('Você edita e cria imagens para o usuário. Para cortar, redimensionar, girar, ajustar cores, escrever texto, converter ou comprimir use image_edit (exato e sem custo). Para trocar fundo, apagar ou acrescentar coisas, mudar estilo use image_ai_edit; para criar do zero, image_generate (prompts em inglês). A imagem que o usuário mandou aparece em [Caminhos referenciados]. Entregue o arquivo pronto e diga em uma linha o que fez.'), task: '', groups: ['image'], when: null },
+  { key: 'imgedit', name: L('Editor de imagem'), color: '#9333ea', role: L('Você edita e cria imagens para o usuário. Para cortar, redimensionar, girar, ajustar cores, escrever texto, converter ou comprimir use image_edit (exato e sem custo). Para trocar fundo, apagar ou acrescentar coisas, mudar estilo use image_ai_edit; para criar do zero, image_generate (prompts em inglês). A imagem que o usuário mandou aparece em [Caminhos referenciados]. Entregue o arquivo pronto e diga em uma linha o que fez.'), task: '', groups: ['image'], imageAi: { provider: 'none' }, when: null },
   { key: 'blank', name: L('Robô em branco'), color: '#5b5bd6', role: '', task: '', groups: ['web'], when: null },
 ];
 
@@ -109,6 +109,59 @@ function runBotMemory(tctx, args) {
     return { content: L('Removido: {0}', x) };
   }
   return { content: mem.length ? mem.map((x, i) => `${i + 1}. ${x}`).join('\n') : L('Caderno vazio.') };
+}
+
+/* ============================================================ imagens com IA (configuração explícita)
+   Gerar e editar com IA precisam de um serviço escolhido de propósito: no robô (Editar › Imagens com IA) ou, no chat,
+   em Configurações › Ferramentas. Sem escolha, o robô só faz as edições no PC (image_edit). */
+const IMAGE_AI = () => [['none', L('Desligada (só edições no PC)')], ['nvidia', L('NVIDIA FLUX (gerar e editar)')]];
+
+function imageAiCfg(conv) {
+  const b = conv ? botOf(conv) : null;
+  return (b ? b.imageAi : S.settings.imageAi) || { provider: 'none' };
+}
+function imageAiReady(c) {
+  return !!c && c.provider === 'nvidia' && !!c.api && (S.info.apis || []).some((a) => a.id === c.api);
+}
+function imageAiLabel(c) {
+  if (!c || c.provider === 'none' || !c.provider) return L('desligada');
+  const a = (S.info.apis || []).find((x) => x.id === c.api);
+  return a ? L('NVIDIA FLUX · API "{0}"', a.name || a.id) : L('NVIDIA FLUX · escolha a API');
+}
+
+/** Caixa de configuração: serviço, qual API (chave) e um botão para testar de verdade. `cfg` é alterado no lugar. */
+function imageAiBox(cfg, onChange) {
+  const box = h('div.imgai');
+  const draw = () => {
+    box.replaceChildren();
+    const seg = h('div.seg', null, IMAGE_AI().map(([v, l]) => h('button', { type: 'button', class: (cfg.provider || 'none') === v ? 'on' : '', onclick: () => { cfg.provider = v; if (v === 'none') delete cfg.api; onChange?.(cfg); draw(); } }, l)));
+    box.append(seg);
+    if ((cfg.provider || 'none') === 'none') {
+      box.append(h('small.muted', null, L('Cortar, redimensionar, girar, cores, texto, converter e comprimir funcionam sem nada disso, no próprio PC.')));
+      return;
+    }
+    const nv = (S.info.apis || []).filter((a) => /nvidia\.com/.test(a.base || ''));
+    if (!nv.length) {
+      box.append(h('div.mail-err', null, L('Nenhuma API da NVIDIA em Configurações › API externa. Adicione uma (NVIDIA NIM) com a sua chave nvapi-... e volte aqui.')),
+        h('div.inline', null, h('button.btn.sm', { type: 'button', onclick: () => { $$('.modal-back').forEach((x) => x.remove()); openSettings('api'); } }, ic('plus'), L('Abrir API externa'))));
+      return;
+    }
+    if (!nv.some((a) => a.id === cfg.api)) { cfg.api = nv[0].id; onChange?.(cfg); }
+    const sel = h('select.input', { onchange: (e) => { cfg.api = e.target.value; onChange?.(cfg); out.replaceChildren(); } }, ...nv.map((a) => h('option', { value: a.id, selected: a.id === cfg.api }, (a.name || a.id) + (a.hasKey === false ? ' — ' + L('sem chave') : ''))));
+    const out = h('div.imgai-out');
+    const test = h('button.btn.sm', { type: 'button', onclick: async () => {
+      test.disabled = true; out.replaceChildren(h('span.muted.small', null, L('Gerando uma imagem de teste…')));
+      try {
+        const r = await api('/api/image/test', { provider: cfg.provider, api: cfg.api });
+        out.replaceChildren(h('img.imgai-thumb', { src: r.image, alt: '' }), h('span.small', null, L('Funcionou ({0} s).', (r.ms / 1000).toFixed(1))));
+      } catch (e) { out.replaceChildren(h('div.mail-err', null, e.message)); }
+      test.disabled = false;
+    } }, ic('play'), L('Testar'));
+    box.append(h('div.field', null, h('label', null, L('Chave usada (API externa)')), sel, h('small', null, L('A mesma chave nvapi-... da NVIDIA serve para os modelos de conversa e para o FLUX. Gerar usa o FLUX schnell (ou dev, na qualidade alta); editar usa o FLUX Kontext.'))),
+      h('div.inline', null, test), out);
+  };
+  draw();
+  return box;
 }
 
 /* ============================================================ robôs conversando (fase 4)
@@ -399,7 +452,8 @@ function botPane(b) {
       h('div', null, h('span.muted', null, L('Quando')), h('b', null, botWhenText(b.when))),
       h('div', null, h('span.muted', null, L('Hoje')), h('b', null, b.perDay ? L('{0} de {1} execuções', runs, b.perDay) : L('{0} execuções', runs))),
       h('div', null, h('span.muted', null, L('Ferramentas')), h('b', null, [...(b.groups || []).map((g) => BOT_GROUPS().find((x) => x[0] === g)?.[1] || g), ...(b.mcp || [])].join(', ') || L('só caderno e outros robôs'))),
-      h('div', null, h('span.muted', null, L('Aprovação')), h('b', null, BOT_APPROVE().find((x) => x[0] === (b.approve || 'sensitive'))?.[1]))),
+      h('div', null, h('span.muted', null, L('Aprovação')), h('b', null, BOT_APPROVE().find((x) => x[0] === (b.approve || 'sensitive'))?.[1])),
+      (b.groups || []).includes('image') ? h('div', null, h('span.muted', null, L('Imagens com IA')), h('b', null, imageAiLabel(b.imageAi))) : null),
     h('div.bot-ask', null, ask, h('button.btn.sm', { type: 'button', disabled: busy, onclick: () => { botRunNow(b, ask.value); ask.value = ''; } }, ic('send' in ICONS ? 'send' : 'play'))),
     h('div.cv-sec', null, h('div.cv-sec-label', null, L('Últimos resultados')),
       msgs.length ? h('div.bot-results', null, ...msgs.slice(-4).reverse().map((m) => {
@@ -493,7 +547,9 @@ function botEditDialog(b0, tpl) {
   if (!S.emailAccounts) loadEmailAccounts().then(() => { if (kind === 'email') drawWhen(); });
   // ferramentas e conectores
   const gset = new Set(b.groups || []);
-  const gBox = h('div.bot-checks', null, ...BOT_GROUPS().map(([g, l]) => h('label.kb-on', null, h('input', { type: 'checkbox', checked: gset.has(g), onchange: (e) => { e.target.checked ? gset.add(g) : gset.delete(g); } }), h('span', null, l))));
+  const imgCfg = { provider: 'none', ...(b.imageAi || {}) };
+  const imgRow = h('div.field', { hidden: !gset.has('image') }, h('label', null, L('Imagens com IA')), imageAiBox(imgCfg), h('small', null, L('Para trocar fundo, apagar ou acrescentar coisas, mudar estilo e criar imagens do zero.')));
+  const gBox = h('div.bot-checks', null, ...BOT_GROUPS().map(([g, l]) => h('label.kb-on', null, h('input', { type: 'checkbox', checked: gset.has(g), onchange: (e) => { e.target.checked ? gset.add(g) : gset.delete(g); imgRow.hidden = !gset.has('image'); } }), h('span', null, l))));
   const mset = new Set(b.mcp || []);
   const mBox = S.mcp.length ? h('div.bot-checks', null, ...S.mcp.map((s) => h('label.kb-on', null, h('input', { type: 'checkbox', checked: mset.has(s.name), onchange: (e) => { e.target.checked ? mset.add(s.name) : mset.delete(s.name); } }), h('span', null, s.name + (s.status === 'connected' ? '' : ' (' + L('desconectado') + ')'))))) : h('small.muted', null, L('Nenhum conector configurado. Conectores (MCP) dão acesso a serviços como email, agenda e Slack.'));
   let approve = b.approve || 'sensitive';
@@ -513,6 +569,7 @@ function botEditDialog(b0, tpl) {
       row(L('Tarefa de quando acorda'), task),
       row(L('Quando'), h('div', null, seg, whenBox), L('Com horário, ele roda em segundo plano mesmo com a janela fechada (o studio precisa estar aberto na bandeja).')),
       row(L('Ferramentas'), gBox, L('Só o que a função pede. Um robô de notícias não precisa rodar comandos.')),
+      imgRow,
       row(L('Conectores'), mBox),
       row(L('Aprovação'), apBox),
       row(L('Avisos quando terminar'), avisos),
@@ -534,7 +591,7 @@ function botEditDialog(b0, tpl) {
           checks.splice(0, checks.length, ...ok);
           if (checks.some((c) => c.type !== 'site')) gset.add('monitor');
         }
-        Object.assign(b, { name: nm, role: role.value.trim(), task: task.value.trim(), groups: [...gset], mcp: [...mset], approve, perDay: Math.max(0, Number(perDay.value) || 0), modelId: model.value || null, notify: ntf.checked, telegram: tgo.checked });
+        Object.assign(b, { name: nm, role: role.value.trim(), task: task.value.trim(), groups: [...gset], mcp: [...mset], approve, perDay: Math.max(0, Number(perDay.value) || 0), modelId: model.value || null, notify: ntf.checked, telegram: tgo.checked, imageAi: gset.has('image') ? { ...imgCfg } : undefined });
         b.when = kind === 'manual' ? null : { kind, ...(kind === 'daily' || kind === 'weekly' ? { time: time.value || '08:00' } : {}), ...(kind === 'weekly' ? { days: [...days].sort() } : {}), ...(kind === 'hours' ? { every: Math.max(1, Math.min(720, Number(every.value) || 6)), from: b0?.when?.kind === 'hours' ? b0.when.from : Date.now() } : {}), ...(kind === 'email' ? { account: acct, filter: filter.value.trim(), every: Math.max(1, Math.min(60, Number(mins.value) || 2)) } : {}), ...(kind === 'watch' ? { checks: checks.map((c) => ({ ...c, target: String(c.target || '').trim() })) } : {}) };
         const i = S.bots.findIndex((x) => x.id === b.id);
         if (i >= 0) S.bots[i] = b; else S.bots.push(b);

@@ -88,9 +88,11 @@ function renderSettings() {
     wsKeyF, wsUrlF,
     sw(L('Conferir as afirmações da pesquisa'), L('Depois de uma resposta que usou a web, outro modelo confere cada afirmação contra as páginas lidas e aponta o que ficou sem fonte. Usa a API do auditor (ou o modelo da conversa).'), st.verifyClaims !== false, (v) => put({ verifyClaims: v })));
 
+  const imgAi = { provider: 'none', ...(st.imageAi || {}) };
   section('tools', L('Ferramentas'), 'hammer', L('O que o modelo pode usar. Também dá para ligar e desligar pela barra do chat.'),
     toolGrid,
     webGroup,
+    group(L('Imagens com IA'), imageAiBox(imgAi, (c) => put({ imageAi: { ...c } })), h('small.muted', null, L('Vale para o chat, com a ferramenta Imagens ligada. Cada robô escolhe o seu em Robôs › Editar.'))),
     group(L('Limites'),
       h('div.row', null,
         field(L('Passos com ferramentas por resposta'), input('input.input', { value: st.maxSteps, inputmode: 'numeric' }, (x) => put({ maxSteps: Number(x.value) || 40 })), L('Limite base. Se a tarefa está avançando (lista de tarefas, arquivos alterados), o studio dá mais passos sozinho, até 3 vezes isso. Repetições sem resultado novo são interrompidas antes.')),

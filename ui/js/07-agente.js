@@ -415,6 +415,8 @@ async function runAgent(conv) {
       ? [...(bot.groups || []).filter((g) => TOOL_GROUPS.includes(g)), 'bot']
       : [...new Set([...enabledGroups(), ...(au.groups || [])])].filter((g) => TOOL_GROUPS.includes(g) && !(au.block || []).includes(g) && !(g === 'ask' && conv.noAsk));
     if (bot) { act.mcp = [...(bot.mcp || [])]; act.skills = [...(bot.skills || [])]; }
+    // gerar e editar com IA só entram com um serviço escolhido (Imagens com IA)
+    { const gi = groups.indexOf('image_ai'); if (gi >= 0) groups.splice(gi, 1); if (groups.includes('image') && imageAiReady(imageAiCfg(conv))) groups.push('image_ai'); }
     // conversa de um projeto de vídeo: a equipe escreve as cenas (video_scenes)
     if (projectOf(conv)?.video && !groups.includes('video')) groups.push('video');
     // coordenador: os trabalhadores usam todos os grupos; ele mesmo fica só com ler, pesquisar e o quadro
