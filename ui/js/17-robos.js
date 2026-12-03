@@ -221,9 +221,16 @@ function botPane(b) {
       h('div', null, h('span.muted', null, L('Aprovação')), h('b', null, BOT_APPROVE().find((x) => x[0] === (b.approve || 'sensitive'))?.[1]))),
     h('div.bot-ask', null, ask, h('button.btn.sm', { type: 'button', disabled: busy, onclick: () => { botRunNow(b, ask.value); ask.value = ''; } }, ic('send' in ICONS ? 'send' : 'play'))),
     h('div.cv-sec', null, h('div.cv-sec-label', null, L('Últimos resultados')),
-      msgs.length ? h('div.bot-results', null, ...msgs.slice(-4).reverse().map((m) => h('div.bot-result', null,
-        h('div.muted.small', null, fmtStamp(m.t1 || m.ts || c.updatedAt)),
-        h('div.md', { html: md(clipText(splitThink(String(m.content)).text, 900)) }))))
+      msgs.length ? h('div.bot-results', null, ...msgs.slice(-4).reverse().map((m) => {
+        // resultado longo: aparece inteiro (sem cortar o markdown no meio), recolhido até você abrir
+        const text = splitThink(String(m.content)).text;
+        const long = text.length > 900 || text.split('\n').length > 18;
+        const key = m.ts || m.t1 || text.length;
+        const shut = long && !BOT_OPEN.has(key);
+        const body = h('div.md' + (shut ? '.bot-clip' : ''), { html: md(text) });
+        const more = long ? h('button.link.small', { type: 'button', onclick: () => { const c2 = body.classList.toggle('bot-clip'); c2 ? BOT_OPEN.delete(key) : BOT_OPEN.add(key); more.textContent = c2 ? L('Mostrar tudo') : L('Mostrar menos'); } }, shut ? L('Mostrar tudo') : L('Mostrar menos')) : null;
+        return h('div.bot-result', null, h('div.muted.small', null, fmtStamp(m.t1 || m.ts || c.updatedAt)), body, more);
+      }))
         : h('div.muted.small', null, L('Ainda não trabalhou. Clique em Rodar agora para ver como ele se sai.'))),
     h('div.cv-sec', null, h('div.cv-sec-label', null, L('Caderno'), h('span.muted', null, ' · ' + L('o que você ensinou; entra em toda execução'))),
       mem.length ? h('ol.bot-mem', null, ...mem.map((x, i) => h('li', null, h('span', null, x), h('button.icon-btn.sm', { type: 'button', title: L('Esquecer'), onclick: () => { mem.splice(i, 1); saveConvs(); renderBotsPage(); } }, ic('x')))))
@@ -345,6 +352,9 @@ async function loadEmailAccounts() {
   try { S.emailAccounts = await api('/api/email/accounts'); } catch { S.emailAccounts = S.emailAccounts || []; }
   return S.emailAccounts;
 }
+
+// resultados longos que você abriu (continuam abertos quando a tela redesenha)
+const BOT_OPEN = new Set();
 
 function emailAccountsDialog(onChange) {
   let kind = 'gmail';

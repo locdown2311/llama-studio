@@ -3420,4 +3420,5 @@ const I18N_EN = {
   "Marcou": "Marked",
   "No Outlook.com › Configurações › Email › Encaminhamento e IMAP, ative o IMAP.": "In Outlook.com › Settings › Email › Forwarding and IMAP, turn IMAP on.",
   "Se o Azure disser que a conta não tem diretório, crie a conta gratuita do Azure com o mesmo login e tente de novo.": "If Azure says the account has no directory, create the free Azure account with the same sign-in and try again.",
+  "Mostrar menos": "Show less",
 };

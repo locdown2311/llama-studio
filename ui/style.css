@@ -154,7 +154,7 @@ svg { display: block; flex: none; width: 16px; height: 16px; }
 /* ------------------------------------------------------------ geral */
 .view { display: none; flex: 1; min-width: 0; }
 .view.active { display: flex; }
-#view-skills.active, #view-mcp.active, #view-settings.active, #view-server.active, #view-personas.active, #view-tools.active, #view-calendar.active, #view-procs.active, #view-artifacts.active, #view-coord.active { overflow-y: auto; }
+#view-skills.active, #view-mcp.active, #view-settings.active, #view-server.active, #view-personas.active, #view-tools.active, #view-calendar.active, #view-procs.active, #view-artifacts.active, #view-coord.active, #view-bots.active { overflow-y: auto; }
 
 .btn {
   display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 13px;
@@ -2926,3 +2926,6 @@ details.cv-try.live > summary .cv-step-ico { color: var(--accent); }
 .mail-code-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .mail-code-big { font-size: 22px; letter-spacing: 3px; padding: 6px 12px; border-radius: 8px; background: var(--hover); font-weight: 600; }
 .mail-dlg a { color: var(--accent); }
+
+.bot-clip { max-height: 320px; overflow: hidden; -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
+.bot-result button.link { margin-top: 4px; padding-left: 0; }
