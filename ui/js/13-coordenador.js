@@ -535,18 +535,99 @@ function coordMsgDialog(conv, t) {
 }
 
 /** Detalhe de uma tarefa: pedido, cada tentativa (quem, passos, relatório) e a revisão. */
+/* Detalhe de uma tarefa: primeiro o que importa (situação, resultado, veredito da revisão), depois o pedido e os
+   recados, e por fim cada tentativa como um bloco fechado com o resumo dos passos ("12 passos · 5 leituras · 2
+   edições"); o passo a passo, em português, fica a um clique. Atualiza sozinho enquanto a tarefa roda. */
+const COORD_MODAL_OPEN = new Set();
 function coordTaskModal(conv, t) {
+  const box = h('div.cv-modal');
+  const draw = () => {
+    const keepScroll = box.closest('.modal-body')?.scrollTop;
+    box.replaceChildren(...coordTaskBody(conv, t).filter(Boolean));
+    if (keepScroll != null) box.closest('.modal-body').scrollTop = keepScroll;
+  };
+  draw();
+  let timer = null;
+  const m = modal({ title: `${t.id} · ${t.title}`, wide: true, body: box, foot: coordCardActs(conv, t), onClose: () => clearInterval(timer) });
+  // enquanto roda, os passos e o relatório chegam: redesenha (o que você abriu continua aberto)
+  timer = setInterval(() => { if (!m.el.isConnected) return clearInterval(timer); if (t.status === 'rodando' || running(conv)) draw(); }, 1500);
+}
+
+function coordStepCounts(steps) {
+  const c = { n: 0, read: 0, edit: 0, cmd: 0, web: 0, err: 0, msg: 0 };
+  for (const st of steps || []) {
+    c.n++;
+    const n = st.name || '';
+    if (st.status === 'error') c.err++;
+    if (/^(read_file|list_directory|search_files|recall_history)$/.test(n)) c.read++;
+    else if (/^(write_file|edit_file|apply_patch|delete_file|move_file|create_directory)$/.test(n)) c.edit++;
+    else if (n === 'run_command') c.cmd++;
+    else if (/^web_/.test(n)) c.web++;
+    else if (n === 'team_message') c.msg++;
+  }
+  const p = (k, one, many) => (c[k] ? (c[k] === 1 ? L(one) : L(many, c[k])) : '');
+  return [c.n === 1 ? L('1 passo') : L('{0} passos', c.n), p('read', '1 leitura', '{0} leituras'), p('edit', '1 edição', '{0} edições'), p('cmd', '1 comando', '{0} comandos'), p('web', '1 página', '{0} páginas'), p('msg', '1 recado', '{0} recados'), p('err', '1 erro', '{0} erros')].filter(Boolean).join(' · ');
+}
+
+function coordTaskBody(conv, t) {
   const ss = coordSubs(conv).get(t.id) || [];
-  const body = h('div.cv-modal', null,
-    h('div.cv-meta', null, h('span.cv-role', null, t.role), h('span', null, L(COORD_STATUS[t.status] || t.status)), t.deps?.length ? h('span', null, L('depois de {0}', t.deps.join(', '))) : null, t.files?.length ? h('span', null, t.files.join(', ')) : null),
-    h('div.tool-sec-label', null, L('Pedido')), h('div.md', { html: md(t.detail || '') }),
-    ...(() => { const ms = (conv.coord.mail || []).filter((x) => x.from === t.id || x.to === t.id || x.from === t.id + '-rev'); return ms.length ? [h('div.tool-sec-label', null, L('Recados')), ...ms.map((x) => h('div.cv-msg', null, h('span.cv-id', null, x.from), h('span.muted', null, '→ ' + x.to), h('span', null, x.text)))] : []; })(),
-    t.merged?.length ? h('div.cv-sub', null, L('Trazido da cópia para a sua pasta: {0}', t.merged.join(', '))) : null,
-    ...ss.map((s) => h('div.cv-try', null,
-      h('div.tool-sec-label', null, `${s.kind || ''} · ${s.runOn ? teamBy(s) : ''} · ${s.status === 'running' ? L('trabalhando') : s.status === 'error' ? L('falhou') : L('terminou')}${s.t0 ? ' · ' + coordDur((s.t1 || Date.now()) - s.t0) : ''}`),
-      (s._sub || s.sub || []).length ? h('div.substeps', null, ...(s._sub || s.sub).map((st) => h('div.substep.s-' + st.status, null, h('span', { html: svg(st.status === 'running' ? 'loader' : st.status === 'error' ? 'alert' : 'check', st.status === 'running' ? 'spin' : '') }), h('span.ss-name', null, st.name), h('span.ss-sub', null, st.summary || '')))) : null,
-      s.content ? h('div.md.report', { html: md(s.content) }) : null)));
-  modal({ title: `[${t.id}] ${t.title}`, wide: true, body });
+  const isRev = (s) => s.kind === L('Revisão') || /-rev/.test(String(s.tool_call_id || ''));
+  const work = ss.filter((s) => !isRev(s));
+  const revs = ss.filter(isRev);
+  const last = work.filter((s) => s.content).at(-1);
+  const rev = revs.filter((s) => s.content).at(-1);
+  const t0 = ss[0]?.t0, t1 = ss.at(-1)?.t1 || (t.status === 'rodando' ? Date.now() : ss.at(-1)?.t0);
+  const keyOpen = (k) => COORD_MODAL_OPEN.has(t.id + ':' + k);
+  const det = (k, cls, summary, ...kids) => h('details.' + cls, { open: keyOpen(k), ontoggle: (e) => { const id = t.id + ':' + k; if (e.target.open) COORD_MODAL_OPEN.add(id); else COORD_MODAL_OPEN.delete(id); } }, h('summary', null, ...[].concat(summary)), ...kids);
+  const status = h('span.cv-pill.s-' + t.status, null, L(COORD_STATUS[t.status] || t.status));
+  const verdict = rev ? (/(?:VEREDITO|VERDICT):\s*(?:REPROVADO|REJECTED)/i.test(rev.content) ? 'bad' : /(?:VEREDITO|VERDICT):\s*(?:APROVADO|APPROVED)/i.test(rev.content) ? 'ok' : '') : '';
+  const clipMd = (k, text, max = 1400) => {
+    const s = String(text || '').trim();
+    if (s.length <= max) return h('div.md', { html: md(s) });
+    return keyOpen(k)
+      ? h('div', null, h('div.md', { html: md(s) }), h('button.link.small', { type: 'button', onclick: () => { COORD_MODAL_OPEN.delete(t.id + ':' + k); coordRedraw(); } }, L('mostrar menos')))
+      : h('div', null, h('div.md.cv-clip', { html: md(s.slice(0, max) + '…') }), h('button.link.small', { type: 'button', onclick: () => { COORD_MODAL_OPEN.add(t.id + ':' + k); coordRedraw(); } }, L('mostrar tudo')));
+  };
+  const coordRedraw = () => { const b = document.querySelector('.modal .cv-modal'); if (b) b.replaceChildren(...coordTaskBody(conv, t).filter(Boolean)); };
+  const mail = (conv.coord.mail || []).filter((x) => x.from === t.id || x.to === t.id || x.from === t.id + '-rev');
+  const nowSub = work.find((s) => s.status === 'running') || revs.find((s) => s.status === 'running');
+  const stepRow = (st) => h('div.cv-step-row.s-' + st.status, { title: st.name },
+    h('span.cv-step-ico', { html: svg(st.status === 'running' ? 'loader' : st.status === 'error' ? 'alert' : 'check', st.status === 'running' ? 'spin' : '') }),
+    h('span.cv-step-verb', null, toolVerb(st.name) || st.name),
+    h('span.cv-step-sum', null, cleanSummary(st.name, st.summary || '')));
+  return [
+    // situação
+    h('div.cv-sum', null, status,
+      h('span.cv-role', null, L({ pesquisar: 'pesquisa', implementar: 'implementa', testar: 'testa', revisar: 'revisa' }[t.role] || t.role)),
+      t.by ? h('span', null, t.by) : null,
+      t0 ? h('span', null, coordDur((t1 || Date.now()) - t0)) : null,
+      (t.tries || 0) > 1 ? h('span', null, L('{0} tentativas', t.tries)) : null,
+      t.deps?.length ? h('span', null, L('depois de {0}', t.deps.join(', '))) : null),
+    t.files?.length ? h('div.cv-end-files', null, ...t.files.map((f) => h('span.kb-file', { title: f }, f))) : null,
+    t.why && t.status !== 'feita' ? h('div.cv-rev.bad', null, h('span', { html: svg('alert') }), t.why) : null,
+    nowSub ? h('div.cv-now', null, h('span', { html: svg('loader', 'spin') }), h('span', null, `${nowSub.kind || ''} · ${(nowSub._sub || nowSub.sub || []).at(-1)?.name ? (toolVerb((nowSub._sub || nowSub.sub).at(-1).name) || (nowSub._sub || nowSub.sub).at(-1).name) + ' ' + cleanSummary('', (nowSub._sub || nowSub.sub).at(-1).summary || '') : nowSub.doing || L('pensando')}`)) : null,
+    t.merged?.length ? h('div.cv-rev.ok', null, h('span', { html: svg('check') }), L('Trazido para a sua pasta: {0}', t.merged.join(', '))) : null,
+    t.pending ? h('div.cv-rev', null, h('span', { html: svg('clock' in ICONS ? 'clock' : 'alert') }), L('Esperando você aplicar (cartão final da Equipe): {0}', t.pending.files.join(', '))) : null,
+    // resultado e revisão
+    last ? h('div.cv-sec', null, h('div.cv-sec-label', null, L('Resultado')), clipMd('res', last.content)) : null,
+    rev ? h('div.cv-sec.cv-verdict' + (verdict ? '.v-' + verdict : ''), null,
+      h('div.cv-sec-label', null, verdict === 'ok' ? L('Revisão: aprovado') : verdict === 'bad' ? L('Revisão: reprovado') : L('Revisão'), rev.runOn ? h('span.muted', null, ' · ' + teamBy(rev)) : null),
+      clipMd('rev', rev.content, 600)) : null,
+    // pedido e recados
+    det('ped', 'cv-sec.cv-fold', [h('span.cv-sec-label', null, L('Pedido')), h('span.muted.cv-fold-sum', null, clipText(String(t.detail || '').replace(/\s+/g, ' '), 140))], h('div.md', { html: md(t.detail || '') })),
+    mail.length ? det('mail', 'cv-sec.cv-fold', [h('span.cv-sec-label', null, L('Recados')), h('span.muted.cv-fold-sum', null, String(mail.length))],
+      ...mail.map((x) => h('div.cv-mrow', null, h('span.cv-id', null, x.from === 'usuario' ? L('você') : x.from), h('span.muted', null, '→ ' + (x.to === 'todos' ? L('todos') : x.to)), h('span', null, x.text)))) : null,
+    // tentativas
+    ss.length ? h('div.cv-sec-label.cv-tries-label', null, L('Tentativas')) : null,
+    ...ss.map((s, i) => {
+      const steps = s._sub || s.sub || [];
+      return det('try' + i, 'cv-try' + (s.status === 'running' ? '.live' : s.status === 'error' ? '.err' : ''),
+        [h('span.cv-step-ico', { html: svg(s.status === 'running' ? 'loader' : s.status === 'error' ? 'alert' : 'check', s.status === 'running' ? 'spin' : '') }),
+          h('b', null, s.kind || ''), h('span.muted', null, [s.runOn ? teamBy(s) : '', s.t0 ? coordDur((s.t1 || Date.now()) - s.t0) : '', steps.length ? coordStepCounts(steps) : ''].filter(Boolean).join(' · '))],
+        steps.length ? h('div.cv-steps', null, ...steps.map(stepRow)) : null,
+        s.content && s !== last && s !== rev ? h('div.cv-try-rep', null, clipMd('rep' + i, s.content, 800)) : null);
+    }),
+  ];
 }
 
 /* ============================================================ equipe: mensagens entre trabalhadores

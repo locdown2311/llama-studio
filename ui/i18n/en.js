@@ -3255,4 +3255,10 @@ const I18N_EN = {
   "pronta; as APIs da equipe estão em pausa (limite de uso)": "ready; the team's APIs are paused (usage limit)",
   "pronta; esperando {0} soltar os mesmos arquivos": "ready; waiting for {0} to release the same files",
   "pronta; esperando uma vaga (todas as APIs da equipe ocupadas)": "ready; waiting for a slot (all team APIs busy)",
+  "mostrar tudo": "show all",
+  "{0} tentativas": "{0} attempts",
+  "Trazido para a sua pasta: {0}": "Brought into your folder: {0}",
+  "Esperando você aplicar (cartão final da Equipe): {0}": "Waiting for you to apply (Team's final card): {0}",
+  "Revisão: aprovado": "Review: approved",
+  "Revisão: reprovado": "Review: rejected",
 };
