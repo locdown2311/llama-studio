@@ -870,7 +870,7 @@ function renderConvList() {
 
   const [rhead, ropen] = secHead(
     "recent",
-    L("Conversas"),
+    L("Tarefas"),
     S.tags.length
       ? h("button.icon-btn.sm" + (byTag ? ".on" : ""), {
           title: byTag

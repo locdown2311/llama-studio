@@ -3530,4 +3530,7 @@ const I18N_EN = {
   "Imagens com IA": "AI images",
   "Para trocar fundo, apagar ou acrescentar coisas, mudar estilo e criar imagens do zero.": "To change the background, remove or add things, change style and create images from scratch.",
   "Vale para o chat, com a ferramenta Imagens ligada. Cada robô escolhe o seu em Robôs › Editar.": "Applies to chat, with the Images tool on. Each bot picks its own in Bots › Edit.",
+  "Nova tarefa": "New task",
+  "Pesquisar tarefas": "Search tasks",
+  "Equipes": "Teams",
 };

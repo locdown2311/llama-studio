@@ -10,9 +10,9 @@ async function init() {
     $('#set-pane').append(h('div.set-embed', { dataset: { v }, hidden: true }, page));
     sec.remove();
   }
-  const navIcons = { chat: 'plus', skills: 'sparkles', mcp: 'plug', plugins: 'puzzle', personas: 'user', tools: 'wrench', server: 'server', settings: 'gear', calendar: 'calendar', videos: 'film', artifacts: 'layers', procs: 'cpu', coord: 'users', bots: 'bot' in ICONS ? 'bot' : 'sparkles' };
-  const navLabels = { chat: L('Nova conversa'), skills: L('Habilidades'), mcp: L('Conectores'), plugins: L('Plugins'), personas: L('Personalidades'), tools: L('Utilitários'), server: L('Servidor'), settings: L('Configurações'), calendar: L('Calendário'), videos: L('Vídeos'), artifacts: L('Artefatos'), procs: L('Processos'), coord: L('Coordenação'), bots: L('Robôs') };
-  $$('.nav-item').forEach((b) => {
+  const navIcons = { chat: 'newtask', skills: 'sparkles', mcp: 'puzzle', plugins: 'puzzle', personas: 'user', tools: 'wrench', server: 'server', settings: 'gear', calendar: 'calendar', videos: 'film', artifacts: 'layers', procs: 'cpu', coord: 'users', bots: 'bot' in ICONS ? 'bot' : 'sparkles' };
+  const navLabels = { chat: L('Nova tarefa'), skills: L('Habilidades'), mcp: L('Plugins'), plugins: L('Plugins'), personas: L('Personalidades'), tools: L('Utilitários'), server: L('Servidor'), settings: L('Configurações'), calendar: L('Calendário'), videos: L('Vídeos'), artifacts: L('Artefatos'), procs: L('Processos'), coord: L('Equipes'), bots: L('Robôs') };
+  $$('.nav-item[data-view]').forEach((b) => {
     b.innerHTML = svg(navIcons[b.dataset.view]) + `<span>${navLabels[b.dataset.view]}</span>`;
     b.title = navLabels[b.dataset.view]; b.setAttribute('aria-label', navLabels[b.dataset.view]);
     b.addEventListener('click', () => {
@@ -20,6 +20,12 @@ async function init() {
       else setView(b.dataset.view);
     });
   });
+  // "Mais": calendário, processos e vídeos, abre e fecha (lembra); abre sozinho se a página aberta está ali
+  const more = $('#nav-more'), moreList = $('#nav-more-list');
+  const setMore = (on) => { moreList.hidden = !on; more.setAttribute('aria-expanded', String(on)); more.classList.toggle('open', on); store.set('navMore', on); };
+  more.innerHTML = svg('more') + `<span>${L('Mais')}</span>` + svg('chev');
+  more.addEventListener('click', () => setMore(moreList.hidden));
+  setMore(store.get('navMore', false));
   applyVideosNav();
   $('.search-ico').innerHTML = svg('search');
   $('#search').addEventListener('input', () => { if (S.view !== 'chat') setView('chat'); renderConvList(); });

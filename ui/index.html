@@ -21,27 +21,33 @@
     </div>
     <label class="search">
       <span class="search-ico"></span>
-      <input id="search" placeholder="Pesquisar" autocomplete="off">
+      <input id="search" placeholder="Pesquisar tarefas" autocomplete="off">
       <kbd>Ctrl K</kbd>
     </label>
     <nav class="nav" aria-label="Menu">
       <button class="nav-item" id="nav-new" data-view="chat"></button>
-      <button class="nav-item" data-view="skills"></button>
-      <button class="nav-item" data-view="mcp"></button>
-      <button class="nav-item" data-view="plugins"></button>
-      <button class="nav-item" data-view="personas"></button>
-      <button class="nav-item" data-view="tools"></button>
-      <button class="nav-item" data-view="server"></button>
-      <button class="nav-item" data-view="calendar"></button>
-      <button class="nav-item" data-view="artifacts"></button>
-      <button class="nav-item" data-view="procs"></button>
-      <button class="nav-item" data-view="coord"></button>
       <button class="nav-item" data-view="bots"></button>
-      <button class="nav-item" data-view="videos" hidden></button>
-      <button class="nav-item" data-view="settings"></button>
+      <button class="nav-item" data-view="mcp"></button>
+      <button class="nav-item" data-view="artifacts"></button>
+      <button class="nav-item" data-view="coord"></button>
+      <button class="nav-item nav-more-btn" id="nav-more" type="button" aria-expanded="false"></button>
+      <div class="nav-more" id="nav-more-list" hidden>
+        <button class="nav-item" data-view="calendar"></button>
+        <button class="nav-item" data-view="procs"></button>
+        <button class="nav-item" data-view="videos" hidden></button>
+      </div>
+      <!-- ficam dentro de Configurações (a barra tem só os lugares) -->
+      <button class="nav-item" data-view="skills" hidden></button>
+      <button class="nav-item" data-view="plugins" hidden></button>
+      <button class="nav-item" data-view="personas" hidden></button>
+      <button class="nav-item" data-view="tools" hidden></button>
+      <button class="nav-item" data-view="server" hidden></button>
     </nav>
     <div class="side-scroll" id="conv-list"></div>
-    <div class="server-status" id="server-status"></div>
+    <div class="side-foot">
+      <div class="server-status" id="server-status"></div>
+      <button class="nav-item" data-view="settings"></button>
+    </div>
   </aside>
 
   <!-- ===================== CHAT ===================== -->
