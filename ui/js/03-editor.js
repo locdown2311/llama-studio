@@ -460,8 +460,8 @@ function fillModelPop() {
     h('button.menu-item', { onclick: () => { closePops(); setView('server'); } }, ic('server'), L('Gerenciar modelos e servidor'))].filter(Boolean));
 }
 
-function fillWsPop() {
-  const pop = $('#pop-ws'); pop.innerHTML = '';
+function fillWsPop(target = '#pop-ws') {
+  const pop = $(target); pop.innerHTML = '';
   const proj = projectOf(cur());
   pop.append(h('div.pop-head', null, h('span', null, proj ? L('Pasta do projeto {0}', proj.name) : L('Espaço de trabalho'))), h('div.pop-path', null, S.ws.path));
   if (proj) pop.append(h('button.menu-item', { onclick: () => { closePops(); editProject(proj); } }, ic('gear'), L('Configurar o projeto')));

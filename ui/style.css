@@ -3038,3 +3038,43 @@ body { font-size: 14px; }
 .btn { border-radius: 8px; }
 .btn.primary { box-shadow: none; }
 #side .nav-item[hidden] { display: none; }
+
+/* ================================================================ 3.0 etapa 2: tela inicial
+   Marca e frase no centro, a caixa de mensagem logo abaixo (no meio da tela, não no pé), e embaixo dela a pasta,
+   onde roda e as ideias por tipo de trabalho. */
+body.conv-empty #chat .messages { flex: 0 0 auto; margin-top: auto; overflow: visible; padding-top: 0; padding-bottom: 6px; }
+body.conv-empty #chat .composer-wrap { margin-bottom: auto; width: 100%; max-width: 780px; align-self: center; padding-bottom: 36px; }
+.home-hero { max-width: 640px; margin: 0 auto; text-align: center; display: flex; flex-direction: column; align-items: center; }
+.home-hero .empty-mark { width: 40px; height: 40px; border-radius: 12px; font-size: 19px; margin-bottom: 14px; box-shadow: none; }
+.home-hero h2 { font-size: 24px; font-weight: 600; letter-spacing: -.01em; margin: 0 0 6px; }
+.home-hero p { font-size: 14px; color: var(--muted); margin: 0 0 6px; }
+body.conv-empty .composer { box-shadow: 0 2px 14px rgba(0, 0, 0, .05); border-radius: 16px; }
+.home-extras { display: flex; flex-direction: column; gap: 14px; margin-top: 10px; }
+.home-extras[hidden] { display: none; }
+.home-chips { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; padding: 0 4px; }
+.home-chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 8px; border: 0; background: transparent; color: var(--text-2); font: inherit; font-size: 12.5px; cursor: pointer; max-width: 260px; }
+.home-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-chip svg { width: 14px; height: 14px; flex: none; }
+.home-chip:hover:not(.static) { background: var(--hover); color: var(--text); }
+.home-chip.static { cursor: default; }
+.home-cats-row { display: flex; align-items: center; gap: 4px; margin-top: 18px; }
+.home-cats { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; scroll-snap-type: x proximity; flex: 1; min-width: 0; padding: 2px; }
+.home-cats::-webkit-scrollbar { display: none; }
+.home-cat { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 32px; padding: 0 12px; border-radius: 9px; border: 1px solid var(--line); background: var(--card); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; scroll-snap-align: start; }
+.home-cat svg { width: 14px; height: 14px; color: var(--text-2); }
+.home-cat:hover { background: var(--hover); }
+.home-cat.on { border-color: var(--accent); color: var(--accent-ink); background: var(--accent-soft); }
+.home-cat.on svg { color: var(--accent); }
+.home-arrow { flex: none; width: 28px; height: 28px; border-radius: 50%; border: 0; background: transparent; color: var(--muted); cursor: pointer; display: grid; place-items: center; }
+.home-arrow:hover { background: var(--hover); color: var(--text); }
+.home-arrow svg { width: 14px; height: 14px; transform: rotate(180deg); }
+.home-arrow.right svg { transform: none; }
+.home-examples { display: flex; flex-direction: column; gap: 2px; border: 1px solid var(--line); border-radius: 12px; padding: 6px; background: var(--card); }
+.home-example { display: flex; align-items: center; gap: 8px; text-align: left; padding: 9px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--text-2); font: inherit; font-size: 13.5px; cursor: pointer; }
+.home-example svg { width: 13px; height: 13px; color: var(--muted); flex: none; }
+.home-example:hover { background: var(--hover); color: var(--text); }
+@media (max-width: 760px) {
+  body.conv-empty #chat .composer-wrap { padding-bottom: calc(20px + env(safe-area-inset-bottom)); }
+  .home-hero h2 { font-size: 20px; }
+  .home-arrow { display: none; }
+}

@@ -407,7 +407,7 @@ async function setWorkspace(p) {
     renderWsPath(); renderTree();
     $('#ws-preview').classList.remove('open');
     if (!cur()?.messages.length) renderMessages(false);
-    updatePickers(); renderChatTitle();
+    updatePickers(); renderChatTitle(); renderHomeExtras();
     toast(L('Espaço de trabalho: ') + basename(r.workspace));
   } catch (e) { toast(e.message, 'err'); }
 }

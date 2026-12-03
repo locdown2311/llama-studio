@@ -82,7 +82,7 @@ function editorEmpty() { return !readEditor().length; }
 async function submit(conv, item) {
   const { content, parts, refs, convRefs, specNote } = item;
   conv.messages.push({ role: 'user', content, parts, refs, ...(convRefs ? { convRefs } : {}), ...(specNote ? { specNote } : {}), ts: Date.now(), ...(conv.plan ? { plan: true } : {}), ...(item.peer ? { peer: item.peer } : {}), ...(item.goal ? { goal: true } : {}) });
-  if (conv.title === 'Nova conversa' || conv.title === L('Nova conversa')) {
+  if (['Nova conversa', 'Nova tarefa', L('Nova conversa'), L('Nova tarefa')].includes(conv.title)) {
     const plain = parts.filter((p) => p.t === 'text').map((p) => p.v).join(' ').replace(/\s+/g, ' ').trim();
     conv.title = (plain || parts.map((p) => p.name).filter(Boolean).join(', ')).slice(0, 60);
   }

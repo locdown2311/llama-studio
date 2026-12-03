@@ -148,7 +148,7 @@ function newConv(projectId) {
 
   const c = {
     id: uid(),
-    title: L("Nova conversa"),
+    title: L("Nova tarefa"),
     messages: [],
     createdAt: Date.now(),
     updatedAt: Date.now(),
@@ -1517,7 +1517,7 @@ function renameConv(c, row) {
 function renderChatTitle() {
   const c = cur();
 
-  $("#chat-title").textContent = c ? c.title : L("Nova conversa");
+  $("#chat-title").textContent = c ? c.title : L("Nova tarefa");
 
   document.title =
     c && c.messages.length
@@ -2162,6 +2162,7 @@ function renderChat() {
   const empty = !cur()?.messages?.length;
   if (S._wsForceId !== S.curId) document.body.classList.remove('ws-force');
   document.body.classList.toggle('conv-empty', empty);
+  renderHomeExtras();
   if (typeof applyLayout === 'function') applyLayout();
 
   // painel da direita acompanha a conversa e o projeto atuais
@@ -2478,55 +2479,50 @@ function renderSimpleEmpty() {
 
 function renderEmpty() {
   if (simpleMode()) return renderSimpleEmpty();
-  const starters = [
-    [
-      "folderOpen",
-      L("Liste o que tem no espaço de trabalho e resuma do que se trata"),
-    ],
+  // 3.0: só a marca e uma frase; a caixa de mensagem fica no meio da tela e, embaixo dela, a pasta e as ideias
+  return h('div.empty.home-hero', null,
+    h('div.empty-mark', null, 'L'),
+    h('h2', null, L('O llama studio facilita o seu trabalho.')),
+    h('p', null, S.info?.cloud ? L('Peça do seu jeito. Ele planeja, faz e mostra o resultado, na sua nuvem.') : L('Peça do seu jeito. Ele planeja, faz e mostra o resultado, no seu computador.')));
+}
 
-    ["fileCode", L("Crie um script Python que renomeia fotos pela data")],
+/** Ideias por tipo de trabalho, embaixo da caixa da tela inicial. Tocar num tipo mostra exemplos; tocar num exemplo
+    põe o texto na caixa (para ajustar antes de mandar). */
+const HOME_CATS = () => [
+  ['globe', L('Sites'), [L('Crie um site de uma página para a minha padaria, com cardápio, horário e mapa'), L('Faça uma página interativa que explica o sistema solar'), L('Monte um portfólio simples com 6 projetos em grade')]],
+  ['file', L('Documentos'), [L('Escreva um contrato simples de prestação de serviço'), L('Resuma este PDF em 10 tópicos: '), L('Monte um currículo com estas informações: ')]],
+  ['table', L('Planilhas e dados'), [L('Analise esta planilha e me diga os 5 pontos mais importantes'), L('Crie uma planilha de controle de gastos do mês'), L('Faça um gráfico das vendas por mês deste arquivo')]],
+  ['search', L('Pesquisa'), [L('Pesquise os melhores notebooks até R$ 5 mil e compare numa tabela'), L('Resuma as notícias de hoje sobre inteligência artificial, com as fontes'), L('Explique, com fontes, o que mudou no imposto de renda este ano')]],
+  ['code', L('Código'), [L('Crie um script Python que renomeia fotos pela data'), L('Encontre e corrija o erro deste projeto'), L('Explique o que este código faz, parte por parte')]],
+  ['image', L('Imagens'), [L('Deixe esta foto em preto e branco e corte quadrada'), L('Crie uma imagem de um gato astronauta em aquarela'), L('Junte estas duas imagens lado a lado')]],
+  ...(typeof videosOn === 'function' && videosOn() ? [['film', L('Vídeos'), [L('Faça um vídeo de 30 segundos explicando o que é energia solar'), L('Crie a abertura animada do meu canal com o nome '), L('Transforme este roteiro num vídeo com legendas: ')]]] : []),
+  ['bot', L('Robôs'), null],
+];
 
-    ["eye", L("Leia o README desta pasta e sugira melhorias")],
-
-    ["pin", L("Arraste um arquivo para cá e peça para explicar o que ele faz")],
-  ];
-
-  return h(
-    "div.empty",
-    null,
-
-    h("div.empty-mark", null, "L"),
-
-    h("h2", null, L("O que vamos fazer hoje?")),
-
-    h(
-      "p",
-      null,
-      S.info?.cloud
-        ? L("Rodando na nuvem, pelas suas APIs. Ele pode ler e escrever na sua pasta da nuvem, seguir as habilidades que você ativar e usar conectores MCP pela internet.")
-        : L(
-            "O modelo roda no seu computador. Ele pode ler e escrever no espaço de trabalho, seguir as habilidades que você ativar e usar os conectores MCP."
-          )
-    ),
-
-    h(
-      "div.starters",
-      null,
-      starters.map(([icon, s]) =>
-        h(
-          "button.starter",
-          {
-            onclick: () => {
-              setEditorText(s);
-              focusEditor();
-            },
-          },
-          ic(icon),
-          h("span", null, s)
-        )
-      )
-    )
-  );
+let HOME_CAT = null;
+function renderHomeExtras() {
+  const box = $('#home-extras');
+  if (!box) return;
+  const empty = !cur()?.messages?.length;
+  box.hidden = !empty || simpleMode();
+  if (box.hidden) { box.replaceChildren(); return; }
+  const proj = projectOf(cur());
+  const folder = proj ? proj.name : basename(S.ws.path || '') || L('Escolher pasta');
+  const chips = h('div.home-chips', null,
+    h('div.pick-wrap', null,
+      h('button.home-chip', { type: 'button', title: S.ws.path || '', onclick: () => togglePop('#pop-ws-home', () => fillWsPop('#pop-ws-home')) }, ic('folder'), h('span', null, folder)),
+      h('div.popover.down', { id: 'pop-ws-home' })),
+    h('span.home-chip.static', { title: S.info?.cloud ? L('Rodando na nuvem') : L('Rodando no seu computador') }, ic(S.info?.cloud ? 'cloud' : 'monitor'), h('span', null, S.info?.cloud ? L('Nuvem') : L('Local'))));
+  const cats = HOME_CATS();
+  const strip = h('div.home-cats', null, ...cats.map(([icon, name, ex]) => h('button.home-cat' + (HOME_CAT === name ? '.on' : ''), { type: 'button', onclick: () => {
+    if (!ex) { setView('bots'); botNewDialog(); return; }
+    HOME_CAT = HOME_CAT === name ? null : name; renderHomeExtras();
+  } }, ic(icon in ICONS ? icon : 'sparkles'), h('span', null, name))));
+  const scroll = (d) => strip.scrollBy({ left: d * 240, behavior: 'smooth' });
+  const row = h('div.home-cats-row', null, h('button.home-arrow', { type: 'button', 'aria-label': L('Voltar'), onclick: () => scroll(-1) }, ic('chev')), strip, h('button.home-arrow.right', { type: 'button', 'aria-label': L('Mais'), onclick: () => scroll(1) }, ic('chev')));
+  const cat = cats.find((c) => c[1] === HOME_CAT);
+  const examples = cat?.[2] ? h('div.home-examples', null, ...cat[2].map((t) => h('button.home-example', { type: 'button', onclick: () => { setEditorText(t); focusEditor(true); } }, ic('chev'), h('span', null, t)))) : null;
+  box.replaceChildren(chips, row, examples);
 }
 
 function compactMark(conv) {
