@@ -34,6 +34,10 @@ fn save(app: &App, st: &Map<String, Value>) {
     let _ = std::fs::write(state_file(app), Value::Object(st.clone()).to_string());
 }
 
+pub fn connected(app: &App) -> bool {
+    token(app).is_some()
+}
+
 fn token(app: &App) -> Option<String> {
     crate::email::secret_get(app, SECRET).filter(|t| !t.is_empty())
 }
@@ -77,6 +81,7 @@ pub fn status(app: &App) -> Value {
         "bot": st.get("bot"),
         "paired": on && st.get("chat").is_some_and(|c| !c.is_null()),
         "who": st.get("who"),
+        "error": st.get("error"),
         "link": if on { st.get("bot").and_then(|b| b.as_str()).zip(st.get("pair").and_then(|p| p.as_str())).map(|(b, p)| format!("https://t.me/{b}?start={p}")) } else { None },
     })
 }
@@ -576,6 +581,11 @@ pub async fn run(app: Arc<App>) {
         let offset = load(&app).get("offset").and_then(|o| o.as_i64()).unwrap_or(0);
         match call(&app, &tok, "getUpdates", json!({ "offset": offset, "timeout": 30, "allowed_updates": ["message", "callback_query"] }), 45).await {
             Ok(Value::Array(ups)) => {
+                if load(&app).contains_key("error") {
+                    let mut st = load(&app);
+                    st.remove("error");
+                    save(&app, &st);
+                }
                 for u in ups {
                     if let Some(id) = u["update_id"].as_i64() {
                         let mut st = load(&app);
@@ -594,6 +604,13 @@ pub async fn run(app: Arc<App>) {
                 // token trocado ou removido no meio da espera: não é erro
                 if token(&app).as_deref() == Some(tok.as_str()) {
                     eprintln!("telegram: {e}");
+                    // o mesmo bot ligado em outro studio (o do PC e o da nuvem, por exemplo): o Telegram só entrega a um
+                    if e.contains("Conflict") || e.contains("terminated by other") {
+                        let mut st = load(&app);
+                        st.insert("error".into(), json!(L!("Este bot também está ligado em outro studio (o do PC e o da nuvem, por exemplo). O Telegram só entrega as mensagens a um deles: desligue o Telegram em um dos dois ou use outro bot.", "This bot is also connected in another studio (the PC one and the cloud one, for example). Telegram delivers messages to only one: turn Telegram off in one of them or use another bot.")));
+                        st.insert("errorAt".into(), json!(crate::app::now_ms()));
+                        save(&app, &st);
+                    }
                     tokio::time::sleep(Duration::from_secs(15)).await;
                 }
             }

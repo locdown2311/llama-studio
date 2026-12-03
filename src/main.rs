@@ -199,6 +199,7 @@ fn main() {
                 tokio::spawn(monitor::run(app2.clone()));
                 tokio::spawn(tg::run(app2.clone()));
                 if app::cloud() {
+                    tokio::spawn(cloud::keep_awake(app2.clone()));
                     tokio::spawn(cloud::admin_apis(app2.clone()));
                 }
                 plugins::refresh(&app2.root);

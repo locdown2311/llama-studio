@@ -164,6 +164,17 @@ pub async fn internal(State(h): State<H>, headers: HeaderMap, Json(v): Json<Valu
     Json(json!({ "ok": true })).into_response()
 }
 
+/// O studio do usuário pede para continuar ligado (tem robôs trabalhando sozinhos). Desligável com
+/// HUB_BOTS_AWAKE=0; aí o contêiner dorme depois de HUB_IDLE_MIN minutos sem acesso, com robôs ou não.
+pub async fn alive(State(h): State<H>, headers: HeaderMap) -> Response {
+    let secret = headers.get("x-hub-secret").and_then(|x| x.to_str().ok()).unwrap_or("");
+    let uid: Option<i64> = if secret.len() >= 32 { h.db.lock().unwrap().query_row("SELECT id FROM users WHERE secret = ?1 AND disabled = 0", params![secret], |r| r.get(0)).ok() } else { None };
+    let Some(uid) = uid else { return err(StatusCode::UNAUTHORIZED, "segredo") };
+    let on = std::env::var("HUB_BOTS_AWAKE").map(|v| v != "0").unwrap_or(true);
+    let kept = on && h.boxes.keep_awake(uid);
+    Json(json!({ "ok": true, "kept": kept })).into_response()
+}
+
 /// Só título, texto e um caminho do próprio studio.
 pub fn clean(v: &Value) -> Value {
     let t = |k: &str, n: usize| v[k].as_str().unwrap_or("").chars().take(n).collect::<String>();

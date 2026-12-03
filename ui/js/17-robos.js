@@ -268,6 +268,7 @@ function telegramDialog() {
     const out = h('span.muted.small');
     body.replaceChildren(
       h('p.small', null, L('Conectado: @{0} fala com {1}.', st.bot, st.who || L('você'))),
+      st.error ? h('div.mail-err', null, st.error) : null,
       h('ul.mail-steps', null,
         h('li', null, L('Cada robô manda o resultado quando termina (dá para desligar em Editar › Avisos).')),
         h('li', null, L('Para pedir algo, responda a uma mensagem do robô, ou escreva "Nome: pedido". /robos lista todos.'))),

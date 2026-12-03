@@ -39,6 +39,23 @@ fn link_tx() -> &'static Mutex<Option<mpsc::UnboundedSender<Message>>> {
     T.get_or_init(Default::default)
 }
 
+/// Na nuvem, o contêiner dorme depois de um tempo sem acesso. Com robôs ligados (alguma tarefa da Agenda,
+/// incluindo os gatilhos de email e de vigia, ou o Telegram), avisa a central a cada 5 min para continuar ligado.
+pub async fn keep_awake(app: Arc<App>) {
+    if !crate::app::cloud() {
+        return;
+    }
+    loop {
+        tokio::time::sleep(Duration::from_secs(300)).await;
+        let busy = crate::tg::connected(&app) || crate::agenda::schedules(&app).iter().any(|s| s["on"].as_bool() != Some(false));
+        if !busy {
+            continue;
+        }
+        let (Ok(hub), Some(secret)) = (std::env::var("STUDIO_HUB_URL"), crate::app::hub_secret()) else { continue };
+        let _ = local().post(format!("{}/hub/internal/alive", hub.trim_end_matches('/'))).header("x-hub-secret", secret).timeout(Duration::from_secs(10)).send().await;
+    }
+}
+
 /// Notificação no celular (Web Push pela central): do contêiner direto para a central; do PC pelo túnel.
 pub async fn notify(app: &App, title: &str, body: &str, url: &str) {
     let v = json!({ "title": title, "body": body, "url": url });

@@ -1271,8 +1271,13 @@ async fn sched_run(State(app): S, b: Bytes) -> Res {
     let v = body(&b);
     ok(crate::agenda::run_now(&app, st(&v, "id")).map_err(bad)?)
 }
-async fn os_notify(b: Bytes) -> Res {
+async fn os_notify(State(app): S, b: Bytes) -> Res {
     let v = body(&b);
+    // na nuvem não há Windows: vai como notificação no celular (pela central)
+    if crate::app::cloud() {
+        crate::cloud::notify(&app, st(&v, "title"), st(&v, "body"), "/").await;
+        return ok(json!({ "shown": true, "push": true }));
+    }
     ok(crate::osnotify::show(st(&v, "title"), st(&v, "body"), v["quiet"].as_bool() == Some(true)).await)
 }
 async fn tg_status(State(app): S) -> Res {

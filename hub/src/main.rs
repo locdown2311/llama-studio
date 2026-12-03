@@ -148,6 +148,7 @@ async fn main() {
         .route("/hub/api/push/subscribe", post(push::subscribe))
         .route("/hub/api/push/unsubscribe", post(push::unsubscribe))
         .route("/hub/internal/notify", post(push::internal))
+        .route("/hub/internal/alive", post(push::alive))
         .route("/hub/api/logout", post(auth::logout))
         .route("/hub/api/me", get(auth::me))
         .route("/hub/api/pair", post(auth::pair))

@@ -130,6 +130,19 @@ impl Boxes {
         }
     }
 
+    /// O contêiner avisou que tem robôs ligados (agenda, Telegram, email, vigia): conta como uso, e ele não
+    /// desliga por falta de acesso. Só vale para contêiner que já está rodando.
+    pub fn keep_awake(&self, uid: i64) -> bool {
+        let mut st = self.st.lock().unwrap();
+        match st.get_mut(&uid) {
+            Some(s) if s.running => {
+                s.last = Some(Instant::now());
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Liga (ou cria) o contêiner do usuário e devolve o endereço dele na rede interna.
     /// `page`: a página do studio está abrindo agora. Se o contêiner ligado for de uma imagem velha e não
     /// estiver rodando nenhuma tarefa, troca já (senão a interface nova só chegaria quando ele desligasse).
@@ -211,7 +224,17 @@ impl Boxes {
         let r = h.http.get(format!("{addr}/api/jobs")).header("host", "127.0.0.1").header("x-studio", "1").header("x-hub-secret", &u.secret).timeout(Duration::from_secs(3)).send().await;
         let Ok(r) = r else { return false };
         let v: Value = r.bytes().await.ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        v["jobs"].as_array().is_some_and(|a| a.iter().any(|j| matches!(j["state"].as_str(), Some("queued" | "running"))))
+        // só conta tarefa viva: rodando com notícia do executor nos últimos 5 min, ou na fila há menos de 10 min
+        // (uma tarefa presa na fila segurava a imagem velha para sempre, e a interface nova nunca chegava)
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+        let recent = |t: &Value, mins: u64| t.as_u64().is_some_and(|t| now.saturating_sub(t) < mins * 60_000);
+        v["jobs"].as_array().is_some_and(|a| {
+            a.iter().any(|j| match j["state"].as_str() {
+                Some("running") => recent(&j["pat"], 5) || recent(&j["created"], 10),
+                Some("queued") => recent(&j["created"], 10),
+                _ => false,
+            })
+        })
     }
 
     /// Respeita o máximo de contêineres ligados: desliga o mais parado (há mais de 2 min sem uso) ou recusa.
