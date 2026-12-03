@@ -3562,4 +3562,7 @@ const I18N_EN = {
   "Rodando na nuvem": "Running in the cloud",
   "Rodando no seu computador": "Running on your computer",
   "Local": "Local",
+  "Progresso": "Progress",
+  "Concluído": "Done",
+  "Concluído em {0}": "Done in {0}",
 };

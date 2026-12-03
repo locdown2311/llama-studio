@@ -3302,7 +3302,7 @@ function renderAI(b, conv, isLast) {
   if (!live && toolCount && finalMd && S.settings.collapseTurns !== false && !S.openTools.has(openKey) && steps.length > 1) {
     const dur = t0 && t1 && t1 - t0 > 1500 ? fmtMs(t1 - t0) : "";
     const bits = [
-      dur ? L("Trabalhou {0}", dur) : L("Trabalhou"),
+      dur ? L("Concluído em {0}", dur) : L("Concluído"),
       toolCount === 1 ? L("1 passo") : L("{0} passos", toolCount),
       writes ? (writes === 1 ? L("1 arquivo alterado") : L("{0} arquivos alterados", writes)) : "",
       errN ? (errN === 1 ? L("1 erro") : L("{0} erros", errN)) : "",
@@ -4572,7 +4572,13 @@ function groupSteps(items, b, live) {
         },
       },
         h('span.grp-chev', { html: svg('chev') }),
-        h('b', null, n === 1 ? L('1 passo') : L('{0} passos', n || run.length)),
+        // 3.0: "Trabalhando · 2/4" enquanto roda (com a lista de progresso), "Concluído · 5 passos" depois
+        h('b', null, nowRun ? L('Trabalhando') : L('Concluído')),
+        h('span.grp-n', null, (() => {
+          const td = nowRun ? (cur()?.todos || []) : [];
+          if (td.length) return ' · ' + td.filter((t) => t.status === 'done').length + '/' + td.length;
+          return ' · ' + (n === 1 ? L('1 passo') : L('{0} passos', n || run.length));
+        })()),
         h('span.grp-sum', null, stepSummary(c)),
         h('span.spacer'),
         nowRun ? h('span.grp-live', { html: svg('loader', 'spin') }) : c.ms > 1500 ? h('span.grp-ms', null, fmtMs(c.ms)) : null),

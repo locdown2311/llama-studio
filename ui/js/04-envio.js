@@ -393,13 +393,14 @@ function drawTodos() {
   const nowItem = list.find((t) => t.status === 'in_progress');
   const head = h('button.td-head' + (c._planWait ? '.ask' : ''), { onclick: () => { const m = store.get('todosShut', {}); m[c.id] = open; const ks = Object.keys(m); if (ks.length > 300) delete m[ks[0]]; store.set('todosShut', m); drawTodos(); }, 'aria-expanded': String(open) },
     h('span.td-ring', { html: (() => { const C = 2 * Math.PI * 6; return `<svg viewBox="0 0 16 16" width="16" height="16"><circle cx="8" cy="8" r="6" fill="none" stroke="var(--line-2)" stroke-width="2.2"/><circle cx="8" cy="8" r="6" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="${(done / list.length * C).toFixed(2)} ${C.toFixed(2)}" transform="rotate(-90 8 8)"/></svg>`; })() }),
-    h('span.td-title', null, all ? L('Tarefas concluídas') : nowItem ? nowItem.text : L('Tarefas')),
+    h('span.td-title', null, L('Progresso')),
+    h('span.td-now', null, all ? L('concluído') : nowItem ? nowItem.text : ''),
     h('span.td-count', null, `${done}/${list.length}`),
     h('span', { html: svg('chev'), style: { display: 'grid', transform: open ? 'rotate(90deg)' : '', transition: 'transform .15s' } }));
   box.append(head);
   if (open) {
     const ul = h('ol.td-list');
-    for (const t of list) ul.append(h('li.td.' + t.status, null, h('span.td-box', { html: t.status === 'done' ? svg('check') : '' }), h('span.td-text', null, t.text)));
+    list.forEach((t, i) => ul.append(h('li.td.' + t.status, null, h('span.td-box', t.status === 'done' ? { html: svg('check') } : null, t.status === 'done' ? null : String(i + 1)), h('span.td-text', null, t.text))));
     box.append(ul);
     if (c._planWait) {
       box.append(h('div.td-ask', null, h('span', null, L('Seguir com este plano?')),

@@ -3078,3 +3078,29 @@ body.conv-empty .composer { box-shadow: 0 2px 14px rgba(0, 0, 0, .05); border-ra
   .home-hero h2 { font-size: 20px; }
   .home-arrow { display: none; }
 }
+
+/* ================================================================ 3.0 etapa 3: tarefa em andamento
+   Os passos agrupados dizem "Trabalhando · 2/4" ou "Concluído · 5 passos"; a lista de progresso vira um cartão
+   flutuante no canto quando a tela tem espaço (no celular continua acima da caixa). */
+#chat { container-type: inline-size; container-name: chat; }
+.grp-head b { font-weight: 500; color: var(--text-2); }
+.grp-head .grp-n { color: var(--muted); font-size: 12.5px; }
+.grp.live .grp-head b { color: var(--text); }
+.grp-head .grp-sum { margin-left: 8px; }
+.td-title { flex: none; font-weight: 600; }
+.td-now { flex: 1; min-width: 0; color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.td-box { width: 18px; height: 18px; margin-top: 0; border-radius: 50%; border: 0; background: var(--hover); color: var(--text-2); font-size: 10.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.td.done .td-box { background: var(--text-2); }
+.td.done .td-box svg { width: 11px; height: 11px; }
+.td.in_progress .td-box { background: var(--accent); color: #fff; box-shadow: none; }
+.td { align-items: center; }
+@container chat (min-width: 1380px) {
+  .composer-wrap > .todos { position: absolute; top: 62px; right: 18px; width: 272px; margin: 0; z-index: 6; box-shadow: 0 4px 18px rgba(0, 0, 0, .07); }
+  .composer-wrap > .todos .td-now { display: none; }
+  .composer-wrap > .todos .td-list { max-height: min(50vh, 420px); }
+}
+/* resumo do turno terminado: uma linha discreta, como "Concluído ˅" */
+.turn-sum { background: transparent !important; border: 0 !important; box-shadow: none !important; padding: 2px 4px 2px 0 !important; color: var(--muted) !important; font-size: 12.5px; gap: 6px; }
+.turn-sum:hover { color: var(--text) !important; }
+.turn-sum .turn-sum-ico svg { width: 13px; height: 13px; color: var(--accent); }
+.turn-sum .turn-sum-chev svg { width: 12px; height: 12px; }
