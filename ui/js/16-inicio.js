@@ -10,8 +10,8 @@ async function init() {
     $('#set-pane').append(h('div.set-embed', { dataset: { v }, hidden: true }, page));
     sec.remove();
   }
-  const navIcons = { chat: 'plus', skills: 'sparkles', mcp: 'plug', plugins: 'puzzle', personas: 'user', tools: 'wrench', server: 'server', settings: 'gear', calendar: 'calendar', videos: 'film', artifacts: 'layers', procs: 'cpu', coord: 'users' };
-  const navLabels = { chat: L('Nova conversa'), skills: L('Habilidades'), mcp: L('Conectores'), plugins: L('Plugins'), personas: L('Personalidades'), tools: L('Utilitários'), server: L('Servidor'), settings: L('Configurações'), calendar: L('Calendário'), videos: L('Vídeos'), artifacts: L('Artefatos'), procs: L('Processos'), coord: L('Coordenação') };
+  const navIcons = { chat: 'plus', skills: 'sparkles', mcp: 'plug', plugins: 'puzzle', personas: 'user', tools: 'wrench', server: 'server', settings: 'gear', calendar: 'calendar', videos: 'film', artifacts: 'layers', procs: 'cpu', coord: 'users', bots: 'bot' in ICONS ? 'bot' : 'sparkles' };
+  const navLabels = { chat: L('Nova conversa'), skills: L('Habilidades'), mcp: L('Conectores'), plugins: L('Plugins'), personas: L('Personalidades'), tools: L('Utilitários'), server: L('Servidor'), settings: L('Configurações'), calendar: L('Calendário'), videos: L('Vídeos'), artifacts: L('Artefatos'), procs: L('Processos'), coord: L('Coordenação'), bots: L('Robôs') };
   $$('.nav-item').forEach((b) => {
     b.innerHTML = svg(navIcons[b.dataset.view]) + `<span>${navLabels[b.dataset.view]}</span>`;
     b.title = navLabels[b.dataset.view]; b.setAttribute('aria-label', navLabels[b.dataset.view]);

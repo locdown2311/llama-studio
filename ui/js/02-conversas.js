@@ -195,6 +195,7 @@ function selectConv(id) {
   dropIfEmpty(id);
   const sel = S.convs.find((x) => x.id === id);
   if (sel?.unseen) { sel.unseen = false; saveConvs(); }
+  if (sel?.botId && typeof botMarkSeen === 'function') botMarkSeen(sel);
 
   setTimeout(() => {
     const c = cur();
@@ -903,8 +904,9 @@ function renderConvList() {
     [L("Mais antigas"), (t) => t < today - 7 * 864e5],
   ];
 
+  // a conversa de um robô é o canal dele: fica na aba Robôs (aparece aqui só numa busca)
   let sorted = S.convs
-    .filter((c) => !projectOf(c) && match(c))
+    .filter((c) => !projectOf(c) && match(c) && (!c.botId || q))
     .sort((a, b) => b.updatedAt - a.updatedAt);
 
   if (byTag) {

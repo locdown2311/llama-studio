@@ -4,6 +4,7 @@
 /* ============================================================ ícones */
 const ICONS = {
   users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  bot: '<rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 8V4"/><circle cx="12" cy="3" r="1"/><circle cx="9" cy="14" r="1.2"/><circle cx="15" cy="14" r="1.2"/><path d="M2 13v3M22 13v3"/>',
   target: '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
   flask: '<path d="M9 3h6M10 3v6.5L4.6 18.4A1.7 1.7 0 0 0 6 21h12a1.7 1.7 0 0 0 1.4-2.6L14 9.5V3"/><path d="M7.5 15h9"/>',
   arrowUp: '<path d="M12 19V5M5 12l7-7 7 7"/>',
@@ -624,6 +625,7 @@ function setView(v) {
   if (v === 'artifacts') renderArtifactsPage();
   if (v === 'procs') renderProcsPage();
   if (v === 'coord') renderCoordPage();
+  if (v === 'bots') renderBotsPage();
   if (v === 'videos') renderVideos();
   if (v === 'chat') { renderConvList(); setTimeout(() => focusEditor(), 20); }
 }

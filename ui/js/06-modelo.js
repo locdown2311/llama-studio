@@ -458,6 +458,15 @@ async function streamRaw(messages, tools, msg, signal, onDelta, extra = {}) {
 }
 
 function needsApproval(info, conv) {
+  // robô: a aprovação é a do perfil dele
+  const bot = typeof botOf === 'function' ? botOf(conv) : null;
+  if (bot) {
+    if (bot.approve === 'none') return false;
+    if (info.group === 'bot') return false;
+    if (bot.approve === 'all') return true;
+    if (info.source === 'mcp') return !!info.mutating;
+    return (info.source === 'builtin' || info.source === 'client') && !!info.mutating;
+  }
   const mode = S.settings.approval;
   if (mode === 'never' || conv.autoApprove) return false;
   if (typeof autonomous === 'function' && autonomous(conv)) return false;

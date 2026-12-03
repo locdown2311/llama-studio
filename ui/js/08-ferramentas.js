@@ -169,6 +169,7 @@ async function execTool(name, args, info, tctx, tmsg) {
     if (name === 'ask_user') return await askUser(tctx, tmsg, args);
     if (name === 'memory') return runMemory(tctx, args || {});
     if (name === 'schedule') return runScheduleTool(tctx, args || {});
+    if (name === 'bot_memory') return runBotMemory(tctx, args || {});
     if (name === 'search_knowledge') return await runSearchKnowledge(tctx, args || {});
     if (name === 'list_chats') return runListChats(tctx);
     if (name === 'send_to_chat') return await runSendToChat(tctx, tmsg, args || {});

@@ -402,14 +402,26 @@ async function runAgent(conv) {
   try {
     const act = activeSel(conv);
     const au = conv.auto || {};
-    const groups = [...new Set([...enabledGroups(), ...(au.groups || [])])].filter((g) => TOOL_GROUPS.includes(g) && !(au.block || []).includes(g) && !(g === 'ask' && conv.noAsk));
+    const bot = botOf(conv);
+    // robô: só as ferramentas e os conectores da função dele, mais o caderno; e o limite do dia
+    if (bot) {
+      const lm = [...conv.messages].reverse().find((m) => m.role === 'user' && !m.hidden);
+      if (bot.on === false || !botBudget(conv, bot, lm)) {
+        conv.messages.push({ role: 'notice', icon: 'alert', content: bot.on === false ? L('{0} está desligado.', bot.name) : L('{0} chegou ao limite de {1} execuções hoje. Aumente em Robôs › Editar, ou espere amanhã.', bot.name, bot.perDay) });
+        saveConvs(); return;
+      }
+    }
+    const groups = bot
+      ? [...(bot.groups || []).filter((g) => TOOL_GROUPS.includes(g)), 'bot']
+      : [...new Set([...enabledGroups(), ...(au.groups || [])])].filter((g) => TOOL_GROUPS.includes(g) && !(au.block || []).includes(g) && !(g === 'ask' && conv.noAsk));
+    if (bot) { act.mcp = [...(bot.mcp || [])]; act.skills = [...(bot.skills || [])]; }
     // conversa de um projeto de vídeo: a equipe escreve as cenas (video_scenes)
     if (projectOf(conv)?.video && !groups.includes('video')) groups.push('video');
     // coordenador: os trabalhadores usam todos os grupos; ele mesmo fica só com ler, pesquisar e o quadro
     const allGroups = [...groups];
     if (coordOn(conv)) { for (let i = groups.length - 1; i >= 0; i--) if (!COORD_KEEP_GROUPS.includes(groups[i])) groups.splice(i, 1); if (!groups.includes('coord')) groups.push('coord'); }
     // base de conhecimento: vale quando o projeto ligou; outras conversas: só em projeto com mais de uma
-    for (const [g, on] of [['kb', kbOn(conv)], ['peers', peersOn(conv) && S.settings.tools.peers !== false], ['memory', memOn()]]) {
+    for (const [g, on] of bot ? [] : [['kb', kbOn(conv)], ['peers', peersOn(conv) && S.settings.tools.peers !== false], ['memory', memOn()]]) {
       const at = groups.indexOf(g);
       if (on && at < 0) groups.push(g);
       if (!on && at >= 0) groups.splice(at, 1);
@@ -451,7 +463,8 @@ async function runAgent(conv) {
     // skills: o catálogo das instaladas vai no prompt e o modelo carrega a que servir com use_skill; as ferramentas
     // que uma skill traz (tools.json) entram quando ela está ativa ou foi carregada
     const skillCat = S.settings.skillCatalog !== false && S.skills.length > 0;
-    if (!Array.isArray(conv.pruned)) conv.pruned = started ? [] : pruneList(conv);
+    // robô: as ferramentas já são só as da função dele (nada de cortar as "sem uso")
+    if (!Array.isArray(conv.pruned) || bot) conv.pruned = started || bot ? [] : pruneList(conv);
     if (!started || typeof conv.factsNote !== 'string') conv.factsNote = started ? '' : factsNote(conv);
     // manual do projeto: entra no começo da conversa (e de novo depois de uma passagem de bastão)
     if (typeof conv.manualNote !== 'string') conv.manualNote = manualNote(conv);
@@ -476,7 +489,7 @@ async function runAgent(conv) {
       // só a data (sem hora) e sem a lista de arquivos referenciados (eles já vão na própria mensagem)
       (S.settings.projMap === true ? ensureMap(conv) : Promise.resolve()).then(() => api('/api/context', { ws: wsOf(conv), skills: base, skillCatalog: skillCat, groups, refs: [], lazy, map: S.settings.projMap === true, packs: packLevels(), now: new Date().toLocaleDateString(LOCALE, { dateStyle: 'full' }) })),
     ]);
-    pruneTrack(conv, (offered || []).filter((n) => !(conv.pruned || []).includes(n)));
+    if (!bot) pruneTrack(conv, (offered || []).filter((n) => !(conv.pruned || []).includes(n)));
     if (!started && conv.pruned.length && savedTok) conv.messages.push({ role: 'notice', icon: 'dollar', content: L('Economia: {0} ferramentas sem uso neste projeto ficaram de fora (~{1} tokens a menos por pedido). Se precisar, o modelo traz de volta.', conv.pruned.length, savedTok) });
     // o catálogo dos conectores também fica congelado por conversa: conector ligado depois entra como nota
     // na mensagem; desligado continua listado (a chamada só falha) em vez de fazer o servidor reler tudo
@@ -503,6 +516,7 @@ async function runAgent(conv) {
       groups.includes('explore') && apiFor('explorer') && S.settings.exploreMore !== false ? EXPLORE_MORE_NOTE + (started && typeof conv.teamNote === 'string' ? conv.teamNote : (conv.teamNote = exploreTeamNote())) : '',
       groups.includes('explore') && preferMulti(conv) ? MULTI_NOTE : '',
       persona?.prompt?.trim() ? L('# Personalidade: {0}\n{1}', persona.name, persona.prompt.trim()) : '',
+      bot ? botNote(conv, bot) : '',
       proj?.instructions?.trim() ? L('# Instruções do projeto "{0}"\n{1}', proj.name, proj.instructions.trim()) : '',
       conv.hookStart || '',
       askLevelNote(conv),
@@ -1379,6 +1393,8 @@ async function executorRun(job) {
   // começou junto com outra: a conversa pode ainda não ter chegado pela sincronização
   for (let i = 0; !conv && i < 5; i++) { await new Promise((ok) => setTimeout(ok, 800)); await uiPoll(); conv = S.convs.find((c) => c.id === job.conv); }
   if (!conv) { await api('/api/jobs/done', { job: job.id, ok: false, note: L('Conversa não encontrada.') }).catch(() => {}); return; }
+  // recebi: sem esta notícia o studio devolve a tarefa para a fila em 20 s (pedido perdido numa recarga)
+  api('/api/jobs/progress', { job: job.id, text: L('Começando') }).catch(() => {});
   const run = { job, stopped: false };
   EXEC.running.set(conv.id, run);
   S.curId = conv.id;
@@ -1423,6 +1439,8 @@ async function executorLoop() {
     let r = null;
     try { r = await api('/api/jobs/next?wait=25'); } catch { await new Promise((ok) => setTimeout(ok, 3000)); continue; }
     if (!r?.job) continue;
+    // recebi (antes de recarregar): o studio só devolve para a fila a tarefa cujo pedido se perdeu
+    try { await api('/api/jobs/progress', { job: r.job.id, text: L('Começando') }); } catch { /* segue */ }
     if (!EXEC.running.size) {
       // parado: recarrega para pegar a conversa e as configurações como estão agora
       sessionStorage.setItem('execJob', JSON.stringify(r.job));

@@ -27,6 +27,9 @@ struct Job {
     origin: String,
     /// A resposta final (rede de segurança: se a conversa não sincronizar, quem pediu ainda recebe o texto).
     result: String,
+    /// Quando foi entregue a um executor (0 = ainda não). Sem notícia dele em 20 s, volta para a fila: a página
+    /// que pediu pode ter recarregado no meio da espera, e a tarefa ia para o vazio (ficava "rodando" para sempre).
+    given: u64,
 }
 
 #[derive(Default)]
@@ -156,6 +159,10 @@ fn ensure_runner(app: &App) -> Result<(), String> {
         // dentro do contêiner o isolamento é o próprio contêiner (sem namespaces para o sandbox do Chrome)
         cmd.args(["--no-sandbox", "--disable-dev-shm-usage"]);
     }
+    // depuração: STUDIO_EXEC_LOG=1 manda o console da página do executor para o executor.log
+    if std::env::var_os("STUDIO_EXEC_LOG").is_some() {
+        cmd.args(["--enable-logging=stderr", "--v=0"]);
+    }
     cmd.arg(format!("http://127.0.0.1:{port}/__exec?k={}", exec_token()));
     // o que o navegador reclamar fica em executor.log (para entender quando ele não sobe)
     let log = std::fs::File::create(app.root.join("executor.log")).map(std::process::Stdio::from).unwrap_or_else(|_| std::process::Stdio::null());
@@ -180,7 +187,7 @@ pub fn start(app: &App, conv: &str, title: &str, origin: &str) -> Result<Value, 
             return Err(L!("Essa conversa já está rodando em segundo plano.", "This chat is already running in the background.").into());
         }
         let id = format!("{:x}", now_ms());
-        s.jobs.push(Job { id: id.clone(), conv: conv.into(), title: title.chars().take(80).collect(), state: "queued", created: now_ms(), finished: 0, note: String::new(), progress: String::new(), pat: 0, result: String::new(), origin: origin.chars().take(40).collect() });
+        s.jobs.push(Job { id: id.clone(), conv: conv.into(), title: title.chars().take(80).collect(), state: "queued", created: now_ms(), finished: 0, note: String::new(), progress: String::new(), pat: 0, result: String::new(), origin: origin.chars().take(40).collect(), given: 0 });
         let keep = s.jobs.len().saturating_sub(30);
         s.jobs.drain(..keep);
         s.activity = Some(Instant::now());
@@ -227,8 +234,11 @@ pub async fn next(wait: u64) -> Value {
             let mut s = st().lock().unwrap();
             s.runner_seen = Some(Instant::now());
             s.polled = Some(Instant::now());
+            requeue_unacked(&mut s.jobs);
             if let Some(j) = s.jobs.iter_mut().find(|j| j.state == "queued") {
                 j.state = "running";
+                j.given = now_ms();
+                j.pat = 0;
                 let v = pub_job(j);
                 s.activity = Some(Instant::now());
                 return json!({ "job": v });
@@ -239,6 +249,15 @@ pub async fn next(wait: u64) -> Value {
             return json!({});
         }
         let _ = tokio::time::timeout(left, notified).await;
+    }
+}
+
+/// Entregue e sem nenhuma notícia do executor em 20 s: o pedido que levou a tarefa morreu no caminho.
+fn requeue_unacked(jobs: &mut [Job]) {
+    let now = now_ms();
+    for j in jobs.iter_mut().filter(|j| j.state == "running" && j.given > 0 && j.pat < j.given && now.saturating_sub(j.given) > 20_000) {
+        j.state = "queued";
+        j.given = 0;
     }
 }
 
@@ -328,6 +347,10 @@ pub async fn watch(app: Arc<App>) {
                 }
             }
             let mut lost = vec![];
+            requeue_unacked(&mut s.jobs);
+            if s.jobs.iter().any(|j| j.state == "queued") {
+                wake().notify_waiters();
+            }
             // na fila há mais de 90 s e a página do executor não pede tarefa há 75 s: ele não subiu
             if s.polled.is_none_or(|t| t.elapsed() > Duration::from_secs(75)) {
                 let now = now_ms();
