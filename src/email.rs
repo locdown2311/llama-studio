@@ -27,7 +27,13 @@ type Tls = tokio_native_tls::TlsStream<tokio::net::TcpStream>;
 type Sess = async_imap::Session<Tls>;
 
 const MS_SCOPE: &str = "https://outlook.office.com/IMAP.AccessAsUser.All offline_access";
-const MS_AUTH: &str = "https://login.microsoftonline.com/common/oauth2/v2.0";
+/// Conta pessoal (outlook.com, hotmail, live, msn) entra pelo tenant "consumers": pelo "common" a Microsoft
+/// manda para a página de login de empresa e a conta pessoal cai em erro (wrongplace).
+fn ms_tenant(address: &str) -> &'static str {
+    let d = address.rsplit('@').next().unwrap_or("").to_lowercase();
+    let personal = ["outlook.", "hotmail.", "live.", "msn.", "passport.", "windowslive."];
+    if personal.iter().any(|p| d.starts_with(p)) { "consumers" } else { "common" }
+}
 
 fn now() -> u64 {
     crate::app::now_ms() as u64
@@ -182,10 +188,10 @@ fn form(pairs: &[(&str, &str)]) -> String {
     pairs.iter().map(|(k, v)| format!("{}={}", enc(k), enc(v))).collect::<Vec<_>>().join("&")
 }
 
-async fn ms_post(app: &App, path: &str, pairs: &[(&str, &str)]) -> Result<Value, String> {
+async fn ms_post(app: &App, tenant: &str, path: &str, pairs: &[(&str, &str)]) -> Result<Value, String> {
     let r = app
         .http
-        .post(format!("{MS_AUTH}/{path}"))
+        .post(format!("https://login.microsoftonline.com/{tenant}/oauth2/v2.0/{path}"))
         .header("Content-Type", "application/x-www-form-urlencoded")
         .body(form(pairs))
         .timeout(Duration::from_secs(30))
@@ -224,14 +230,14 @@ pub async fn outlook_start(app: &App, v: &Value) -> Result<Value, String> {
     if client_id.len() < 30 {
         return Err(L!("Cole o ID do aplicativo (cliente) registrado no Azure.", "Paste the application (client) ID registered in Azure.").into());
     }
-    let r = ms_post(app, "devicecode", &[("client_id", &client_id), ("scope", MS_SCOPE)]).await?;
+    let r = ms_post(app, ms_tenant(&address), "devicecode", &[("client_id", &client_id), ("scope", MS_SCOPE)]).await?;
     let Some(device_code) = r["device_code"].as_str() else {
         return Err(ms_error(&r));
     };
     let flow = format!("{:x}", now());
     let expires = now() + r["expires_in"].as_u64().unwrap_or(900) * 1000;
     flows().lock().unwrap().insert(flow.clone(), Flow { address, client_id, device_code: device_code.into(), expires });
-    Ok(json!({ "flow": flow, "code": r["user_code"], "url": r["verification_uri"].as_str().unwrap_or("https://microsoft.com/link"), "interval": r["interval"].as_u64().unwrap_or(5) }))
+    Ok(json!({ "flow": flow, "code": r["user_code"], "url": r["verification_uri"].as_str().unwrap_or("https://www.microsoft.com/link"), "interval": r["interval"].as_u64().unwrap_or(5) }))
 }
 
 fn ms_error(r: &Value) -> String {
@@ -240,7 +246,7 @@ fn ms_error(r: &Value) -> String {
     if code == "invalid_client" || d.contains("AADSTS7000218") {
         return L!("O app do Azure não permite login por código: em Autenticação, ligue \"Permitir fluxos de clientes públicos\".", "The Azure app doesn't allow code sign-in: under Authentication, turn on \"Allow public client flows\".").into();
     }
-    if d.contains("AADSTS700016") {
+    if code == "unauthorized_client" || d.contains("not enabled for consumers") || d.contains("AADSTS700016") {
         return L!("Esse ID de aplicativo não existe ou não aceita contas pessoais da Microsoft (em Autenticação, escolha contas de qualquer organização e contas pessoais).", "That application ID doesn't exist or doesn't accept personal Microsoft accounts (under Authentication, pick accounts in any organization and personal accounts).").into();
     }
     format!("{code}: {d}")
@@ -258,7 +264,7 @@ pub async fn outlook_poll(app: &App, v: &Value) -> Result<Value, String> {
         flows().lock().unwrap().remove(id);
         return Err(L!("O código expirou. Comece de novo.", "The code expired. Start again.").into());
     }
-    let r = ms_post(app, "token", &[("grant_type", "urn:ietf:params:oauth:grant-type:device_code"), ("client_id", &client_id), ("device_code", &device_code)]).await?;
+    let r = ms_post(app, ms_tenant(&address), "token", &[("grant_type", "urn:ietf:params:oauth:grant-type:device_code"), ("client_id", &client_id), ("device_code", &device_code)]).await?;
     match r["error"].as_str() {
         Some("authorization_pending") | Some("slow_down") => return Ok(json!({ "status": "pending" })),
         Some(_) => {
@@ -293,7 +299,7 @@ async fn ms_token(app: &App, acc: &Value) -> Result<String, String> {
         }
     }
     let refresh = secret_get(app, id).ok_or(L!("O login do Outlook sumiu. Remova a conta e entre de novo.", "The Outlook sign-in is gone. Remove the account and sign in again."))?;
-    let r = ms_post(app, "token", &[("grant_type", "refresh_token"), ("client_id", acc["clientId"].as_str().unwrap_or("")), ("refresh_token", &refresh), ("scope", MS_SCOPE)]).await?;
+    let r = ms_post(app, ms_tenant(acc["address"].as_str().unwrap_or("")), "token", &[("grant_type", "refresh_token"), ("client_id", acc["clientId"].as_str().unwrap_or("")), ("refresh_token", &refresh), ("scope", MS_SCOPE)]).await?;
     let Some(access) = r["access_token"].as_str() else {
         return Err(LF!("O login do Outlook venceu ({}). Remova a conta e entre de novo.", "The Outlook sign-in expired ({}). Remove the account and sign in again.", ms_error(&r)));
     };
@@ -1024,6 +1030,13 @@ mod tests {
         assert!(c.contains("Oi\n\nTudo bem?"));
         assert!(!c.contains("> h"));
         assert!(c.ends_with("Fim"));
+    }
+
+    #[test]
+    fn tenant() {
+        assert_eq!(ms_tenant("eu@hotmail.com"), "consumers");
+        assert_eq!(ms_tenant("eu@outlook.com.br"), "consumers");
+        assert_eq!(ms_tenant("eu@empresa.com"), "common");
     }
 
     #[test]
