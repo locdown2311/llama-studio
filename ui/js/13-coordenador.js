@@ -28,14 +28,16 @@ function parseCoord(raw) {
   const m = String(raw || '').trim().match(/^\/(?:coordenar|coord|coordinate)(?=\s|$)/i);
   if (!m) return null;
   let isolate = S.settings.coordIsolate === true;
-  const txt = String(raw).trim().replace(/^\/\S+/, '/meta').replace(/--(?:isolar|isolate)\b/i, () => { isolate = true; return ''; }).replace(/--(?:junto|shared)\b/i, () => { isolate = false; return ''; });
+  let approve = S.settings.coordApprove === true;
+  const txt = String(raw).trim().replace(/^\/\S+/, '/meta').replace(/--(?:isolar|isolate)\b/i, () => { isolate = true; return ''; }).replace(/--(?:junto|shared)\b/i, () => { isolate = false; approve = false; return ''; }).replace(/--(?:aprovar|approve)\b/i, () => { approve = true; return ''; });
   const g = parseGoal(txt);
-  if (g) g.isolate = isolate;
+  // aprovar no fim só existe com cópias isoladas (é nelas que as mudanças esperam)
+  if (g) { g.approve = approve; g.isolate = isolate || approve; }
   return g;
 }
 
 function coordStart(conv, g) {
-  conv.coord = { text: g.text, at: Date.now(), tasks: [], status: 'active', isolate: !!g.isolate, mail: [] };
+  conv.coord = { text: g.text, at: Date.now(), tasks: [], status: 'active', isolate: !!g.isolate, approve: !!g.approve, mail: [] };
   S.coordView = conv.id; // abre direto no painel da equipe
   const item = goalStart(conv, g);
   const shown = L('Coordenar: {0}', g.text) + (g.check ? '\n' + L('Conferência: o comando `{0}` precisa terminar sem erro.', g.check) : '');
@@ -169,8 +171,11 @@ async function coordRun(args, tctx, tmsg) {
     t.status = 'rodando'; coordSyncTodos(conv); saveConvs();
     // cópia própria do repositório para quem implementa (com --isolar): build e testes não se atrapalham
     let iso = null;
-    if (conv.coord.isolate && t.role === 'implementar') {
-      iso = await coordWtOpen(tctx, t);
+    const approve = !!conv.coord.approve;
+    // com aprovação no fim, a sua pasta ainda não tem nada: quem testa também trabalha numa cópia, com as mudanças
+    // feitas até aqui aplicadas
+    if ((conv.coord.isolate && t.role === 'implementar') || (approve && t.role === 'testar')) {
+      iso = await coordWtOpen(tctx, t, approve ? coordPendingPatches(conv) : []);
       if (iso.err) { t.isoNote = iso.err; iso = null; }
     }
     // cada tarefa tem o próprio "parar" (você pode cancelar uma só pelo cartão)
@@ -190,7 +195,12 @@ async function coordRun(args, tctx, tmsg) {
     {
       if (iso) {
         let keep = false;
-        if (t.status === 'feita') { const m = await coordWtMerge(tctx, iso, t); if (!m.ok) { t.status = 'falhou'; t.why = m.why; keep = !!m.keep; } else t.merged = m.files; }
+        if (t.status === 'feita' && t.role === 'implementar' && approve) {
+          // espera você: o patch fica guardado e a cópia continua aberta até aplicar ou descartar no cartão final
+          const p = await coordWtPatch(tctx, iso);
+          if (!p.ok) { t.status = 'falhou'; t.why = p.why; }
+          else if (p.files.length) { t.pending = { top: iso.top, dir: iso.dir, patch: p.patch, files: p.files }; keep = true; }
+        } else if (t.status === 'feita' && t.role === 'implementar') { const m = await coordWtMerge(tctx, iso, t); if (!m.ok) { t.status = 'falhou'; t.why = m.why; keep = !!m.keep; } else t.merged = m.files; }
         if (!keep) await coordWtClose(tctx, iso);
       }
     }
@@ -425,7 +435,7 @@ function drawCoordView(conv = cur(), box = $('#coord-view')) {
         h('span', { html: svg(x.status === 'running' ? 'loader' : x.status === 'error' ? 'alert' : 'check', x.status === 'running' ? 'spin' : '') }),
         h('span', null, (x.name || '') + (x.summary ? ' · ' + x.summary : '')))),
         !steps.length ? h('div.cv-step.cur', null, h('span', { html: svg('loader', 'spin') }), h('span', null, s.doing || L('pensando'))) : null) : null,
-      t.status === 'fila' ? h('div.cv-sub', null, waits.length ? L('esperando {0}', waits.join(', ')) : L('pronta, esperando uma vaga')) : null,
+      t.status === 'fila' ? h('div.cv-sub', null, waits.length ? L('esperando {0}', waits.join(', ')) : coordQueueWhy(conv, t)) : null,
       now && t.wt ? h('div.cv-sub', null, L('numa cópia própria do repositório')) : null,
       t.files?.length ? h('div.kb-files', null, t.files.slice(0, 3).map((f) => h('span.kb-file', null, basename(f))), t.files.length > 3 ? h('span.kb-file', null, '+' + (t.files.length - 3)) : null) : null,
       t.status === 'feita' && t.role === 'implementar' && reviews.length ? h('div.cv-rev.ok', null, h('span', { html: svg('check') }), L('revisado por {0}', reviews.at(-1).runOn?.api || '') + (rej ? ' · ' + L('após correção') : '')) : null,
@@ -436,7 +446,7 @@ function drawCoordView(conv = cur(), box = $('#coord-view')) {
     const list = tasks.filter((t) => st.includes(t.status));
     return h('div.cv-col.c-' + k, null, h('h3', null, title, h('span.proc-n', null, String(list.length))), ...list.map((t) => card(t, k === 'done')));
   }));
-  box.replaceChildren(head, grid, coordMailBox(conv));
+  box.replaceChildren(...[head, coordEndCard(conv), grid, coordMailBox(conv)].filter(Boolean));
 }
 
 /** Recados: cartões com quem mandou (cor do papel), para quem e quando; duas linhas, clique abre e continua aberto
@@ -605,7 +615,7 @@ async function coordSh(tctx, ws, command) {
 }
 const qp = (p) => '"' + String(p).replace(/"/g, '') + '"';
 
-async function coordWtOpen(tctx, t) {
+async function coordWtOpen(tctx, t, patches = []) {
   const ws = tctx.ws;
   const root = await coordSh(tctx, ws, 'git rev-parse --show-toplevel');
   if (!root.ok || !root.out) return { err: L('Não é um repositório git: a tarefa rodou na pasta compartilhada.') };
@@ -620,18 +630,37 @@ async function coordWtOpen(tctx, t) {
   const add = await coordSh(tctx, top, `git worktree add --detach ${qp(dir)} ${base}`);
   if (!add.ok) return { err: L('Não consegui criar a cópia (git worktree): {0}. A tarefa rodou na pasta compartilhada.', clipText(add.err || add.out, 200)) };
   t.wt = dir;
+  // mudanças aprovadas pela revisão mas que ainda esperam você: entram na cópia e viram a base dela, para o patch
+  // desta tarefa trazer só o que ela mesma fez
+  if (patches.length) {
+    const bad = [];
+    for (const p of patches) { const ap = await coordSh(tctx, dir, `git apply --whitespace=nowarn ${qp(p)}`); if (!ap.ok) bad.push(p); }
+    await coordSh(tctx, dir, 'git add -A');
+    await coordSh(tctx, dir, 'git -c user.email=studio@local -c user.name=studio commit -q --no-verify -m "studio: mudancas pendentes"');
+    const nb = (await coordSh(tctx, dir, 'git rev-parse HEAD')).out.split('\n').pop().trim();
+    if (/^[0-9a-f]{7,40}$/.test(nb)) base = nb;
+    if (bad.length) t.isoNote = L('{0} mudança(s) pendente(s) não encaixaram nesta cópia.', bad.length);
+  }
   return { top, dir, base, ws: pre ? dir + '/' + pre : dir };
+}
+
+/** O que a tarefa mudou na cópia, como patch (sem trazer). */
+async function coordWtPatch(tctx, iso) {
+  await coordSh(tctx, iso.dir, 'git add -A');
+  const st = await coordSh(tctx, iso.dir, `git diff --cached --name-only ${iso.base}`);
+  const files = st.out.split('\n').map((x) => x.trim()).filter(Boolean).filter((f) => f !== '.studio.patch');
+  if (!files.length) return { ok: true, files: [] };
+  const patch = `${iso.dir}/.studio.patch`;
+  const d = await coordSh(tctx, iso.dir, `git diff --cached --binary --output=${qp(patch)} ${iso.base} -- . ":(exclude).studio.patch"`);
+  if (!d.ok) return { ok: false, why: L('Não consegui gerar o patch: {0}', clipText(d.err || d.out, 160)) };
+  return { ok: true, files, patch };
 }
 
 /** Traz as mudanças aprovadas da cópia para a pasta (patch). */
 async function coordWtMerge(tctx, iso, t) {
-  await coordSh(tctx, iso.dir, 'git add -A');
-  const st = await coordSh(tctx, iso.dir, `git diff --cached --name-only ${iso.base}`);
-  const files = st.out.split('\n').map((x) => x.trim()).filter(Boolean);
-  if (!files.length) return { ok: true, files: [] };
-  const patch = `${iso.dir}/.studio.patch`;
-  const d = await coordSh(tctx, iso.dir, `git diff --cached --binary --output=${qp(patch)} ${iso.base}`);
-  if (!d.ok) return { ok: false, why: L('Não consegui gerar o patch: {0}', clipText(d.err || d.out, 160)) };
+  const pp = await coordWtPatch(tctx, iso);
+  if (!pp.ok || !pp.files.length) return pp;
+  const { files, patch } = pp;
   const ap = await coordSh(tctx, iso.top, `git apply --whitespace=nowarn ${qp(patch)}`);
   if (!ap.ok) return { ok: false, keep: true, why: L('As mudanças não encaixaram na sua pasta (alguém mexeu nos mesmos arquivos?). A cópia ficou em {0} (patch: .studio.patch).', iso.dir) };
   if (tctx.ws === S.ws.path) for (const f of files) markFresh(f);
@@ -666,3 +695,107 @@ function coordMailIn(x) {
 
 // conversas de antes desta correção: tarefa presa em "rodando" numa coordenação que já acabou
 setTimeout(() => { for (const c of S.convs || []) if (c.coord && c.coord.status !== 'active') for (const t of c.coord.tasks || []) if (t.status === 'rodando') t.status = 'fila'; }, 3000);
+
+/* ============================================================ fim da coordenação
+   Cartão de encerramento no painel da Equipe (o que foi feito, o que deu problema, arquivos, tempo e o resumo do
+   coordenador) e, com --aprovar, as mudanças esperando você: nada entra na sua pasta até "Aplicar". */
+function coordPendingPatches(conv) { return (conv.coord?.tasks || []).filter((t) => t.pending?.patch).map((t) => t.pending.patch); }
+
+const COORD_APPLYING = new Set();
+async function coordApply(conv, accept) {
+  const co = conv.coord;
+  const list = (co?.tasks || []).filter((t) => t.pending);
+  if (!list.length || COORD_APPLYING.has(conv.id)) return;
+  COORD_APPLYING.add(conv.id); drawCoordView(conv);
+  const tctx = { conv, signal: new AbortController().signal };
+  const failed = [];
+  try {
+    for (const t of list) {
+      const p = t.pending;
+      if (accept) {
+        let ap = await coordSh(tctx, p.top, `git apply --whitespace=nowarn ${qp(p.patch)}`);
+        // já está na pasta (você aplicou à mão, ou os arquivos já tinham esse conteúdo)
+        if (!ap.ok && (await coordSh(tctx, p.top, `git apply --reverse --check --whitespace=nowarn ${qp(p.patch)}`)).ok) ap = { ok: true };
+        if (!ap.ok) { failed.push(t.id); t.why = L('As mudanças não encaixaram na sua pasta. A cópia ficou em {0} (patch: .studio.patch).', p.dir); continue; }
+        t.merged = p.files;
+        for (const f of p.files) markFresh(f);
+      } else t.discarded = p.files;
+      await coordSh(tctx, p.top, `git worktree remove --force ${qp(p.dir)}`);
+      delete t.pending;
+    }
+    co.applied = { at: Date.now(), accept, failed };
+    toast(accept ? (failed.length ? L('Apliquei parte das mudanças; {0} não encaixaram.', failed.join(', ')) : L('Mudanças aplicadas na sua pasta.')) : L('Mudanças descartadas.'), failed.length ? 'err' : '');
+    if (accept) renderTree().catch(() => {});
+  } finally {
+    COORD_APPLYING.delete(conv.id);
+    saveConvs(); drawCoordView(conv);
+  }
+}
+
+async function coordShowDiff(conv) {
+  const list = (conv.coord?.tasks || []).filter((t) => t.pending);
+  const parts = [];
+  for (const t of list) {
+    const r = await api('/api/tools/call', { name: 'read_file', arguments: { path: t.pending.patch, limit: 4000 }, ws: t.pending.top, allow: [t.pending.dir] }).catch((e) => ({ content: e.message }));
+    parts.push(`## [${t.id}] ${t.title}\n\n\`\`\`diff\n${String(r.content || '').replace(/^\s*\d+\t/gm, '')}\n\`\`\``);
+  }
+  modal({ title: L('Mudanças esperando você'), wide: true, body: h('div.md', { html: md(parts.join('\n\n')) }) });
+}
+
+function coordEndCard(conv) {
+  const co = conv.coord;
+  const tasks = co.tasks || [];
+  const g = conv.goal;
+  const ended = co.status !== 'active';
+  const pend = tasks.filter((t) => t.pending);
+  const idle = !running(conv) && !conv.bg && tasks.length && !tasks.some((t) => ['fila', 'rodando'].includes(t.status));
+  if (!ended && !pend.length && !idle) return null;
+  const done = tasks.filter((t) => t.status === 'feita');
+  const bad = tasks.filter((t) => ['reprovada', 'falhou', 'bloqueada', 'cancelada'].includes(t.status));
+  const files = [...new Set(tasks.flatMap((t) => t.merged || []))];
+  const pfiles = [...new Set(pend.flatMap((t) => t.pending.files))];
+  const st = g?.status;
+  const title = !ended ? L('Rodada terminada') : st === 'done' ? L('Coordenação concluída') : st === 'stuck' ? L('Parou sem avanço') : st === 'limit' ? L('Chegou ao limite de rodadas') : st === 'review' ? L('Terminou: confira o resultado') : L('Coordenação parada');
+  const ok = ended && st === 'done' && !bad.length;
+  const word = coordLastWord(conv);
+  const busy = COORD_APPLYING.has(conv.id);
+  return h('div.cv-end' + (ok ? '.ok' : bad.length || (ended && st !== 'done') ? '.warn' : ''), null,
+    h('div.cv-end-head', null,
+      h('span.cv-ico', { html: svg(ok ? 'check' : bad.length || (ended && st !== 'done') ? 'alert' : 'flag' in ICONS ? 'flag' : 'check') }),
+      h('b', null, title),
+      h('span.muted', null, [L('{0} feitas', done.length), bad.length ? L('{0} com problema', bad.length) : '', g?.round ? L('{0} rodadas', g.round + 1) : '', coordDur((co.endedAt || Date.now()) - co.at)].filter(Boolean).join(' · '))),
+    ended && g?.why && st !== 'done' ? h('div.cv-end-why', null, g.why) : null,
+    word ? h('details.cv-end-sum', null, h('summary', null, clipText(word, 220)), word.length > 220 ? h('div.md', { html: md(word) }) : null) : null,
+    bad.length ? h('div.cv-end-list', null, ...bad.map((t) => h('div.cv-end-bad', { onclick: () => coordTaskModal(conv, t) }, h('span.cv-id', null, t.id), h('span', null, t.title), h('span.muted', null, ' · ' + L(COORD_STATUS[t.status] || t.status) + (t.why ? ': ' + clipText(t.why, 120) : ''))))) : null,
+    files.length ? h('div.cv-end-files', null, h('span.muted', null, L('Alterados na sua pasta:')), ...files.slice(0, 12).map((f) => h('span.kb-file', { title: f }, basename(f))), files.length > 12 ? h('span.kb-file', null, '+' + (files.length - 12)) : null) : null,
+    pend.length ? h('div.cv-end-pend', null,
+      h('div', null, h('b', null, L('{0} mudança(s) esperando você', pend.length)), h('span.muted', null, ' · ' + L('{0} arquivo(s), revisadas pela equipe e ainda fora da sua pasta', pfiles.length))),
+      h('div.cv-end-files', null, ...pfiles.slice(0, 12).map((f) => h('span.kb-file', { title: f }, basename(f))), pfiles.length > 12 ? h('span.kb-file', null, '+' + (pfiles.length - 12)) : null),
+      h('div.row', null,
+        h('button.btn.primary.sm', { type: 'button', disabled: busy || running(conv), onclick: () => coordApply(conv, true) }, ic('check'), busy ? L('Aplicando...') : L('Aplicar na minha pasta')),
+        h('button.btn.sm', { type: 'button', disabled: busy, onclick: () => coordShowDiff(conv) }, ic('eye' in ICONS ? 'eye' : 'file'), L('Ver mudanças')),
+        h('button.btn.sm.danger', { type: 'button', disabled: busy || running(conv), onclick: () => { if (confirm(L('Descartar as mudanças da equipe? As cópias serão apagadas.'))) coordApply(conv, false); } }, ic('trash'), L('Descartar')))) : null,
+    co.applied && !pend.length ? h('div.cv-end-why', null, co.applied.accept ? L('Aplicado na sua pasta em {0}.', fmtStamp(co.applied.at)) : L('Descartado em {0}.', fmtStamp(co.applied.at))) : null);
+}
+
+/** Cópia temporária com as mudanças que esperam aprovação (para a conferência da meta). */
+async function coordCheckCopy(conv) {
+  const tctx = { conv, ws: wsOf(conv), signal: new AbortController().signal };
+  const t = { id: 'check' };
+  const iso = await coordWtOpen(tctx, t, coordPendingPatches(conv));
+  if (iso.err) return null;
+  return { ws: iso.ws, close: () => coordWtClose(tctx, iso) };
+}
+
+/** Por que uma tarefa pronta ainda não começou (antes dizia sempre "esperando uma vaga", mesmo sem nada rodando). */
+function coordQueueWhy(conv, t) {
+  const runMsg = conv.messages.findLast?.((m) => m.role === 'tool' && m.name === 'coord_run' && m.phase);
+  if (!runMsg || !running(conv) && !conv.bg) return conv.coord?.status === 'active' && (running(conv) || conv.bg)
+    ? L('pronta; começa quando o coordenador mandar a equipe trabalhar')
+    : L('pronta; a equipe não está rodando');
+  const team = apiForAll('explorer');
+  if (team.length && team.every((id) => apiCooled(id))) return L('pronta; as APIs da equipe estão em pausa (limite de uso)');
+  const busy = (conv.coord.tasks || []).filter((x) => x.status === 'rodando');
+  if (busy.some((x) => coordClash(wsOf(conv), x, t))) return L('pronta; esperando {0} soltar os mesmos arquivos', busy.filter((x) => coordClash(wsOf(conv), x, t)).map((x) => x.id).join(', '));
+  return L('pronta; esperando uma vaga (todas as APIs da equipe ocupadas)');
+}

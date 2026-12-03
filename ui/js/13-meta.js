@@ -86,7 +86,9 @@ async function goalAfterTurn(conv, aborted) {
     let checkOut = null;
     if (g.check) {
       try {
-        const r = await api('/api/tools/call', { name: 'run_command', ws: wsOf(conv), arguments: { command: g.check, timeout: 300 } });
+        // coordenação com aprovação no fim: a sua pasta ainda não tem as mudanças, então confere numa cópia com elas
+        const cp = conv.coord?.approve && coordPendingPatches(conv).length ? await coordCheckCopy(conv) : null;
+        const r = await api('/api/tools/call', { name: 'run_command', ws: cp?.ws || wsOf(conv), arguments: { command: g.check, timeout: 300 } }).finally(() => cp?.close());
         // só passa com código de saída 0 (a primeira linha do run_command diz qual foi)
         const code = /\[(?:exit code|código de saída) (\S+)/i.exec(r.content || '')?.[1];
         checkOut = { ok: !r.isError && code === '0', text: clipText(r.content || '', 3000) };
