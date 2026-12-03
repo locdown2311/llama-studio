@@ -20,7 +20,7 @@ fn clean_id(id: &str) -> Option<String> {
     (!id.is_empty()).then_some(id)
 }
 
-fn ext(kind: &str, lang: &str) -> String {
+pub(crate) fn ext(kind: &str, lang: &str) -> String {
     match kind {
         "html" => "html".into(),
         "markdown" => "md".into(),

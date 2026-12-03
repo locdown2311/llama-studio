@@ -111,8 +111,8 @@ pub fn fire(app: &App, s: &Value) -> Result<String, String> {
     let note = if s["via"].as_str() == Some("telegram") {
         // o usuário mandou pelo Telegram: está no celular, lê a resposta lá
         L!(
-            "\n\n(Mensagem do usuário pelo Telegram: ele lê a resposta no celular. Seja curto e direto; não pergunte o que dá para decidir sozinho.)",
-            "\n\n(Message from the user via Telegram: they read the answer on their phone. Be short and direct; don't ask what you can decide yourself.)"
+            "\n\n(Mensagem do usuário pelo Telegram: ele lê a resposta no celular. Seja curto e direto; não pergunte o que dá para decidir sozinho. Ele não vê o painel do studio: os artefatos que você criar são mandados para ele no Telegram (código como texto, páginas como arquivo), então não diga \"no painel ao lado\".)",
+            "\n\n(Message from the user via Telegram: they read the answer on their phone. Be short and direct; don't ask what you can decide yourself. They don't see the studio panel: artifacts you create are sent to them in Telegram (code as text, pages as a file), so don't say \"in the panel on the side\".)"
         )
         .to_string()
     } else {

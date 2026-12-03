@@ -224,7 +224,11 @@ function botAfterRun(conv) {
   const trig = [...conv.messages].reverse().find((m) => m.role === 'user');
   const looking = !EXECUTOR && document.hasFocus() && ((S.view === 'bots' && S.botSel === b.id) || (S.view === 'chat' && S.curId === conv.id));
   if (b.notify !== false && !looking && trig?.via !== 'telegram') api('/api/os-notify', { title: b.name, body: botPlain(text) }).catch(() => {});
-  if (b.telegram !== false) api('/api/telegram/send', { botId: b.id, name: b.name, text, replyTo: trig?.tgMsg ?? null }).catch(() => {});
+  // artefatos desta execução (o último de cada um) vão junto para o Telegram
+  const from = trig ? conv.messages.lastIndexOf(trig) : 0;
+  const arts = new Map();
+  for (const m of conv.messages.slice(from)) { const a = m.role === 'tool' && m.data?.artifact; if (a?.id) arts.set(a.id, { id: a.id, v: a.v }); }
+  if (b.telegram !== false) api('/api/telegram/send', { botId: b.id, name: b.name, text, replyTo: trig?.tgMsg ?? null, artifacts: [...arts.values()] }).catch(() => {});
 }
 
 function telegramDialog() {

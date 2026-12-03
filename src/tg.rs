@@ -172,9 +172,75 @@ pub async fn send(app: &App, v: &Value) -> Result<Value, String> {
     let bot_id = v["botId"].as_str().unwrap_or("");
     let ids = send_text_kb(app, &tok, &chat, &format!("🤖 {name}\n\n{text}"), reply_to, Some(result_buttons(bot_id))).await?;
     let mut st = load(app);
-    remember(&mut st, &ids, v["botId"].as_str().unwrap_or(""));
+    remember(&mut st, &ids, bot_id);
     save(app, &st);
+    // artefatos criados ou mudados nesta execução: código vai como texto formatado (ou arquivo, se grande),
+    // página/SVG/documento vão como arquivo que o Telegram abre
+    for a in v["artifacts"].as_array().cloned().unwrap_or_default().iter().take(6) {
+        if let Err(e) = send_artifact(app, &tok, &chat, a["id"].as_str().unwrap_or(""), a["v"].as_u64()).await {
+            eprintln!("telegram: artefato: {e}");
+        }
+    }
     Ok(json!({ "sent": true }))
+}
+
+fn html_esc(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+async fn send_artifact(app: &App, tok: &str, chat: &Value, id: &str, v: Option<u64>) -> Result<(), String> {
+    let r = crate::artefatos::get(app, id, v)?;
+    let m = &r["meta"];
+    let title = m["title"].as_str().unwrap_or("artefato").to_string();
+    let kind = m["kind"].as_str().unwrap_or("code");
+    let lang = m["lang"].as_str().unwrap_or("");
+    let content = r["content"].as_str().unwrap_or("");
+    let ext = crate::artefatos::ext(kind, lang);
+    // código curto: mensagem com bloco de código (copiável no Telegram)
+    if matches!(kind, "code" | "mermaid" | "markdown") && content.chars().count() <= 3500 {
+        let cls = if kind == "code" && !lang.is_empty() { format!(" class=\"language-{}\"", html_esc(&lang.to_lowercase())) } else { String::new() };
+        let text = format!("📄 <b>{}</b> (v{})\n<pre><code{cls}>{}</code></pre>", html_esc(&title), r["v"], html_esc(content));
+        call(app, tok, "sendMessage", json!({ "chat_id": chat, "text": text, "parse_mode": "HTML" }), 30).await?;
+        return Ok(());
+    }
+    // o resto: arquivo
+    let safe: String = title.chars().map(|c| if c.is_alphanumeric() || " -_.".contains(c) { c } else { '_' }).collect::<String>().trim().chars().take(60).collect();
+    let fname = format!("{}.{ext}", if safe.is_empty() { "artefato".to_string() } else { safe });
+    let caption = match kind {
+        "html" => LF!("📄 {title} (v{}): toque para abrir no navegador.", "📄 {title} (v{}): tap to open in the browser.", r["v"]),
+        _ => format!("📄 {title} (v{})", r["v"]),
+    };
+    send_document(app, tok, chat, &fname, content.as_bytes(), &caption).await
+}
+
+/// sendDocument em multipart, montado à mão (sem a feature multipart do reqwest).
+async fn send_document(app: &App, tok: &str, chat: &Value, fname: &str, bytes: &[u8], caption: &str) -> Result<(), String> {
+    let boundary = format!("----llamastudio{:x}", crate::app::now_ms());
+    let mut body: Vec<u8> = vec![];
+    let mut field = |name: &str, val: &str| {
+        body.extend(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{val}\r\n").as_bytes());
+    };
+    field("chat_id", &chat.to_string().trim_matches('"').to_string());
+    field("caption", &caption.chars().take(1000).collect::<String>());
+    let fname_q = fname.replace('"', "'");
+    body.extend(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"document\"; filename=\"{fname_q}\"\r\nContent-Type: application/octet-stream\r\n\r\n").as_bytes());
+    body.extend(bytes);
+    body.extend(format!("\r\n--{boundary}--\r\n").as_bytes());
+    let r = app
+        .http
+        .post(format!("{}/bot{tok}/sendDocument", base()))
+        .header("Content-Type", format!("multipart/form-data; boundary={boundary}"))
+        .body(body)
+        .timeout(Duration::from_secs(60))
+        .send()
+        .await
+        .map_err(|e| e.to_string().replace(tok, "***"))?;
+    let b = r.bytes().await.map_err(|e| e.to_string().replace(tok, "***"))?;
+    let v: Value = serde_json::from_slice(&b).map_err(|e| e.to_string())?;
+    if v["ok"].as_bool() != Some(true) {
+        return Err(format!("Telegram: {}", v["description"].as_str().unwrap_or("?")));
+    }
+    Ok(())
 }
 
 pub async fn test(app: &App) -> Result<Value, String> {
