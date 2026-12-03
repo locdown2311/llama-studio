@@ -2739,3 +2739,52 @@ details.verify.v-clean .verify-list li.v-ok { color: color-mix(in srgb, var(--te
 .v-parcial .v-dot { background: #d9a23a; }
 .v-sem_fonte .v-dot, .v-contradiz .v-dot { background: #e0605a; }
 details.verify.v-clean .verify-acts { margin: 4px 0 0 22px; gap: 14px; font-size: 12px; }
+
+/* Conversa/Equipe só existe numa coordenação ([hidden] perdia para o display do .seg) */
+.coord-seg[hidden] { display: none !important; }
+
+/* ============================================================ celular: o mínimo na tela */
+@media (max-width: 640px) {
+  .clean .chat-head { padding-top: 8px; padding-bottom: 8px; min-height: 0; gap: 6px; }
+  .clean .chat-head-main { flex: 1; min-width: 0; }
+  .clean .chat-head h1, .clean .chat-head .chat-title { font-size: 16px; }
+  .clean .head-btns { gap: 2px; }
+  .clean .head-btns .square-btn { width: 34px; height: 34px; background: none; border: 0; }
+  .clean .coord-seg button { padding: 4px 8px; font-size: 12.5px; }
+  .clean .messages { padding-left: 14px; padding-right: 14px; }
+  /* resposta: sem avatar, nome e hora pequenos; texto um pouco menor */
+  .clean .ai-avatar { display: none; }
+  .clean .ai-head { gap: 6px; font-size: 12.5px; margin-bottom: 2px; }
+  .clean .ai-name { font-size: 12.5px; color: var(--muted); font-weight: 500; }
+  .clean .ai-head .stamp { font-size: 11px; }
+  .clean .md, .clean .tl-item.k-say .tl-body { font-size: 15px; line-height: 1.55; }
+  .clean .bubble { font-size: 15px; max-width: 88%; padding: 8px 12px; }
+  .clean .msg-user .stamp { display: none; }
+  .clean .tl + .md { border-top: 0; padding-top: 6px; }
+  /* passos: verbo e resumo; sem tempo nem seta */
+  .clean .grp-head { padding: 8px 10px; font-size: 12.5px; }
+  .clean .grp-body { padding: 2px 4px 4px; }
+  .clean .tool-head { padding: 5px 2px; gap: 6px; }
+  .clean .tool-state { font-size: 0; }
+  .clean .tool-state svg { width: 13px; height: 13px; }
+  .clean .tool-head svg.chev, .clean .tool-chev { display: none; }
+  .clean .tool-name, .clean .tool-sub { font-size: 12.5px; }
+  .clean .tl-node { display: none; }
+  .clean .turn-sum { font-size: 12px; padding: 3px 8px; }
+  /* ações: só ícones, e só na última resposta; as da mensagem do usuário somem */
+  .clean .msg-user .chips { display: none; }
+  .clean .msg-ai .chips { gap: 2px; margin-top: 2px; }
+  .clean .msg-ai .chips .chip { font-size: 0; gap: 0; padding: 7px; border: 0; background: none; }
+  .clean .msg-ai .chips .chip svg { width: 16px; height: 16px; }
+  .clean .msg-ai:not(:last-of-type) .chips { display: none; }
+  /* caixa de texto: modelo, ajustes, microfone e enviar */
+  .clean .composer-wrap { padding: 6px 10px calc(8px + env(safe-area-inset-bottom)); }
+  .clean .composer { border-radius: 18px; }
+  .clean .composer .bar { gap: 2px; }
+  .clean #ctx-meter, .clean #nim-meter { display: none !important; }
+  .clean #pick-think { background: none !important; }
+  .clean #pick-model { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .clean #pick-model svg:not(:last-child) { display: none; }
+  .clean .bgbar, .clean .goalbar { font-size: 12.5px; }
+  .clean .followups { gap: 6px; }
+}
