@@ -3497,4 +3497,13 @@ const I18N_EN = {
   "Notificação do Windows com som": "Windows notification with sound",
   "Mandar no Telegram (se estiver ligado)": "Send to Telegram (if connected)",
   "Avisos quando terminar": "Notifications when done",
+  "Arquivada. Ela fica em Arquivadas, embaixo da lista.": "Archived. It's under Archived, below the list.",
+  "Desarquivada.": "Unarchived.",
+  "Voltar para as ativas": "Back to the active ones",
+  "Arquivadas ({0})": "Archived ({0})",
+  "Volta para a lista principal": "Goes back to the main list",
+  "Tira da lista principal; a conversa continua existindo": "Removes it from the main list; the chat still exists",
+  "Desarquivar": "Unarchive",
+  "Arquivar": "Archive",
+  "Nenhuma arquivada.": "Nothing archived.",
 };

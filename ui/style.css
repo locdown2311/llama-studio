@@ -2934,3 +2934,8 @@ details.cv-try.live > summary .cv-step-ico { color: var(--accent); }
 .watch-list { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 .watch-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; width: 100%; }
 .watch-row .input:not(select):not([type=number]) { flex: 1; min-width: 160px; }
+
+/* coordenação: arquivadas */
+.coord-arch-toggle { display: flex; align-items: center; gap: 6px; margin-top: 6px; padding: 8px 10px; border: 0; background: none; color: var(--muted); font: inherit; font-size: 12.5px; cursor: pointer; border-radius: 8px; width: 100%; }
+.coord-arch-toggle:hover { background: var(--hover); color: var(--text); }
+.coord-arch-toggle svg { width: 14px; height: 14px; }

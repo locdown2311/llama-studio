@@ -7,7 +7,34 @@ function coordConvs() {
   const act = (c) => (c.coord ? c.coord.status === 'active' : c.goal?.status === 'active');
   const at = (c) => (c.coord?.at || c.goal?.at || 0);
   const rank = (c) => (act(c) ? (running(c) || c.bg ? 0 : 1) : 2);
-  return S.convs.filter((c) => c.coord || c.goal).sort((a, b) => rank(a) - rank(b) || at(b) - at(a));
+  return S.convs.filter((c) => (c.coord || c.goal) && coordArchived(c) === !!S.coordArch).sort((a, b) => rank(a) - rank(b) || at(b) - at(a));
+}
+
+/** Arquivada: some da lista principal (fica em "Arquivadas"). Voltando a trabalhar, reaparece sozinha. */
+function coordArchived(c) {
+  return !!c.coordArchived && !running(c) && !c.bg;
+}
+
+function coordArchive(c, on) {
+  if (on) c.coordArchived = Date.now(); else delete c.coordArchived;
+  saveConvs();
+  S.coordSel = null;
+  renderCoordPage();
+  toast(on ? L('Arquivada. Ela fica em Arquivadas, embaixo da lista.') : L('Desarquivada.'));
+}
+
+/** Rodapé da lista: alterna entre as de sempre e as arquivadas. */
+function coordArchToggle() {
+  const n = S.convs.filter((c) => (c.coord || c.goal) && coordArchived(c)).length;
+  if (!n && !S.coordArch) return null;
+  return h('button.coord-arch-toggle', { type: 'button', onclick: () => { S.coordArch = !S.coordArch; S.coordSel = null; renderCoordPage(); } },
+    ic(S.coordArch ? 'x' : 'archive'), S.coordArch ? L('Voltar para as ativas') : L('Arquivadas ({0})', n));
+}
+
+function coordArchBtn(sel) {
+  if (running(sel) || sel.bg) return null;
+  const on = !!sel.coordArchived;
+  return h('button.btn.sm', { type: 'button', title: on ? L('Volta para a lista principal') : L('Tira da lista principal; a conversa continua existindo') , onclick: () => coordArchive(sel, !on) }, ic('archive'), on ? L('Desarquivar') : L('Arquivar'));
 }
 
 function coordStateOf(c) {
@@ -52,12 +79,16 @@ function renderCoordPage() {
       h('div#coord-body.coord-body'));
   }
   const body = $('#coord-body');
+  if (!list.length && S.coordArch) {
+    body.replaceChildren(h('div.coord-empty', null, h('p', null, L('Nenhuma arquivada.')), coordArchToggle()));
+    return;
+  }
   if (!list.length) {
     body.replaceChildren(h('div.coord-empty', null,
       h('span.cv-ico', { html: svg('users') }),
       h('p', null, L('Nenhuma coordenação ainda.')),
       h('p.muted.small', null, L('Comece uma aqui ou escreva /coordenar <objetivo> numa conversa.')),
-      h('button.btn.primary', { type: 'button', onclick: coordNewDialog }, ic('plus'), L('Nova coordenação'))));
+      h('button.btn.primary', { type: 'button', onclick: coordNewDialog }, ic('plus'), L('Nova coordenação')), coordArchToggle()));
     return;
   }
   const side = h('div.coord-list', null, ...list.map((c) => {
@@ -80,21 +111,23 @@ function renderCoordPage() {
       h('div.ci-top', null, h('span.ci-kind', { html: svg('users'), title: L('Coordenação') }), h('b', { title: c.coord.text }, c.coord.text || c.title), h('span.cv-state.' + k, null, label)),
       h('div.cv-bar', null, h('i', { style: { width: (ts.length ? Math.round(done * 100 / ts.length) : 0) + '%' } })),
       h('div.ci-sub', null, ts.length ? L('{0} de {1} feitas', done, ts.length) : L('montando o plano'), runN ? ' · ' + L('{0} rodando', runN) : '', folder ? ' · ' + folder : '', ' · ', fmtStamp(c.coord.at)));
-  }));
+  }), coordArchToggle());
   const sel = list.find((c) => c.id === S.coordSel);
   const view = h('div.coord-view.coord-pane');
   const g = sel.goal;
   if (!sel.coord) {
     const acts2 = h('div.coord-acts', null,
       h('button.btn.sm', { type: 'button', onclick: () => { selectConv(sel.id); setView('chat'); } }, ic('chat'), L('Abrir a conversa')),
-      g.status === 'active' ? h('button.btn.sm', { type: 'button', onclick: () => { goalStopBtn(sel); setTimeout(renderCoordPage, 600); } }, ic('stop'), L('Parar')) : !running(sel) && !sel.bg ? h('button.btn.sm', { type: 'button', onclick: () => { goalCommand(sel, '/meta continuar'); setTimeout(renderCoordPage, 500); } }, ic('play'), L('Continuar')) : null);
+      g.status === 'active' ? h('button.btn.sm', { type: 'button', onclick: () => { goalStopBtn(sel); setTimeout(renderCoordPage, 600); } }, ic('stop'), L('Parar')) : !running(sel) && !sel.bg ? h('button.btn.sm', { type: 'button', onclick: () => { goalCommand(sel, '/meta continuar'); setTimeout(renderCoordPage, 500); } }, ic('play'), L('Continuar')) : null,
+      coordArchBtn(sel));
     body.replaceChildren(side, h('div.coord-main', null, acts2, goalPane(sel)));
     return;
   }
   const acts = h('div.coord-acts', null,
     h('button.btn.sm', { type: 'button', onclick: () => { selectConv(sel.id); S.coordView = null; setView('chat'); } }, ic('chat'), L('Abrir a conversa')),
     sel.coord.status === 'active' && g?.status === 'active' ? h('button.btn.sm', { type: 'button', onclick: () => { goalStopBtn(sel); setTimeout(renderCoordPage, 600); } }, ic('stop'), L('Parar')) : null,
-    sel.coord.status !== 'active' && g && !running(sel) && !sel.bg ? h('button.btn.sm', { type: 'button', onclick: () => coordResume(sel) }, ic('play'), L('Continuar')) : null);
+    sel.coord.status !== 'active' && g && !running(sel) && !sel.bg ? h('button.btn.sm', { type: 'button', onclick: () => coordResume(sel) }, ic('play'), L('Continuar')) : null,
+    coordArchBtn(sel));
   body.replaceChildren(side, h('div.coord-main', null, acts, view));
   drawCoordView(sel, view);
 }

@@ -89,6 +89,7 @@ pub async fn set_token(app: &App, v: &Value) -> Result<Value, String> {
     let me = call(app, &tok, "getMe", json!({}), 20).await?;
     let user = me["username"].as_str().unwrap_or("").to_string();
     crate::email::secret_set(app, SECRET, &tok);
+    let _ = call(app, &tok, "setMyCommands", json!({ "commands": [{ "command": "robos", "description": L!("Escolher o robô", "Pick the bot") }] }), 15).await;
     let mut st = Map::new();
     st.insert("bot".into(), json!(user));
     st.insert("pair".into(), json!(pair_code()));
@@ -104,9 +105,19 @@ pub fn remove(app: &App) -> Value {
 
 /// Manda um texto (cortado em pedaços que o Telegram aceita). Devolve os ids das mensagens.
 async fn send_text(app: &App, tok: &str, chat: &Value, text: &str, reply_to: Option<i64>) -> Result<Vec<i64>, String> {
+    send_text_kb(app, tok, chat, text, reply_to, None).await
+}
+
+/// Como send_text, com botões na última parte.
+async fn send_text_kb(app: &App, tok: &str, chat: &Value, text: &str, reply_to: Option<i64>, kb: Option<Value>) -> Result<Vec<i64>, String> {
     let mut ids = vec![];
-    for (i, part) in chunks(text, 3900).into_iter().enumerate() {
+    let parts = chunks(text, 3900);
+    let n = parts.len();
+    for (i, part) in parts.into_iter().enumerate() {
         let mut body = json!({ "chat_id": chat, "text": part, "disable_web_page_preview": true });
+        if let (true, Some(k)) = (i + 1 == n, &kb) {
+            body["reply_markup"] = k.clone();
+        }
         if let (0, Some(r)) = (i, reply_to) {
             body["reply_parameters"] = json!({ "message_id": r, "allow_sending_without_reply": true });
         }
@@ -158,7 +169,8 @@ pub async fn send(app: &App, v: &Value) -> Result<Value, String> {
         return Ok(json!({ "sent": false }));
     }
     let reply_to = v["replyTo"].as_i64();
-    let ids = send_text(app, &tok, &chat, &format!("🤖 {name}\n\n{text}"), reply_to).await?;
+    let bot_id = v["botId"].as_str().unwrap_or("");
+    let ids = send_text_kb(app, &tok, &chat, &format!("🤖 {name}\n\n{text}"), reply_to, Some(result_buttons(bot_id))).await?;
     let mut st = load(app);
     remember(&mut st, &ids, v["botId"].as_str().unwrap_or(""));
     save(app, &st);
@@ -179,25 +191,54 @@ fn bots(app: &App) -> Vec<Value> {
     crate::uistate::get(app, "bots").map(|w| w["v"].clone()).and_then(|v| v.as_array().cloned()).unwrap_or_default()
 }
 
-fn bot_line(b: &Value) -> String {
-    let off = if b["on"].as_bool() == Some(false) { L!(" (desligado)", " (off)") } else { "" };
-    format!("• {}{off} — {}", b["name"].as_str().unwrap_or("?"), b["role"].as_str().unwrap_or("").chars().take(90).collect::<String>())
+fn bot_name(b: &Value) -> String {
+    b["name"].as_str().unwrap_or("?").to_string()
 }
 
-fn help(app: &App) -> String {
+/// Botões com os robôs (dois por linha). `key` = pedido que está esperando a escolha.
+fn bot_buttons(list: &[Value], key: &str) -> Value {
+    let btns: Vec<Value> = list
+        .iter()
+        .filter(|b| b["on"].as_bool() != Some(false))
+        .map(|b| json!({ "text": format!("🤖 {}", bot_name(b)), "callback_data": format!("pick:{}:{key}", b["id"].as_str().unwrap_or("")) }))
+        .collect();
+    json!({ "inline_keyboard": btns.chunks(2).map(|c| c.to_vec()).collect::<Vec<_>>() })
+}
+
+/// Botões embaixo de cada resultado: rodar a tarefa de sempre de novo e trocar de robô.
+fn result_buttons(bot_id: &str) -> Value {
+    json!({ "inline_keyboard": [[
+        { "text": L!("▶ Rodar de novo", "▶ Run again"), "callback_data": format!("run:{bot_id}") },
+        { "text": L!("🤖 Trocar de robô", "🤖 Switch bot"), "callback_data": "menu" }
+    ]] })
+}
+
+async fn send_kb(app: &App, tok: &str, chat: &Value, text: &str, kb: Value, reply_to: Option<i64>) -> Option<i64> {
+    let mut body = json!({ "chat_id": chat, "text": text, "reply_markup": kb, "disable_web_page_preview": true });
+    if let Some(r) = reply_to {
+        body["reply_parameters"] = json!({ "message_id": r, "allow_sending_without_reply": true });
+    }
+    call(app, tok, "sendMessage", body, 30).await.ok().and_then(|r| r["message_id"].as_i64())
+}
+
+/// O menu: com quem falar agora.
+async fn menu(app: &App, tok: &str, chat: &Value, st: &Map<String, Value>) {
     let list = bots(app);
-    let names = if list.is_empty() { L!("(nenhum robô ainda; crie na página Robôs do studio)", "(no bots yet; create one on the studio's Bots page)").to_string() } else { list.iter().map(bot_line).collect::<Vec<_>>().join("\n") };
-    LF!(
-        "Seus robôs:\n{names}\n\nPara pedir algo: responda a uma mensagem do robô, ou escreva \"Nome: pedido\" (ex.: \"{}: resuma meus emails de hoje\").",
-        "Your bots:\n{names}\n\nTo ask something: reply to a bot's message, or write \"Name: request\" (e.g. \"{}: summarize today's emails\").",
-        list.first().and_then(|b| b["name"].as_str()).unwrap_or("Leitor de email")
-    )
+    if list.is_empty() {
+        let _ = send_text(app, tok, chat, L!("Você ainda não tem robôs. Crie na página Robôs do studio.", "You don't have bots yet. Create one on the studio's Bots page."), None).await;
+        return;
+    }
+    let cur = st.get("current").and_then(|c| c.as_str()).and_then(|id| list.iter().find(|b| b["id"].as_str() == Some(id)));
+    let text = match cur {
+        Some(b) => LF!("Falando agora com {}. Toque em outro robô para trocar:", "Now talking to {}. Tap another bot to switch:", bot_name(b)),
+        None => L!("Com qual robô você quer falar?", "Which bot do you want to talk to?").to_string(),
+    };
+    send_kb(app, tok, chat, &text, bot_buttons(&list, ""), None).await;
 }
 
-/// Qual robô recebe a mensagem, e o texto sem o "Nome:".
+/// Qual robô recebe a mensagem (resposta a uma mensagem dele, ou "Nome: pedido"), e o texto sem o "Nome:".
 fn route(st: &Map<String, Value>, list: &[Value], msg: &Value) -> Option<(Value, String)> {
     let text = msg["text"].as_str().unwrap_or("").trim().to_string();
-    // resposta a uma mensagem de um robô
     if let Some(r) = msg["reply_to_message"]["message_id"].as_i64() {
         let id = st.get("map").and_then(|m| m.as_array()).and_then(|m| m.iter().rev().find(|x| x[0].as_i64() == Some(r))).and_then(|x| x[1].as_str().map(String::from));
         if let Some(b) = id.and_then(|id| list.iter().find(|b| b["id"].as_str() == Some(&id))) {
@@ -220,11 +261,61 @@ fn route(st: &Map<String, Value>, list: &[Value], msg: &Value) -> Option<(Value,
                 return Some((b.clone(), rest.trim().to_string()));
             }
         }
-    }
-    if list.len() == 1 {
-        return Some((list[0].clone(), text));
+        if low == n {
+            return Some((b.clone(), String::new()));
+        }
     }
     None
+}
+
+/// Mensagem curta que parece o nome de um robô ("leitor gmail" → "Leitor de email GMAIL"): todas as palavras
+/// estão no nome de um robô só.
+fn name_like(list: &[Value], text: &str) -> Option<Value> {
+    let words: Vec<String> = text.to_lowercase().split_whitespace().map(String::from).collect();
+    if words.is_empty() || words.len() > 4 {
+        return None;
+    }
+    let hits: Vec<&Value> = list
+        .iter()
+        .filter(|b| {
+            let n = b["name"].as_str().unwrap_or("").to_lowercase();
+            let nw: Vec<&str> = n.split_whitespace().collect();
+            words.iter().all(|w| nw.iter().any(|x| x.starts_with(w.as_str()) && w.chars().count() >= 3))
+        })
+        .collect();
+    (hits.len() == 1).then(|| hits[0].clone())
+}
+
+/// Põe o pedido na conversa do robô e acorda ele.
+async fn dispatch(app: &Arc<App>, tok: &str, chat: &Value, bot: &Value, ask: &str, reply_id: Option<i64>) {
+    let name = bot_name(bot);
+    if bot["on"].as_bool() == Some(false) {
+        let _ = send_text(app, tok, chat, &LF!("{name} está desligado. Ligue na página Robôs do studio.", "{name} is turned off. Turn it on in the studio's Bots page."), reply_id).await;
+        return;
+    }
+    let prompt = if ask.trim().is_empty() { bot["task"].as_str().unwrap_or("").to_string() } else { ask.to_string() };
+    if prompt.trim().is_empty() {
+        let _ = send_text(app, tok, chat, &LF!("{name} não tem tarefa de sempre. Mande o pedido.", "{name} has no usual task. Send the request."), reply_id).await;
+        return;
+    }
+    let Some(conv) = bot["convId"].as_str().filter(|c| !c.is_empty()) else {
+        let _ = send_text(app, tok, chat, &LF!("Abra {name} uma vez no studio (página Robôs) e tente de novo.", "Open {name} once in the studio (Bots page) and try again."), reply_id).await;
+        return;
+    };
+    let sched = json!({ "id": format!("bot-{}", bot["id"].as_str().unwrap_or("")), "name": name, "prompt": prompt, "reuse": true, "convId": conv, "via": "telegram", "tgMsg": reply_id });
+    let a2 = app.clone();
+    match tokio::task::spawn_blocking(move || crate::agenda::fire(&a2, &sched)).await.unwrap_or_else(|e| Err(e.to_string())) {
+        Ok(_) => {
+            let _ = call(app, tok, "sendChatAction", json!({ "chat_id": chat, "action": "typing" }), 10).await;
+        }
+        Err(e) => {
+            let _ = send_text(app, tok, chat, &LF!("Não consegui acordar {name}: {e}", "Couldn't wake {name}: {e}"), reply_id).await;
+        }
+    }
+}
+
+fn set_current(st: &mut Map<String, Value>, bot: &Value) {
+    st.insert("current".into(), bot["id"].clone());
 }
 
 async fn handle(app: &Arc<App>, tok: &str, msg: &Value) {
@@ -236,13 +327,13 @@ async fn handle(app: &Arc<App>, tok: &str, msg: &Value) {
     if paired.is_none() {
         let want = st.get("pair").and_then(|p| p.as_str()).unwrap_or("");
         if !want.is_empty() && text == format!("/start {want}") {
-            let who = [msg["from"]["first_name"].as_str(), msg["from"]["username"].as_str().map(|u| u.trim_start_matches('@'))].iter().flatten().next().map(|s| s.to_string()).unwrap_or_default();
+            let who = [msg["from"]["first_name"].as_str(), msg["from"]["username"].as_str()].iter().flatten().next().map(|s| s.to_string()).unwrap_or_default();
             st.insert("chat".into(), chat.clone());
             st.insert("who".into(), json!(who));
             st.remove("pair");
             save(app, &st);
-            let hi = LF!("✅ Conectado ao Llama Studio. Os robôs vão mandar os resultados aqui.\n\n{}", "✅ Connected to Llama Studio. Your bots will send their results here.\n\n{}", help(app));
-            let _ = send_text(app, tok, &chat, &hi, None).await;
+            let _ = send_text(app, tok, &chat, L!("✅ Conectado ao Llama Studio. Os robôs vão mandar os resultados aqui.", "✅ Connected to Llama Studio. Your bots will send their results here."), None).await;
+            menu(app, tok, &chat, &st).await;
         }
         return;
     }
@@ -255,34 +346,90 @@ async fn handle(app: &Arc<App>, tok: &str, msg: &Value) {
         let _ = send_text(app, tok, &chat, L!("Por enquanto só entendo texto.", "For now I only understand text."), reply_id).await;
         return;
     }
-    if text == "/start" || text.starts_with("/robos") || text.starts_with("/bots") || text.starts_with("/help") || text.starts_with("/ajuda") {
-        let _ = send_text(app, tok, &chat, &help(app), None).await;
+    if text.starts_with('/') && ["/start", "/robos", "/bots", "/help", "/ajuda", "/menu"].iter().any(|c| text.split_whitespace().next() == Some(c)) {
+        menu(app, tok, &chat, &st).await;
         return;
     }
     let list = bots(app);
-    let Some((bot, ask)) = route(&st, &list, msg) else {
-        let _ = send_text(app, tok, &chat, &LF!("Para qual robô? {}", "Which bot? {}", help(app)), reply_id).await;
-        return;
-    };
-    let name = bot["name"].as_str().unwrap_or("?").to_string();
-    if bot["on"].as_bool() == Some(false) {
-        let _ = send_text(app, tok, &chat, &LF!("{name} está desligado. Ligue na página Robôs do studio.", "{name} is turned off. Turn it on in the studio's Bots page."), reply_id).await;
+    // nome de robô explícito, ou resposta a uma mensagem dele: vira o robô da conversa
+    if let Some((bot, ask)) = route(&st, &list, msg) {
+        set_current(&mut st, &bot);
+        save(app, &st);
+        if ask.is_empty() && msg["reply_to_message"].is_null() {
+            let _ = send_kb(app, tok, &chat, &LF!("Falando com {}. Mande o pedido.", "Talking to {}. Send your request.", bot_name(&bot)), json!({ "inline_keyboard": [[{ "text": L!("▶ Tarefa de sempre", "▶ Usual task"), "callback_data": format!("run:{}", bot["id"].as_str().unwrap_or("")) }]] }), None).await;
+            return;
+        }
+        dispatch(app, tok, &chat, &bot, &ask, reply_id).await;
         return;
     }
-    let prompt = if ask.is_empty() { bot["task"].as_str().unwrap_or("").to_string() } else { ask };
-    let Some(conv) = bot["convId"].as_str().filter(|c| !c.is_empty()) else {
-        let _ = send_text(app, tok, &chat, &LF!("Abra {name} uma vez no studio (página Robôs) e tente de novo.", "Open {name} once in the studio (Bots page) and try again."), reply_id).await;
+    if let Some(bot) = name_like(&list, &text) {
+        set_current(&mut st, &bot);
+        save(app, &st);
+        let _ = send_kb(app, tok, &chat, &LF!("Falando com {}. Mande o pedido.", "Talking to {}. Send your request.", bot_name(&bot)), json!({ "inline_keyboard": [[{ "text": L!("▶ Tarefa de sempre", "▶ Usual task"), "callback_data": format!("run:{}", bot["id"].as_str().unwrap_or("")) }]] }), None).await;
         return;
-    };
-    let sched = json!({ "id": format!("bot-{}", bot["id"].as_str().unwrap_or("")), "name": name, "prompt": prompt, "reuse": true, "convId": conv, "via": "telegram", "tgMsg": reply_id });
-    let a2 = app.clone();
-    let r = tokio::task::spawn_blocking(move || crate::agenda::fire(&a2, &sched)).await.unwrap_or_else(|e| Err(e.to_string()));
-    match r {
-        Ok(_) => {
-            let _ = call(app, tok, "sendChatAction", json!({ "chat_id": chat, "action": "typing" }), 10).await;
+    }
+    // robô da conversa (o último escolhido), ou o único que existe
+    let cur = st.get("current").and_then(|c| c.as_str()).and_then(|id| list.iter().find(|b| b["id"].as_str() == Some(id))).cloned().or_else(|| (list.len() == 1).then(|| list[0].clone()));
+    if let Some(bot) = cur {
+        dispatch(app, tok, &chat, &bot, &text, reply_id).await;
+        return;
+    }
+    if list.is_empty() {
+        menu(app, tok, &chat, &st).await;
+        return;
+    }
+    // não sabe para quem: guarda o pedido e pergunta com botões
+    let key = format!("{:x}", crate::app::now_ms() as u64 % 0xffffff);
+    let mut pend = st.get("pending").and_then(|p| p.as_object().cloned()).unwrap_or_default();
+    pend.insert(key.clone(), json!({ "text": text, "msg": reply_id }));
+    while pend.len() > 20 {
+        let k = pend.keys().next().cloned().unwrap_or_default();
+        pend.remove(&k);
+    }
+    st.insert("pending".into(), Value::Object(pend));
+    save(app, &st);
+    send_kb(app, tok, &chat, L!("Para qual robô?", "Which bot?"), bot_buttons(&list, &key), reply_id).await;
+}
+
+/// Toque num botão.
+async fn handle_cb(app: &Arc<App>, tok: &str, cq: &Value) {
+    let chat = cq["message"]["chat"]["id"].clone();
+    let mid = cq["message"]["message_id"].as_i64();
+    let data = cq["data"].as_str().unwrap_or("");
+    let mut st = load(app);
+    let ok = st.get("chat").filter(|c| !c.is_null()) == Some(&chat);
+    let _ = call(app, tok, "answerCallbackQuery", json!({ "callback_query_id": cq["id"] }), 10).await;
+    if !ok {
+        return;
+    }
+    let list = bots(app);
+    let find = |id: &str| list.iter().find(|b| b["id"].as_str() == Some(id)).cloned();
+    if data == "menu" {
+        menu(app, tok, &chat, &st).await;
+        return;
+    }
+    if let Some(id) = data.strip_prefix("run:") {
+        let Some(bot) = find(id) else { return };
+        set_current(&mut st, &bot);
+        save(app, &st);
+        dispatch(app, tok, &chat, &bot, "", None).await;
+        return;
+    }
+    if let Some(rest) = data.strip_prefix("pick:") {
+        let (id, key) = rest.split_once(':').unwrap_or((rest, ""));
+        let Some(bot) = find(id) else { return };
+        set_current(&mut st, &bot);
+        let pending = st.get_mut("pending").and_then(|p| p.as_object_mut()).and_then(|p| p.remove(key));
+        save(app, &st);
+        // a pergunta vira a resposta (some os botões)
+        if let Some(m) = mid {
+            let _ = call(app, tok, "editMessageText", json!({ "chat_id": chat, "message_id": m, "text": LF!("Falando com {}.", "Talking to {}.", bot_name(&bot)) }), 10).await;
         }
-        Err(e) => {
-            let _ = send_text(app, tok, &chat, &LF!("Não consegui acordar {name}: {e}", "Couldn't wake {name}: {e}"), reply_id).await;
+        match pending {
+            Some(p) => dispatch(app, tok, &chat, &bot, p["text"].as_str().unwrap_or(""), p["msg"].as_i64()).await,
+            None => {
+                let _ = send_kb(app, tok, &chat, &LF!("Pronto: suas mensagens vão para {}. Mande o pedido.", "Done: your messages go to {}. Send your request.", bot_name(&bot)), json!({ "inline_keyboard": [[{ "text": L!("▶ Tarefa de sempre", "▶ Usual task"), "callback_data": format!("run:{id}") }]] }), None).await;
+            }
         }
     }
 }
@@ -295,7 +442,7 @@ pub async fn run(app: Arc<App>) {
             continue;
         };
         let offset = load(&app).get("offset").and_then(|o| o.as_i64()).unwrap_or(0);
-        match call(&app, &tok, "getUpdates", json!({ "offset": offset, "timeout": 30, "allowed_updates": ["message"] }), 45).await {
+        match call(&app, &tok, "getUpdates", json!({ "offset": offset, "timeout": 30, "allowed_updates": ["message", "callback_query"] }), 45).await {
             Ok(Value::Array(ups)) => {
                 for u in ups {
                     if let Some(id) = u["update_id"].as_i64() {
@@ -305,6 +452,8 @@ pub async fn run(app: Arc<App>) {
                     }
                     if u["message"].is_object() {
                         handle(&app, &tok, &u["message"]).await;
+                    } else if u["callback_query"].is_object() {
+                        handle_cb(&app, &tok, &u["callback_query"]).await;
                     }
                 }
             }
@@ -343,5 +492,8 @@ mod tests {
         let (b, t) = route(&st, &list, &json!({"text": "faz um rascunho", "reply_to_message": {"message_id": 77}})).unwrap();
         assert_eq!((b["id"].as_str().unwrap(), t.as_str()), ("c", "faz um rascunho"));
         assert!(route(&st, &list, &json!({"text": "oi"})).is_none());
+        assert_eq!(name_like(&list, "leitor email").unwrap()["id"], "c");
+        assert!(name_like(&list, "vigia").is_none(), "dois robôs com vigia");
+        assert!(name_like(&list, "resuma meus emails de hoje por favor").is_none());
     }
 }
