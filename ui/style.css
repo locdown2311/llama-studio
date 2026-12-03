@@ -3249,3 +3249,11 @@ body.vt-home #side { view-transition-name: side; }
 @keyframes vt-home-out { to { opacity: 0; transform: translateY(-14px) scale(.985); } }
 @keyframes vt-home-in { from { opacity: 0; transform: translateY(18px); } }
 body.just-left-home #chat .messages { animation: vt-home-in .4s cubic-bezier(.2, .8, .2, 1) both; }
+
+/* ================================================================ lista de tarefas: linhas com prévia */
+#side .conv:has(.conv-prev) { height: auto; min-height: 33px; padding-top: 7px; padding-bottom: 7px; }
+#side .conv + .conv { margin-top: 2px; }
+#side .conv-text { gap: 2px; line-height: 1.3; }
+#side .conv-prev { line-height: 1.35; }
+#side .conv .conv-ico { margin-top: 1px; }
+#side .conv-group { padding-top: 12px; padding-bottom: 4px; }
