@@ -9,6 +9,7 @@ function saveSchedules() { store.set('schedules', S.schedules); uiFlush(); }
 const WEEKDAYS = () => [L('Dom'), L('Seg'), L('Ter'), L('Qua'), L('Qui'), L('Sex'), L('Sáb')];
 function describeWhen(w) {
   w = w || {};
+  if (w.kind === 'email') return w.filter ? L('Quando chegar email ({0})', w.filter) : L('Quando chegar email');
   if (w.kind === 'hours') return Number(w.every) === 1 ? L('A cada hora') : L('A cada {0} horas', w.every);
   if (w.kind === 'once') return L('Uma vez, em {0}', w.at ? fmtStamp(w.at) : '?');
   if (w.kind === 'weekly') return L('{0} às {1}', (w.days || []).slice().sort().map((d) => WEEKDAYS()[d]).join(', ') || L('nenhum dia'), w.time || '08:00');
@@ -123,7 +124,7 @@ function schedulesPage() {
         h('div.sched-acts', null,
           e.lastConv && S.convs.some((c) => c.id === e.lastConv) ? h('button.btn.sm', { type: 'button', onclick: () => { selectConv(e.lastConv); setView('chat'); } }, L('Ver resultado')) : null,
           h('button.btn.sm', { type: 'button', onclick: () => schedRunNow(s.id) }, L('Rodar agora')),
-          h('button.icon-btn.sm', { type: 'button', title: L('Editar'), 'aria-label': L('Editar'), html: svg('edit'), onclick: () => editSchedule(s) }),
+          h('button.icon-btn.sm', { type: 'button', title: L('Editar'), 'aria-label': L('Editar'), html: svg('edit'), onclick: () => { const bot = s.botId && S.bots?.find((b) => b.id === s.botId); bot ? botEditDialog(bot) : editSchedule(s); } }),
           h('button.icon-btn.sm', { type: 'button', title: L('Apagar'), 'aria-label': L('Apagar'), html: svg('trash'), onclick: async () => {
             if (!(await confirmBox(L('Apagar a tarefa "{0}"? As conversas que ela já criou ficam.', s.name), L('Apagar'), true))) return;
             S.schedules = S.schedules.filter((x) => x !== s); saveSchedules(); draw();

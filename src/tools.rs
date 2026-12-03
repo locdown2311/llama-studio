@@ -64,6 +64,15 @@ const DEFS: &[Def] = &[
       r#"{"type":"object","properties":{"name":{"type":"string","description":"Nome do workflow (vira dados/workflows/<nome>.mjs)"},"text":{"type":"string","description":"Arquivo inteiro: frontmatter e corpo JS"}},"required":["name","text"]}"#),
     d("list_plugins", "toolsearch", false, true, "Lista os plugins instalados (formato Claude Code): nome, versão, ligado/desligado e o que cada um traz (habilidades, comandos, agentes, ganchos, conectores). Use antes de dizer que algo não existe.",
       r#"{"type":"object","properties":{}}"#),
+    // ---------------- email (contas em Robôs › Contas de email)
+    d("email_list", "email", false, false, "Lista emails de uma conta (do mais novo para o mais antigo): #uid, data, remetente, assunto e se está lido. Filtre com unread, query e since_days. Depois abra o que importa com email_read.",
+      r#"{"type":"object","properties":{"account":{"type":"string","description":"Endereço da conta (padrão: a primeira)"},"folder":{"type":"string","description":"inbox (padrão), sent, drafts, trash, archive, spam, starred, all ou o nome de uma pasta"},"unread":{"type":"boolean","description":"Só os não lidos"},"query":{"type":"string","description":"Texto a procurar. No Gmail aceita a busca do Gmail (from:ana has:attachment newer_than:2d)"},"since_days":{"type":"integer","description":"Só dos últimos N dias"},"limit":{"type":"integer","description":"Quantos (padrão 20, até 50)"}}}"#),
+    d("email_read", "email", false, false, "Lê um email inteiro pelo uid (de email_list): remetente, destinatários, data, assunto, anexos e o texto. Não marca como lido.",
+      r#"{"type":"object","properties":{"uid":{"type":"integer","description":"O número depois de # na lista"},"account":{"type":"string"},"folder":{"type":"string","description":"A mesma pasta da lista (padrão inbox)"},"max_chars":{"type":"integer","description":"Tamanho máximo do texto (padrão 12000)"}},"required":["uid"]}"#),
+    d("email_draft", "email", false, false, "Cria um rascunho na pasta Rascunhos da conta. Não envia: o usuário revisa e envia. Para responder um email, passe reply_to_uid (destinatário e assunto vêm do original se você não passar).",
+      r#"{"type":"object","properties":{"body":{"type":"string","description":"Texto do email"},"to":{"type":"string","description":"Destinatários (Nome <a@b.com>, c@d.com)"},"cc":{"type":"string"},"subject":{"type":"string"},"reply_to_uid":{"type":"integer","description":"uid do email que está respondendo"},"account":{"type":"string"},"folder":{"type":"string","description":"Pasta do email respondido (padrão inbox)"}},"required":["body"]}"#),
+    d("email_mark", "email", true, false, "Marca emails como lidos ou não lidos, com ou sem estrela, ou move para o arquivo ou a lixeira.",
+      r#"{"type":"object","properties":{"uids":{"type":"array","items":{"type":"integer"},"description":"uids de email_list"},"action":{"type":"string","enum":["read","unread","star","unstar","archive","trash"]},"account":{"type":"string"},"folder":{"type":"string","description":"Pasta onde estão (padrão inbox)"}},"required":["uids","action"]}"#),
     // ---------------- navegador
     d("web_search", "web", false, false, "Pesquisa na web (sem abrir navegador) e devolve os resultados numerados com título, link e trecho. Use para fatos atuais, documentação, versões, erros conhecidos. Depois leia as páginas que importam com web_fetch.",
         r#"{"type":"object","properties":{"query":{"type":"string","description":"Palavras-chave curtas e exatas, não uma frase (ex.: llama.cpp flash attention vram). Termo exato ou mensagem de erro entre aspas; site:dominio.com para um site; inclua o ano para coisas recentes; assunto técnico funciona melhor em inglês. Se os resultados vierem fora do tema, reformule em vez de usar o que veio."},"count":{"type":"integer","description":"Quantos resultados (padrão 8, até 15)"}},"required":["query"]}"#),
@@ -226,9 +235,11 @@ pub fn build_tools(app: &App, groups: &[String], servers: &[String], with_skills
     let allowed = |n: &str| only.map(|o| o.iter().any(|x| x == n)).unwrap_or(true);
     // sob demanda: o catálogo vai no prompt e search_tools carrega o que for usado
     let lazy_on = lazy && only.is_none() && !servers.is_empty();
+    // email só aparece com alguma conta ligada
+    let email_ok = groups.iter().any(|g| g == "email") && crate::email::has_accounts(app);
     for dd in DEFS {
         let forced = lazy_on && dd.name == "search_tools";
-        if (forced || groups.iter().any(|g| g == dd.group)) && allowed(dd.name) {
+        if (forced || groups.iter().any(|g| g == dd.group)) && allowed(dd.name) && (dd.group != "email" || email_ok) {
             let (desc, params) = text_of(dd);
             add(dd.name.into(), desc.into(), serde_json::from_str(params).unwrap(), json!({"source": if dd.client { "client" } else { "builtin" }, "group": dd.group, "label": dd.name, "mutating": dd.mutating}));
         }
@@ -586,6 +597,9 @@ pub async fn call(app: &Arc<App>, ws: PathBuf, name: &str, args: Value, allow: &
             Ok((text, data)) => { let mut o = out(Ok((text, vec![]))); o.data = Some(data); o }
             Err(e) => out(Err(e)),
         };
+    }
+    if name.starts_with("email_") && def(name).is_some() {
+        return out(crate::email::tool(app, name, &args).await.map(|t| (t, vec![])));
     }
     if name.starts_with("browser_") && def(name).is_some() {
         return out(app.browser.tool(&app.http, &ws, name, &args).await);

@@ -113,6 +113,12 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/fork/remove", post(fork_remove))
         .route("/api/schedules/state", get(sched_state))
         .route("/api/schedules/run", post(sched_run))
+        .route("/api/email/accounts", get(email_accounts))
+        .route("/api/email/add", post(email_add))
+        .route("/api/email/remove", post(email_remove))
+        .route("/api/email/test", post(email_test))
+        .route("/api/email/outlook/start", post(email_ms_start))
+        .route("/api/email/outlook/poll", post(email_ms_poll))
         .route("/api/kb/status", post(kb_status))
         .route("/api/kb/search", post(kb_search))
         .route("/api/kb/clear", post(kb_clear))
@@ -1258,6 +1264,24 @@ async fn sched_state(State(app): S) -> Res {
 async fn sched_run(State(app): S, b: Bytes) -> Res {
     let v = body(&b);
     ok(crate::agenda::run_now(&app, st(&v, "id")).map_err(bad)?)
+}
+async fn email_accounts(State(app): S) -> Res {
+    ok(crate::email::list_public(&app))
+}
+async fn email_add(State(app): S, b: Bytes) -> Res {
+    ok(crate::email::add(&app, &body(&b)).await.map_err(bad)?)
+}
+async fn email_remove(State(app): S, b: Bytes) -> Res {
+    ok(crate::email::remove(&app, st(&body(&b), "id")).map_err(bad)?)
+}
+async fn email_test(State(app): S, b: Bytes) -> Res {
+    ok(crate::email::test(&app, st(&body(&b), "id")).await.map_err(bad)?)
+}
+async fn email_ms_start(State(app): S, b: Bytes) -> Res {
+    ok(crate::email::outlook_start(&app, &body(&b)).await.map_err(bad)?)
+}
+async fn email_ms_poll(State(app): S, b: Bytes) -> Res {
+    ok(crate::email::outlook_poll(&app, &body(&b)).await.map_err(bad)?)
 }
 async fn kb_status(State(app): S, b: Bytes) -> Res {
     ok(crate::kb::status(app, body(&b)).await.map_err(bad)?)

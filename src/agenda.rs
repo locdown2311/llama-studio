@@ -60,6 +60,8 @@ pub fn next_after(s: &Value, after: u64) -> Option<u64> {
     let to_local = |utc: u64| (utc as i64 - tz * 60_000).max(0) as u64;
     let to_utc = |local: u64| (local as i64 + tz * 60_000).max(0) as u64;
     match kind {
+        // acorda quando chega email (email.rs), não por horário
+        "email" => None,
         "once" => {
             let at = w["at"].as_u64()?;
             (at > after).then_some(at)
@@ -160,14 +162,20 @@ pub fn state(app: &App) -> Value {
 
 pub fn run_now(app: &App, id: &str) -> Result<Value, String> {
     let s = schedules(app).into_iter().find(|s| s["id"].as_str() == Some(id)).ok_or(L!("Tarefa não encontrada.", "Task not found."))?;
-    let cid = fire(app, &s)?;
+    fire_and_record(app, &s).map(|cid| json!({ "conv": cid }))
+}
+
+/// Roda e anota a última execução (botão "rodar agora" e o gatilho de email).
+pub fn fire_and_record(app: &App, s: &Value) -> Result<String, String> {
+    let id = s["id"].as_str().unwrap_or("");
+    let cid = fire(app, s)?;
     let mut st = load_state(app);
     let e = st.entry(id.to_string()).or_insert(json!({}));
     e["last"] = json!(now());
     e["lastConv"] = json!(cid);
     e["lastError"] = Value::Null;
     save_state(app, &st);
-    Ok(json!({ "conv": cid }))
+    Ok(cid)
 }
 
 /// Uma passada: roda o que venceu e recalcula as próximas.

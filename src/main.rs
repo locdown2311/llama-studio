@@ -25,6 +25,7 @@ mod limits;
 mod sandbox;
 mod llama;
 mod locate;
+mod email;
 mod engines;
 mod hf;
 mod agenda;
@@ -191,6 +192,7 @@ fn main() {
                 tokio::spawn(cloud::run(app2.clone()));
                 tokio::spawn(jobs::watch(app2.clone()));
                 tokio::spawn(agenda::run(app2.clone()));
+                tokio::spawn(email::run(app2.clone()));
                 if app::cloud() {
                     tokio::spawn(cloud::admin_apis(app2.clone()));
                 }

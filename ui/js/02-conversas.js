@@ -4496,6 +4496,7 @@ const TOOL_VERBS = {
   update_todos: 'Plano', memory: 'Memória', recall_history: 'Lembrou', artifact: 'Artefato', coord_plan: 'Quadro',
   coord_run: 'Equipe', ask_user: 'Pergunta', computer_screenshot: 'Olhou a tela', computer_click: 'Clicou',
   computer_type: 'Digitou', computer_key: 'Tecla', computer_open: 'Abriu', computer_mouse: 'Mouse', computer_zoom: 'Aproximou',
+  email_list: 'Olhou os emails', email_read: 'Leu o email', email_draft: 'Rascunho', email_mark: 'Marcou',
 };
 function toolVerb(name) { const v = TOOL_VERBS[name]; return v ? L(v) : ''; }
 

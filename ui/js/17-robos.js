@@ -23,11 +23,12 @@ const BOT_COLORS = ['#5b5bd6', '#0e7490', '#2f9e58', '#c2410c', '#b4366b', '#7c4
 // ferramentas que fazem sentido escolher por robô (o resto entra pelos conectores)
 const BOT_GROUPS = () => [
   ['web', L('Pesquisar e abrir páginas')], ['read', L('Ler arquivos')], ['write', L('Criar arquivos')], ['edit', L('Editar arquivos')],
-  ['shell', L('Rodar comandos')], ['browser', L('Navegador')], ['computer', L('Controlar o PC')], ['notebook', L('Caderno de notas')], ['artifact', L('Artefatos')],
+  ['email', L('Email (ler e rascunhar)')], ['shell', L('Rodar comandos')], ['browser', L('Navegador')], ['computer', L('Controlar o PC')], ['notebook', L('Caderno de notas')], ['artifact', L('Artefatos')],
 ];
 const BOT_APPROVE = () => [['sensitive', L('Perguntar antes do que muda algo'), L('Ler e pesquisar passam direto; criar, editar, apagar, enviar e rodar comandos esperam você.')], ['all', L('Perguntar antes de tudo'), L('Toda ação espera você.')], ['none', L('Nunca perguntar'), L('Ele faz tudo sozinho. Só para tarefas sem risco.')]];
 
 const BOT_TEMPLATES = () => [
+  { key: 'email', name: L('Leitor de email'), color: '#b4366b', role: L('Você lê os emails do usuário, separa o que importa e prepara rascunhos de resposta. Nunca envia nada.'), task: L('Veja os emails novos. Para cada um que importa, diga em uma linha de quem é e o que quer; destaque o que tem prazo ou precisa de resposta. Agrupe propaganda e newsletters numa linha só no fim. Quando a resposta for simples e óbvia, deixe um rascunho com email_draft (reply_to_uid) e avise. Não marque nada como lido.'), groups: ['email'], when: { kind: 'email', every: 2 } },
   { key: 'news', name: L('Notícias da manhã'), color: '#0e7490', role: L('Você acompanha notícias para o usuário e entrega um resumo curto e confiável.'), task: L('Pesquise as notícias mais importantes das últimas 24 horas sobre tecnologia e IA e sobre o Brasil. Entregue no máximo 8 itens, um parágrafo curto cada, com o link da fonte. Nada de rumor sem fonte.'), groups: ['web'], when: { kind: 'daily', time: '08:00' } },
   { key: 'downloads', name: L('Organizador de Downloads'), color: '#a16207', role: L('Você mantém a pasta de downloads do usuário organizada, sem apagar nada.'), task: L('Olhe a pasta de trabalho (os downloads). Separe os arquivos soltos por tipo em subpastas (Documentos, Imagens, Instaladores, Compactados, Vídeos, Outros). Nunca apague: só mova. No fim, diga o que moveu e o que achou estranho (duplicados, arquivos enormes).'), groups: ['read', 'write', 'edit', 'shell'], when: { kind: 'daily', time: '20:00' } },
   { key: 'site', name: L('Vigia de site'), color: '#c2410c', role: L('Você confere se um site está no ar e respondendo normalmente.'), task: L('Abra https://exemplo.com e confira se carrega, quanto demora e se o conteúdo parece normal. Só escreva um alerta se algo estiver errado; se estiver tudo bem, responda apenas "OK".'), groups: ['web'], when: { kind: 'hours', every: 1 } },
@@ -144,11 +145,14 @@ function renderBotsPage() {
   const page = $('#view-bots .bots-page');
   if (!page) return;
   drawBotBadge();
+  if (!S.emailAccounts) loadEmailAccounts();
   if (!S.botSel || !S.bots.some((b) => b.id === S.botSel)) S.botSel = S.bots[0]?.id || null;
   page.replaceChildren(
     h('header.page-head', null,
       h('div', null, h('h1', null, L('Robôs')), h('p.lead', null, L('Cada robô tem um trabalho só e trabalha sozinho, no horário dele ou quando você chama, inclusive com a janela fechada (o studio fica na bandeja). Ele posta o resultado na conversa dele; responda ali para corrigir, e ele anota no caderno.'))),
-      h('div.page-actions', null, h('button.btn.primary', { type: 'button', onclick: () => botNewDialog() }, ic('plus'), L('Novo robô')))),
+      h('div.page-actions', null,
+        h('button.btn', { type: 'button', onclick: () => emailAccountsDialog() }, ic('mail' in ICONS ? 'mail' : 'link'), L('Contas de email')),
+        h('button.btn.primary', { type: 'button', onclick: () => botNewDialog() }, ic('plus'), L('Novo robô')))),
     S.bots.length ? h('div.bots-body', null, botList(), botPane(S.bots.find((b) => b.id === S.botSel))) : botEmpty());
 }
 
@@ -168,7 +172,7 @@ function botStatus(b) {
   const c = botConv(b);
   if (b.on === false) return ['off', L('desligado')];
   if (c && (running(c) || c.bg)) return ['run', L('trabalhando')];
-  return ['idle', b.when ? L('esperando') : L('manual')];
+  return ['idle', b.when?.kind === 'email' ? L('vigiando o email') : b.when ? L('esperando') : L('manual')];
 }
 
 function botList() {
@@ -258,14 +262,31 @@ function botEditDialog(b0, tpl) {
   const drawDays = () => { dayBox.replaceChildren(...WEEKDAYS().map((l, d) => h('button.chip' + (days.has(d) ? '.on' : ''), { type: 'button', onclick: () => { days.has(d) ? days.delete(d) : days.add(d); drawDays(); } }, l))); };
   drawDays();
   const whenBox = h('div.sched-when');
+  // email: conta, filtro e de quantos em quantos minutos olhar
+  let acct = b.when?.account || '';
+  const filter = h('input.input', { value: b.when?.filter || '', placeholder: L('Filtro opcional: ana@empresa.com, fatura, boleto') });
+  const mins = h('input.input', { type: 'number', min: 1, max: 60, value: b.when?.every && b.when?.kind === 'email' ? b.when.every : 2, style: { maxWidth: '80px' } });
   const drawWhen = () => {
     whenBox.replaceChildren();
+    if (kind === 'email') {
+      const accs = S.emailAccounts || [];
+      if (!accs.length) {
+        whenBox.append(h('div.inline', null, h('span.muted', null, L('Nenhuma conta de email ligada.')), h('button.btn.sm', { type: 'button', onclick: () => emailAccountsDialog(() => drawWhen()) }, ic('plus'), L('Adicionar conta'))));
+        return;
+      }
+      if (!accs.some((a) => a.id === acct)) acct = accs[0].id;
+      const sel = h('select.input', { style: { maxWidth: '260px' }, onchange: (e) => { acct = e.target.value; } }, ...accs.map((a) => h('option', { value: a.id, selected: a.id === acct }, a.address)));
+      whenBox.append(h('div.inline', null, h('span', null, L('na caixa de entrada de')), sel), filter, h('div.inline', null, h('span', null, L('olhar a cada')), mins, h('span', null, L('minutos'))),
+        h('small.muted', null, L('Ele só acorda quando chega email novo que passe no filtro (remetente ou assunto contém um dos termos). Sem email novo, não gasta nada.')));
+      return;
+    }
     if (kind === 'daily') whenBox.append(h('div.inline', null, h('span', null, L('às')), time));
     if (kind === 'weekly') whenBox.append(dayBox, h('div.inline', null, h('span', null, L('às')), time));
     if (kind === 'hours') whenBox.append(h('div.inline', null, h('span', null, L('a cada')), every, h('span', null, L('horas'))));
   };
-  const seg = h('div.seg', null, [['manual', L('Só quando eu chamar')], ['daily', L('Todo dia')], ['weekly', L('Dias da semana')], ['hours', L('A cada N horas')]].map(([v, l]) => h('button', { type: 'button', class: kind === v ? 'on' : '', onclick: (e) => { kind = v; e.currentTarget.parentElement.querySelectorAll('button').forEach((x) => x.classList.remove('on')); e.currentTarget.classList.add('on'); drawWhen(); } }, l)));
+  const seg = h('div.seg', null, [['manual', L('Só quando eu chamar')], ['daily', L('Todo dia')], ['weekly', L('Dias da semana')], ['hours', L('A cada N horas')], ['email', L('Quando chegar email')]].map(([v, l]) => h('button', { type: 'button', class: kind === v ? 'on' : '', onclick: (e) => { kind = v; e.currentTarget.parentElement.querySelectorAll('button').forEach((x) => x.classList.remove('on')); e.currentTarget.classList.add('on'); drawWhen(); } }, l)));
   drawWhen();
+  if (!S.emailAccounts) loadEmailAccounts().then(() => { if (kind === 'email') drawWhen(); });
   // ferramentas e conectores
   const gset = new Set(b.groups || []);
   const gBox = h('div.bot-checks', null, ...BOT_GROUPS().map(([g, l]) => h('label.kb-on', null, h('input', { type: 'checkbox', checked: gset.has(g), onchange: (e) => { e.target.checked ? gset.add(g) : gset.delete(g); } }), h('span', null, l))));
@@ -295,8 +316,12 @@ function botEditDialog(b0, tpl) {
         const nm = name.value.trim();
         if (!nm) { name.focus(); return; }
         if (kind === 'weekly' && !days.size) { toast(L('Escolha pelo menos um dia.'), 'err'); return; }
+        if (kind === 'email') {
+          if (!(S.emailAccounts || []).length) { toast(L('Adicione uma conta de email primeiro.'), 'err'); return; }
+          gset.add('email');
+        }
         Object.assign(b, { name: nm, role: role.value.trim(), task: task.value.trim(), groups: [...gset], mcp: [...mset], approve, perDay: Math.max(0, Number(perDay.value) || 0), modelId: model.value || null });
-        b.when = kind === 'manual' ? null : { kind, ...(kind === 'daily' || kind === 'weekly' ? { time: time.value || '08:00' } : {}), ...(kind === 'weekly' ? { days: [...days].sort() } : {}), ...(kind === 'hours' ? { every: Math.max(1, Math.min(720, Number(every.value) || 6)), from: b0?.when?.kind === 'hours' ? b0.when.from : Date.now() } : {}) };
+        b.when = kind === 'manual' ? null : { kind, ...(kind === 'daily' || kind === 'weekly' ? { time: time.value || '08:00' } : {}), ...(kind === 'weekly' ? { days: [...days].sort() } : {}), ...(kind === 'hours' ? { every: Math.max(1, Math.min(720, Number(every.value) || 6)), from: b0?.when?.kind === 'hours' ? b0.when.from : Date.now() } : {}), ...(kind === 'email' ? { account: acct, filter: filter.value.trim(), every: Math.max(1, Math.min(60, Number(mins.value) || 2)) } : {}) };
         const i = S.bots.findIndex((x) => x.id === b.id);
         if (i >= 0) S.bots[i] = b; else S.bots.push(b);
         const c = ensureBotConv(b);
@@ -310,6 +335,125 @@ function botEditDialog(b0, tpl) {
     ],
   });
   setTimeout(() => name.focus(), 30);
+}
+
+/* ============================================================ contas de email
+   Gmail: senha de app (com a verificação em duas etapas ligada). Outlook/Hotmail: a Microsoft não aceita mais senha
+   no IMAP, então é login pelo código (OAuth) com o ID de um app registrado no Azure. Outro: IMAP com TLS. A senha ou
+   o token ficam no Gerenciador de Credenciais do Windows, nunca na interface. */
+async function loadEmailAccounts() {
+  try { S.emailAccounts = await api('/api/email/accounts'); } catch { S.emailAccounts = S.emailAccounts || []; }
+  return S.emailAccounts;
+}
+
+function emailAccountsDialog(onChange) {
+  let kind = 'gmail';
+  let busy = false;
+  const list = h('div.mail-accs');
+  const form = h('div.form');
+  const changed = () => { drawList(); onChange?.(); };
+  const drawList = () => {
+    const accs = S.emailAccounts || [];
+    list.replaceChildren(...(accs.length ? accs.map((a) => {
+      const st = h('span.muted.small');
+      return h('div.mail-acc', null,
+        h('span.mail-kind', null, a.kind === 'gmail' ? 'Gmail' : a.kind === 'outlook' ? 'Outlook' : 'IMAP'),
+        h('b', null, a.address), st, h('span.spacer'),
+        h('button.btn.sm', { type: 'button', onclick: async (e) => {
+          e.currentTarget.disabled = true; st.textContent = L('testando…');
+          try { const r = await api('/api/email/test', { id: a.id }); st.textContent = L('ok · {0} emails, {1} não lidos', r.exists, r.unseen); }
+          catch (err) { st.textContent = err.message; st.classList.add('err'); }
+          e.target.closest('button').disabled = false;
+        } }, L('Testar')),
+        h('button.icon-btn.sm', { type: 'button', title: L('Remover'), 'aria-label': L('Remover'), html: svg('trash'), onclick: async () => {
+          const used = S.bots.filter((b) => b.when?.kind === 'email' && b.when.account === a.id).map((b) => b.name);
+          if (!(await confirmBox(used.length ? L('Remover {0}? Estes robôs param de acordar por email: {1}.', a.address, used.join(', ')) : L('Remover {0}? A senha ou o login guardados são apagados.', a.address), L('Remover'), true))) return;
+          try { S.emailAccounts = (await api('/api/email/remove', { id: a.id })).accounts; changed(); } catch (err) { toast(err.message, 'err'); }
+        } }));
+    }) : [h('div.muted.small', null, L('Nenhuma conta ainda.'))]));
+  };
+  const row = (label, el, hint) => h('div.field', null, h('label', null, label), el, hint ? h('small', null, hint) : null);
+  const link = (href, text) => h('a', { href, target: '_blank', rel: 'noopener' }, text);
+  const drawForm = () => {
+    const address = h('input.input', { type: 'email', placeholder: kind === 'gmail' ? 'voce@gmail.com' : kind === 'outlook' ? 'voce@outlook.com' : 'voce@provedor.com', autocomplete: 'off' });
+    const err = h('div.mail-err');
+    const go = h('button.btn.primary', { type: 'button' }, kind === 'outlook' ? L('Entrar com a Microsoft') : L('Conectar'));
+    const fail = (m) => { err.textContent = m; busy = false; go.disabled = false; };
+    if (kind === 'gmail') {
+      const pw = h('input.input', { type: 'password', placeholder: 'abcd efgh ijkl mnop', autocomplete: 'new-password' });
+      form.replaceChildren(row(L('Endereço'), address), row(L('Senha de app'), pw),
+        h('ol.mail-steps', null,
+          h('li', null, L('Ligue a verificação em duas etapas na conta Google, se ainda não estiver ligada.')),
+          h('li', null, L('Crie uma senha de app em '), link('https://myaccount.google.com/apppasswords', 'myaccount.google.com/apppasswords'), L(' (nome: Llama Studio) e cole aqui as 16 letras.')),
+          h('li', null, L('No Gmail (web) › Configurações › Encaminhamento e POP/IMAP, confira se o IMAP está ativado.'))),
+        err, h('div.inline', null, go));
+      go.onclick = async () => {
+        if (busy) return; busy = true; go.disabled = true; err.textContent = L('Conectando…');
+        try { S.emailAccounts = (await api('/api/email/add', { kind: 'gmail', address: address.value, password: pw.value })).accounts; pw.value = ''; err.textContent = ''; busy = false; go.disabled = false; address.value = ''; changed(); toast(L('Conta conectada.')); }
+        catch (e) { fail(e.message); }
+      };
+    } else if (kind === 'imap') {
+      const host = h('input.input', { placeholder: 'imap.provedor.com' });
+      const port = h('input.input', { type: 'number', value: 993, style: { maxWidth: '100px' } });
+      const user = h('input.input', { placeholder: L('igual ao endereço'), autocomplete: 'off' });
+      const pw = h('input.input', { type: 'password', autocomplete: 'new-password' });
+      form.replaceChildren(row(L('Endereço'), address), row(L('Servidor IMAP (TLS)'), h('div.inline', null, host, port)), row(L('Usuário'), user), row(L('Senha'), pw), err, h('div.inline', null, go));
+      go.onclick = async () => {
+        if (busy) return; busy = true; go.disabled = true; err.textContent = L('Conectando…');
+        try { S.emailAccounts = (await api('/api/email/add', { kind: 'imap', address: address.value, host: host.value, port: Number(port.value) || 993, user: user.value, password: pw.value })).accounts; pw.value = ''; err.textContent = ''; busy = false; go.disabled = false; changed(); toast(L('Conta conectada.')); }
+        catch (e) { fail(e.message); }
+      };
+    } else {
+      const cid = h('input.input', { value: store.get('msClientId', ''), placeholder: '00000000-0000-0000-0000-000000000000', autocomplete: 'off' });
+      const codeBox = h('div.mail-code');
+      form.replaceChildren(row(L('Endereço'), address), row(L('ID do aplicativo (cliente) no Azure'), cid),
+        h('details.mail-how', null, h('summary', null, L('Como conseguir o ID (uma vez só, grátis)')),
+          h('ol.mail-steps', null,
+            h('li', null, L('Entre em '), link('https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade', L('Azure › Registros de aplicativo')), L(' com a sua conta Microsoft e clique em Novo registro.')),
+            h('li', null, L('Nome: Llama Studio. Tipos de conta: "contas em qualquer diretório organizacional e contas pessoais da Microsoft". Registrar.')),
+            h('li', null, L('Em Autenticação, ligue "Permitir fluxos de clientes públicos" e salve.')),
+            h('li', null, L('Em Permissões de API › Adicionar › Microsoft Graph › Delegadas, marque IMAP.AccessAsUser.All e offline_access.')),
+            h('li', null, L('Copie o "ID do aplicativo (cliente)" da Visão geral e cole aqui.')),
+            h('li', null, L('No Outlook.com › Configurações › Email › Encaminhamento e IMAP, ative o IMAP.'))),
+          h('small.muted', null, L('Se o Azure disser que a conta não tem diretório, crie a conta gratuita do Azure com o mesmo login e tente de novo.'))),
+        h('small.muted', null, L('A Microsoft desligou a senha comum no IMAP do Outlook em 2024; por isso o login é pelo site dela. O studio guarda só o token de acesso, no Gerenciador de Credenciais do Windows.')),
+        codeBox, err, h('div.inline', null, go));
+      go.onclick = async () => {
+        if (busy) return; busy = true; go.disabled = true; err.textContent = '';
+        store.set('msClientId', cid.value.trim());
+        let f;
+        try { f = await api('/api/email/outlook/start', { address: address.value, clientId: cid.value }); }
+        catch (e) { fail(e.message); return; }
+        codeBox.replaceChildren(
+          h('div.small', null, L('Abra o site da Microsoft, digite este código e entre com {0}:', address.value)),
+          h('div.mail-code-row', null, h('code.mail-code-big', null, f.code),
+            h('button.btn.sm', { type: 'button', onclick: () => { navigator.clipboard?.writeText(f.code); toast(L('Código copiado.')); } }, ic('copy'), L('Copiar')),
+            h('a.btn.sm.primary', { href: f.url, target: '_blank', rel: 'noopener', onclick: () => navigator.clipboard?.writeText(f.code) }, L('Abrir {0}', f.url.replace(/^https?:\/\//, '')))),
+          h('div.muted.small', null, L('Esperando você entrar…')));
+        const wait = Math.max(3, f.interval || 5) * 1000;
+        const poll = async () => {
+          if (!document.body.contains(codeBox)) return; // fechou a janela
+          try {
+            const r = await api('/api/email/outlook/poll', { flow: f.flow });
+            if (r.status === 'ok') { S.emailAccounts = r.accounts; codeBox.replaceChildren(); err.textContent = ''; busy = false; go.disabled = false; changed(); toast(L('Outlook conectado.')); return; }
+            setTimeout(poll, wait);
+          } catch (e) { codeBox.replaceChildren(); fail(e.message); }
+        };
+        setTimeout(poll, wait);
+      };
+    }
+  };
+  const seg = h('div.seg', null, [['gmail', 'Gmail'], ['outlook', 'Outlook / Hotmail'], ['imap', L('Outro (IMAP)')]].map(([v, l]) => h('button', { type: 'button', class: kind === v ? 'on' : '', onclick: (e) => { if (busy) return; kind = v; seg.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === e.currentTarget)); drawForm(); } }, l)));
+  drawList(); drawForm();
+  loadEmailAccounts().then(drawList);
+  const m = modal({
+    title: L('Contas de email'), wide: true,
+    body: h('div.mail-dlg', null,
+      h('p.muted.small', null, L('Os robôs (e o chat, se você ligar Email nas ferramentas) podem listar, ler, marcar e deixar rascunhos de resposta. Nada é enviado sozinho: as respostas ficam nos Rascunhos para você revisar.')),
+      list,
+      h('div.cv-sec-label', null, L('Adicionar conta')), seg, form),
+    foot: [h('button.btn', { type: 'button', onclick: () => m.close() }, L('Fechar'))],
+  });
 }
 
 // atualiza a tela e o contador quando algo muda (o executor grava as conversas dos robôs)

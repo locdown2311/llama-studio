@@ -23,6 +23,7 @@ const TOOL_INFO = {
   schedule: { sec: L('Planejamento'), title: L('Agendar tarefas'), short: L('agendar'), desc: L('Criar, listar e apagar tarefas que rodam sozinhas num horário (ex.: "todo dia às 8h, me mande um resumo das notícias").') },
   memory: { sec: L('Planejamento'), title: L('Memória'), short: L('memória'), desc: L('Guardar e esquecer fatos sobre você e o projeto entre conversas (Configurações → Memória).') },
   kb: { sec: L('Busca'), title: L('Base de conhecimento do projeto'), short: L('base de conhecimento'), desc: L('Liga em cada projeto (Configurar projeto): o modelo procura nos documentos escolhidos.') },
+  email: { sec: L('Busca'), title: L('Email'), short: 'email', desc: L('Listar, ler, marcar e criar rascunhos nas contas de email ligadas em Robôs › Contas de email. Nunca envia: as respostas ficam nos Rascunhos.') },
   explore: { sec: L('Subagentes'), title: L('Subagentes exploradores'), short: 'exploradores', desc: L('Investigação com contexto próprio, vários em paralelo. Com a escrita ligada, também criam e editam os arquivos que o modelo der a cada um.') },
 };
 function enabledGroups() { return TOOL_GROUPS.filter((g) => S.settings.tools[g]); }

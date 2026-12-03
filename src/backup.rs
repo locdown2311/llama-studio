@@ -207,6 +207,10 @@ pub fn run(app: &App) -> Result<Value, String> {
         for (rel, p) in &files {
             let Ok(mut bytes) = std::fs::read(p) else { continue };
             if !s.include_keys {
+                // senhas e tokens das contas de email (fora do Windows ficam neste arquivo): nem entram
+                if rel == "email-secrets.json" {
+                    continue;
+                }
                 bytes = strip_secrets(rel, bytes);
             }
             zip.start_file(rel.as_str(), opts).map_err(|e| e.to_string())?;
