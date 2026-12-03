@@ -2285,6 +2285,27 @@ const RENDER = { last: 0, gap: 0 };
 
 const renderConvListSoon = debounce(() => renderConvList(), 300);
 
+/** Primeira mensagem na tela inicial: a caixa de texto desce, a home some e a conversa aparece, numa transição só. */
+function leaveHome(update) {
+  const body = document.body;
+  if (!body.classList.contains('conv-empty')) { update(); return; }
+  const run = () => {
+    update();
+    body.classList.remove('conv-empty');
+    renderHomeExtras();
+    if (typeof applyLayout === 'function') applyLayout();
+  };
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (document.startViewTransition && !calm) {
+    body.classList.add('vt-home');
+    const t = document.startViewTransition(run);
+    t.finished.finally(() => body.classList.remove('vt-home'));
+  } else {
+    run();
+    if (!calm) { body.classList.add('just-left-home'); setTimeout(() => body.classList.remove('just-left-home'), 500); }
+  }
+}
+
 function renderChat() {
   syncWsRoot();
   renderChatTitle();

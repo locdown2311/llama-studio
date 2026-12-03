@@ -3238,3 +3238,14 @@ body.frameless .ws-head { padding-right: 124px; }
 body.frameless #view-chat:has(#ws.hidden) .chat-head { padding-right: 128px; }
 body.frameless .page { padding-top: 44px; }
 body.frameless .side-top, body.frameless .chat-head, body.frameless .ws-head, body.frameless .page-head { user-select: none; -webkit-user-select: none; }
+
+/* ================================================================ da home para a conversa */
+body.vt-home #chat .composer-wrap { view-transition-name: composer; }
+body.vt-home #chat .chat-head { view-transition-name: chat-head; }
+body.vt-home #side { view-transition-name: side; }
+::view-transition-group(composer) { animation-duration: .42s; animation-timing-function: cubic-bezier(.2, .8, .2, 1); }
+::view-transition-old(root) { animation: vt-home-out .22s ease both; }
+::view-transition-new(root) { animation: vt-home-in .4s cubic-bezier(.2, .8, .2, 1) .06s both; }
+@keyframes vt-home-out { to { opacity: 0; transform: translateY(-14px) scale(.985); } }
+@keyframes vt-home-in { from { opacity: 0; transform: translateY(18px); } }
+body.just-left-home #chat .messages { animation: vt-home-in .4s cubic-bezier(.2, .8, .2, 1) both; }
