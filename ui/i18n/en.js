@@ -3421,4 +3421,6 @@ const I18N_EN = {
   "No Outlook.com › Configurações › Email › Encaminhamento e IMAP, ative o IMAP.": "In Outlook.com › Settings › Email › Forwarding and IMAP, turn IMAP on.",
   "Se o Azure disser que a conta não tem diretório, crie a conta gratuita do Azure com o mesmo login e tente de novo.": "If Azure says the account has no directory, create the free Azure account with the same sign-in and try again.",
   "Mostrar menos": "Show less",
+  "Em Autenticação › Adicionar uma plataforma › Aplicativos móveis e da área de trabalho, marque o endereço https://login.microsoftonline.com/common/oauth2/nativeclient e salve.": "Under Authentication › Add a platform › Mobile and desktop applications, check https://login.microsoftonline.com/common/oauth2/nativeclient and save.",
+  "Ainda em Autenticação, ligue \"Permitir fluxos de clientes públicos\" e salve.": "Still under Authentication, turn on \"Allow public client flows\" and save.",
 };
