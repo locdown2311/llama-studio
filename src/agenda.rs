@@ -122,7 +122,7 @@ pub fn fire(app: &App, s: &Value) -> Result<String, String> {
         )
     };
     let content = format!("{prompt}{note}");
-    let msg = json!({ "role": "user", "content": content, "parts": [{ "t": "text", "v": content }], "refs": [], "ts": t, "sched": id, "via": s["via"], "tgMsg": s["tgMsg"] });
+    let msg = json!({ "role": "user", "content": content, "parts": [{ "t": "text", "v": content }], "refs": if s["refs"].is_array() { s["refs"].clone() } else { json!([]) }, "ts": t, "sched": id, "via": s["via"], "tgMsg": s["tgMsg"] });
     // mesma conversa de sempre: acrescenta o pedido nela, se ainda existir
     if s["reuse"].as_bool() == Some(true) {
         if let Some(cid) = s["convId"].as_str().filter(|c| crate::uistate::valid_key(&format!("c-{c}"))) {

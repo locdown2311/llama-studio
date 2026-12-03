@@ -353,13 +353,20 @@ fn name_like(list: &[Value], text: &str) -> Option<Value> {
 }
 
 /// Põe o pedido na conversa do robô e acorda ele.
-async fn dispatch(app: &Arc<App>, tok: &str, chat: &Value, bot: &Value, ask: &str, reply_id: Option<i64>) {
+async fn dispatch(app: &Arc<App>, tok: &str, chat: &Value, bot: &Value, ask: &str, reply_id: Option<i64>, refs: &Value) {
     let name = bot_name(bot);
     if bot["on"].as_bool() == Some(false) {
         let _ = send_text(app, tok, chat, &LF!("{name} está desligado. Ligue na página Robôs do studio.", "{name} is turned off. Turn it on in the studio's Bots page."), reply_id).await;
         return;
     }
-    let prompt = if ask.trim().is_empty() { bot["task"].as_str().unwrap_or("").to_string() } else { ask.to_string() };
+    let has_img = refs.as_array().is_some_and(|a| !a.is_empty());
+    let prompt = if !ask.trim().is_empty() {
+        ask.to_string()
+    } else if has_img {
+        L!("Olhe a imagem que mandei e me diga o que importa nela, dentro da sua função.", "Look at the image I sent and tell me what matters in it, within your job.").to_string()
+    } else {
+        bot["task"].as_str().unwrap_or("").to_string()
+    };
     if prompt.trim().is_empty() {
         let _ = send_text(app, tok, chat, &LF!("{name} não tem tarefa de sempre. Mande o pedido.", "{name} has no usual task. Send the request."), reply_id).await;
         return;
@@ -368,7 +375,7 @@ async fn dispatch(app: &Arc<App>, tok: &str, chat: &Value, bot: &Value, ask: &st
         let _ = send_text(app, tok, chat, &LF!("Abra {name} uma vez no studio (página Robôs) e tente de novo.", "Open {name} once in the studio (Bots page) and try again."), reply_id).await;
         return;
     };
-    let sched = json!({ "id": format!("bot-{}", bot["id"].as_str().unwrap_or("")), "name": name, "prompt": prompt, "reuse": true, "convId": conv, "via": "telegram", "tgMsg": reply_id });
+    let sched = json!({ "id": format!("bot-{}", bot["id"].as_str().unwrap_or("")), "name": name, "prompt": prompt, "reuse": true, "convId": conv, "via": "telegram", "tgMsg": reply_id, "refs": refs });
     let a2 = app.clone();
     match tokio::task::spawn_blocking(move || crate::agenda::fire(&a2, &sched)).await.unwrap_or_else(|e| Err(e.to_string())) {
         Ok(_) => {
@@ -384,7 +391,57 @@ fn set_current(st: &mut Map<String, Value>, bot: &Value) {
     st.insert("current".into(), bot["id"].clone());
 }
 
+/// Foto (ou imagem mandada como arquivo): baixa para dados/telegram/ e devolve a referência que a conversa usa
+/// (o modelo com visão vê a imagem; sem visão, outra API descreve, como no chat).
+async fn fetch_image(app: &App, tok: &str, msg: &Value) -> Result<Option<Value>, String> {
+    let (fid, ext) = if let Some(p) = msg["photo"].as_array().and_then(|a| a.last()) {
+        (p["file_id"].as_str().unwrap_or("").to_string(), "jpg".to_string())
+    } else if msg["document"]["mime_type"].as_str().is_some_and(|m| m.starts_with("image/")) {
+        let e = match msg["document"]["mime_type"].as_str().unwrap_or("") {
+            "image/png" => "png",
+            "image/webp" => "webp",
+            "image/gif" => "gif",
+            _ => "jpg",
+        };
+        (msg["document"]["file_id"].as_str().unwrap_or("").to_string(), e.to_string())
+    } else {
+        return Ok(None);
+    };
+    if msg["document"]["file_size"].as_u64().is_some_and(|s| s > 15_000_000) {
+        return Err(L!("Imagem grande demais (mais de 15 MB).", "Image too large (over 15 MB).").into());
+    }
+    let f = call(app, tok, "getFile", json!({ "file_id": fid }), 20).await?;
+    let fp = f["file_path"].as_str().ok_or(L!("O Telegram não devolveu o arquivo.", "Telegram didn't return the file."))?;
+    let r = app.http.get(format!("{}/file/bot{tok}/{fp}", base())).timeout(Duration::from_secs(60)).send().await.map_err(|e| e.to_string().replace(tok, "***"))?;
+    if !r.status().is_success() {
+        return Err(LF!("O Telegram respondeu {} ao baixar a imagem.", "Telegram answered {} when downloading the image.", r.status()));
+    }
+    let bytes = r.bytes().await.map_err(|e| e.to_string().replace(tok, "***"))?;
+    let dir = app.root.join("telegram");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    // guarda só as últimas 200 imagens
+    if let Ok(rd) = std::fs::read_dir(&dir) {
+        let mut files: Vec<_> = rd.flatten().filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path()))).collect();
+        if files.len() > 200 {
+            files.sort();
+            for (_, p) in files.iter().take(files.len() - 200) {
+                let _ = std::fs::remove_file(p);
+            }
+        }
+    }
+    let name = format!("telegram-{}.{ext}", crate::app::now_ms());
+    let path = dir.join(&name);
+    std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
+    Ok(Some(json!({ "id": format!("tg{}", crate::app::now_ms()), "name": name, "path": path.to_string_lossy(), "status": "ok" })))
+}
+
 async fn handle(app: &Arc<App>, tok: &str, msg: &Value) {
+    // foto com legenda: a legenda é o texto
+    let mut msg = msg.clone();
+    if msg["text"].is_null() && msg["caption"].is_string() {
+        msg["text"] = msg["caption"].clone();
+    }
+    let msg = &msg;
     let chat = msg["chat"]["id"].clone();
     let text = msg["text"].as_str().unwrap_or("").trim().to_string();
     let mut st = load(app);
@@ -408,8 +465,17 @@ async fn handle(app: &Arc<App>, tok: &str, msg: &Value) {
         return;
     }
     let reply_id = msg["message_id"].as_i64();
-    if text.is_empty() {
-        let _ = send_text(app, tok, &chat, L!("Por enquanto só entendo texto.", "For now I only understand text."), reply_id).await;
+    let refs = match fetch_image(app, tok, msg).await {
+        Ok(Some(r)) => json!([r]),
+        Ok(None) => json!([]),
+        Err(e) => {
+            let _ = send_text(app, tok, &chat, &LF!("Não consegui pegar a imagem: {e}", "Couldn't get the image: {e}"), reply_id).await;
+            return;
+        }
+    };
+    let has_img = refs.as_array().is_some_and(|a| !a.is_empty());
+    if text.is_empty() && !has_img {
+        let _ = send_text(app, tok, &chat, L!("Por enquanto entendo texto e imagens.", "For now I understand text and images."), reply_id).await;
         return;
     }
     if text.starts_with('/') && ["/start", "/robos", "/bots", "/help", "/ajuda", "/menu"].iter().any(|c| text.split_whitespace().next() == Some(c)) {
@@ -421,14 +487,14 @@ async fn handle(app: &Arc<App>, tok: &str, msg: &Value) {
     if let Some((bot, ask)) = route(&st, &list, msg) {
         set_current(&mut st, &bot);
         save(app, &st);
-        if ask.is_empty() && msg["reply_to_message"].is_null() {
+        if ask.is_empty() && msg["reply_to_message"].is_null() && !has_img {
             let _ = send_kb(app, tok, &chat, &LF!("Falando com {}. Mande o pedido.", "Talking to {}. Send your request.", bot_name(&bot)), json!({ "inline_keyboard": [[{ "text": L!("▶ Tarefa de sempre", "▶ Usual task"), "callback_data": format!("run:{}", bot["id"].as_str().unwrap_or("")) }]] }), None).await;
             return;
         }
-        dispatch(app, tok, &chat, &bot, &ask, reply_id).await;
+        dispatch(app, tok, &chat, &bot, &ask, reply_id, &refs).await;
         return;
     }
-    if let Some(bot) = name_like(&list, &text) {
+    if let Some(bot) = name_like(&list, &text).filter(|_| !has_img) {
         set_current(&mut st, &bot);
         save(app, &st);
         let _ = send_kb(app, tok, &chat, &LF!("Falando com {}. Mande o pedido.", "Talking to {}. Send your request.", bot_name(&bot)), json!({ "inline_keyboard": [[{ "text": L!("▶ Tarefa de sempre", "▶ Usual task"), "callback_data": format!("run:{}", bot["id"].as_str().unwrap_or("")) }]] }), None).await;
@@ -437,7 +503,7 @@ async fn handle(app: &Arc<App>, tok: &str, msg: &Value) {
     // robô da conversa (o último escolhido), ou o único que existe
     let cur = st.get("current").and_then(|c| c.as_str()).and_then(|id| list.iter().find(|b| b["id"].as_str() == Some(id))).cloned().or_else(|| (list.len() == 1).then(|| list[0].clone()));
     if let Some(bot) = cur {
-        dispatch(app, tok, &chat, &bot, &text, reply_id).await;
+        dispatch(app, tok, &chat, &bot, &text, reply_id, &refs).await;
         return;
     }
     if list.is_empty() {
@@ -447,7 +513,7 @@ async fn handle(app: &Arc<App>, tok: &str, msg: &Value) {
     // não sabe para quem: guarda o pedido e pergunta com botões
     let key = format!("{:x}", crate::app::now_ms() as u64 % 0xffffff);
     let mut pend = st.get("pending").and_then(|p| p.as_object().cloned()).unwrap_or_default();
-    pend.insert(key.clone(), json!({ "text": text, "msg": reply_id }));
+    pend.insert(key.clone(), json!({ "text": text, "msg": reply_id, "refs": refs }));
     while pend.len() > 20 {
         let k = pend.keys().next().cloned().unwrap_or_default();
         pend.remove(&k);
@@ -478,7 +544,7 @@ async fn handle_cb(app: &Arc<App>, tok: &str, cq: &Value) {
         let Some(bot) = find(id) else { return };
         set_current(&mut st, &bot);
         save(app, &st);
-        dispatch(app, tok, &chat, &bot, "", None).await;
+        dispatch(app, tok, &chat, &bot, "", None, &json!([])).await;
         return;
     }
     if let Some(rest) = data.strip_prefix("pick:") {
@@ -492,7 +558,7 @@ async fn handle_cb(app: &Arc<App>, tok: &str, cq: &Value) {
             let _ = call(app, tok, "editMessageText", json!({ "chat_id": chat, "message_id": m, "text": LF!("Falando com {}.", "Talking to {}.", bot_name(&bot)) }), 10).await;
         }
         match pending {
-            Some(p) => dispatch(app, tok, &chat, &bot, p["text"].as_str().unwrap_or(""), p["msg"].as_i64()).await,
+            Some(p) => dispatch(app, tok, &chat, &bot, p["text"].as_str().unwrap_or(""), p["msg"].as_i64(), &p["refs"]).await,
             None => {
                 let _ = send_kb(app, tok, &chat, &LF!("Pronto: suas mensagens vão para {}. Mande o pedido.", "Done: your messages go to {}. Send your request.", bot_name(&bot)), json!({ "inline_keyboard": [[{ "text": L!("▶ Tarefa de sempre", "▶ Usual task"), "callback_data": format!("run:{id}") }]] }), None).await;
             }
