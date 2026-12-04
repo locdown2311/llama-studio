@@ -2997,15 +2997,19 @@ function pillEl(p) {
 function entendimentoEl(conv, m, idx) {
   const it = m.inteligencia;
   if (!it || it.ok) return null;
+  // sem reescrita: a linha "pedido entendido" era montada do texto normalizado
+  // e corrompia identificadores ("src/main.rs" virava "src main rs"). O bloco
+  // mostra só as perguntas — ou, sem perguntas, as suposições.
   const perguntas = (it.perguntas || []).slice(0, 2);
-  if (!(it.confianca < 0.75 || perguntas.length)) return null;
-  const pedido = it.reescrita || (it.resumo || '').split('\n').find((l) => l.startsWith('- pedido entendido: '))?.slice(20) || '';
+  const suposicoes = perguntas.length ? [] : (it.suposicoes || []).slice(0, 2);
+  if (!(it.confianca < 0.75 || perguntas.length || suposicoes.length)) return null;
   return h('div.entendimento', null,
-    pedido ? h('div.ent-linha', null,
+    h('div.ent-linha', null,
       ic('sparkles'),
-      h('span', null, L('Entendi assim: {0}', pedido)),
-    ) : null,
+      h('span', null, L('Entendi assim:')),
+    ),
     perguntas.map((p) => h('div.ent-pergunta', null, '• ' + p)),
+    suposicoes.map((s) => h('div.ent-pergunta', null, '• ' + s)),
     h('div.ent-acoes', null,
       h('button.chip', { onclick: () => { m.inteligencia.ok = true; saveConvs(); scheduleRender(); } }, L('Está certo')),
       h('button.chip', { onclick: () => {

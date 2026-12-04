@@ -1747,26 +1747,35 @@ async fn context(State(app): S, b: Bytes) -> Res {
 }
 
 /// Inteligência v1: entende o pedido e traz a memória relevante.
-/// POST /api/inteligencia {texto, projeto} -> {bloco, resumo, confianca,
+/// POST /api/inteligencia {texto, projeto, lang} -> {bloco, resumo, confianca,
 /// perguntas, suposicoes, memoria}. O bloco vai como nota na mensagem do
 /// usuário (não no prompt de sistema, que precisa ficar estável para o cache).
+/// O bloco só vem não-vazio quando agrega valor (ver `Analise::vale_bloco`):
+/// saudação e pedido claro devolvem "" e o JS não grava nota nenhuma.
+/// `lang` é "pt" ou "en" (padrão pt): os textos fixos do bloco saem nesse idioma.
 async fn inteligencia(State(app): S, b: Bytes) -> Res {
     let v = body(&b);
     let texto = st(&v, "texto");
     let projeto = st(&v, "projeto");
     let projeto = if projeto.is_empty() { "global" } else { projeto };
-    let analise = crate::entender::analisar(texto);
+    let lang = st(&v, "lang");
+    let analise = crate::entender::analisar_lang(texto, lang);
     let mem = crate::memoria::contexto_para_prompt(&app, projeto, texto);
+    let tem_memoria = !mem.is_empty();
     let resumo = analise.resumo();
-    let mut bloco = resumo.clone();
-    if !mem.is_empty() {
-        bloco.push('\n');
-        bloco.push_str(&mem);
-    }
+    let bloco = if analise.vale_bloco(tem_memoria) {
+        let mut b = resumo.clone();
+        if tem_memoria {
+            b.push('\n');
+            b.push_str(&mem);
+        }
+        b
+    } else {
+        String::new()
+    };
     ok(json!({
         "bloco": bloco,
         "resumo": resumo,
-        "reescrita": analise.reescrita,
         "confianca": analise.confianca,
         "perguntas": analise.perguntas,
         "suposicoes": analise.suposicoes,

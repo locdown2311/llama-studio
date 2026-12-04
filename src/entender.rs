@@ -65,7 +65,7 @@ pub fn termos(s: &str) -> Vec<String> {
 /// Vocabulário conhecido para corrigir typos: verbos, substantivos comuns e
 /// nomes de ferramentas/conceitos do studio, em português normalizado.
 pub const VOCABULARIO: &[&str] = &[
-    "criar", "fazer", "gerar", "montar", "escrever", "corrigir", "consertar", "arrumar", "resolver", "procurar", "buscar", "pesquisar", "achar", "encontrar", "apagar", "remover", "deletar", "excluir", "ler", "abrir", "mostrar", "rodar", "executar", "testar", "iniciar", "baixar", "instalar", "enviar", "mandar", "explicar", "resumir", "organizar", "investigar", "analisar", "arquivo", "pasta", "projeto", "modelo", "conversa", "codigo", "funcao", "configuracao", "configurar", "memoria", "erro", "falha", "problema", "video", "imagem", "email", "navegador", "internet", "computador", "tela", "janela", "dados", "teste", "documento", "relatorio", "versao", "repositorio", "deploy", "servidor",
+    "criar", "fazer", "gerar", "montar", "escrever", "corrigir", "consertar", "arrumar", "resolver", "procurar", "buscar", "pesquisar", "achar", "encontrar", "apagar", "remover", "deletar", "excluir", "ler", "abrir", "mostrar", "rodar", "executar", "testar", "iniciar", "baixar", "instalar", "enviar", "mandar", "explicar", "resumir", "organizar", "investigar", "analisar", "arquivo", "pasta", "projeto", "modelo", "conversa", "codigo", "funcao", "configuracao", "configurar", "memoria", "erro", "falha", "problema", "video", "imagem", "email", "navegador", "internet", "computador", "tela", "janela", "dados", "teste", "documento", "relatorio", "versao", "repositorio", "deploy", "servidor", "renomear", "mover", "copiar", "colar", "salvar", "editar", "listar", "trocar", "substituir", "adicionar", "atualizar", "importar", "exportar", "mudar", "ajudar", "fechar", "desfazer", "rename", "move", "copy", "paste", "save", "edit", "list", "change", "replace", "add", "update", "import", "export", "close", "help", "undo",
 ];
 
 const SINONIMOS: &[(&str, &[&str])] = &[
@@ -228,6 +228,56 @@ const VERBOS: &[(&str, &str, &str)] = &[
     ("investigue", "investigar", "read, explore"),
     ("analisar", "investigar", "read, explore"),
     ("analise", "investigar", "read, explore"),
+    ("renomear", "renomear", "read, edit"),
+    ("renomeie", "renomear", "read, edit"),
+    ("rename", "renomear", "read, edit"),
+    ("mover", "mover", "read, write"),
+    ("mova", "mover", "read, write"),
+    ("move", "mover", "read, write"),
+    ("copiar", "copiar", "read, write"),
+    ("copie", "copiar", "read, write"),
+    ("copy", "copiar", "read, write"),
+    ("colar", "copiar", "read, write"),
+    ("cole", "copiar", "read, write"),
+    ("paste", "copiar", "read, write"),
+    ("salvar", "salvar", "write"),
+    ("salve", "salvar", "write"),
+    ("save", "salvar", "write"),
+    ("editar", "editar", "read, edit"),
+    ("edite", "editar", "read, edit"),
+    ("edit", "editar", "read, edit"),
+    ("listar", "listar", "read"),
+    ("liste", "listar", "read"),
+    ("list", "listar", "read"),
+    ("trocar", "trocar", "read, edit"),
+    ("troque", "trocar", "read, edit"),
+    ("change", "trocar", "read, edit"),
+    ("substituir", "trocar", "read, edit"),
+    ("substitua", "trocar", "read, edit"),
+    ("replace", "trocar", "read, edit"),
+    ("adicionar", "criar", "write, edit"),
+    ("adicione", "criar", "write, edit"),
+    ("add", "criar", "write, edit"),
+    ("atualizar", "editar", "read, edit"),
+    ("atualize", "editar", "read, edit"),
+    ("update", "editar", "read, edit"),
+    ("importar", "baixar", "shell, web"),
+    ("importe", "baixar", "shell, web"),
+    ("import", "baixar", "shell, web"),
+    ("exportar", "criar", "write"),
+    ("exporte", "criar", "write"),
+    ("export", "criar", "write"),
+    ("mudar", "trocar", "read, edit"),
+    ("mude", "trocar", "read, edit"),
+    ("ajudar", "ajudar", "read"),
+    ("ajude", "ajudar", "read"),
+    ("help", "ajudar", "read"),
+    ("fechar", "fechar", "computer"),
+    ("feche", "fechar", "computer"),
+    ("close", "fechar", "computer"),
+    ("desfazer", "editar", "read, edit"),
+    ("desfaca", "editar", "read, edit"),
+    ("undo", "editar", "read, edit"),
 ];
 
 /// Intenções detectadas pelos verbos do pedido, sem repetir.
@@ -353,14 +403,53 @@ pub fn entidades_de(texto: &str) -> Vec<String> {
     out
 }
 
+/// Token com cara de código ou identificador: caminho, arquivo com extensão,
+/// camelCase, snake_case ou mistura de letra e dígito. É um alvo claro mesmo
+/// sem verbo conhecido ("parseConfig", "app.py", "src/main.rs").
+pub fn tem_codigo(texto: &str) -> bool {
+    texto.split_whitespace().any(|p| {
+        let t = p.trim_matches(|c| matches!(c, ',' | '.' | ';' | ':' | '(' | ')' | '"' | '\'' | '`'));
+        if t.chars().count() < 2 {
+            return false;
+        }
+        if t.contains('/') || t.contains('\\') || t.contains('.') || t.contains('_') {
+            return true;
+        }
+        // camelCase: maiúscula depois do primeiro caractere ("parseConfig")
+        if t.chars().skip(1).any(|c| c.is_uppercase()) && t.chars().any(|c| c.is_lowercase()) {
+            return true;
+        }
+        t.chars().any(|c| c.is_ascii_digit()) && t.chars().any(|c| c.is_alphabetic())
+    })
+}
+
+/// Palavras de saudação e conversa fiada, já normalizadas.
+const SAUDACOES: &[&str] = &[
+    "ola", "oi", "boa", "bom", "dia", "tarde", "noite", "tudo", "bem", "beleza", "eai", "vai",
+    "obrigado", "obrigada", "valeu", "tchau", "adeus", "hello", "hi", "hey",
+    "good", "morning", "afternoon", "evening", "how", "are", "you", "thanks",
+    "thank", "bye",
+];
+
+/// Saudação ou conversa fiada: todas as palavras significativas do texto são
+/// saudação ("olá, tudo bem?"). Não é um pedido — não gera bloco nem pergunta.
+pub fn eh_conversa_fiada(texto: &str) -> bool {
+    let normalizada = normalizar(texto);
+    let significativos: Vec<&str> = normalizada
+        .split_whitespace()
+        .filter(|w| w.chars().count() >= 2 && !STOP.contains(w))
+        .collect();
+    !significativos.is_empty() && significativos.iter().all(|w| SAUDACOES.contains(w))
+}
+
 /// O entendimento completo de um pedido, com o que falta para agir.
 #[derive(Clone, Debug, Default)]
 #[allow(dead_code)] // campos expostos pela rota /api/inteligencia
 pub struct Analise {
     pub original: String,
     pub normalizada: String,
-    /// O pedido com typos corrigidos, na forma normalizada.
-    pub reescrita: String,
+    /// Idioma das perguntas e do resumo ("pt" ou "en").
+    pub lang: String,
     /// Intenções sequenciais ("criar o site" → "publicar").
     pub intencoes: Vec<String>,
     /// Verbos/intenções detectados ("criar", "corrigir", ...).
@@ -380,30 +469,44 @@ pub struct Analise {
 
 impl Analise {
     /// Bloco curto para o modelo conferir o entendimento antes de agir.
+    /// Só perguntas, suposições e memória: nada aqui é montado a partir de
+    /// termos normalizados (a reescrita normalizada corrompia identificadores
+    /// de código — "src/main.rs" virava "src main rs" — e foi removida).
+    /// Entidades são citadas verbatim, do texto original.
     pub fn resumo(&self) -> String {
-        let mut out = String::from("Entendimento do pedido (determinístico — confira antes de agir):\n");
-        out.push_str(&format!("- pedido entendido: {}\n", self.reescrita));
-        out.push_str(&format!(
-            "- intenções: {}\n",
-            if self.intencoes.is_empty() { "—".to_string() } else { self.intencoes.join(" → ") }
-        ));
-        out.push_str(&format!("- confiança: {:.2}\n", self.confianca));
+        let en = self.lang == "en";
+        let mut out = String::from(if en {
+            "Understanding of the request (deterministic — check before acting):\n"
+        } else {
+            "Entendimento do pedido (determinístico — confira antes de agir):\n"
+        });
+        out.push_str(&format!("- {}: {:.2}\n", if en { "confidence" } else { "confiança" }, self.confianca));
         if !self.entidades.is_empty() {
-            out.push_str(&format!("- entidades: {}\n", self.entidades.join(", ")));
+            out.push_str(&format!("- {}: {}\n", if en { "entities" } else { "entidades" }, self.entidades.join(", ")));
         }
         if !self.grupos.is_empty() {
-            out.push_str(&format!("- ferramentas sugeridas: {}\n", self.grupos.join(", ")));
+            out.push_str(&format!("- {}: {}\n", if en { "suggested tools" } else { "ferramentas sugeridas" }, self.grupos.join(", ")));
         }
         if !self.negacoes.is_empty() {
-            out.push_str(&format!("- não usar: {}\n", self.negacoes.join(", ")));
+            out.push_str(&format!("- {}: {}\n", if en { "do not use" } else { "não usar" }, self.negacoes.join(", ")));
         }
         if !self.suposicoes.is_empty() {
-            out.push_str(&format!("- suposições: {}\n", self.suposicoes.join(" ")));
+            out.push_str(&format!("- {}: {}\n", if en { "assumptions" } else { "suposições" }, self.suposicoes.join(" ")));
         }
         if !self.perguntas.is_empty() {
-            out.push_str(&format!("- perguntas bloqueantes: {}\n", self.perguntas.join(" ")));
+            out.push_str(&format!("- {}: {}\n", if en { "blocking questions" } else { "perguntas bloqueantes" }, self.perguntas.join(" ")));
         }
         out
+    }
+
+    /// O bloco só vale a pena quando agrega algo: confiança baixa, pergunta
+    /// real ou memória relevante. Saudação e pedido claro não geram bloco —
+    /// o modelo já tem a mensagem original e não precisa de um resumo dela.
+    pub fn vale_bloco(&self, tem_memoria: bool) -> bool {
+        if self.original.trim().is_empty() || eh_conversa_fiada(&self.normalizada) {
+            return false;
+        }
+        tem_memoria || !self.perguntas.is_empty() || self.confianca < 0.75
     }
 }
 
@@ -411,38 +514,65 @@ const VAGO: &[&str] = &["aquilo", "isso", "isto", "la", "ali", "aquele", "aquela
 
 /// Analisa um pedido: normaliza, corrige typos, separa intenções, detecta
 /// negação e decide se dá para agir ou se falta informação bloqueante.
+/// Perguntas só para ambiguidade genuína: nunca a genérica quando o texto
+/// tem um alvo claro (arquivo, identificador de código, entidade) ou um
+/// verbo reconhecível — e nunca para saudação.
 pub fn analisar(texto: &str) -> Analise {
+    analisar_lang(texto, "pt")
+}
+
+/// Como `analisar`, com as perguntas e o resumo no idioma pedido ("pt" ou "en").
+pub fn analisar_lang(texto: &str, lang: &str) -> Analise {
+    let lang = if lang == "en" { "en" } else { "pt" };
+    let en = lang == "en";
     let original = texto.trim().to_string();
     let normalizada = normalizar(texto);
-    let reescrita = normalizada
-        .split_whitespace()
-        .map(|w| corrigir_termo(w, VOCABULARIO).unwrap_or_else(|| w.to_string()))
-        .collect::<Vec<_>>()
-        .join(" ");
     let intencoes = dividir_intencoes(&normalizada);
     let verbos = intencoes_verbo(&normalizada);
     let grupos = grupos_sugeridos(&normalizada);
     let entidades = entidades_de(texto);
     let negacoes = negacoes_de(texto);
     let vago = VAGO.iter().any(|v| normalizada.split_whitespace().any(|w| w == *v));
+    let fiada = eh_conversa_fiada(&normalizada);
+    let tem_alvo = !entidades.is_empty() || tem_codigo(texto);
     let mut perguntas: Vec<String> = vec![];
     let mut suposicoes: Vec<String> = vec![];
-    if verbos.is_empty() {
-        perguntas.push("O que você quer que eu faça? Descreva a ação (criar, corrigir, procurar, rodar...).".to_string());
+    if verbos.is_empty() && !tem_alvo && !fiada {
+        perguntas.push(if en {
+            "What do you want me to do? Describe the action (create, fix, search, run...).".to_string()
+        } else {
+            "O que você quer que eu faça? Descreva a ação (criar, corrigir, procurar, rodar...).".to_string()
+        });
     }
-    if (verbos.contains(&"criar".to_string()) || verbos.contains(&"corrigir".to_string()) || verbos.contains(&"apagar".to_string())) && entidades.is_empty() {
-        perguntas.push("Em qual arquivo ou pasta?".to_string());
+    if (verbos.contains(&"corrigir".to_string()) || verbos.contains(&"apagar".to_string())) && entidades.is_empty() {
+        perguntas.push(if en { "In which file or folder?".to_string() } else { "Em qual arquivo ou pasta?".to_string() });
     }
     if verbos.contains(&"procurar".to_string()) && termos(&normalizada).len() < 2 {
-        perguntas.push("O que procurar, e onde (no projeto, na web, no email)?".to_string());
+        perguntas.push(if en {
+            "What to search for, and where (in the project, on the web, in email)?".to_string()
+        } else {
+            "O que procurar, e onde (no projeto, na web, no email)?".to_string()
+        });
     }
     if vago && entidades.is_empty() {
-        perguntas.push("O que é \"isso\"? Me diz o arquivo, o link ou o nome.".to_string());
+        perguntas.push(if en {
+            "What is \"this\"? Tell me the file, the link or the name.".to_string()
+        } else {
+            "O que é \"isso\"? Me diz o arquivo, o link ou o nome.".to_string()
+        });
     }
     if perguntas.is_empty() {
-        suposicoes.push("Vou agir no projeto/pasta atual.".to_string());
+        suposicoes.push(if en {
+            "I'll act in the current project/folder.".to_string()
+        } else {
+            "Vou agir no projeto/pasta atual.".to_string()
+        });
         if verbos.contains(&"apagar".to_string()) {
-            suposicoes.push("Antes de apagar qualquer coisa, vou pedir sua confirmação.".to_string());
+            suposicoes.push(if en {
+                "Before deleting anything, I'll ask for your confirmation.".to_string()
+            } else {
+                "Antes de apagar qualquer coisa, vou pedir sua confirmação.".to_string()
+            });
         }
     }
     let mut confianca = 0.9f32;
@@ -457,7 +587,7 @@ pub fn analisar(texto: &str) -> Analise {
         confianca -= 0.1;
     }
     let confianca = confianca.clamp(0.05, 0.95);
-    Analise { original, normalizada, reescrita, intencoes, verbos, entidades, negacoes, grupos, perguntas, suposicoes, confianca }
+    Analise { original, normalizada, lang: lang.to_string(), intencoes, verbos, entidades, negacoes, grupos, perguntas, suposicoes, confianca }
 }
 
 #[cfg(test)]
@@ -496,7 +626,7 @@ mod tests {
     #[test]
     fn pedido_vago_tem_baixa_confianca_e_perguntas() {
         let a = analisar("faz aquilo la");
-        assert!(a.confianca < 0.5);
+        assert!(a.confianca < 0.75);
         assert!(!a.perguntas.is_empty());
     }
 
@@ -514,5 +644,74 @@ mod tests {
         let e = expandir_busca("procurar erro");
         assert!(e.contains(&"buscar".to_string()));
         assert!(e.contains(&"erro".to_string()));
+    }
+
+    #[test]
+    fn pedido_claro_com_alvo_nao_gera_bloco() {
+        // caso 1 do usuário: verbo conhecido + arquivo — nada a perguntar
+        let a = analisar("renomeie a variavel contador para total no arquivo app.py");
+        assert!(a.verbos.contains(&"renomear".to_string()));
+        assert!(a.entidades.contains(&"app.py".to_string()));
+        assert!(a.perguntas.is_empty());
+        assert!(!a.vale_bloco(false));
+    }
+
+    #[test]
+    fn rename_em_ingles_nao_gera_bloco() {
+        // caso 2 do usuário
+        let a = analisar("Rename the function parseConfig to loadConfig in config.ts");
+        assert!(a.verbos.contains(&"renomear".to_string()));
+        assert!(a.perguntas.is_empty());
+        assert!(!a.vale_bloco(false));
+    }
+
+    #[test]
+    fn criar_site_nao_pede_arquivo() {
+        // caso 3 do usuário: "criar" não opera sobre arquivo existente
+        let a = analisar("crie um site para a padaria Dona Benta e depois abra no navegador");
+        assert!(a.perguntas.is_empty());
+        assert!(!a.vale_bloco(false));
+    }
+
+    #[test]
+    fn saudacao_nao_gera_bloco_nem_com_memoria() {
+        // caso 4 do usuário
+        let a = analisar("olá, tudo bem?");
+        assert!(a.perguntas.is_empty());
+        assert!(!a.vale_bloco(false));
+        assert!(!a.vale_bloco(true));
+    }
+
+    #[test]
+    fn pedido_vago_gera_bloco_com_pergunta() {
+        let a = analisar("faz aquilo la");
+        assert!(!a.perguntas.is_empty());
+        assert!(a.vale_bloco(false));
+    }
+
+    #[test]
+    fn bloco_nunca_corrompe_identificadores() {
+        for texto in [
+            "corrija o erro em src/main.rs",
+            "Rename the function parseConfig to loadConfig in config.ts",
+            "renomeie a variavel contador para total no arquivo app.py",
+        ] {
+            let b = analisar(texto).resumo();
+            assert!(!b.contains("pedido entendido"), "{b}");
+            assert!(!b.contains("src main rs"), "{b}");
+            assert!(!b.contains("parseconfig"), "{b}");
+            assert!(!b.contains("loadconfig"), "{b}");
+        }
+        // a entidade vai verbatim quando existe
+        assert!(analisar("corrija o erro em src/main.rs").resumo().contains("src/main.rs"));
+    }
+
+    #[test]
+    fn perguntas_e_resumo_respeitam_o_idioma() {
+        let a = analisar_lang("faz aquilo la", "en");
+        assert!(a.perguntas.iter().any(|p| p.contains("What is")));
+        assert!(a.resumo().contains("blocking questions"));
+        let a = analisar_lang("olá, tudo bem?", "en");
+        assert!(!a.vale_bloco(false));
     }
 }

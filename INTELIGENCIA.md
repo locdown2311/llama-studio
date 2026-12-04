@@ -97,6 +97,33 @@ valida a compilação desta branch.
    mensagem quando a confiança é < 0.75 ou há perguntas, com "Está certo"
    e "Corrigir" (reusa o Editar existente).
 
+## Revisão do bloco "Entendimento do pedido"
+
+Problema (teste do usuário, 03/12/2026): o bloco ia em toda mensagem e
+atrapalhava pedidos claros — pergunta bloqueante genérica, reescrita
+normalizada corrompendo identificadores (`src/main.rs` → `src main rs`),
+sempre em português e custo em toda mensagem, inclusive robôs.
+
+1. Gating: a rota só devolve bloco não-vazio quando ele agrega valor
+   (`Analise::vale_bloco`): nunca para saudação/conversa fiada; sem bloco
+   quando confiança ≥ 0.75, sem perguntas e sem memória relevante; com
+   bloco quando a confiança é baixa, há perguntas reais ou há memória.
+   Sem bloco, o JS não grava nota nem objeto para a interface.
+2. Sem pergunta genérica quando há alvo claro (arquivo, identificador de
+   código, entidade) ou verbo reconhecível; "Em qual arquivo ou pasta?"
+   só para `corrigir`/`apagar` (não para `criar`). Verbos ampliados PT/EN
+   (renomear/rename, mover/move, copiar/copy, salvar/save, editar/edit...).
+3. Sem reescrita: a linha "pedido entendido" saiu do bloco e da interface
+   (o "Entendi assim" agora mostra só perguntas ou suposições). Nada no
+   bloco é montado a partir de termos normalizados; entidades vão verbatim.
+4. Idioma: `POST /api/inteligencia` aceita `lang` ("pt"/"en", padrão pt);
+   o JS envia `LANG` da interface.
+5. Robôs: `runAgent` não chama a rota quando a conversa é de robô
+   (mensagens do Telegram chegam por conversas de robô, então também ficam fora).
+6. Decisão do usuário (03/12/2026): o botão "Corrigir" do "Entendi assim"
+   mantém o Editar (`editFrom`, apaga as mensagens seguintes); a alternativa
+   (correção como nova mensagem, sem apagar nada) foi descartada.
+
 ## Segurança
 
 Nada aqui mexe no auditor, nos checkpoints, nas aprovações ou no
