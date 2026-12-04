@@ -644,9 +644,10 @@ pub async fn fetch(app: &App, args: &Value) -> Result<(String, Value), String> {
                         if o.len() > 200 { o.remove(0); }
                     }
                 }
+                let desafio = is_html && eh_desafio(&body);
                 let (ti, tx) = if is_html { html_text(&body) } else { (String::new(), body) };
                 let n = tx.chars().count();
-                if n < 200 || (is_html && n < 1000 && eh_desafio(&body)) {
+                if n < 200 || (n < 1000 && desafio) {
                     // Vazia ou desafio JS: segunda tentativa no navegador sem janela.
                     let (bi, bx) = via_navegador(app, &url, L!("A leitura direta veio quase vazia ou com desafio", "The direct read came almost empty or with a challenge")).await?;
                     remember(&url, &format!("{bi}\n{bx}"));
