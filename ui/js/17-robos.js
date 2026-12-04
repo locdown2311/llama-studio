@@ -114,51 +114,73 @@ function runBotMemory(tctx, args) {
 /* ============================================================ imagens com IA (configuração explícita)
    Gerar e editar com IA precisam de um serviço escolhido de propósito: no robô (Editar › Imagens com IA) ou, no chat,
    em Configurações › Ferramentas. Sem escolha, o robô só faz as edições no PC (image_edit). */
-const IMAGE_AI = () => [['none', L('Desligada (só edições no PC)')], ['nvidia', L('NVIDIA FLUX (gerar e editar)')]];
+const IMAGE_AI = () => [['none', L('Desligada')], ['nvidia', 'NVIDIA FLUX'], ['alibaba', 'Alibaba Qwen-Image'], ['openai', L('OpenAI e compatíveis')]];
+/** Cada serviço: quais APIs servem (pelo endereço), os modelos padrão e a explicação. */
+const IMAGE_AI_INFO = {
+  nvidia: { match: (a) => /nvidia\.com/i.test(a.base || ''), need: () => L('Nenhuma API da NVIDIA em Configurações › API externa. Adicione uma (NVIDIA NIM) com a sua chave nvapi-... e volte aqui.'),
+    note: () => L('A mesma chave nvapi-... da NVIDIA serve para os modelos de conversa e para o FLUX. Gerar usa o FLUX schnell (ou dev, na qualidade alta); editar usa o FLUX Kontext.') },
+  alibaba: { match: (a) => /aliyuncs\.com|dashscope|alibabacloud/i.test(a.base || ''), model: 'qwen-image-2.0-pro', edit: 'qwen-image-2.0-pro',
+    need: () => L('Nenhuma API da Alibaba (Model Studio / DashScope) em Configurações › API externa. Adicione uma com a sua chave sk-... e volte aqui.'),
+    note: () => L('Usa a mesma chave sk-... da conversa, no mesmo servidor (Singapura ou Pequim, cada um com a sua chave). O Qwen-Image 2.0 gera e edita; outros: qwen-image-edit-plus, qwen-image-edit-max.') },
+  openai: { match: () => true, model: 'gpt-image-1', edit: 'gpt-image-1',
+    need: () => L('Nenhuma API em Configurações › API externa. Adicione uma e volte aqui.'),
+    note: () => L('Para APIs no formato de imagens da OpenAI (/images/generations e /images/edits): a própria OpenAI e outras compatíveis. Se a API não tiver esse recurso, o Testar avisa.') },
+};
 
 function imageAiCfg(conv) {
   const b = conv ? botOf(conv) : null;
   return (b ? b.imageAi : S.settings.imageAi) || { provider: 'none' };
 }
 function imageAiReady(c) {
-  return !!c && c.provider === 'nvidia' && !!c.api && (S.info.apis || []).some((a) => a.id === c.api);
+  return !!c && !!IMAGE_AI_INFO[c.provider] && !!c.api && (S.info.apis || []).some((a) => a.id === c.api);
 }
 function imageAiLabel(c) {
   if (!c || c.provider === 'none' || !c.provider) return L('desligada');
+  const name = (IMAGE_AI().find(([v]) => v === c.provider) || [, c.provider])[1];
   const a = (S.info.apis || []).find((x) => x.id === c.api);
-  return a ? L('NVIDIA FLUX · API "{0}"', a.name || a.id) : L('NVIDIA FLUX · escolha a API');
+  return a ? L('{0} · API "{1}"', name, a.name || a.id) : L('{0} · escolha a API', name);
 }
 
-/** Caixa de configuração: serviço, qual API (chave) e um botão para testar de verdade. `cfg` é alterado no lugar. */
+/** Caixa de configuração: serviço, qual API (chave), modelos e um botão para testar de verdade. `cfg` é alterado no lugar. */
 function imageAiBox(cfg, onChange) {
   const box = h('div.imgai');
   const draw = () => {
     box.replaceChildren();
-    const seg = h('div.seg', null, IMAGE_AI().map(([v, l]) => h('button', { type: 'button', class: (cfg.provider || 'none') === v ? 'on' : '', onclick: () => { cfg.provider = v; if (v === 'none') delete cfg.api; onChange?.(cfg); draw(); } }, l)));
+    const seg = h('div.seg', null, IMAGE_AI().map(([v, l]) => h('button', { type: 'button', class: (cfg.provider || 'none') === v ? 'on' : '', onclick: () => {
+      if (cfg.provider !== v) { delete cfg.model; delete cfg.edit_model; }
+      cfg.provider = v; if (v === 'none') delete cfg.api; onChange?.(cfg); draw();
+    } }, l)));
     box.append(seg);
-    if ((cfg.provider || 'none') === 'none') {
+    const info = IMAGE_AI_INFO[cfg.provider || 'none'];
+    if (!info) {
       box.append(h('small.muted', null, L('Cortar, redimensionar, girar, cores, texto, converter e comprimir funcionam sem nada disso, no próprio PC.')));
       return;
     }
-    const nv = (S.info.apis || []).filter((a) => /nvidia\.com/.test(a.base || ''));
-    if (!nv.length) {
-      box.append(h('div.mail-err', null, L('Nenhuma API da NVIDIA em Configurações › API externa. Adicione uma (NVIDIA NIM) com a sua chave nvapi-... e volte aqui.')),
+    const all = S.info.apis || [];
+    const fit = all.filter(info.match);
+    if (!fit.length) {
+      box.append(h('div.mail-err', null, info.need()),
         h('div.inline', null, h('button.btn.sm', { type: 'button', onclick: () => { $$('.modal-back').forEach((x) => x.remove()); openSettings('api'); } }, ic('plus'), L('Abrir API externa'))));
       return;
     }
-    if (!nv.some((a) => a.id === cfg.api)) { cfg.api = nv[0].id; onChange?.(cfg); }
-    const sel = h('select.input', { onchange: (e) => { cfg.api = e.target.value; onChange?.(cfg); out.replaceChildren(); } }, ...nv.map((a) => h('option', { value: a.id, selected: a.id === cfg.api }, (a.name || a.id) + (a.hasKey === false ? ' — ' + L('sem chave') : ''))));
+    if (!fit.some((a) => a.id === cfg.api)) { cfg.api = fit[0].id; onChange?.(cfg); }
     const out = h('div.imgai-out');
+    const sel = h('select.input', { onchange: (e) => { cfg.api = e.target.value; onChange?.(cfg); out.replaceChildren(); } }, ...fit.map((a) => h('option', { value: a.id, selected: a.id === cfg.api }, (a.name || a.id) + (a.hasKey === false ? ' — ' + L('sem chave') : ''))));
+    const modelField = (k, label, def) => {
+      const inp = h('input.input', { value: cfg[k] || '', placeholder: def, spellcheck: false, onchange: (e) => { const v = e.target.value.trim(); if (v && v !== def) cfg[k] = v; else delete cfg[k]; onChange?.(cfg); out.replaceChildren(); } });
+      return h('div.field', null, h('label', null, label), inp);
+    };
     const test = h('button.btn.sm', { type: 'button', onclick: async () => {
       test.disabled = true; out.replaceChildren(h('span.muted.small', null, L('Gerando uma imagem de teste…')));
       try {
-        const r = await api('/api/image/test', { provider: cfg.provider, api: cfg.api });
+        const r = await api('/api/image/test', { provider: cfg.provider, api: cfg.api, model: cfg.model, edit_model: cfg.edit_model });
         out.replaceChildren(h('img.imgai-thumb', { src: r.image, alt: '' }), h('span.small', null, L('Funcionou ({0} s).', (r.ms / 1000).toFixed(1))));
       } catch (e) { out.replaceChildren(h('div.mail-err', null, e.message)); }
       test.disabled = false;
     } }, ic('play'), L('Testar'));
-    box.append(h('div.field', null, h('label', null, L('Chave usada (API externa)')), sel, h('small', null, L('A mesma chave nvapi-... da NVIDIA serve para os modelos de conversa e para o FLUX. Gerar usa o FLUX schnell (ou dev, na qualidade alta); editar usa o FLUX Kontext.'))),
-      h('div.inline', null, test), out);
+    box.append(h('div.field', null, h('label', null, L('Chave usada (API externa)')), sel, h('small', null, info.note())));
+    if (info.model) box.append(h('div.imgai-models', null, modelField('model', L('Modelo para gerar'), info.model), modelField('edit_model', L('Modelo para editar'), info.edit)));
+    box.append(h('div.inline', null, test), out);
   };
   draw();
   return box;
