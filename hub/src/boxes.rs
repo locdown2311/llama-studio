@@ -189,7 +189,13 @@ impl Boxes {
             Some(("true", img)) if img == want || !page || self.busy(h, &addr, u).await => {}
             Some((_, img)) if img == want => {
                 self.make_room(h, u.id).await?;
-                docker(h, &["start", &n]).await?;
+                if let Err(e) = docker(h, &["start", &n]).await {
+                    // o contêiner parado pode apontar para algo que sumiu (ex.: a rede studio-users recriada
+                    // por um `docker compose down`): recria do zero; a pasta do usuário fica intacta
+                    eprintln!("studio {n} não religou ({e}); recriando");
+                    let _ = docker(h, &["rm", "-f", &n]).await;
+                    self.create(h, u).await?;
+                }
             }
             other => {
                 if other.is_some() {
