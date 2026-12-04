@@ -27,8 +27,11 @@ function renderWsPath() {
 }
 
 async function loadDir(rel) {
-  const r = await api('/api/ws/list?path=' + encodeURIComponent(rel || '.') + '&ws=' + encodeURIComponent(S.ws.path));
-  S.ws.cache.set(rel, r.items);
+  // a pasta pode mudar no meio do await (troca de conversa): só grava no cache
+  // se ainda for a pasta pedida, senão o cache fica com itens de outra pasta
+  const ws = S.ws.path;
+  const r = await api('/api/ws/list?path=' + encodeURIComponent(rel || '.') + '&ws=' + encodeURIComponent(ws));
+  if (ws === S.ws.path) S.ws.cache.set(rel, r.items);
   return r.items;
 }
 
@@ -245,29 +248,37 @@ function buildMadeList(parent) {
   }
 }
 
+// geração da árvore: cada renderTree captura a sua; se outra troca de conversa
+// começar no meio dos awaits, o render antigo desiste sem escrever no painel
+let treeSeq = 0;
+
 const refreshTree = debounce(async () => {
   S.ws.cache.clear();
   await renderTree();
 }, 150);
 
 async function renderTree() {
+  const seq = ++treeSeq;
   const box = $('#ws-tree');
   try {
     const frag = document.createDocumentFragment();
-    if (S.ws.onlyMade && convFileMarks().marks.size) buildMadeList(frag); else await buildLevel(frag, '', 0);
+    if (S.ws.onlyMade && convFileMarks().marks.size) buildMadeList(frag); else await buildLevel(frag, '', 0, seq);
+    if (seq !== treeSeq) return;
     box.innerHTML = '';
     box.append(frag);
     applyBusyMarks(); applyMadeMarks();
     if (!box.childElementCount) box.append(h('div.tree-empty', null, L('Pasta vazia. Peça ao modelo para criar algo aqui.')));
   } catch (e) {
+    if (seq !== treeSeq) return;
     box.innerHTML = '';
     box.append(h('div.tree-empty', null, L('Não consegui ler a pasta: ') + e.message));
   }
 }
 
-async function buildLevel(parent, rel, depth) {
+async function buildLevel(parent, rel, depth, seq) {
   const items = S.ws.cache.get(rel) || await loadDir(rel);
   for (const it of items) {
+    if (seq !== treeSeq) return;
     const r = it.rel;
     const open = it.dir && S.ws.expanded.has(r);
     const ft = ftype(it.name, it.dir);
@@ -289,7 +300,7 @@ async function buildLevel(parent, rel, depth) {
     });
     node.addEventListener('dblclick', () => { if (!it.dir) addRef({ name: it.name, path: it.path, dir: false }); });
     parent.append(node);
-    if (open) await buildLevel(parent, r, depth + 1);
+    if (open) await buildLevel(parent, r, depth + 1, seq);
   }
 }
 
