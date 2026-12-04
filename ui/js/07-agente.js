@@ -1039,6 +1039,55 @@ function estimateTokens(conv, system, tools) {
   return Math.ceil((JSON.stringify(apiMessages(conv, system)).length + JSON.stringify(tools || []).length) * tokR(conv));
 }
 
+// Memória episódica (parte 2 item 1): ao compactar, registra no máximo 3
+// episódios do trecho arquivado — correção do usuário, erro ou conquista.
+// Fire-and-forget: nunca bloqueia o agente; se a rota falhar, perde-se só
+// o episódio, nunca a conversa. Classifica a partir das mensagens do
+// trecho (fatos), não do texto do resumo (prosa do modelo).
+async function registrarEpisodios(conv, msgs, from, cut) {
+  try {
+    const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+    const CORR_INICIO = /^(não|nao|tá errado|ta errado|na verdade|corrige|refaz|não era|não foi isso|quero dizer)\b/i;
+    const CORR_MEIO = /corrige|na verdade|tá errado|ta errado/i;
+    const eps = [];
+    const push = (texto, origem, importancia) => {
+      const t = clean(texto);
+      if (!t) return;
+      if (eps.some((e) => e.texto.toLowerCase() === t.toLowerCase())) return;
+      if (eps.length < 3) eps.push({ texto: t, origem, importancia });
+    };
+    // prioridade: correções, depois erros, depois conquistas
+    for (let i = from; i < cut; i++) {
+      const m = msgs[i];
+      if (!m || m.hidden || m.role !== 'user') continue;
+      const prev = msgs[i - 1], prev2 = msgs[i - 2];
+      const aposAssistente = prev?.role === 'assistant' || (prev?.role === 'tool' && prev2?.role === 'assistant');
+      if (!aposAssistente) continue;
+      const t = userContent(m).trim();
+      if (CORR_INICIO.test(t) || CORR_MEIO.test(t)) push(t, 'correcao', 0.9);
+    }
+    for (let i = from; i < cut; i++) {
+      const m = msgs[i];
+      if (!m || m.hidden) continue;
+      if (m.role === 'error') push(m.content, 'erro', 0.8);
+      else if (m.role === 'tool' && m.status === 'error') push((m.name ? m.name + ': ' : '') + m.content, 'erro', 0.8);
+    }
+    for (let i = from; i < cut; i++) {
+      const m = msgs[i];
+      if (!m || m.hidden) continue;
+      if (m.role === 'notice' && m.goalEnd === 'done') push(m.content, 'conquista', 0.7);
+      else if (m.role === 'tool' && m.status === 'ok' && FILE_MUT.has(m.name)) {
+        const a = msgs.flatMap((x) => x.tool_calls || []).find((t) => t.id === m.tool_call_id);
+        const p = a ? parseArgs(a.function?.arguments)?.path : null;
+        if (p) push('Arquivo alterado: ' + p, 'conquista', 0.7);
+      }
+    }
+    if (!eps.length) return;
+    const proj = projectOf(conv);
+    await api('/api/memoria/registrar', { projeto: proj?.id || 'global', episodios: eps });
+  } catch { /* episódio perdido, conversa intacta */ }
+}
+
 /** Mantém a conversa abaixo do limite: 1) encurta resultados antigos; 2) resume o começo. */
 async function maybeCompact(conv, system, tools, signal, force = false, opts = {}) {
   const nCtx = ctxLimit(conv) || 32768;
@@ -1119,6 +1168,7 @@ async function maybeCompact(conv, system, tools, signal, force = false, opts = {
     conv.compactHead = head;
     conv.compactions = (conv.compactions || 0) + 1;
     saveConvs();
+    registrarEpisodios(conv, msgs, from, cut);
     return true;
   } finally {
     conv._compacting = false; scheduleRender();

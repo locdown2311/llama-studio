@@ -167,6 +167,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/tools", post(tools_list))
         .route("/api/context", post(context))
         .route("/api/inteligencia", post(inteligencia))
+        .route("/api/memoria/registrar", post(memoria_registrar))
         .route("/api/tools/call", post(tools_call))
         .route("/api/tools/search", post(tools_search))
         .route("/api/update", get(update_check))
@@ -1767,6 +1768,36 @@ async fn inteligencia(State(app): S, b: Bytes) -> Res {
         "suposicoes": analise.suposicoes,
         "memoria": mem,
     }))
+}
+
+/// Memória episódica (parte 2 item 1): registra episódios da compactação.
+/// POST /api/memoria/registrar {projeto, episodios: [{texto, origem, importancia}]}
+/// -> {ok: true, novos: n}. Origem desconhecida vira "fato". Consolida antes
+/// de salvar, para o arquivo não crescer sem limite.
+async fn memoria_registrar(State(app): S, b: Bytes) -> Res {
+    let v = body(&b);
+    let projeto = st(&v, "projeto");
+    let projeto = if projeto.is_empty() { "global" } else { projeto };
+    let mut mem = crate::memoria::carregar(&app, projeto);
+    let mut novos = 0;
+    if let Some(eps) = v.get("episodios").and_then(Value::as_array) {
+        for e in eps {
+            let texto = e.get("texto").and_then(Value::as_str).unwrap_or("");
+            let origem = match e.get("origem").and_then(Value::as_str).unwrap_or("") {
+                "correcao" | "correção" => crate::memoria::Origem::Correcao,
+                "erro" => crate::memoria::Origem::Erro,
+                "conquista" => crate::memoria::Origem::Conquista,
+                _ => crate::memoria::Origem::Fato,
+            };
+            let importancia = e.get("importancia").and_then(Value::as_f64).unwrap_or(0.5) as f32;
+            if mem.registrar(texto, projeto, origem, importancia) {
+                novos += 1;
+            }
+        }
+    }
+    mem.consolidar();
+    crate::memoria::salvar(&app, projeto, &mem);
+    ok(json!({ "ok": true, "novos": novos }))
 }
 
 async fn tools_call(State(app): S, b: Bytes) -> Res {
