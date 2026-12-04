@@ -651,8 +651,9 @@ mod t {
     #[test]
     fn relevancia_tem_autoridade_e_recencia() {
         let (kw, _) = keywords("llama flash attention");
-        let gen = Hit { title: "llama flash attention".into(), url: "https://blog-qualquer.com/a".into(), snippet: "".into(), ..Default::default() };
-        let gh = Hit { title: "llama flash attention".into(), url: "https://github.com/ggml-org/llama.cpp".into(), snippet: "".into(), ..Default::default() };
+        // base 0,9 (2 palavras no título + 1 no trecho) para o bônus de autoridade aparecer
+        let gen = Hit { title: "llama flash".into(), url: "https://blog-qualquer.com/a".into(), snippet: "attention".into(), ..Default::default() };
+        let gh = Hit { title: "llama flash".into(), url: "https://github.com/ggml-org/llama.cpp".into(), snippet: "attention".into(), ..Default::default() };
         assert!(super::relevance(&gh, &kw, &[], false) > super::relevance(&gen, &kw, &[], false));
         assert_eq!(super::authority_bonus("https://pt.wikipedia.org/wiki/Llama"), 0.1);
         assert_eq!(super::authority_bonus("https://docs.rs/crate/serde"), 0.1);
@@ -666,8 +667,9 @@ mod t {
         assert!(super::wants_fresh("quais as noticias de hoje sobre IA"));
         assert!(super::wants_fresh(&format!("lancamentos de {y}")));
         assert!(!super::wants_fresh("como compilar o llama.cpp"));
-        let velho = Hit { title: "llama flash attention".into(), url: "https://blog-qualquer.com/a".into(), snippet: "texto antigo".into(), ..Default::default() };
-        let novo = Hit { title: format!("llama flash attention {y}"), url: "https://blog-qualquer.com/b".into(), snippet: "".into(), ..Default::default() };
+        // base 0,9 para o bônus de recência aparecer (com base 1,0 o teto o esconderia)
+        let velho = Hit { title: "llama flash".into(), url: "https://blog-qualquer.com/a".into(), snippet: "attention texto antigo".into(), ..Default::default() };
+        let novo = Hit { title: format!("llama flash {y}"), url: "https://blog-qualquer.com/b".into(), snippet: "attention".into(), ..Default::default() };
         assert!(super::relevance(&novo, &kw, &[], true) > super::relevance(&velho, &kw, &[], true));
         assert_eq!(super::relevance(&novo, &kw, &[], false), super::relevance(&velho, &kw, &[], false));
     }
