@@ -575,15 +575,28 @@ fn eh_pagina_busca(url: &str) -> bool {
         .iter().any(|p| u.contains(p))
 }
 
-/// Sinais de proteção anti-robô (Cloudflare, DataDome, Akamai) no corpo da página de erro:
-/// a falha é do bloqueio, não da página — tentar de novo não ajuda.
-fn eh_bloqueio_robo(body: &str) -> bool {
+/// Marcas de desafio/anti-robô no HTML (Cloudflare, DataDome, Akamai...): a página
+/// monta o conteúdo com JavaScript ou pede verificação — a leitura direta não resolve.
+/// É o gatilho da segunda tentativa no navegador, não um veredito: "cloudflare" e
+/// "akamai" ficaram fora (aparecem no rodapé de página normal); o resto só dispara
+/// quando o texto extraído é curto (ver `fetch`), como no detector do MiniMax.
+fn eh_desafio(body: &str) -> bool {
     let b = body.to_lowercase();
-    ["cf-turnstile", "challenge-platform", "attention required", "verify you are human",
-     "datadome", "captcha", "cloudflare", "akamai", "anomaly-modal", "challenge-form",
-     "arkose", "perimeterx", "_incapsula_resource", "checking your browser",
-     "security check", "complete the challenge", "enable javascript and cookies"]
+    ["cf-chl", "cf-turnstile", "challenge-platform", "attention required",
+     "verify you are human", "checking your browser", "just a moment",
+     "enable javascript", "datadome", "captcha", "anomaly-modal", "challenge-form",
+     "arkose", "perimeterx", "_incapsula_resource", "security check",
+     "complete the challenge"]
         .iter().any(|m| b.contains(m))
+}
+
+/// Segunda tentativa do web_fetch: abre a URL no navegador sem janela.
+/// Se o navegador também falhar, o erro é terminal (não há terceira via).
+async fn via_navegador(app: &App, url: &str, motivo: &str) -> Result<(String, String), String> {
+    match app.browser_fetch.fetch_text(&app.http, url).await {
+        Ok(t) => Ok(t),
+        Err(e) => Err(LF!("{motivo}, e o navegador também não conseguiu ler a página ({e}). Use os trechos do web_search ou busque outra fonte.", "{motivo}, and the browser could not read the page either ({e}). Use the web_search snippets or another source.")),
+    }
 }
 
 /// web_fetch: o texto da página, em pedaços (offset em caracteres).
@@ -600,37 +613,54 @@ pub async fn fetch(app: &App, args: &Value) -> Result<(String, Value), String> {
     }
     let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
     let max = args.get("max_chars").and_then(Value::as_u64).unwrap_or(12000).clamp(1000, 40000) as usize;
-    let (title, text) = match cached(&url) {
+    // Cache só vale quando o texto é substancial: texto curto guardado de uma
+    // leitura direta falhada volta a cair na segunda tentativa (navegador).
+    let cached_ok = cached(&url).filter(|t| {
+        let (_, body) = t.split_once('\n').unwrap_or(("", t));
+        body.chars().count() >= 200
+    });
+    let (title, text) = match cached_ok {
         Some(t) => {
             let (ti, body) = t.split_once('\n').unwrap_or(("", &t));
             (ti.to_string(), body.to_string())
         }
         None => {
             let (st, ct, body) = get_text(app, &url, 30).await?;
-            if st >= 400 {
-                if eh_bloqueio_robo(&body) {
-                    return Err(LF!("O site bloqueou a leitura automática (proteção anti-robô, HTTP {st}): tentar de novo não vai ajudar. Use os trechos do web_search ou busque outra fonte.", "The site blocked the automated read (bot protection, HTTP {st}): trying again will not help. Use the web_search snippets or another source."));
-                }
+            if st == 403 || st == 429 || st == 503 {
+                // Bloqueio: segunda tentativa no navegador sem janela.
+                let (ti, tx) = via_navegador(app, &url, &LF!("A página respondeu {st}", "The page answered {st}")).await?;
+                remember(&url, &format!("{ti}\n{tx}"));
+                (ti, tx)
+            } else if st >= 400 {
                 return Err(LF!("A página respondeu {st}. Não tente de novo do mesmo jeito: use os trechos do web_search ou busque outra fonte.", "The page answered {st}. Do not try again the same way: use the web_search snippets or another source."));
-            }
-            let is_html = ct.contains("html") || body.trim_start().starts_with('<');
-            if is_html {
-                let img = og_image(&body, &url);
-                if !img.is_empty() {
-                    let mut o = OG.lock().unwrap();
-                    o.retain(|(u, _)| u != &url);
-                    o.push((url.clone(), img));
-                    if o.len() > 200 { o.remove(0); }
+            } else {
+                let is_html = ct.contains("html") || body.trim_start().starts_with('<');
+                if is_html {
+                    let img = og_image(&body, &url);
+                    if !img.is_empty() {
+                        let mut o = OG.lock().unwrap();
+                        o.retain(|(u, _)| u != &url);
+                        o.push((url.clone(), img));
+                        if o.len() > 200 { o.remove(0); }
+                    }
+                }
+                let (ti, tx) = if is_html { html_text(&body) } else { (String::new(), body) };
+                let n = tx.chars().count();
+                if n < 200 || (is_html && n < 1000 && eh_desafio(&body)) {
+                    // Vazia ou desafio JS: segunda tentativa no navegador sem janela.
+                    let (bi, bx) = via_navegador(app, &url, L!("A leitura direta veio quase vazia ou com desafio", "The direct read came almost empty or with a challenge")).await?;
+                    remember(&url, &format!("{bi}\n{bx}"));
+                    (bi, bx)
+                } else {
+                    remember(&url, &format!("{ti}\n{tx}"));
+                    (ti, tx)
                 }
             }
-            let (ti, tx) = if is_html { html_text(&body) } else { (String::new(), body) };
-            remember(&url, &format!("{ti}\n{tx}"));
-            (ti, tx)
         }
     };
     let chars: Vec<char> = text.chars().collect();
     if chars.len() < 200 && offset == 0 {
-        return Err(LF!("A página veio quase vazia ({} caracteres): ela provavelmente monta o conteúdo com JavaScript. Não tente de novo — use os trechos do web_search ou busque outra fonte.", "The page came almost empty ({} characters): it probably builds the content with JavaScript. Do not try again — use the web_search snippets or another source.", chars.len()));
+        return Err(LF!("A página veio quase vazia ({} caracteres) e o navegador também não conseguiu ler o conteúdo. Use os trechos do web_search ou busque outra fonte.", "The page came almost empty ({} characters) and the browser could not read the content either. Use the web_search snippets or another source.", chars.len()));
     }
     let end = (offset + max).min(chars.len());
     let part: String = chars[offset.min(chars.len())..end].iter().collect();
@@ -656,12 +686,12 @@ mod t {
     }
 
     #[test]
-    fn bloqueio_robo() {
-        assert!(super::eh_bloqueio_robo("<title>Attention Required! | Cloudflare</title>"));
-        assert!(super::eh_bloqueio_robo("datadome captcha challenge"));
-        assert!(super::eh_bloqueio_robo("checking your browser before accessing the site"));
-        assert!(super::eh_bloqueio_robo("arkose labs challenge"));
-        assert!(!super::eh_bloqueio_robo("<html><body>conteúdo normal da página</body></html>"));
+    fn desafio() {
+        assert!(super::eh_desafio("<title>Just a moment...</title>"));
+        assert!(super::eh_desafio("cf-chl challenge-platform"));
+        assert!(super::eh_desafio("enable javascript and cookies to continue"));
+        assert!(super::eh_desafio("checking your browser before accessing the site"));
+        assert!(!super::eh_desafio("<html><body>conteúdo normal da página</body></html>"));
     }
     #[test]
     fn capa_da_pagina() {
