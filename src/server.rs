@@ -410,6 +410,7 @@ async fn proxy(State(app): S, req: Request) -> Response {
 
     // FLUXO NORMAL: Se for um GGUF local, encaminha para o llama-server
     let base = app.cfg().llama_url;
+    let bytes = if parts.uri.path().ends_with("/chat/completions") { think_conflict_fix(bytes, &app.llama.cfg().extra_args) } else { bytes };
     let url = format!("{}{}", base.trim_end_matches('/'), parts.uri.path_and_query().map(|p| p.as_str()).unwrap_or("/"));
     
     let mut rb = app.http.request(parts.method.clone(), &url);
@@ -436,6 +437,40 @@ async fn proxy(State(app): S, req: Request) -> Response {
             Json(json!({"error":{"message": LF!("llama-server indisponível em {base} ({}). Ele está rodando?", "llama-server unavailable at {base} ({}). Is it running?", e.without_url())}})),
         )
             .into_response(),
+    }
+}
+
+/// O servidor pode ter sido aberto com um esforço de raciocínio padrão (`--reasoning-effort high`, ou
+/// `reasoning_effort` em `--chat-template-kwargs`). Quando o studio desliga o pensamento num pedido
+/// (`enable_thinking: false`: modo Rápido, conferências, títulos...), templates como o do Qwen4 recusam a
+/// combinação ("Conflicting thinking settings"). Nesse caso o pedido leva `reasoning_effort: "off"` junto,
+/// e o padrão do servidor só vale quando o pensamento está ligado.
+fn think_conflict_fix(bytes: Bytes, server_args: &str) -> Bytes {
+    if !(server_args.contains("--reasoning-effort") || server_args.contains("reasoning_effort")) {
+        return bytes;
+    }
+    let Ok(mut v) = serde_json::from_slice::<Value>(&bytes) else { return bytes };
+    let Some(kw) = v.get_mut("chat_template_kwargs").and_then(Value::as_object_mut) else { return bytes };
+    if kw.get("enable_thinking") != Some(&Value::Bool(false)) || kw.contains_key("reasoning_effort") {
+        return bytes;
+    }
+    kw.insert("reasoning_effort".into(), json!("off"));
+    serde_json::to_vec(&v).map(Bytes::from).unwrap_or(bytes)
+}
+
+#[cfg(test)]
+mod think_conflict_tests {
+    use super::*;
+    #[test]
+    fn desligar_pensamento_leva_esforco_off() {
+        let b = Bytes::from(r#"{"messages":[],"chat_template_kwargs":{"enable_thinking":false}}"#);
+        let out: Value = serde_json::from_slice(&think_conflict_fix(b.clone(), "-ngl 99 --reasoning-effort high")).unwrap();
+        assert_eq!(out["chat_template_kwargs"]["reasoning_effort"], json!("off"));
+        // sem esforço padrão no servidor, nada muda (templates que não conhecem a opção ficam como estão)
+        assert_eq!(think_conflict_fix(b, "-ngl 99"), Bytes::from(r#"{"messages":[],"chat_template_kwargs":{"enable_thinking":false}}"#));
+        // pensamento ligado: vale o padrão do servidor
+        let on = Bytes::from(r#"{"chat_template_kwargs":{"enable_thinking":true}}"#);
+        assert_eq!(think_conflict_fix(on.clone(), "--reasoning-effort high"), on);
     }
 }
 

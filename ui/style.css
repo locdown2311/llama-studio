@@ -3313,3 +3313,6 @@ body.frameless .ws-head { padding-right: 124px; }
 #ws-tree .node .mk { font-size: 9.5px; padding: 2px 3px; }
 #ws { container-type: inline-size; container-name: ws; }
 @container ws (max-width: 360px) { body.frameless .ws-tabs button[data-tab].on .wt-l { display: none; } }
+.imgai-models { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+@media (max-width: 600px) { .imgai-models { grid-template-columns: 1fr; } }
+.imgai .seg { flex-wrap: wrap; }

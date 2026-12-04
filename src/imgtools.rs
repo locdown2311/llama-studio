@@ -1,7 +1,8 @@
 //! Imagens para os robôs e o chat (grupo "image"):
 //! - image_edit: edições comuns no próprio PC (cortar, redimensionar, girar, cores, desfoque, texto, converter,
 //!   comprimir, juntar), com a crate `image`. Sem modelo de imagem e sem custo.
-//! - image_generate e image_ai_edit: geração e edição com IA pelo FLUX da NVIDIA (build.nvidia.com), usando a
+//! - image_generate e image_ai_edit: geração e edição com IA: FLUX da NVIDIA, Qwen-Image da Alibaba ou a API de
+//!   imagens da OpenAI (e compatíveis). Abaixo, o FLUX da NVIDIA (build.nvidia.com), usando a
 //!   chave da API da NVIDIA que já está em Configurações › API externa. Não é o formato da OpenAI: é o
 //!   /v1/genai/black-forest-labs/<modelo>, que devolve artifacts[0].base64 (JPEG).
 //!
@@ -354,21 +355,180 @@ fn image_edit(ws: &Path, args: &Value) -> Result<(String, Value), String> {
     Ok((text, json!({ "image": out.to_string_lossy() })))
 }
 
-/* ---------------------------------------------------------------- FLUX na NVIDIA */
+/* ---------------------------------------------------------------- IA de imagem: NVIDIA, Alibaba ou OpenAI */
 
-/// O serviço de IA de imagem escolhido (nada implícito): a interface manda em `_image` {provider, api}, do robô ou
-/// de Configurações › Ferramentas. Devolve a chave da API externa escolhida.
-fn ai_key(app: &App, args: &Value) -> Result<String, String> {
+/// O serviço de IA de imagem escolhido (nada implícito): a interface manda em `_image` {provider, api, model?,
+/// edit_model?}, do robô ou de Configurações › Ferramentas.
+struct Ai {
+    provider: String,
+    base: String,
+    key: String,
+    model: String,
+    edit_model: String,
+}
+
+fn ai_cfg(app: &App, args: &Value) -> Result<Ai, String> {
     let c = &args["_image"];
-    let provider = c["provider"].as_str().unwrap_or("none");
-    if provider != "nvidia" {
+    let provider = c["provider"].as_str().unwrap_or("none").to_string();
+    if !matches!(provider.as_str(), "nvidia" | "alibaba" | "openai") {
         return Err(L!("A IA de imagem não está configurada. No robô: Editar › Imagens com IA. No chat: Configurações › Ferramentas › Imagens com IA.", "AI imaging isn't configured. For a bot: Edit › AI images. In chat: Settings › Tools › AI images.").into());
     }
     let id = c["api"].as_str().unwrap_or("");
     let cfg = app.cfg();
     let p = cfg.api_providers.iter().find(|p| p.id == id).ok_or(L!("A API escolhida para a IA de imagem não existe mais. Escolha outra em Imagens com IA.", "The API chosen for AI images no longer exists. Pick another one under AI images."))?;
-    std::iter::once(p.key.clone()).chain(p.keys.iter().cloned()).find(|k| !k.trim().is_empty()).ok_or_else(|| LF!("A API \"{}\" não tem chave. Cole a chave em Configurações › API externa.", "The API \"{}\" has no key. Paste the key in Settings › External API.", p.name))
+    let key = std::iter::once(p.key.clone()).chain(p.keys.iter().cloned()).find(|k| !k.trim().is_empty()).ok_or_else(|| LF!("A API \"{}\" não tem chave. Cole a chave em Configurações › API externa.", "The API \"{}\" has no key. Paste the key in Settings › External API.", p.name))?;
+    let (dm, de) = match provider.as_str() {
+        "alibaba" => ("qwen-image-2.0-pro", "qwen-image-2.0-pro"),
+        "openai" => ("gpt-image-1", "gpt-image-1"),
+        _ => ("", ""),
+    };
+    let pick = |k: &str, d: &str| c[k].as_str().map(str::trim).filter(|x| !x.is_empty()).unwrap_or(d).to_string();
+    Ok(Ai { model: pick("model", dm), edit_model: pick("edit_model", de), provider, base: p.base.trim().trim_end_matches('/').to_string(), key })
 }
+
+/// Esconde a chave em qualquer texto de erro.
+fn hide(e: impl ToString, key: &str) -> String {
+    let e = e.to_string();
+    if key.len() > 6 { e.replace(key, "***") } else { e }
+}
+
+/// Baixa a imagem que o serviço devolveu como link (a Alibaba devolve URL válida por 24 h).
+async fn fetch_url(app: &App, url: &str) -> Result<Vec<u8>, String> {
+    let r = app.http.get(url).timeout(Duration::from_secs(120)).send().await.map_err(|e| e.to_string())?;
+    if !r.status().is_success() {
+        return Err(LF!("Não consegui baixar a imagem gerada ({}).", "Couldn't download the generated image ({}).", r.status()));
+    }
+    Ok(r.bytes().await.map_err(|e| e.to_string())?.to_vec())
+}
+
+/// Extensão pelo conteúdo (PNG da Alibaba e da OpenAI, JPEG do FLUX).
+fn ext_of(bytes: &[u8]) -> &'static str {
+    match image::guess_format(bytes) {
+        Ok(ImageFormat::Png) => "png",
+        Ok(ImageFormat::WebP) => "webp",
+        _ => "jpg",
+    }
+}
+
+/* ---- Alibaba (Model Studio / DashScope): Qwen-Image, gerar e editar no mesmo endereço */
+
+/// Endereço do serviço de imagem a partir do da API de conversa: o mesmo servidor (Singapura, Pequim ou o do
+/// workspace), trocando /compatible-mode/v1 por /api/v1/services/aigc/multimodal-generation/generation.
+fn dashscope_url(base: &str) -> String {
+    let host = base.split("://").nth(1).unwrap_or(base).split('/').next().unwrap_or("");
+    let host = if host.is_empty() { "dashscope-intl.aliyuncs.com" } else { host };
+    let scheme = if base.starts_with("http://") { "http" } else { "https" };
+    format!("{scheme}://{host}/api/v1/services/aigc/multimodal-generation/generation")
+}
+
+async fn qwen_image(app: &App, ai: &Ai, model: &str, content: Vec<Value>, size: Option<String>, seed: Option<u64>) -> Result<Vec<u8>, String> {
+    let mut params = json!({ "n": 1, "watermark": false, "prompt_extend": true });
+    if let Some(sz) = size {
+        params["size"] = json!(sz);
+    }
+    if let Some(s) = seed.filter(|s| *s > 0) {
+        params["seed"] = json!(s.min(2147483647));
+    }
+    let body = json!({ "model": model, "input": { "messages": [{ "role": "user", "content": content }] }, "parameters": params });
+    let r = app
+        .http
+        .post(dashscope_url(&ai.base))
+        .header("Authorization", format!("Bearer {}", ai.key))
+        .header("Content-Type", "application/json")
+        .body(body.to_string())
+        .timeout(Duration::from_secs(240))
+        .send()
+        .await
+        .map_err(|e| LF!("Não consegui falar com a Alibaba: {}", "Couldn't reach Alibaba: {}", hide(e, &ai.key)))?;
+    let status = r.status();
+    let b = r.bytes().await.map_err(|e| e.to_string())?;
+    let v: Value = serde_json::from_slice(&b).unwrap_or_else(|_| json!({ "message": String::from_utf8_lossy(&b).chars().take(300).collect::<String>() }));
+    if !status.is_success() || v["code"].as_str().is_some_and(|c| !c.is_empty()) {
+        let code = v["code"].as_str().unwrap_or("");
+        let msg = v["message"].as_str().unwrap_or("");
+        return Err(match (status.as_u16(), code) {
+            (401 | 403, _) | (_, "InvalidApiKey") => L!("A Alibaba recusou a chave. A chave de Singapura não vale em Pequim (e vice-versa): confira o endereço da API.", "Alibaba refused the key. A Singapore key doesn't work in Beijing (and vice versa): check the API address.").into(),
+            (_, "DataInspectionFailed") => L!("A Alibaba bloqueou o pedido pelo filtro de conteúdo.", "Alibaba blocked the request with its content filter.").into(),
+            (429, _) | (_, "Throttling") => L!("Limite de pedidos da Alibaba: espere um pouco.", "Alibaba rate limit: wait a little.").into(),
+            _ => format!("Alibaba {status} {code}: {}", msg.chars().take(400).collect::<String>()),
+        });
+    }
+    let url = v["output"]["choices"][0]["message"]["content"].as_array().and_then(|a| a.iter().find_map(|c| c["image"].as_str())).ok_or_else(|| LF!("Resposta sem imagem: {}", "Response without image: {}", v.to_string().chars().take(300).collect::<String>()))?;
+    fetch_url(app, url).await
+}
+
+/// Proporção → tamanho "L*A" recomendado para o Qwen-Image 2.0.
+fn qwen_size(aspect: &str) -> String {
+    match aspect.trim() {
+        "16:9" => "1280*720",
+        "9:16" => "720*1280",
+        "4:3" => "1280*960",
+        "3:4" => "960*1280",
+        "3:2" => "1536*1024",
+        "2:3" => "1024*1536",
+        _ => "1024*1024",
+    }
+    .into()
+}
+
+/* ---- OpenAI e compatíveis: /images/generations e /images/edits */
+
+async fn openai_image(app: &App, ai: &Ai, edit: Option<(&[u8], &str)>, model: &str, prompt: &str, size: &str) -> Result<Vec<u8>, String> {
+    let base = if ai.base.is_empty() { "https://api.openai.com/v1".to_string() } else { ai.base.clone() };
+    let rq = match edit {
+        None => app
+            .http
+            .post(format!("{base}/images/generations"))
+            .header("Content-Type", "application/json")
+            .body(json!({ "model": model, "prompt": prompt, "n": 1, "size": size }).to_string()),
+        Some((png, fname)) => {
+            // multipart montado à mão (o reqwest está sem a feature multipart)
+            let boundary = format!("----llamastudio{:x}", now());
+            let mut body: Vec<u8> = vec![];
+            for (k, v) in [("model", model), ("prompt", prompt), ("n", "1")] {
+                body.extend(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n").as_bytes());
+            }
+            body.extend(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"{fname}\"\r\nContent-Type: image/png\r\n\r\n").as_bytes());
+            body.extend_from_slice(png);
+            body.extend(format!("\r\n--{boundary}--\r\n").as_bytes());
+            app.http.post(format!("{base}/images/edits")).header("Content-Type", format!("multipart/form-data; boundary={boundary}")).body(body)
+        }
+    };
+    let r = rq
+        .header("Authorization", format!("Bearer {}", ai.key))
+        .timeout(Duration::from_secs(240))
+        .send()
+        .await
+        .map_err(|e| LF!("Não consegui falar com a API de imagem: {}", "Couldn't reach the image API: {}", hide(e, &ai.key)))?;
+    let status = r.status();
+    let b = r.bytes().await.map_err(|e| e.to_string())?;
+    let v: Value = serde_json::from_slice(&b).unwrap_or_else(|_| json!({ "raw": String::from_utf8_lossy(&b).chars().take(300).collect::<String>() }));
+    if !status.is_success() {
+        let m = v["error"]["message"].as_str().map(str::to_string).unwrap_or_else(|| v.to_string().chars().take(300).collect());
+        return Err(match status.as_u16() {
+            401 | 403 => LF!("A API recusou a chave: {}", "The API refused the key: {}", m),
+            404 => LF!("Essa API não tem geração de imagem no formato da OpenAI (ou o modelo \"{}\" não existe nela).", "This API has no OpenAI-style image generation (or the model \"{}\" doesn't exist there).", model),
+            429 => L!("Limite de pedidos da API de imagem: espere um pouco.", "Image API rate limit: wait a little.").into(),
+            _ => format!("{status}: {m}"),
+        });
+    }
+    let d = &v["data"][0];
+    if let Some(b64) = d["b64_json"].as_str() {
+        return base64::engine::general_purpose::STANDARD.decode(b64).map_err(|e| e.to_string());
+    }
+    let url = d["url"].as_str().ok_or_else(|| LF!("Resposta sem imagem: {}", "Response without image: {}", v.to_string().chars().take(200).collect::<String>()))?;
+    fetch_url(app, url).await
+}
+
+fn openai_size(aspect: &str) -> &'static str {
+    match aspect.trim() {
+        "16:9" | "4:3" | "3:2" => "1536x1024",
+        "9:16" | "3:4" | "2:3" => "1024x1536",
+        _ => "1024x1024",
+    }
+}
+
+/* ---- NVIDIA (FLUX) */
 
 fn genai_base() -> String {
     std::env::var("STUDIO_NVIDIA_GENAI").unwrap_or_else(|_| "https://ai.api.nvidia.com/v1/genai".into())
@@ -430,20 +590,28 @@ async fn image_generate(app: &App, ws: &Path, args: &Value) -> Result<(String, V
     if prompt.is_empty() {
         return Err(L!("Passe prompt (descreva a imagem, de preferência em inglês).", "Pass prompt (describe the image, preferably in English).").into());
     }
-    let quality = args["quality"].as_str().unwrap_or("fast");
-    let (model, steps) = if quality == "best" { ("flux.1-dev", 30) } else { ("flux.1-schnell", 4) };
-    let (w, h) = dims(args["aspect"].as_str().unwrap_or("1:1"));
-    let mut body = json!({ "prompt": prompt, "width": w, "height": h, "steps": steps, "seed": args["seed"].as_u64().unwrap_or(0) });
-    if model == "flux.1-dev" {
-        body["mode"] = json!("base");
-        body["cfg_scale"] = json!(3.5);
-    }
-    let key = ai_key(app, args)?;
-    let bytes = flux(app, &key, model, body, None).await?;
+    let ai = ai_cfg(app, args)?;
+    let aspect = args["aspect"].as_str().unwrap_or("1:1");
+    let seed = args["seed"].as_u64();
+    let (bytes, label) = match ai.provider.as_str() {
+        "alibaba" => (qwen_image(app, &ai, &ai.model, vec![json!({ "text": prompt })], Some(qwen_size(aspect)), seed).await?, ai.model.clone()),
+        "openai" => (openai_image(app, &ai, None, &ai.model, &prompt, openai_size(aspect)).await?, ai.model.clone()),
+        _ => {
+            let quality = args["quality"].as_str().unwrap_or("fast");
+            let (model, steps) = if quality == "best" { ("flux.1-dev", 30) } else { ("flux.1-schnell", 4) };
+            let (w, h) = dims(aspect);
+            let mut body = json!({ "prompt": prompt, "width": w, "height": h, "steps": steps, "seed": seed.unwrap_or(0) });
+            if model == "flux.1-dev" {
+                body["mode"] = json!("base");
+                body["cfg_scale"] = json!(3.5);
+            }
+            (flux(app, &ai.key, model, body, None).await?, format!("{model}, {w}x{h}"))
+        }
+    };
     let slug: String = prompt.chars().filter(|c| c.is_alphanumeric() || *c == ' ').take(30).collect::<String>().trim().replace(' ', "-").to_lowercase();
-    let out = output_path(ws, &format!("gerada-{}", if slug.is_empty() { "imagem".into() } else { slug }), "jpg")?;
+    let out = output_path(ws, &format!("gerada-{}", if slug.is_empty() { "imagem".into() } else { slug }), ext_of(&bytes))?;
     std::fs::write(&out, &bytes).map_err(|e| e.to_string())?;
-    Ok((LF!("Imagem gerada ({model}, {w}x{h}) e salva em {}.", "Image generated ({model}, {w}x{h}) and saved to {}.", out.display()), json!({ "image": out.to_string_lossy() })))
+    Ok((LF!("Imagem gerada ({label}) e salva em {}.", "Image generated ({label}) and saved to {}.", out.display()), json!({ "image": out.to_string_lossy() })))
 }
 
 /// Sobe a imagem como "asset" da NVIDIA (para modelos que não aceitam a imagem direto no pedido).
@@ -482,40 +650,53 @@ async fn nvcf_asset(app: &App, key: &str, bytes: &[u8]) -> Result<String, String
 }
 
 async fn image_ai_edit(app: &App, ws: &Path, args: &Value) -> Result<(String, Value), String> {
-    let key = ai_key(app, args)?;
+    let ai = ai_cfg(app, args)?;
     let src = input_path(ws, args["path"].as_str().unwrap_or(""))?;
     let prompt = args["prompt"].as_str().unwrap_or("").trim().to_string();
     if prompt.is_empty() {
         return Err(L!("Passe prompt (o que mudar, de preferência em inglês).", "Pass prompt (what to change, preferably in English).").into());
     }
-    // o Kontext trabalha até ~1568 de lado: reduz antes, em PNG
+    // todos trabalham bem até ~1568 de lado: reduz antes, em PNG
     let img = load(&src)?;
     let img = if img.width().max(img.height()) > 1568 { img.resize(1568, 1568, imageops::FilterType::Lanczos3) } else { img };
     let mut png: Vec<u8> = vec![];
     img.write_to(&mut std::io::Cursor::new(&mut png), ImageFormat::Png).map_err(|e| e.to_string())?;
-    let body = |image: String| json!({ "prompt": prompt, "image": image, "aspect_ratio": "match_input_image", "steps": 30, "cfg_scale": 3.5, "seed": args["seed"].as_u64().unwrap_or(0) });
     let inline = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&png));
-    // 1º: a imagem direto no pedido; se a NVIDIA recusar, 2º: pelo envio de "asset"
-    let bytes = match flux(app, &key, "flux.1-kontext-dev", body(inline), None).await {
-        Ok(b) => b,
-        Err(e1) if e1.starts_with("NVIDIA 4") => {
-            let id = nvcf_asset(app, &key, &png).await.map_err(|e2| format!("{e1} / {e2}"))?;
-            flux(app, &key, "flux.1-kontext-dev", body(format!("data:image/png;asset_id,{id}")), Some(("NVCF-INPUT-ASSET-REFERENCES", id.clone()))).await.map_err(|e2| format!("{e1} / {e2}"))?
+    let (bytes, label) = match ai.provider.as_str() {
+        "alibaba" => (qwen_image(app, &ai, &ai.edit_model, vec![json!({ "image": inline }), json!({ "text": prompt })], None, args["seed"].as_u64()).await?, ai.edit_model.clone()),
+        "openai" => (openai_image(app, &ai, Some((&png, "imagem.png")), &ai.edit_model, &prompt, "auto").await?, ai.edit_model.clone()),
+        _ => {
+            let body = |image: String| json!({ "prompt": prompt, "image": image, "aspect_ratio": "match_input_image", "steps": 30, "cfg_scale": 3.5, "seed": args["seed"].as_u64().unwrap_or(0) });
+            // 1º: a imagem direto no pedido; se a NVIDIA recusar, 2º: pelo envio de "asset"
+            let b = match flux(app, &ai.key, "flux.1-kontext-dev", body(inline), None).await {
+                Ok(b) => b,
+                Err(e1) if e1.starts_with("NVIDIA 4") => {
+                    let id = nvcf_asset(app, &ai.key, &png).await.map_err(|e2| format!("{e1} / {e2}"))?;
+                    flux(app, &ai.key, "flux.1-kontext-dev", body(format!("data:image/png;asset_id,{id}")), Some(("NVCF-INPUT-ASSET-REFERENCES", id.clone()))).await.map_err(|e2| format!("{e1} / {e2}"))?
+                }
+                Err(e) => return Err(e),
+            };
+            (b, "FLUX Kontext".to_string())
         }
-        Err(e) => return Err(e),
     };
     let stem = src.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "imagem".into());
-    let out = output_path(ws, &format!("{stem}-ia"), "jpg")?;
+    let out = output_path(ws, &format!("{stem}-ia"), ext_of(&bytes))?;
     std::fs::write(&out, &bytes).map_err(|e| e.to_string())?;
-    Ok((LF!("Imagem editada com IA (FLUX Kontext) e salva em {}. A original não foi mudada. Confira o resultado: a IA pode mudar detalhes que não foram pedidos.", "Image edited with AI (FLUX Kontext) and saved to {}. The original was not changed. Check the result: the AI may change details that weren't asked for.", out.display()), json!({ "image": out.to_string_lossy() })))
+    Ok((LF!("Imagem editada com IA ({label}) e salva em {}. A original não foi mudada. Confira o resultado: a IA pode mudar detalhes que não foram pedidos.", "Image edited with AI ({label}) and saved to {}. The original was not changed. Check the result: the AI may change details that weren't asked for.", out.display()), json!({ "image": out.to_string_lossy() })))
 }
 
 /// Botão "Testar" de Imagens com IA: gera uma imagem pequena e devolve para a interface mostrar.
 pub async fn test(app: &App, v: &Value) -> Result<Value, String> {
-    let key = ai_key(app, &json!({ "_image": v }))?;
+    let ai = ai_cfg(app, &json!({ "_image": v }))?;
     let t0 = std::time::Instant::now();
-    let bytes = flux(app, &key, "flux.1-schnell", json!({ "prompt": "a red apple on a white table, studio photo", "width": 768, "height": 768, "steps": 4, "seed": 0 }), None).await?;
-    Ok(json!({ "ok": true, "ms": t0.elapsed().as_millis() as u64, "image": format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(&bytes)) }))
+    let prompt = "a red apple on a white table, studio photo";
+    let bytes = match ai.provider.as_str() {
+        "alibaba" => qwen_image(app, &ai, &ai.model, vec![json!({ "text": prompt })], Some("1024*1024".into()), None).await?,
+        "openai" => openai_image(app, &ai, None, &ai.model, prompt, "1024x1024").await?,
+        _ => flux(app, &ai.key, "flux.1-schnell", json!({ "prompt": prompt, "width": 768, "height": 768, "steps": 4, "seed": 0 }), None).await?,
+    };
+    let mime = if ext_of(&bytes) == "jpg" { "jpeg".to_string() } else { ext_of(&bytes).to_string() };
+    Ok(json!({ "ok": true, "ms": t0.elapsed().as_millis() as u64, "image": format!("data:image/{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(&bytes)) }))
 }
 
 pub async fn tool(app: &Arc<App>, ws: &Path, name: &str, args: &Value) -> Result<(String, Value), String> {
@@ -556,6 +737,13 @@ mod tests {
         assert!(t3.contains("800x200"), "{t3}");
         assert!(image_edit(&ws, &json!({"path": "nao.png", "operations": [{"op": "grayscale"}]})).is_err());
         assert!(image_edit(&ws, &json!({"path": "a.png", "operations": [{"op": "explodir"}]})).is_err());
+    }
+
+    #[test]
+    fn endereco_da_alibaba() {
+        assert_eq!(dashscope_url("https://dashscope-intl.aliyuncs.com/compatible-mode/v1"), "https://dashscope-intl.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation");
+        assert_eq!(dashscope_url("https://dashscope.aliyuncs.com/compatible-mode/v1/"), "https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation");
+        assert_eq!(dashscope_url("https://ws1.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1"), "https://ws1.ap-southeast-1.maas.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation");
     }
 
     #[test]
