@@ -199,6 +199,19 @@ sempre em português e custo em toda mensagem, inclusive robôs.
   corte de 0,34 continua quando há 3+ bons, mas pergunta de nicho fica
   com os 3 melhores mesmo abaixo do corte (antes ficava com todos os
   fracos). O ranking virou a função pura `ordenar`, com testes.
+- **Leitura que não entra em loop** (`src/web.rs::fetch`, `src/browser.rs`): a leitura
+  direta continua primeiro (rápida, resolve a maioria). Se vier vazia, 403/429/503 ou
+  com marcas de desafio no HTML (`eh_desafio`: cf-chl, challenge-platform, "Just a
+  moment", "Enable JavaScript"... — só dispara se o texto extraído for curto, para
+  não confundir página normal que menciona "cloudflare" no rodapé), o studio abre a
+  página no Edge sem janela: instância própria (`Browser::fetch_headless`, porta 9334,
+  perfil `navegador-fetch`, para não roubar a janela do usuário), espera o texto ficar
+  substancial (até ~8 s) e devolve no mesmo formato, transparente para o modelo. Os
+  cookies ficam no perfil: depois que um site libera uma vez, as próximas visitas
+  passam direto. Se o navegador também falhar, o erro é terminal ("use os trechos ou
+  outra fonte"). Página de resultados de busca continua recusada na hora — o conteúdo
+  está nos trechos do `web_search`. A ideia do erro terminal veio do Unsloth; os
+  marcadores de desafio, do classificador do MiniMax.
 
 ## Segurança
 

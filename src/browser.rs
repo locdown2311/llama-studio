@@ -19,7 +19,12 @@ struct Session {
 
 pub struct Browser {
     profile: PathBuf,
+    port: u16,
+    headless: bool,
     session: Mutex<Option<Session>>,
+    /// trava a operação inteira (navegar + esperar + ler): sem ela, dois
+    /// web_fetch concorrentes poderiam trocar de aba no meio da leitura.
+    op: Mutex<()>,
 }
 
 const SNAPSHOT_JS: &str = r#"(() => {
@@ -68,11 +73,19 @@ pub fn find_exe() -> Option<PathBuf> {
 
 impl Browser {
     pub fn new(root: &Path) -> Self {
-        Browser { profile: root.join("navegador"), session: Mutex::new(None) }
+        Browser { profile: root.join("navegador"), port: PORT, headless: std::env::var_os("STUDIO_BROWSER_HEADLESS").is_some(), session: Mutex::new(None), op: Mutex::new(()) }
     }
 
-    async fn page_ws_url(http: &reqwest::Client) -> Result<String, String> {
-        let base = format!("http://127.0.0.1:{PORT}");
+    /// Instância sem janela para o web_fetch: porta própria (9334) e perfil
+    /// próprio (`navegador-fetch`), para não roubar a janela do usuário nem
+    /// disputar o perfil do navegador visível. Os cookies ficam no perfil:
+    /// depois que um site libera uma vez, as próximas visitas passam direto.
+    pub fn fetch_headless(root: &Path) -> Self {
+        Browser { profile: root.join("navegador-fetch"), port: 9334, headless: true, session: Mutex::new(None), op: Mutex::new(()) }
+    }
+
+    async fn page_ws_url(http: &reqwest::Client, port: u16) -> Result<String, String> {
+        let base = format!("http://127.0.0.1:{port}");
         let list: Value = http.get(format!("{base}/json/list")).timeout(Duration::from_secs(3)).send().await.map_err(|e| e.to_string())?.bytes().await.map_err(|e| e.to_string()).and_then(|b| serde_json::from_slice(&b).map_err(|e| e.to_string()))?;
         if let Some(p) = list.as_array().and_then(|a| a.iter().find(|t| t["type"] == "page" && !t["url"].as_str().unwrap_or("").starts_with("devtools://"))) {
             return Ok(p["webSocketDebuggerUrl"].as_str().unwrap_or("").to_string());
@@ -86,7 +99,7 @@ impl Browser {
         if s.is_some() {
             return Ok(());
         }
-        let alive = http.get(format!("http://127.0.0.1:{PORT}/json/version")).timeout(Duration::from_secs(2)).send().await.is_ok();
+        let alive = http.get(format!("http://127.0.0.1:{}/json/version", self.port)).timeout(Duration::from_secs(2)).send().await.is_ok();
         if !alive {
             let exe = find_exe().ok_or(L!("Não encontrei o Edge nem o Chrome neste computador.", "Could not find Edge or Chrome on this computer."))?;
             let _ = std::fs::create_dir_all(&self.profile);
@@ -96,7 +109,7 @@ impl Browser {
                 .args(["--no-first-run", "--no-default-browser-check", "--disable-features=Translate", "--new-window", "about:blank"]);
             #[cfg(not(windows))]
             c.arg("--no-sandbox");
-            if std::env::var_os("STUDIO_BROWSER_HEADLESS").is_some() {
+            if self.headless {
                 c.arg("--headless=new");
             }
             #[cfg(windows)]
@@ -108,7 +121,7 @@ impl Browser {
             let mut ok = false;
             for _ in 0..60 {
                 tokio::time::sleep(Duration::from_millis(250)).await;
-                if http.get(format!("http://127.0.0.1:{PORT}/json/version")).timeout(Duration::from_secs(1)).send().await.is_ok() {
+                if http.get(format!("http://127.0.0.1:{}/json/version", self.port)).timeout(Duration::from_secs(1)).send().await.is_ok() {
                     ok = true;
                     break;
                 }
@@ -117,7 +130,7 @@ impl Browser {
                 return Err(L!("O navegador abriu, mas não respondeu ao controle remoto. Feche outras janelas do Edge abertas com o perfil do studio e tente de novo.", "The browser opened but did not answer remote control. Close other Edge windows open with the studio profile and try again.").into());
             }
         }
-        let url = Self::page_ws_url(http).await?;
+        let url = Self::page_ws_url(http, self.port).await?;
         let (ws, _) = tokio_tungstenite::connect_async(url.as_str()).await.map_err(|e| LF!("Falha ao conectar ao navegador: {e}", "Failed to connect to the browser: {e}"))?;
         *s = Some(Session { ws, next: 1 });
         Ok(())
@@ -210,6 +223,43 @@ impl Browser {
             t,
             if items.is_empty() { "(nenhum)".to_string() } else { items.join("\n") }
         ))
+    }
+
+    /// Espera o texto visível ficar substancial (até ~8 s): desafio de JS
+    /// resolvido, a página costuma mostrar o conteúdo nesse tempo. Devolve
+    /// (título, texto) do que houver no fim, mesmo que pouco.
+    async fn wait_text(&self, http: &reqwest::Client) -> (String, String) {
+        let mut title = String::new();
+        let mut text = String::new();
+        for _ in 0..16 {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            if let Ok(v) = self.eval(http, "JSON.stringify({t: document.title, x: document.body ? document.body.innerText : '', r: document.readyState})").await {
+                if let Ok(d) = serde_json::from_str::<Value>(v.as_str().unwrap_or("{}")) {
+                    title = d["t"].as_str().unwrap_or("").to_string();
+                    text = d["x"].as_str().unwrap_or("").to_string();
+                    if d["r"] == "complete" && text.chars().count() >= 200 {
+                        break;
+                    }
+                }
+            }
+        }
+        (title, text)
+    }
+
+    /// Segunda tentativa do web_fetch: abre a URL no Edge sem janela
+    /// (instância própria) e devolve (título, texto visível). Para o modelo,
+    /// é transparente — o formato de volta é o mesmo da leitura direta.
+    pub async fn fetch_text(&self, http: &reqwest::Client, url: &str) -> Result<(String, String), String> {
+        let _op = self.op.lock().await;
+        let r = self.cmd(http, "Page.navigate", json!({"url": url})).await?;
+        if let Some(e) = r.get("errorText").and_then(Value::as_str) {
+            return Err(LF!("Não consegui abrir {url} no navegador: {e}", "Could not open {url} in the browser: {e}"));
+        }
+        let (title, text) = self.wait_text(http).await;
+        if text.trim().chars().count() < 200 {
+            return Err(L!("O navegador abriu a página, mas o texto visível veio quase vazio.", "The browser opened the page, but the visible text came almost empty.").into());
+        }
+        Ok((title, text))
     }
 
     /// Executa uma ferramenta browser_*. Devolve (texto, imagens em data URL).

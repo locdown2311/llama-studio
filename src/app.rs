@@ -193,6 +193,8 @@ pub struct App {
     pub web: reqwest::Client,
     pub mcp: Mcp,
     pub browser: Browser,
+    /// Navegador sem janela do web_fetch (porta e perfil próprios).
+    pub browser_fetch: Browser,
     pub llama: Llama,
     /// Fila do NVIDIA NIM (40 pedidos por minuto na conta).
     pub limits: crate::limits::Limits,
@@ -274,6 +276,7 @@ impl App {
             app_dir,
             llama_dir,
             browser: Browser::new(&root),
+            browser_fetch: Browser::fetch_headless(&root),
             root,
             config: RwLock::new(config),
             http,
