@@ -37,6 +37,7 @@ function parseCoord(raw) {
 }
 
 function coordStart(conv, g) {
+  api("/api/nivel/sinal", { sinal: "coordenacao" }).catch(() => {});
   conv.coord = { text: g.text, at: Date.now(), tasks: [], status: 'active', isolate: !!g.isolate, approve: !!g.approve, mail: [] };
   S.coordView = conv.id; // abre direto no painel da equipe
   const item = goalStart(conv, g);

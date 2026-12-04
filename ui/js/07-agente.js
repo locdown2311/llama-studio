@@ -391,6 +391,70 @@ const EXPLORE_MORE_NOTE = L('Os subagentes explore rodam numa API externa: não 
 function preferMulti(conv) { return !!(apiFor('explorer') || mainApiForChat(conv)); }
 const MULTI_NOTE = L('Para investigar mais de uma coisa, use multi_explore numa chamada só, com todas as partes como subtarefas independentes (cada uma com o seu escopo): aqui ele é bem mais rápido que vários explore. Use explore só para uma investigação única e pequena.');
 
+/* ------------------------------------------------------------ pesquisa profunda (busca web em loop)
+   Pergunta com várias dimensões ou pedindo comparação — ou o usuário pedindo "pesquisa profunda" —
+   vira um loop antes da resposta principal: o modelo planeja 2–4 sub-perguntas focadas, cada uma é
+   buscada com web_search e as 2–3 melhores páginas são lidas com web_fetch. O material vai como nota
+   na mensagem do usuário (não no prompt de sistema); a resposta se baseia nele e cita as fontes.
+   Tetos: 4 sub-perguntas, 3 páginas cada, 24 mil caracteres no total. Qualquer falha num passo só
+   reduz o material — a conversa nunca trava por causa da pesquisa. */
+const DEEP_MANUAL = /pesquisa profunda|pesquise a fundo|pesquisa a fundo|deep research/i;
+const DEEP_AUTO = /\b(vs\.?|versus|compara|compare|diferen[cç]a entre|pr[óo]s e contras|vantagens e desvantagens|qual (é |e )?melhor|melhor (entre|op[çc][aã]o)|avaliar (op[çc][õo]es|alternativas)|qual escolher)\b/i;
+const DEEP_MAX_Q = 4, DEEP_MAX_PAGES = 3, DEEP_MAX_CHARS = 24000, DEEP_PAGE_CHARS = 6000;
+
+function deepResearchWanted(text) {
+  const t = String(text || '');
+  return DEEP_MANUAL.test(t) || DEEP_AUTO.test(t);
+}
+
+/** Quebra a pergunta em 2–4 sub-perguntas de busca (via sideAsk); sem elas, usa a pergunta inteira. */
+async function planDeepResearch(conv, text, signal) {
+  const sys = L('Você planeja pesquisas na web. Quebre a PERGUNTA em 2 a 4 sub-perguntas de busca focadas e não sobrepostas, cada uma com os termos exatos que um buscador precisa (nomes, versões, anos quando a pergunta pedir atualidade). Responda só JSON: {"queries":["...","..."]}. Nada de pergunta genérica só com o tópico.');
+  const out = await sideAsk(conv, sys, text, { maxTokens: 400, temperature: 0, signal });
+  try {
+    const v = JSON.parse((out.match(/\{[\s\S]*\}/) || [''])[0]);
+    const qs = (v.queries || []).map((q) => String(q || '').trim()).filter(Boolean);
+    if (qs.length) return qs.slice(0, DEEP_MAX_Q);
+  } catch { /* cai para as linhas */ }
+  const lines = out.split('\n').map((l) => l.replace(/^[-*\d.)\s]+/, '').trim()).filter((l) => l.length > 3);
+  return lines.slice(0, DEEP_MAX_Q);
+}
+
+/** O loop: planeja, busca cada sub-pergunta e lê as melhores páginas. Devolve a nota ou null. */
+async function runDeepResearch(conv, text, signal) {
+  const tctx = { signal, conv, ws: wsOf(conv) };
+  let queries;
+  try { queries = await planDeepResearch(conv, text, signal); } catch { queries = []; }
+  if (!queries.length) queries = [text];
+  queries = queries.slice(0, DEEP_MAX_Q);
+  const parts = [], urls = [];
+  let budget = DEEP_MAX_CHARS;
+  for (const q of queries) {
+    if (budget <= 0) break;
+    let results = [];
+    try {
+      const r = await execTool('web_search', { query: q, count: 5 }, {}, tctx, null);
+      results = (r?.data?.results || []).filter((x) => x?.url);
+    } catch { /* esta sub-pergunta fica sem resultados */ }
+    for (const hit of results.slice(0, DEEP_MAX_PAGES)) {
+      if (budget <= 0) break;
+      if (urls.includes(hit.url)) continue;
+      try {
+        const r = await execTool('web_fetch', { url: hit.url, max_chars: DEEP_PAGE_CHARS }, {}, tctx, null);
+        const body = String(r?.content || '').replace(/^#[^\n]*\n/, '').trim();
+        if (body.length < 200) continue;
+        const take = body.slice(0, Math.min(DEEP_PAGE_CHARS, budget));
+        budget -= take.length;
+        urls.push(hit.url);
+        parts.push(`[Fonte ${urls.length}] ${hit.title || hit.url} (${hit.url})\n${take}`);
+      } catch { /* esta página fica de fora */ }
+    }
+  }
+  if (!parts.length) return null;
+  const note = L('(Nota do studio — pesquisa profunda) Antes de responder, li estas páginas sobre o assunto. Responda com base nelas e cite as fontes como [título](url); se algo não estiver nelas, diga que não encontrou.\n\n{0}', parts.join('\n\n'));
+  return { note, urls, queries };
+}
+
 async function runAgent(conv) {
   const ac = new AbortController();
   // a conversa fica presa ao modelo com que começou: trocar o modelo em outra conversa (ou o padrão) no meio
@@ -475,7 +539,26 @@ async function runAgent(conv) {
             perguntas: r.perguntas || [], suposicoes: r.suposicoes || [] };
           scheduleRender();
         }
+        if (r?.nivel) nivelAplicado(r.nivel);
       } catch { /* sem o bloco, a mensagem segue normal */ }
+    }
+    // pesquisa profunda: o loop roda antes da resposta e o material vai como nota na mensagem
+    // do usuário; o aviso na conversa mostra o andamento e o resultado do loop.
+    if (!bot && lastUserMsg && !lastUserMsg.pesquisaNote && !lastUserMsg.goal && !/^\s*\/(meta|goal|spec|coordenar)\b/i.test(userContent(lastUserMsg)) && groups.includes('web') && deepResearchWanted(userContent(lastUserMsg))) {
+      const drNotice = { role: 'notice', icon: 'search', content: L('Pesquisa profunda: planejando as sub-perguntas e lendo as fontes...') };
+      conv.messages.push(drNotice);
+      scheduleRender();
+      try {
+        const dr = await runDeepResearch(conv, userContent(lastUserMsg), ac.signal);
+        if (dr) {
+          lastUserMsg.pesquisaNote = dr.note;
+          lastUserMsg.pesquisaUrls = dr.urls;
+          drNotice.content = L('Pesquisa profunda: {0} sub-perguntas, {1} páginas lidas. A resposta vai se basear nelas.', dr.queries.length, dr.urls.length);
+        } else {
+          drNotice.content = L('A pesquisa profunda não achou páginas para ler; seguindo com a resposta normal.');
+        }
+      } catch { drNotice.content = L('A pesquisa profunda falhou; seguindo com a resposta normal.'); }
+      scheduleRender();
     }
     const base = started && Array.isArray(conv.skillBase) ? conv.skillBase.filter((id) => sel.skills.includes(id)) : sel.skills.slice();
     conv.skillBase = base;
@@ -909,6 +992,16 @@ async function runAgent(conv) {
   }
 }
 
+/* Nível do usuário (inferido pelo comportamento): guarda o estado e, só
+   quando o nível acabou de mudar, sugere o Modo simples — ligar para
+   iniciante, desligar para avançado. Sugestão, nunca imposição. */
+function nivelAplicado(n) {
+  S.nivel = n;
+  if (!n?.mudou) return;
+  if (n.atual === "iniciante" && !simpleMode()) toast(L("Você parece estar começando: o Modo simples deixa a tela mais limpa, só com a caixa de mensagem e as respostas. Dá para ligar em Configurações › Aparência."));
+  else if (n.atual === "avancado" && simpleMode()) toast(L("Você já usa o studio como avançado: dá para desligar o Modo simples em Configurações › Aparência e ver as ferramentas e os detalhes."));
+}
+
 /* ------------------------------------------------------------ sugestões de continuação */
 /** Depois de uma resposta completa: 2 ou 3 próximos pedidos prováveis, em botões embaixo dela. */
 function followupsSoon(conv) {
@@ -1008,13 +1101,21 @@ function finishRun(conv, ac, forced) {
     for (const [id, fn] of S.approvals) if (asked.has(id)) { S.approvals.delete(id); fn('deny'); }
     updateBusy();
     conv.updatedAt = Date.now();
+    // primeira vitória (Primeiros passos): a conversa guiada recebeu a primeira resposta com texto
+    if (!ac.signal.aborted && !forced && conv.firstWin && !store.get("firstWinDone")) {
+      const said = [...conv.messages].reverse().find((m) => m.role === "assistant" && typeof m.content === "string" && splitThink(m.content).text.trim());
+      if (said) {
+        store.set("firstWinDone", true);
+        toast(L("Primeira vitória! O studio explicou sua pasta. Agora é só pedir do seu jeito."));
+      }
+    }
     saveConvs(); renderConvList();
     if (conv.id === S.curId) { renderMessages(false); renderComposer(); renderChatTitle(); }
     else if (!conv.queue?.length && !conv.messages.some((m) => m.role === 'error' && m === conv.messages[conv.messages.length - 1])) toast(L('"{0}" terminou de responder', conv.title));
     const last2 = conv.messages[conv.messages.length - 1];
     nextInQueue(conv, ac.signal.aborted || last2?.role === 'error');
     if (!ac.signal.aborted && last2?.role === 'assistant' && !conv.queue?.length) maybeAskAB(conv);
-    if (!ac.signal.aborted && !forced && last2?.role === 'assistant') maybeVerify(conv);
+    if (!ac.signal.aborted && !forced && last2?.role === 'assistant') maybeVerify(conv, { autoFix: true });
   }
 }
 

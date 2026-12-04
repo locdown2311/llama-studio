@@ -81,7 +81,7 @@ function editorEmpty() { return !readEditor().length; }
 
 async function submit(conv, item) {
   const { content, parts, refs, convRefs, specNote } = item;
-  conv.messages.push({ role: 'user', content, parts, refs, ...(convRefs ? { convRefs } : {}), ...(specNote ? { specNote } : {}), ts: Date.now(), ...(conv.plan ? { plan: true } : {}), ...(item.peer ? { peer: item.peer } : {}), ...(item.goal ? { goal: true } : {}) });
+  conv.messages.push({ role: 'user', content, parts, refs, ...(convRefs ? { convRefs } : {}), ...(specNote ? { specNote } : {}), ts: Date.now(), ...(conv.plan ? { plan: true } : {}), ...(item.peer ? { peer: item.peer } : {}), ...(item.goal ? { goal: true } : {}), ...(item.verifyFix ? { verifyFix: true } : {}) });
   if (['Nova conversa', 'Nova tarefa', L('Nova conversa'), L('Nova tarefa')].includes(conv.title)) {
     const plain = parts.filter((p) => p.t === 'text').map((p) => p.v).join(' ').replace(/\s+/g, ' ').trim();
     conv.title = (plain || parts.map((p) => p.name).filter(Boolean).join(', ')).slice(0, 60);
@@ -566,7 +566,7 @@ function apiMessages(conv, system) {
       continue;
     }
     if (m.role === 'user') {
-      const text = userContent(m) + (m.use?.length && !m.auto?.undone ? L('\n\n(Use {0} para isso.)', m.use.join(' e ')) : '') + (m.plan ? PLAN_NOTE : '') + (m.skillNote ? '\n\n' + m.skillNote : '') + (m.hookNote ? '\n\n' + m.hookNote : '') + (m.catalogNote ? '\n\n' + m.catalogNote : '') + (m.specNote ? '\n\n' + m.specNote : '') + (m.inteligenciaNote ? '\n\n' + m.inteligenciaNote : '');
+      const text = userContent(m) + (m.use?.length && !m.auto?.undone ? L('\n\n(Use {0} para isso.)', m.use.join(' e ')) : '') + (m.plan ? PLAN_NOTE : '') + (m.skillNote ? '\n\n' + m.skillNote : '') + (m.hookNote ? '\n\n' + m.hookNote : '') + (m.catalogNote ? '\n\n' + m.catalogNote : '') + (m.specNote ? '\n\n' + m.specNote : '') + (m.inteligenciaNote ? '\n\n' + m.inteligenciaNote : '') + (m.pesquisaNote ? '\n\n' + m.pesquisaNote : '');
       const imgs = m.__i === lastUserIdx && visionOn(conv) ? (m.refs || []).filter(isImgRef).map((r) => S.imgData.get(r.path)).filter(Boolean) : [];
       // modelo sem visão: as imagens vão como a descrição que outra API fez
       const desc = !imgs.length && m.imgDesc ? Object.entries(m.imgDesc).filter(([, d]) => d.text).map(([path, d]) => L('[Imagem {0}, descrita por {1} porque este modelo não enxerga imagens]\n{2}', path, d.by, d.text)).join('\n\n') : '';

@@ -121,6 +121,7 @@ async function carregarMeta(conv) {
 
 /** Começa uma meta: a primeira rodada é a própria mensagem (com o objetivo dito de forma explícita). */
 function goalStart(conv, g) {
+  api("/api/nivel/sinal", { sinal: "meta" }).catch(() => {});
   conv.goal = { text: g.text, check: g.check, max: g.max, round: 0, status: 'active', at: Date.now(), log: [] };
   criarMeta(conv, g);
   saveConvs();

@@ -124,6 +124,82 @@ sempre em português e custo em toda mensagem, inclusive robôs.
    mantém o Editar (`editFrom`, apaga as mensagens seguintes); a alternativa
    (correção como nova mensagem, sem apagar nada) foi descartada.
 
+## Primeira vitória — feita neste branch
+
+- Passo novo nos "Primeiros passos" (`ui/js/02-conversas.js`): "Ver o
+  studio explicar sua pasta" — um clique abre uma conversa nova com um
+  pedido pronto e só de leitura (o studio explica a pasta de trabalho) e
+  envia. Sem modelo, leva para escolher um; sem pasta, leva para escolher
+  uma.
+- O passo só aparece para quem ainda não teve resposta do modelo; quem já
+  usa o studio não o vê (a vitória por conta própria conta). Respeita
+  "Dispensar" e some quando tudo termina, como os outros passos.
+- Quando a conversa guiada recebe a primeira resposta com texto
+  (`finishRun` em `ui/js/07-agente.js`), o passo é marcado como feito
+  (`store firstWinDone`) e aparece a celebração ("Primeira vitória!").
+
+## Nível do usuário — feito neste branch
+
+- Inferência em `src/nivel.rs`: cada pedido e cada ação rende sinais
+  (pergunta de conceito puxa para iniciante; edição de código, comandos,
+  robôs, metas, coordenação e correções puxam para avançado). Guardado em
+  `dados/memoria/nivel.json` (global: o nível é do usuário, não do projeto).
+- Histerese: subir exige 5 pontos (intermediário) e 12 (avançado); descer
+  só com 9 ou menos (de avançado) e 2 ou menos (de intermediário), no
+  máximo um nível por reavaliação. Pontos com teto e piso (-20..30).
+- Aplicação: (1) quando o nível muda, o studio sugere o Modo simples —
+  ligar para iniciante, desligar para avançado (sugestão, nunca imposição);
+  (2) `POST /api/inteligencia` devolve o nível e adapta a nota por mensagem
+  com uma linha de tratamento (simples e com perguntas para iniciante,
+  direto para avançado; nada para intermediário) — sem tocar no gating do
+  bloco nem no prompt de sistema; (3) Configurações › Aparência mostra o
+  nível atual e a troca manual (`POST /api/nivel/manual`, "auto" volta à
+  inferência). A escolha manual sempre vence.
+- Sinais explícitos da interface (`POST /api/nivel/sinal`, fire-and-forget):
+  robô criado, meta iniciada, coordenação iniciada, mensagem editada
+  (correção). Os sinais do texto do pedido são derivados da análise em
+  `sinais_da_analise` e registrados dentro da própria `/api/inteligencia`.
+
+## Busca web — feita neste branch
+
+- **Fallback em tiers + Wikipedia** (`src/web.rs::search`): tier 0 é o
+  provedor configurado (Brave com chave ou SearXNG próprio); tier 1 é
+  DuckDuckGo + Bing em paralelo; tier 2, só se tudo falhar ou vier fraco,
+  é a API da Wikipedia (só texto, quase nunca bloqueia). Cada motor tem no
+  máximo 10 s (`ENGINE_TIMEOUT`); a desduplicação por URL (`merge`) vale
+  entre os tiers, e o campo `engine` da resposta lista os motores que
+  contribuíram. Quando só a Wikipedia responde, o texto avisa que os
+  resultados são enciclopédicos.
+- **Empurrar o modelo a ler a página**: o texto que `search` devolve e
+  a descrição da ferramenta `web_search` (`src/tools.rs`) agora dizem
+  com todas as letras que os trechos não bastam — é para ler as páginas
+  com `web_fetch` e responder com base no conteúdo lido, citando as
+  fontes. Sem mudar o comportamento da busca em si.
+- **Pesquisa profunda** (`ui/js/07-agente.js`): gatilho manual
+  ("pesquisa profunda", "pesquise a fundo", "deep research") ou
+  automático (comparação: "vs", "comparar", "prós e contras", "qual é
+  melhor"...). Antes da resposta, o modelo planeja 2–4 sub-perguntas
+  (`sideAsk`), cada uma é buscada com `web_search` e as 2–3 melhores
+  páginas são lidas com `web_fetch`; o material vai como nota
+  (`pesquisaNote`) na mensagem do usuário, incluída em `apiMessages`.
+  Tetos: 4 sub-perguntas, 3 páginas cada, 24 mil caracteres no total;
+  qualquer falha só reduz o material, nunca trava a conversa.
+- **Verificar antes de concluir** (`ui/js/15-comparar.js`,
+  `ui/js/07-agente.js`): quando o turno usou a web, a checagem de
+  afirmações que já existia agora pode corrigir sozinha — se achar
+  afirmação sem fonte ou que contradiz a fonte, o studio manda a
+  correção como pedido seguinte, sem esperar o usuário clicar em "Pedir
+  correção" (uma vez por resposta; a correção pedida pelo studio não
+  gera outra, para não entrar em cadeia). O painel pós-resposta continua
+  existindo. A nota da pesquisa profunda entra como fonte da checagem.
+- **Reranking com mais sinais** (`src/web.rs::relevance`, `ordenar`):
+  bônus de autoridade (+0,1 para Wikipedia, GitHub, docs oficiais) e de
+  recência (+0,1 quando a pergunta pede atualidade e o resultado menciona
+  o ano atual/anterior; `current_year()` sem dependência externa). O
+  corte de 0,34 continua quando há 3+ bons, mas pergunta de nicho fica
+  com os 3 melhores mesmo abaixo do corte (antes ficava com todos os
+  fracos). O ranking virou a função pura `ordenar`, com testes.
+
 ## Segurança
 
 Nada aqui mexe no auditor, nos checkpoints, nas aprovações ou no

@@ -2,8 +2,10 @@
 //! texto de uma página. Tudo pelo servidor, como as outras IAs fazem: nada de janela abrindo, e os links aparecem
 //! no chat para quem quiser conferir.
 //!
-//! Buscador: DuckDuckGo (sem chave) e, se ele recusar, o Bing. Com chave do Brave Search ou um SearXNG próprio
-//! (Configurações › Ferramentas), usa esses.
+//! Buscadores em cascata (tiers): com chave do Brave Search ou um SearXNG próprio (Configurações ›
+//! Ferramentas), usa esses primeiro; senão DuckDuckGo + Bing em paralelo; se tudo falhar ou vier fraco,
+//! a API da Wikipedia (só texto, quase nunca bloqueia). Cada motor tem no máximo 10 s: um motor
+//! lento ou bloqueado não come o orçamento da busca inteira.
 
 use crate::app::App;
 use serde_json::{json, Value};
@@ -12,6 +14,9 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
+
+/// Tempo máximo por motor de busca: um motor lento ou bloqueado não come o orçamento da busca inteira.
+const ENGINE_TIMEOUT: u64 = 10;
 
 #[derive(Default)]
 pub struct Hit {
@@ -219,7 +224,7 @@ async fn ddg(app: &App, q: &str, pt: bool) -> Result<Vec<Hit>, String> {
     // região só quando a pergunta é em português: forçar "br-pt" numa busca técnica em inglês traz páginas brasileiras
     // que mal têm a ver com as palavras-chave
     let kl = if pt { "br-pt" } else { "wt-wt" };
-    let (st, _, html) = get_text(app, &format!("https://html.duckduckgo.com/html/?q={}&kl={kl}", enc(q)), 20).await?;
+    let (st, _, html) = get_text(app, &format!("https://html.duckduckgo.com/html/?q={}&kl={kl}", enc(q)), ENGINE_TIMEOUT).await?;
     if st != 200 {
         return Err(format!("DuckDuckGo {st}"));
     }
@@ -252,7 +257,7 @@ fn parse_ddg(html: &str) -> Vec<Hit> {
 
 async fn bing(app: &App, q: &str, pt: bool) -> Result<Vec<Hit>, String> {
     let lang = if pt { "&setlang=pt-BR&cc=BR" } else { "&setlang=en" };
-    let (st, _, html) = get_text(app, &format!("https://www.bing.com/search?q={}{lang}", enc(q)), 20).await?;
+    let (st, _, html) = get_text(app, &format!("https://www.bing.com/search?q={}{lang}", enc(q)), ENGINE_TIMEOUT).await?;
     if st != 200 {
         return Err(format!("Bing {st}"));
     }
@@ -290,7 +295,7 @@ async fn brave(app: &App, key: &str, q: &str, n: usize) -> Result<Vec<Hit>, Stri
         .get(format!("https://api.search.brave.com/res/v1/web/search?q={}&count={n}", enc(q)))
         .header("X-Subscription-Token", key)
         .header("Accept", "application/json")
-        .timeout(Duration::from_secs(20))
+        .timeout(Duration::from_secs(ENGINE_TIMEOUT))
         .send()
         .await
         .map_err(|e| e.to_string())?;
@@ -308,7 +313,7 @@ async fn brave(app: &App, key: &str, q: &str, n: usize) -> Result<Vec<Hit>, Stri
 }
 
 async fn searxng(app: &App, base: &str, q: &str) -> Result<Vec<Hit>, String> {
-    let r = client(app).get(format!("{}/search?q={}&format=json", base.trim_end_matches('/'), enc(q))).timeout(Duration::from_secs(20)).send().await.map_err(|e| e.to_string())?;
+    let r = client(app).get(format!("{}/search?q={}&format=json", base.trim_end_matches('/'), enc(q))).timeout(Duration::from_secs(ENGINE_TIMEOUT)).send().await.map_err(|e| e.to_string())?;
     let v: Value = serde_json::from_slice(&r.bytes().await.map_err(|e| e.to_string())?).map_err(|e| LF!("SearXNG não devolveu JSON (ative format=json no settings.yml): {e}", "SearXNG did not return JSON (enable format=json in settings.yml): {e}"))?;
     Ok(v["results"].as_array().into_iter().flatten().map(|x| Hit {
         title: x["title"].as_str().unwrap_or("").to_string(),
@@ -316,6 +321,37 @@ async fn searxng(app: &App, base: &str, q: &str) -> Result<Vec<Hit>, String> {
         snippet: x["content"].as_str().unwrap_or("").to_string(),
         image: x["thumbnail"].as_str().or(x["img_src"].as_str()).unwrap_or("").to_string(),
     }).collect())
+}
+
+/// Último recurso: a API de busca da Wikipedia (só texto, sem raspar HTML). Devolve no máximo `n`
+/// resultados; quando é a única fonte, o texto da busca avisa que são só enciclopédicos.
+async fn wikipedia(app: &App, q: &str, pt: bool, n: usize) -> Result<Vec<Hit>, String> {
+    let lang = if pt { "pt" } else { "en" };
+    let r = client(app)
+        .get(format!("https://{lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch={}&srlimit={n}&srprop=snippet&format=json", enc(q)))
+        .header("Accept", "application/json")
+        .timeout(Duration::from_secs(ENGINE_TIMEOUT))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    let st = r.status().as_u16();
+    let v: Value = serde_json::from_slice(&r.bytes().await.map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    if st != 200 {
+        return Err(format!("Wikipedia {st}"));
+    }
+    Ok(parse_wikipedia(&v, lang))
+}
+
+fn parse_wikipedia(v: &Value, lang: &str) -> Vec<Hit> {
+    v["query"]["search"].as_array().into_iter().flatten().map(|x| {
+        let title = x["title"].as_str().unwrap_or("");
+        Hit {
+            title: title.to_string(),
+            url: format!("https://{lang}.wikipedia.org/wiki/{}", title.replace(' ', "_")),
+            snippet: strip_tags(x["snippet"].as_str().unwrap_or("")),
+            ..Default::default()
+        }
+    }).collect()
 }
 
 /// A pergunta parece português? (acentos ou palavras comuns) — decide a região do buscador.
@@ -353,8 +389,61 @@ fn keywords(q: &str) -> (Vec<String>, Vec<String>) {
     (kw, phrases)
 }
 
-/// Quanto o resultado tem a ver com a pergunta: fração das palavras-chave no título/link/trecho (título vale mais).
-fn relevance(h: &Hit, kw: &[String], phrases: &[String]) -> f32 {
+/// Ano atual (UTC), sem dependência de data: dias desde a época -> data civil (algoritmo de Hinnant).
+fn current_year() -> i64 {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) as i64;
+    let z = secs.div_euclid(86400) + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z.rem_euclid(146097);
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    if m <= 2 { y + 1 } else { y }
+}
+
+/// A pergunta pede atualidade? (ano atual/anterior, "hoje", "recente", "notícias"...)
+fn wants_fresh(q: &str) -> bool {
+    let f = fold(q);
+    let y = current_year();
+    if f.split(|c: char| !c.is_alphanumeric()).any(|w| w == y.to_string() || w == (y - 1).to_string()) {
+        return true;
+    }
+    const W: &[&str] = &["hoje", "agora", "atual", "atuais", "recente", "recentes", "ultimas", "ultimos", "noticias", "news", "lancamento"];
+    f.split(|c: char| !c.is_alphanumeric()).any(|w| W.contains(&w))
+}
+
+/// O texto menciona o ano atual ou o anterior (como ano isolado, não parte de outro número)?
+fn mentions_recent_year(text: &str, year: i64) -> bool {
+    let f = fold(text);
+    let (a, b) = (year.to_string(), (year - 1).to_string());
+    f.split(|c: char| !c.is_alphanumeric()).any(|w| w == a || w == b)
+}
+
+/// Domínio com autoridade para o assunto (enciclopédia, código-fonte, documentação oficial).
+fn authority_bonus(url: &str) -> f32 {
+    let host = url.split("://").nth(1).unwrap_or(url).split('/').next().unwrap_or("").trim_start_matches("www.").to_lowercase();
+    if host.ends_with("wikipedia.org")
+        || host == "github.com"
+        || host.ends_with("github.io")
+        || host.starts_with("docs.")
+        || host == "developer.mozilla.org"
+        || host == "learn.microsoft.com"
+        || host == "docs.python.org"
+        || host == "docs.rs"
+        || host == "stackoverflow.com"
+    {
+        0.1
+    } else {
+        0.0
+    }
+}
+
+/// Quanto o resultado tem a ver com a pergunta: fração das palavras-chave no título/link/trecho
+/// (título vale mais), mais um empurrão pequeno por autoridade do domínio e, quando a pergunta
+/// pede atualidade, por mencionar o ano atual/anterior. Nunca passa de 1,0.
+fn relevance(h: &Hit, kw: &[String], phrases: &[String], fresh: bool) -> f32 {
     if kw.is_empty() {
         return 1.0;
     }
@@ -371,7 +460,31 @@ fn relevance(h: &Hit, kw: &[String], phrases: &[String]) -> f32 {
             r *= 0.4;
         }
     }
-    r
+    r += authority_bonus(&h.url);
+    if fresh && mentions_recent_year(&format!("{} {}", h.title, h.snippet), current_year()) {
+        r += 0.1;
+    }
+    r.min(1.0)
+}
+
+/// Reordena pela relevância (estável: empate mantém a ordem do buscador) e descarta o que não
+/// tem nada a ver — mas nunca esvazia a lista: pergunta de nicho com poucos termos fica com os
+/// 3 melhores mesmo abaixo do corte (antes ficava com todos os fracos).
+fn ordenar(hits: Vec<Hit>, kw: &[String], phrases: &[String], fresh: bool, n: usize) -> Vec<Hit> {
+    let mut scored: Vec<(f32, usize, Hit)> = hits.into_iter().enumerate().map(|(i, h)| (relevance(&h, kw, phrases, fresh), i, h)).collect();
+    scored.sort_by(|a, b| {
+        let ka = (a.0 * 4.0).round() as i32; // faixas, para não bagunçar a ordem do buscador por diferenças pequenas
+        let kb = (b.0 * 4.0).round() as i32;
+        kb.cmp(&ka).then(a.1.cmp(&b.1))
+    });
+    let good = scored.iter().filter(|x| x.0 >= 0.34).count();
+    if good >= 3 {
+        scored.retain(|x| x.0 >= 0.34);
+    } else {
+        scored.truncate(3);
+    }
+    scored.truncate(n);
+    scored.into_iter().map(|x| x.2).collect()
 }
 
 /// Junta duas listas alternando (mantém a ordem de cada buscador) e tira repetidos.
@@ -405,15 +518,17 @@ pub async fn search(app: &App, args: &Value) -> Result<(String, Value), String> 
     let pt = looks_pt(&q);
     let mut used = String::new();
     let mut errs = vec![];
+    let (kw, phrases) = keywords(&q);
+    let fresh = wants_fresh(&q);
+    let weak = |v: &[Hit]| v.iter().take(5).filter(|h| relevance(h, &kw, &phrases, fresh) >= 0.5).count() < 2;
+    // tier 0: provedor configurado (Brave com chave ou SearXNG próprio)
     let mut hits = match cfg.provider.as_str() {
         "brave" if !cfg.key.is_empty() => { used = "brave".into(); brave(app, &cfg.key, &q, n.max(10)).await.unwrap_or_else(|e| { errs.push(e); vec![] }) }
         "searxng" if !cfg.url.is_empty() => { used = "searxng".into(); searxng(app, &cfg.url, &q).await.unwrap_or_else(|e| { errs.push(e); vec![] }) }
         _ => vec![],
     };
-    let (kw, phrases) = keywords(&q);
-    let weak = |v: &[Hit]| v.iter().take(5).filter(|h| relevance(h, &kw, &phrases) >= 0.5).count() < 2;
+    // tier 1: DuckDuckGo e Bing ao mesmo tempo, juntos — um cobre o que o outro erra
     if hits.is_empty() || weak(&hits) {
-        // sem chave: DuckDuckGo e Bing ao mesmo tempo, juntos — um cobre o que o outro erra
         let (d, b) = tokio::join!(ddg(app, &q, pt), bing(app, &q, pt));
         let d = d.unwrap_or_else(|e| { errs.push(e); vec![] });
         let b = b.unwrap_or_else(|e| { errs.push(e); vec![] });
@@ -424,30 +539,29 @@ pub async fn search(app: &App, args: &Value) -> Result<(String, Value), String> 
         used = names.join("+");
         hits = merge(merge(hits, d), b);
     }
+    // tier 2: último recurso, a API da Wikipedia (nunca raspa HTML e quase nunca bloqueia)
+    if hits.is_empty() || weak(&hits) {
+        let w = wikipedia(app, &q, pt, n.max(10)).await.unwrap_or_else(|e| { errs.push(e); vec![] });
+        if !w.is_empty() {
+            used = if used.is_empty() { "wikipedia".into() } else { format!("{used}+wikipedia") };
+            hits = merge(hits, w);
+        }
+    }
     if hits.is_empty() {
         return Err(if errs.is_empty() { LF!("Nada encontrado para \"{q}\".", "Nothing found for \"{q}\".") } else { LF!("A pesquisa falhou: {}", "The search failed: {}", errs.join("; ")) });
     }
-    // reordena pela relevância (estável: empate mantém a ordem do buscador) e descarta o que não tem nada a ver
-    let mut scored: Vec<(f32, usize, Hit)> = hits.into_iter().enumerate().map(|(i, h)| (relevance(&h, &kw, &phrases), i, h)).collect();
-    scored.sort_by(|a, b| {
-        let ka = (a.0 * 4.0).round() as i32; // faixas, para não bagunçar a ordem do buscador por diferenças pequenas
-        let kb = (b.0 * 4.0).round() as i32;
-        kb.cmp(&ka).then(a.1.cmp(&b.1))
-    });
-    let good = scored.iter().filter(|x| x.0 >= 0.34).count();
-    if good >= 3 {
-        scored.retain(|x| x.0 >= 0.34);
-    }
-    scored.truncate(n);
-    let low = scored.iter().filter(|x| x.0 >= 0.5).count() < 2;
-    let hits: Vec<Hit> = scored.into_iter().map(|x| x.2).collect();
+    // reordena pela relevância (autoridade e recência entram no score) e descarta o que não tem
+    // nada a ver — mas nunca esvazia a lista (ver `ordenar`)
+    let hits = ordenar(hits, &kw, &phrases, fresh, n);
+    let low = hits.iter().filter(|h| relevance(h, &kw, &phrases, fresh) >= 0.5).count() < 2;
+    let wiki_note = if used == "wikipedia" { L!("\n\nSó a Wikipedia respondeu: os resultados abaixo são enciclopédicos. Para notícias e fatos recentes, tente de novo mais tarde.", "\n\nOnly Wikipedia answered: the results below are encyclopedic. For news and recent facts, try again later.") } else { "" };
     let text = hits.iter().enumerate().map(|(i, h)| format!("[{}] {}\n{}\n{}", i + 1, h.title, h.url, h.snippet)).collect::<Vec<_>>().join("\n\n");
     let tip = if low {
         L!("\n\nAtenção: poucos resultados têm as palavras-chave. Reformule com menos palavras e os termos exatos (nome do produto, versão, mensagem de erro entre aspas), em inglês se for assunto técnico, ou use site:dominio.com.", "\n\nNote: few results contain the keywords. Rephrase with fewer words and the exact terms (product name, version, error message in quotes), in English for technical topics, or use site:domain.com.")
     } else {
         ""
     };
-    let text = format!("{}{}\n\n{}", text, tip, L!("Para ler uma página, use web_fetch com a URL. Ao responder, cite as fontes como [título](url).", "To read a page, use web_fetch with the URL. When answering, cite sources as [title](url)."));
+    let text = format!("{}{}{}\n\n{}", text, tip, wiki_note, L!("IMPORTANTE: estes são só trechos curtos. Antes de responder, leia com web_fetch as páginas que importam e responda com base no conteúdo delas, citando as fontes como [título](url). Não responda só com os trechos.", "IMPORTANT: these are only short snippets. Before answering, read the pages that matter with web_fetch and answer based on their content, citing sources as [title](url). Do not answer from the snippets alone."));
     let data = json!({ "query": q, "engine": used, "results": hits.iter().map(|h| { let mut o = json!({"title": h.title, "url": h.url, "snippet": h.snippet}); if !h.image.is_empty() { o["image"] = json!(h.image); } o }).collect::<Vec<_>>() });
     Ok((text, data))
 }
@@ -518,13 +632,62 @@ mod t {
         assert!(kw.contains(&"llama.cpp".to_string()) && kw.contains(&"flash".to_string()), "{kw:?}");
         let bom = Hit { title: "llama.cpp: flash attention out of memory".into(), url: "https://github.com/ggml-org/llama.cpp/issues/1".into(), snippet: "".into(), ..Default::default() };
         let ruim = Hit { title: "Lanterna flash em promoção".into(), url: "https://loja.com.br".into(), snippet: "Atenção às ofertas".into(), ..Default::default() };
-        assert!(relevance(&bom, &kw, &ph) > 0.9);
-        assert!(relevance(&ruim, &kw, &ph) < 0.34);
+        assert!(relevance(&bom, &kw, &ph, false) > 0.9);
+        assert!(relevance(&ruim, &kw, &ph, false) < 0.34);
         assert!(looks_pt("como configurar o llama.cpp"));
         assert!(!looks_pt("llama.cpp flash attention vram"));
         let (kw, _) = keywords("go generics tutorial");
         let g = Hit { title: "Google Fonts".into(), url: "https://google.com".into(), snippet: "".into(), ..Default::default() };
-        assert!(relevance(&g, &kw, &[]) < 0.34);
+        assert!(relevance(&g, &kw, &[], false) < 0.34);
+    }
+    #[test]
+    fn wikipedia_parseia_a_api() {
+        let v: serde_json::Value = serde_json::from_str(r#"{"query":{"search":[{"title":"Llama (genus)","snippet":"The <span class=\"searchmatch\">llama</span> is a domesticated South American camelid."},{"title":"LLaMA","snippet":"LLaMA is a family of large language models."}]}}"#).unwrap();
+        let h = super::parse_wikipedia(&v, "en");
+        assert_eq!(h.len(), 2);
+        assert_eq!(h[0].url, "https://en.wikipedia.org/wiki/Llama_(genus)");
+        assert_eq!(h[0].snippet, "The llama is a domesticated South American camelid.");
+        assert!(super::parse_wikipedia(&serde_json::json!({}), "pt").is_empty());
+    }
+    #[test]
+    fn relevancia_tem_autoridade_e_recencia() {
+        let (kw, _) = keywords("llama flash attention");
+        // base 0,9 (2 palavras no título + 1 no trecho) para o bônus de autoridade aparecer
+        let gen = Hit { title: "llama flash".into(), url: "https://blog-qualquer.com/a".into(), snippet: "attention".into(), ..Default::default() };
+        let gh = Hit { title: "llama flash".into(), url: "https://github.com/ggml-org/llama.cpp".into(), snippet: "attention".into(), ..Default::default() };
+        assert!(super::relevance(&gh, &kw, &[], false) > super::relevance(&gen, &kw, &[], false));
+        assert_eq!(super::authority_bonus("https://pt.wikipedia.org/wiki/Llama"), 0.1);
+        assert_eq!(super::authority_bonus("https://docs.rs/crate/serde"), 0.1);
+        assert_eq!(super::authority_bonus("https://loja.com.br/oferta"), 0.0);
+        let y = super::current_year();
+        assert!(y >= 2026);
+        assert!(super::mentions_recent_year(&format!("lancado em {y}"), y));
+        assert!(super::mentions_recent_year(&format!("versao de {}", y - 1), y));
+        assert!(!super::mentions_recent_year("versao 20261", y));
+        assert!(!super::mentions_recent_year("nada aqui", y));
+        assert!(super::wants_fresh("quais as noticias de hoje sobre IA"));
+        assert!(super::wants_fresh(&format!("lancamentos de {y}")));
+        assert!(!super::wants_fresh("como compilar o llama.cpp"));
+        // base 0,9 para o bônus de recência aparecer (com base 1,0 o teto o esconderia)
+        let velho = Hit { title: "llama flash".into(), url: "https://blog-qualquer.com/a".into(), snippet: "attention texto antigo".into(), ..Default::default() };
+        let novo = Hit { title: format!("llama flash {y}"), url: "https://blog-qualquer.com/b".into(), snippet: "attention".into(), ..Default::default() };
+        assert!(super::relevance(&novo, &kw, &[], true) > super::relevance(&velho, &kw, &[], true));
+        assert_eq!(super::relevance(&novo, &kw, &[], false), super::relevance(&velho, &kw, &[], false));
+    }
+    #[test]
+    fn ordenar_garante_minimo() {
+        let (kw, ph) = keywords("zxqv kwyj");
+        let fracos: Vec<Hit> = (0..5).map(|i| Hit { title: format!("Coisa {i}"), url: format!("https://site{i}.com"), snippet: "".into(), ..Default::default() }).collect();
+        let top = super::ordenar(fracos, &kw, &ph, false, 8);
+        assert_eq!(top.len(), 3);
+        assert_eq!(top[0].title, "Coisa 0");
+        let (kw, ph) = keywords("llama flash");
+        let mut hits: Vec<Hit> = (0..3).map(|i| Hit { title: format!("llama flash {i}"), url: format!("https://a{i}.com"), snippet: "".into(), ..Default::default() }).collect();
+        hits.push(Hit { title: "Nada a ver".into(), url: "https://b.com".into(), snippet: "".into(), ..Default::default() });
+        hits.push(Hit { title: "Outra coisa".into(), url: "https://c.com".into(), snippet: "".into(), ..Default::default() });
+        let bons = super::ordenar(hits, &kw, &ph, false, 8);
+        assert_eq!(bons.len(), 3);
+        assert!(bons.iter().all(|h| h.title.contains("llama")));
     }
     #[test]
     fn html_vira_texto() {

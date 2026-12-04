@@ -167,6 +167,9 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/tools", post(tools_list))
         .route("/api/context", post(context))
         .route("/api/inteligencia", post(inteligencia))
+        .route("/api/nivel", get(nivel_estado))
+        .route("/api/nivel/sinal", post(nivel_sinal))
+        .route("/api/nivel/manual", post(nivel_manual))
         .route("/api/memoria/registrar", post(memoria_registrar))
         .route("/api/metas/criar", post(metas_criar))
         .route("/api/metas/salvar", post(metas_salvar))
@@ -1762,7 +1765,25 @@ async fn inteligencia(State(app): S, b: Bytes) -> Res {
     let analise = crate::entender::analisar_lang(texto, lang);
     let mem = crate::memoria::contexto_para_prompt(&app, projeto, texto);
     let tem_memoria = !mem.is_empty();
-    let resumo = analise.resumo();
+    // nível do usuário: o pedido já revela sinais (pergunta de conceito,
+    // edição de código, comandos); a escolha manual sempre vence.
+    let sinais = crate::nivel::sinais_da_analise(&analise);
+    let mut estado_nivel = crate::nivel::carregar(&app);
+    let mut inferido_mudou = false;
+    for s in &sinais {
+        if estado_nivel.registrar(*s) {
+            inferido_mudou = true;
+        }
+    }
+    if !sinais.is_empty() {
+        crate::nivel::salvar(&app, &estado_nivel);
+    }
+    let nivel_mudou = estado_nivel.manual.is_none() && inferido_mudou;
+    let mut resumo = analise.resumo();
+    let dica = crate::nivel::dica_nivel(estado_nivel.efetivo(), lang);
+    if !dica.is_empty() {
+        resumo.push_str(&dica);
+    }
     let bloco = if analise.vale_bloco(tem_memoria) {
         let mut b = resumo.clone();
         if tem_memoria {
@@ -1780,7 +1801,55 @@ async fn inteligencia(State(app): S, b: Bytes) -> Res {
         "perguntas": analise.perguntas,
         "suposicoes": analise.suposicoes,
         "memoria": mem,
+        "nivel": nivel_json(&estado_nivel, nivel_mudou),
     }))
+}
+
+/// Estado do nível para a interface.
+fn nivel_json(e: &crate::nivel::NivelEstado, mudou: bool) -> Value {
+    json!({
+        "atual": e.efetivo().nome(),
+        "inferido": e.nivel.nome(),
+        "manual": e.manual.is_some(),
+        "pontos": e.pontos,
+        "mudou": mudou,
+    })
+}
+
+/// GET /api/nivel -> estado do nível (atual, inferido, manual, pontos).
+async fn nivel_estado(State(app): S) -> Res {
+    let e = crate::nivel::carregar(&app);
+    ok(json!({ "nivel": nivel_json(&e, false) }))
+}
+
+/// POST /api/nivel/sinal {sinal} -> registra um sinal explícito da
+/// interface (robô criado, meta, coordenação, correção) e devolve o estado.
+async fn nivel_sinal(State(app): S, b: Bytes) -> Res {
+    let v = body(&b);
+    let Some(sinal) = crate::nivel::Sinal::de_nome(st(&v, "sinal")) else {
+        return Err(bad("sinal desconhecido"));
+    };
+    let mut e = crate::nivel::carregar(&app);
+    let mudou = e.registrar(sinal) && e.manual.is_none();
+    crate::nivel::salvar(&app, &e);
+    ok(json!({ "nivel": nivel_json(&e, mudou) }))
+}
+
+/// POST /api/nivel/manual {nivel} -> escolha manual ("iniciante",
+/// "intermediario", "avancado" ou "auto" para voltar à inferência).
+async fn nivel_manual(State(app): S, b: Bytes) -> Res {
+    let v = body(&b);
+    let nome = st(&v, "nivel");
+    let mut e = crate::nivel::carregar(&app);
+    if nome == "auto" || nome.is_empty() {
+        e.manual = None;
+    } else if let Some(n) = crate::nivel::Nivel::de_nome(nome) {
+        e.manual = Some(n);
+    } else {
+        return Err(bad("nível desconhecido"));
+    }
+    crate::nivel::salvar(&app, &e);
+    ok(json!({ "nivel": nivel_json(&e, false) }))
 }
 
 /// Memória episódica (parte 2 item 1): registra episódios da compactação.
