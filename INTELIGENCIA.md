@@ -138,6 +138,28 @@ sempre em português e custo em toda mensagem, inclusive robôs.
   (`finishRun` em `ui/js/07-agente.js`), o passo é marcado como feito
   (`store firstWinDone`) e aparece a celebração ("Primeira vitória!").
 
+## Nível do usuário — feito neste branch
+
+- Inferência em `src/nivel.rs`: cada pedido e cada ação rende sinais
+  (pergunta de conceito puxa para iniciante; edição de código, comandos,
+  robôs, metas, coordenação e correções puxam para avançado). Guardado em
+  `dados/memoria/nivel.json` (global: o nível é do usuário, não do projeto).
+- Histerese: subir exige 5 pontos (intermediário) e 12 (avançado); descer
+  só com 9 ou menos (de avançado) e 2 ou menos (de intermediário), no
+  máximo um nível por reavaliação. Pontos com teto e piso (-20..30).
+- Aplicação: (1) quando o nível muda, o studio sugere o Modo simples —
+  ligar para iniciante, desligar para avançado (sugestão, nunca imposição);
+  (2) `POST /api/inteligencia` devolve o nível e adapta a nota por mensagem
+  com uma linha de tratamento (simples e com perguntas para iniciante,
+  direto para avançado; nada para intermediário) — sem tocar no gating do
+  bloco nem no prompt de sistema; (3) Configurações › Aparência mostra o
+  nível atual e a troca manual (`POST /api/nivel/manual`, "auto" volta à
+  inferência). A escolha manual sempre vence.
+- Sinais explícitos da interface (`POST /api/nivel/sinal`, fire-and-forget):
+  robô criado, meta iniciada, coordenação iniciada, mensagem editada
+  (correção). Os sinais do texto do pedido são derivados da análise em
+  `sinais_da_analise` e registrados dentro da própria `/api/inteligencia`.
+
 ## Segurança
 
 Nada aqui mexe no auditor, nos checkpoints, nas aprovações ou no

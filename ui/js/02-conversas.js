@@ -3245,6 +3245,8 @@ async function rewindTo(conv, idx) {
 
 function editFrom(conv, idx) {
   if (running(conv)) return;
+  // corrigiu o agente (ou o rumo da conversa): sinal de nível
+  api("/api/nivel/sinal", { sinal: "correcao" }).catch(() => {});
 
   const m = conv.messages[idx];
 

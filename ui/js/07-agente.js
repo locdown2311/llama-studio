@@ -475,6 +475,7 @@ async function runAgent(conv) {
             perguntas: r.perguntas || [], suposicoes: r.suposicoes || [] };
           scheduleRender();
         }
+        if (r?.nivel) nivelAplicado(r.nivel);
       } catch { /* sem o bloco, a mensagem segue normal */ }
     }
     const base = started && Array.isArray(conv.skillBase) ? conv.skillBase.filter((id) => sel.skills.includes(id)) : sel.skills.slice();
@@ -907,6 +908,16 @@ async function runAgent(conv) {
     if (conv.goal?.status === 'active') { if (!EXECUTOR) goalContinue(conv, ac.signal.aborted).catch(() => {}); }
     else if (!ac.signal.aborted) followupsSoon(conv);
   }
+}
+
+/* Nível do usuário (inferido pelo comportamento): guarda o estado e, só
+   quando o nível acabou de mudar, sugere o Modo simples — ligar para
+   iniciante, desligar para avançado. Sugestão, nunca imposição. */
+function nivelAplicado(n) {
+  S.nivel = n;
+  if (!n?.mudou) return;
+  if (n.atual === "iniciante" && !simpleMode()) toast(L("Você parece estar começando: o Modo simples deixa a tela mais limpa, só com a caixa de mensagem e as respostas. Dá para ligar em Configurações › Aparência."));
+  else if (n.atual === "avancado" && simpleMode()) toast(L("Você já usa o studio como avançado: dá para desligar o Modo simples em Configurações › Aparência e ver as ferramentas e os detalhes."));
 }
 
 /* ------------------------------------------------------------ sugestões de continuação */

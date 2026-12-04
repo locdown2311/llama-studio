@@ -594,7 +594,7 @@ function botEditDialog(b0, tpl) {
         Object.assign(b, { name: nm, role: role.value.trim(), task: task.value.trim(), groups: [...gset], mcp: [...mset], approve, perDay: Math.max(0, Number(perDay.value) || 0), modelId: model.value || null, notify: ntf.checked, telegram: tgo.checked, imageAi: gset.has('image') ? { ...imgCfg } : undefined });
         b.when = kind === 'manual' ? null : { kind, ...(kind === 'daily' || kind === 'weekly' ? { time: time.value || '08:00' } : {}), ...(kind === 'weekly' ? { days: [...days].sort() } : {}), ...(kind === 'hours' ? { every: Math.max(1, Math.min(720, Number(every.value) || 6)), from: b0?.when?.kind === 'hours' ? b0.when.from : Date.now() } : {}), ...(kind === 'email' ? { account: acct, filter: filter.value.trim(), every: Math.max(1, Math.min(60, Number(mins.value) || 2)) } : {}), ...(kind === 'watch' ? { checks: checks.map((c) => ({ ...c, target: String(c.target || '').trim() })) } : {}) };
         const i = S.bots.findIndex((x) => x.id === b.id);
-        if (i >= 0) S.bots[i] = b; else S.bots.push(b);
+        if (i >= 0) S.bots[i] = b; else { S.bots.push(b); api("/api/nivel/sinal", { sinal: "robo" }).catch(() => {}); }
         const c = ensureBotConv(b);
         c.title = b.name; if (b.modelId) c.modelId = b.modelId;
         saveConvs(); saveBots(); botSyncSchedule(b);

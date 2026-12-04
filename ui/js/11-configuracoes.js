@@ -198,8 +198,27 @@ function renderSettings() {
         field(L('Compactar ao chegar em'), (() => { const sl = slider({ min: 30, max: 95, step: 5, fmt: (v) => v + L('% do contexto') }, st.compactAt, { optional: false }); sl.el.addEventListener('change', () => put({ compactAt: Number(sl.get()) })); return sl.el; })()),
         field(L('O que resumir'), (() => { const x = h('select.select', null, h('option', { value: 'meio' }, L('O meio (guarda início e fim)')), h('option', { value: 'inicio' }, L('O começo (guarda só o fim)'))); x.value = st.compactMode || 'meio'; x.addEventListener('change', () => put({ compactMode: x.value })); return x; })()))));
 
+  // nível do usuário (inferido pelo comportamento, com troca manual): o
+  // valor vem do servidor; a escolha manual vence a inferência.
+  const nivelBox = h('div');
+  const nomeNivel = (n) => n === 'iniciante' ? L('Iniciante') : n === 'intermediario' ? L('Intermediário') : n === 'avancado' ? L('Avançado') : n;
+  const drawNivel = async () => {
+    let n = S.nivel;
+    try { n = (await api('/api/nivel')).nivel || n; S.nivel = n; } catch { /* mantém o que há */ }
+    const cur0 = n?.manual ? n.atual : 'auto';
+    nivelBox.replaceChildren(
+      seg([['auto', L('Automático')], ['iniciante', L('Iniciante')], ['intermediario', L('Intermediário')], ['avancado', L('Avançado')]], cur0, async (v) => {
+        try { S.nivel = (await api('/api/nivel/manual', { nivel: v })).nivel; } catch (e) { toast(e.message, 'err'); }
+        drawNivel();
+      }),
+      h('small.muted', null, n ? L('Atual: {0}{1} — o studio infere sozinho pelo que você faz (perguntas simples, edição de código, robôs, metas) e ajusta as perguntas e as explicações. Sua escolha manual sempre vence.', nomeNivel(n.atual), n.manual ? L(' (manual)') : L(' (automático)')) : L('Carregando...')),
+    );
+  };
+  drawNivel();
+
   section('look', L('Aparência e idioma'), 'palette', null,
     sw(L('Modo simples'), L('Para quem só quer perguntar: some com as ferramentas, os seletores, o raciocínio e os detalhes técnicos; fica a caixa de mensagem e as respostas. O studio decide o resto sozinho. Dá para voltar aqui a qualquer momento.'), simpleMode(), (v) => { put({ simple: v }); applySimple(); }),
+    field(L('Seu nível'), nivelBox, L('O studio observa como você usa (perguntas, código, robôs, metas) e ajusta o quanto pergunta e explica. Escolher um nível aqui desliga a inferência automática.')),
     field(L('Idioma'), seg([['pt', 'Português (Brasil)'], ['en', 'English']], LANG, (v) => { if (v !== LANG) setLang(v); }), L('Vale para a interface e para o que o modelo recebe (instruções e ferramentas). A tela recarrega.')),
     field(L('Tema'), seg([['auto', L('Automático')], ['dark', L('Escuro')], ['light', L('Claro')]], st.theme, (v) => { put({ theme: v }); applyTheme(); })));
 

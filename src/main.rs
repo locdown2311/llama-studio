@@ -44,6 +44,7 @@ mod kbfontes;
 mod mcp;
 mod models;
 mod nim;
+mod nivel;
 mod pe;
 mod plugins;
 mod packs;
