@@ -566,6 +566,24 @@ pub async fn search(app: &App, args: &Value) -> Result<(String, Value), String> 
     Ok((text, data))
 }
 
+/// Página de resultados de busca (Google, Bing, DuckDuckGo...): o conteúdo está nos trechos do
+/// web_search; baixar a página não traz nada — ela monta os resultados com JavaScript.
+fn eh_pagina_busca(url: &str) -> bool {
+    let u = url.to_lowercase();
+    ["google.com/search", "bing.com/search", "duckduckgo.com/html", "search.yahoo.com",
+     "search.brave.com", "mojeek.com/search", "startpage.com/sp/search"]
+        .iter().any(|p| u.contains(p))
+}
+
+/// Sinais de proteção anti-robô (Cloudflare, DataDome, Akamai) no corpo da página de erro:
+/// a falha é do bloqueio, não da página — tentar de novo não ajuda.
+fn eh_bloqueio_robo(body: &str) -> bool {
+    let b = body.to_lowercase();
+    ["cf-turnstile", "challenge-platform", "attention required", "verify you are human",
+     "datadome", "captcha", "cloudflare", "akamai", "anomaly-modal", "challenge-form"]
+        .iter().any(|m| b.contains(m))
+}
+
 /// web_fetch: o texto da página, em pedaços (offset em caracteres).
 pub async fn fetch(app: &App, args: &Value) -> Result<(String, Value), String> {
     let mut url = args.get("url").and_then(Value::as_str).unwrap_or("").trim().to_string();
@@ -574,6 +592,9 @@ pub async fn fetch(app: &App, args: &Value) -> Result<(String, Value), String> {
     }
     if !url.starts_with("http://") && !url.starts_with("https://") {
         url = format!("https://{url}");
+    }
+    if eh_pagina_busca(&url) {
+        return Err(L!("Isso é uma página de resultados de busca: o conteúdo está nos trechos do web_search, não dá para ler a página de busca com web_fetch. Não tente de novo — use os trechos ou outra fonte.", "That is a search results page: the content is in the web_search snippets, a search page cannot be read with web_fetch. Do not try again — use the snippets or another source.").into());
     }
     let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
     let max = args.get("max_chars").and_then(Value::as_u64).unwrap_or(12000).clamp(1000, 40000) as usize;
@@ -585,7 +606,10 @@ pub async fn fetch(app: &App, args: &Value) -> Result<(String, Value), String> {
         None => {
             let (st, ct, body) = get_text(app, &url, 30).await?;
             if st >= 400 {
-                return Err(LF!("A página respondeu {st}. Se ela exige login ou JavaScript, use o navegador (browser_navigate).", "The page answered {st}. If it needs login or JavaScript, use the browser (browser_navigate)."));
+                if eh_bloqueio_robo(&body) {
+                    return Err(LF!("O site bloqueou a leitura automática (proteção anti-robô, HTTP {st}): tentar de novo não vai ajudar. Use os trechos do web_search ou busque outra fonte.", "The site blocked the automated read (bot protection, HTTP {st}): trying again will not help. Use the web_search snippets or another source."));
+                }
+                return Err(LF!("A página respondeu {st}. Não tente de novo do mesmo jeito: use os trechos do web_search ou busque outra fonte.", "The page answered {st}. Do not try again the same way: use the web_search snippets or another source."));
             }
             let is_html = ct.contains("html") || body.trim_start().starts_with('<');
             if is_html {
@@ -604,7 +628,7 @@ pub async fn fetch(app: &App, args: &Value) -> Result<(String, Value), String> {
     };
     let chars: Vec<char> = text.chars().collect();
     if chars.len() < 200 && offset == 0 {
-        return Err(LF!("A página veio quase vazia ({} caracteres): ela provavelmente monta o conteúdo com JavaScript. Use o navegador (browser_navigate) para essa.", "The page came almost empty ({} characters): it probably builds the content with JavaScript. Use the browser (browser_navigate) for it.", chars.len()));
+        return Err(LF!("A página veio quase vazia ({} caracteres): ela provavelmente monta o conteúdo com JavaScript. Não tente de novo — use os trechos do web_search ou busque outra fonte.", "The page came almost empty ({} characters): it probably builds the content with JavaScript. Do not try again — use the web_search snippets or another source.", chars.len()));
     }
     let end = (offset + max).min(chars.len());
     let part: String = chars[offset.min(chars.len())..end].iter().collect();
@@ -619,6 +643,22 @@ pub async fn fetch(app: &App, args: &Value) -> Result<(String, Value), String> {
 #[cfg(test)]
 mod t {
     use super::{keywords, looks_pt, og_image, relevance, Hit};
+
+    #[test]
+    fn pagina_de_busca() {
+        assert!(super::eh_pagina_busca("https://www.google.com/search?q=rust"));
+        assert!(super::eh_pagina_busca("https://www.bing.com/search?q=rust&setlang=pt-BR"));
+        assert!(super::eh_pagina_busca("https://html.duckduckgo.com/html/?q=rust&kl=br-pt"));
+        assert!(!super::eh_pagina_busca("https://doc.rust-lang.org/book/"));
+        assert!(!super::eh_pagina_busca("https://github.com/rust-lang/rust"));
+    }
+
+    #[test]
+    fn bloqueio_robo() {
+        assert!(super::eh_bloqueio_robo("<title>Attention Required! | Cloudflare</title>"));
+        assert!(super::eh_bloqueio_robo("datadome captcha challenge"));
+        assert!(!super::eh_bloqueio_robo("<html><body>conteúdo normal da página</body></html>"));
+    }
     #[test]
     fn capa_da_pagina() {
         assert_eq!(og_image(r#"<head><meta content="/img/capa.jpg" property="og:image"></head>"#, "https://site.com/a/b"), "https://site.com/img/capa.jpg");

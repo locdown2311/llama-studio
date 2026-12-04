@@ -199,6 +199,13 @@ sempre em português e custo em toda mensagem, inclusive robôs.
   corte de 0,34 continua quando há 3+ bons, mas pergunta de nicho fica
   com os 3 melhores mesmo abaixo do corte (antes ficava com todos os
   fracos). O ranking virou a função pura `ordenar`, com testes.
+- **Leitura que não entra em loop** (`src/web.rs::fetch`, padrão do Unsloth): página de
+  resultados de busca (google.com/search, bing.com/search, duckduckgo.com/html...) é
+  recusada na hora, sem baixar — o conteúdo está nos trechos do `web_search`. Bloqueio
+  anti-robô (Cloudflare, DataDome, Akamai) e página quase vazia (JavaScript) devolvem
+  erro terminal ("tentar de novo não vai ajudar — use os trechos ou outra fonte"), em
+  vez de mandar usar o `browser_navigate`, que o trabalhador do coordenador não tem.
+  A descrição da ferramenta `web_fetch` (`src/tools.rs`) diz a mesma regra.
 
 ## Segurança
 
