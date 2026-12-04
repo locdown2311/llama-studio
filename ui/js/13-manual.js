@@ -143,18 +143,24 @@ async function studyProject(conv, manual = false) {
   const apiId = apiForAll('explorer').find((id) => !apiCooled(id)) || apiFor('background');
   if (!apiId) { if (manual) toast(L('O estudo usa uma API de fundo ou da equipe de exploradores; nenhuma está configurada.'), 'err'); return; }
   const ac = new AbortController();
-  studying = { ac, manual };
+  // cartão em Processos: o estudo passa a ter onde ser visto e parado — antes rodava numa
+  // conversa falsa, sem mensagem em lugar nenhum, e um pedido de permissão dele não tinha
+  // onde aparecer. Leitura só dentro do projeto: caminho fora vira "pular", nunca pergunta.
+  const entry = { id: 'estudo-' + uid(), title: L('Estudo do projeto: {0}', basename(ws)), startedAt: Date.now(), state: 'running', ac, manual, tmsg: {} };
+  (S.studies ||= []).push(entry);
+  studying = { ac, manual, entry };
   const fake = { id: 'estudo', messages: [], ws, projectId: conv?.projectId || null, title: L('Estudo do projeto') };
-  const tctx = { signal: ac.signal, conv: fake, refs: [], groups: ['read'], allGroups: ['read'], ctxText: '', ws, mcp: [] };
-  if (manual) toast(L('Estudando o projeto em segundo plano...'));
+  const tctx = { signal: ac.signal, conv: fake, refs: [], groups: ['read'], allGroups: ['read'], ctxText: '', ws, mcp: [], noAskOutside: true };
+  if (manual) toast(L('Estudando o projeto em segundo plano — acompanhe em Processos.'));
+  drawProcsBadge();
   try {
-    const r = await runExplorer({ task: STUDY_TASK, maxSteps: 14 }, tctx, {}, apiId);
+    const r = await runExplorer({ task: STUDY_TASK, maxSteps: 14 }, tctx, entry.tmsg, apiId);
     if (r.isError || ac.signal.aborted) return;
     const pb = pbGet(key); pb.studied = Date.now(); pbPut(key, pb);
     const n = await manualLearn(conv || fake, r.content, L('estudo do projeto'));
     if (n || manual) toast(n ? L('Estudei o projeto: {0} item(ns) no manual.', n) : L('Estudei o projeto: nada novo para o manual.'));
   } catch { /* parou porque você voltou */ }
-  finally { studying = null; }
+  finally { studying = null; entry.state = 'done'; S.studies = (S.studies || []).filter((s) => s !== entry); drawProcsBadge(); }
 }
 
 // a cada minuto: 10 min sem você mexer, nada rodando e o projeto sem estudo há um dia → estuda

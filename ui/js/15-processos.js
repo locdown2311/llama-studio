@@ -22,8 +22,9 @@ async function procsLoad() {
 }
 
 function procsCount(d) {
-  if (!d) return S.runs.size;
-  return S.runs.size + d.jobs.filter((j) => j.state === 'queued' || j.state === 'running').length + d.shell.filter((j) => j.state === 'running').length + (d.media.current ? 1 : 0) + (d.media.queued || 0);
+  const studies = (S.studies || []).filter((s) => s.state === 'running').length;
+  if (!d) return S.runs.size + studies;
+  return S.runs.size + studies + d.jobs.filter((j) => j.state === 'queued' || j.state === 'running').length + d.shell.filter((j) => j.state === 'running').length + (d.media.current ? 1 : 0) + (d.media.queued || 0);
 }
 
 function drawProcsBadge() {
@@ -89,6 +90,12 @@ async function renderProcsPage() {
       h('div.proc-list', null, done.map((j) => procRow(j.state === 'done' ? 'check' : 'alert', j.title || j.conv,
         (j.state === 'done' ? L('Terminou') : L('Falhou')) + ' · ' + fmtStamp(j.finished || j.created) + (j.note ? ' · ' + j.note : ''), j.state, [openConvBtn(j.conv)])))));
   }
+
+  // 2b. estudo de projeto (só aparece enquanto roda)
+  const studies = (S.studies || []).filter((s) => s.state === 'running');
+  if (studies.length) sec(L('Estudo de projeto'), studies.map((s) => procRow('search', s.title,
+    [L('passo {0}/14', s.tmsg.steps || 0), s.tmsg.doing || '', procAgo(Date.now() - s.startedAt)].filter(Boolean).join(' · '), 'running',
+    [procBtn(L('Parar'), () => { s.ac.abort(); setTimeout(renderProcsPage, 300); })])), '');
 
   // 3. comandos em segundo plano
   const shellLive = d.shell.filter((j) => j.state === 'running');
@@ -198,6 +205,7 @@ function procsBoard(d) {
     else if (j.state === 'queued') card('queue', { conv: j.conv, title: j.title || c?.title || j.conv, sub: L('Na fila há {0}', procAgo(Date.now() - j.created)), icon: 'clock', acts: [stop(j.conv)] });
   }
   for (const j of d.shell.filter((x) => x.state === 'running')) card('run', { title: j.cmd, sub: L('comando · {0}', procAgo(j.ms)), icon: 'terminal', tone: 'run', files: [], acts: [procBtn(L('Saída'), () => procShellOut(j)), procBtn(L('Encerrar'), async () => { await api('/api/shell/kill', { id: j.id }).catch(() => {}); renderProcsPage(); })] });
+  for (const s of (S.studies || []).filter((x) => x.state === 'running')) card('run', { title: s.title, sub: [L('passo {0}/14', s.tmsg.steps || 0), s.tmsg.doing || '', procAgo(Date.now() - s.startedAt)].filter(Boolean).join(' · '), icon: 'search', tone: 'run', files: [], acts: [procBtn(L('Parar'), () => { s.ac.abort(); setTimeout(renderProcsPage, 300); })] });
   if (d.media?.current) card('run', { title: d.media.current, sub: L('Transcrevendo com o Whisper'), icon: 'mic', tone: 'run', files: [] });
   // na fila
   if (d.media?.queued) card('queue', { title: L('{0} transcrições', d.media.queued), sub: L('Esperando a vez'), icon: 'mic', files: [] });
