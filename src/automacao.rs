@@ -164,25 +164,22 @@ pub fn verificar_conteudo(caminho: &str, trecho: &str) -> Result<bool, String> {
     Ok(texto.contains(trecho))
 }
 
-fn safe_id(id: &str) -> Option<String> {
+pub fn safe_id(id: &str) -> Option<String> {
     let ok = !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
     ok.then(|| id.to_string())
 }
 
-/// Integração v2 (persistência): o arquivo da meta. Hoje o estado em memória
-/// já é usado pelos testes; ligar `carregar`/`salvar` ao loop do `/meta` é o
-/// próximo passo, para a meta sobreviver a fechar o app.
-#[allow(dead_code)]
+/// Integração v2 (persistência): o arquivo da meta. O loop do `/meta`
+/// espelha o estado aqui (criar em `goalStart`, salvar a cada fim de rodada,
+/// carregar no "continuar" e no executor); o JS é a autoridade, o Rust é espelho.
 pub fn arquivo(app: &App, id: &str) -> PathBuf {
     app.root.join("metas").join(format!("{}.json", safe_id(id).unwrap_or_else(|| "meta".to_string())))
 }
 
-#[allow(dead_code)]
 pub fn carregar(app: &App, id: &str) -> Option<Meta> {
     std::fs::read(arquivo(app, id)).ok().and_then(|b| serde_json::from_slice(&b).ok())
 }
 
-#[allow(dead_code)]
 pub fn salvar(app: &App, meta: &Meta) {
     if let Some(p) = arquivo(app, &meta.id).parent() {
         let _ = std::fs::create_dir_all(p);

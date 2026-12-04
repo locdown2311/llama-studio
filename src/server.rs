@@ -168,6 +168,9 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/context", post(context))
         .route("/api/inteligencia", post(inteligencia))
         .route("/api/memoria/registrar", post(memoria_registrar))
+        .route("/api/metas/criar", post(metas_criar))
+        .route("/api/metas/salvar", post(metas_salvar))
+        .route("/api/metas/carregar", get(metas_carregar))
         .route("/api/tools/call", post(tools_call))
         .route("/api/tools/search", post(tools_search))
         .route("/api/update", get(update_check))
@@ -1799,6 +1802,44 @@ async fn memoria_registrar(State(app): S, b: Bytes) -> Res {
     mem.consolidar();
     crate::memoria::salvar(&app, projeto, &mem);
     ok(json!({ "ok": true, "novos": novos }))
+}
+
+/// Metas persistentes (parte 2 item 2): espelho durável do `/meta`.
+/// POST /api/metas/criar {id, objetivo} -> {meta}. O plano inicial sai do
+/// objetivo sem gastar tokens; o JS é a autoridade do loop, o Rust é espelho.
+async fn metas_criar(State(app): S, b: Bytes) -> Res {
+    let v = body(&b);
+    let id = st(&v, "id");
+    let objetivo = st(&v, "objetivo");
+    if crate::automacao::safe_id(id).is_none() || objetivo.trim().is_empty() {
+        return ok(json!({ "ok": false, "error": "id ou objetivo inválido" }));
+    }
+    let meta = crate::automacao::Meta::nova(id, objetivo);
+    crate::automacao::salvar(&app, &meta);
+    ok(json!({ "meta": meta }))
+}
+
+/// POST /api/metas/salvar {meta} -> {ok: true, replanejar: false}.
+/// Nível 1: só espelha o estado que o JS manda. O replanejamento (nível 2)
+/// ainda não roda aqui — `replanejar` fica reservado para ele.
+async fn metas_salvar(State(app): S, b: Bytes) -> Res {
+    let v = body(&b);
+    let meta: crate::automacao::Meta = match v.get("meta").and_then(|m| serde_json::from_value(m.clone()).ok()) {
+        Some(m) => m,
+        None => return ok(json!({ "ok": false, "error": "meta inválida" })),
+    };
+    if crate::automacao::safe_id(&meta.id).is_none() {
+        return ok(json!({ "ok": false, "error": "id inválido" }));
+    }
+    crate::automacao::salvar(&app, &meta);
+    ok(json!({ "ok": true, "replanejar": false }))
+}
+
+/// GET /api/metas/carregar?id=... -> {meta} ou {meta: null} quando não existe.
+async fn metas_carregar(State(app): S, Query(qs): Q) -> Res {
+    let id = qs.get("id").map(|s| s.as_str()).unwrap_or("");
+    let meta = crate::automacao::carregar(&app, id);
+    ok(json!({ "meta": meta }))
 }
 
 async fn tools_call(State(app): S, b: Bytes) -> Res {

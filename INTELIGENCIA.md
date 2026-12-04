@@ -77,14 +77,25 @@ valida a compilação desta branch.
 3. ✅ Warnings de código morto limpos com `#[allow(dead_code)]` pontual
    no que ainda aguarda ligação (`automacao`, `registrar`/`consolidar`).
 
-## Próximos passos (v2 parte 2)
+## Parte 2 — feita neste branch
 
-1. Registrar episódios ao fim da compactação (`memoria::registrar` com
-   origem `Correcao`/`Erro`/`Conquista`).
-2. Ligar `automacao::carregar`/`salvar` ao loop do `/meta` para a meta
-   sobreviver a fechar o app.
-3. Casos de prompts ruins em `tests/rotas/` para o roteador JS acompanhar.
-4. Mostrar o "Entendi assim" na interface, com botão de corrigir.
+1. ✅ Registrar episódios ao fim da compactação: `registrarEpisodios`
+   (`ui/js/07-agente.js`, gancho em `maybeCompact`) classifica o trecho
+   arquivado (correção 0.9, erro 0.8, conquista 0.7, no máximo 3 por
+   compactação) e envia em lote para `POST /api/memoria/registrar`
+   (fire-and-forget, com `consolidar()` antes de salvar).
+2. ✅ Metas persistentes no `/meta` (nível 1 = espelho): rotas
+   `POST /api/metas/criar|salvar` e `GET /api/metas/carregar`; o JS cria
+   em `goalStart`, salva no fim de cada rodada e no `goalEnd`, e carrega
+   no `/meta continuar` e no `executorRun`. O JS é a autoridade do loop;
+   o Rust é espelho. Nível 2 (replanejar via `registrar_rodada`) fica
+   para depois.
+3. ✅ Casos de prompts ruins em `tests/rotas/prompts-ruins.mjs` (8 casos
+   medidos com o roteador real).
+4. ✅ "Entendi assim" na interface: `runAgent` guarda o objeto
+   estruturado (`inteligencia`) e `renderUser` mostra o bloco sob a
+   mensagem quando a confiança é < 0.75 ou há perguntas, com "Está certo"
+   e "Corrigir" (reusa o Editar existente).
 
 ## Segurança
 

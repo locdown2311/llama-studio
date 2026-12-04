@@ -1473,6 +1473,9 @@ async function executorRun(job) {
   conv.bg = { state: 'running', at: Date.now() };
   saveConvsNow(true);
   execTick();
+  // retoma o espelho salvo da meta (rodada/contadores), para um executor
+  // reiniciado não recomeçar do zero a contagem de travamento
+  await carregarMeta(conv);
   let ok = true, note = '';
   try {
     await runAgent(conv);
