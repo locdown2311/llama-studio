@@ -39,22 +39,35 @@ const PB_SYS = L('Você mantém o MANUAL de um projeto: itens curtos e duráveis
   + L('Só fatos verificados no registro e úteis em outras tarefas; nada sobre o andamento desta tarefa, nada óbvio, nada inventado. Prefira corrigir um item a criar outro parecido. Se não houver nada que valha, devolva ops vazio. ')
   + L('Responda só com JSON: {"ops":[{"op":"add","sec":"rodar","text":"..."},{"op":"edit","id":"a1","text":"..."},{"op":"del","id":"b2"}]}');
 
-/** Aprende: pequenas edições no manual a partir de um registro (tarefa, meta, estudo). */
-async function manualLearn(conv, record, why) {
+/** Por que o último manualLearn não gravou nada (para o estudo manual poder dizer). */
+let PB_WHY = '';
+
+/** Aprende: pequenas edições no manual a partir de um registro (tarefa, meta, estudo).
+ *  `apiId`: a API a usar (o estudo passa a mesma que estudou; antes ele estudava com a dos exploradores e
+ *  depois desistia calado aqui, porque só procurava a de fundo). */
+async function manualLearn(conv, record, why, apiId) {
+  PB_WHY = '';
   const key = pbKey(conv);
-  if (!key || S.settings.manual === false) return 0;
-  const p = apiFor('background') || mainApiForChat(conv)?.id;
-  if (!p) return 0;
+  if (!key || S.settings.manual === false) { PB_WHY = L('o manual está desligado ou não há pasta'); return 0; }
+  const p = apiId || apiFor('background') || apiForAll('explorer').find((id) => !apiCooled(id)) || mainApiForChat(conv)?.id;
+  if (!p) { PB_WHY = L('nenhuma API para escrever o manual'); return 0; }
   const pb = pbGet(key);
   const cur = pb.items.map((x) => `[${x.id}] (${x.sec}) ${x.text}`).join('\n') || L('(vazio)');
   const m = { content: '', reasoning: '', tool_calls: [] };
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), 90000);
   try {
-    await streamApi([{ role: 'system', content: PB_SYS }, { role: 'user', content: L('MANUAL ATUAL:\n{0}\n\nREGISTRO ({1}):\n{2}', cur, why, clipText(record, 14000)) }], [], m, ac.signal, () => {}, { _p: p, temperature: 0, max_tokens: 1200, _bg: true, _think: 'off', _timeout: 85000 });
-  } catch { return 0; } finally { clearTimeout(timer); }
-  let j = null;
-  try { j = JSON.parse((String(splitThink(m.content || '').text).match(/\{[\s\S]*\}/) || [''])[0]); } catch { return 0; }
+    await streamApi([{ role: 'system', content: PB_SYS }, { role: 'user', content: L('MANUAL ATUAL:\n{0}\n\nREGISTRO ({1}):\n{2}', cur, why, clipText(record, 14000)) }], [], m, ac.signal, () => {}, { _p: p, temperature: 0, max_tokens: 2500, _bg: true, _think: 'off', _timeout: 85000 });
+  } catch (e) { PB_WHY = L('a API falhou: {0}', String(e?.message || e).slice(0, 160)); return 0; } finally { clearTimeout(timer); }
+  // o JSON pode vir no texto, num bloco ```json, ou (modelo que só "pensou") no raciocínio
+  const pickJson = (t) => {
+    const txt = String(splitThink(t || '').text || '').replace(/```(?:json)?/gi, '');
+    const a = txt.indexOf('{'), b = txt.lastIndexOf('}');
+    if (a < 0 || b <= a) return null;
+    try { return JSON.parse(txt.slice(a, b + 1)); } catch { return null; }
+  };
+  const j = pickJson(m.content) || pickJson(m.reasoning);
+  if (!j) { PB_WHY = m.content || m.reasoning ? L('a resposta da API não veio no formato esperado') : L('a API respondeu vazio'); return 0; }
   let n = 0;
   const fresh = pbGet(key); // pode ter mudado enquanto pensava
   for (const op of (Array.isArray(j?.ops) ? j.ops : []).slice(0, 6)) {
@@ -70,6 +83,7 @@ async function manualLearn(conv, record, why) {
   // o mais velho e menos usado sai quando passa do limite
   if (fresh.items.length > PB_MAX) fresh.items.splice(0, fresh.items.length - PB_MAX);
   if (n) pbPut(key, fresh);
+  else if (!PB_WHY) PB_WHY = L('o modelo não achou nada novo para o manual');
   return n;
 }
 
@@ -155,11 +169,16 @@ async function studyProject(conv, manual = false) {
   drawProcsBadge();
   try {
     const r = await runExplorer({ task: STUDY_TASK, maxSteps: 14 }, tctx, entry.tmsg, apiId);
-    if (r.isError || ac.signal.aborted) return;
+    if (ac.signal.aborted) return;
+    if (r.isError || !String(r.content || '').trim()) {
+      if (manual) toast(L('O estudo não terminou: {0}', clipText(String(r.content || L('o explorador não devolveu relatório')), 200)), 'err');
+      return;
+    }
     const pb = pbGet(key); pb.studied = Date.now(); pbPut(key, pb);
-    const n = await manualLearn(conv || fake, r.content, L('estudo do projeto'));
-    if (n || manual) toast(n ? L('Estudei o projeto: {0} item(ns) no manual.', n) : L('Estudei o projeto: nada novo para o manual.'));
-  } catch { /* parou porque você voltou */ }
+    const n = await manualLearn(conv || fake, r.content, L('estudo do projeto'), apiId);
+    if (n) toast(L('Estudei o projeto: {0} item(ns) no manual.', n));
+    else if (manual) toast(L('Estudei o projeto, mas nada entrou no manual: {0}.', PB_WHY), PB_WHY === L('o modelo não achou nada novo para o manual') ? '' : 'err');
+  } catch (e) { if (manual && !ac.signal.aborted) toast(L('O estudo falhou: {0}', String(e?.message || e)), 'err'); }
   finally { studying = null; entry.state = 'done'; S.studies = (S.studies || []).filter((s) => s !== entry); drawProcsBadge(); }
 }
 

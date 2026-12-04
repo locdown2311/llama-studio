@@ -576,7 +576,9 @@ async function runAgent(conv) {
     if (!Array.isArray(conv.pruned) || bot) conv.pruned = started || bot ? [] : pruneList(conv);
     if (!started || typeof conv.factsNote !== 'string') conv.factsNote = started ? '' : factsNote(conv);
     // manual do projeto: entra no começo da conversa (e de novo depois de uma passagem de bastão)
-    if (typeof conv.manualNote !== 'string') conv.manualNote = manualNote(conv);
+    // e é renovado quando o manual mudou desde então (um item novo, ou o estudo que você mandou fazer):
+    // custa o cache do prompt uma vez, só quando o texto de fato mudou
+    { const mn = manualNote(conv); if (typeof conv.manualNote !== 'string' || (mn && mn !== conv.manualNote)) conv.manualNote = mn; }
     const fetchTools = () => api('/api/tools', { ...sel, skillCatalog: skillCat, skillTools: [...new Set([...sel.skills, ...(conv.usedSkills || [])])], apis: S.settings.apiTools === true, extra: conv.extraTools || [], lazy, eager: eagerList(sel.mcp, conv.auto?.eager || []), full: sel.mcp.filter((n) => mcpLoadOf(n) === 'eager') })
       .then((r) => {
         // numa API, o explore aponta para o multi_explore (a descrição padrão manda chamar explore várias vezes)
