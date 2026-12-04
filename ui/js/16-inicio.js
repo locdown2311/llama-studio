@@ -41,8 +41,6 @@ async function init() {
   $('#results-btn').addEventListener('click', () => { if ($('#ws').classList.contains('hidden')) toggleWs(); setWsTab('results'); });
   $('#export-btn').innerHTML = svg('download');
   $('#export-btn').addEventListener('click', () => togglePop('#pop-export', fillExportPop));
-  $('#ws-newtab').innerHTML = svg('plus');
-  $('#ws-newtab').addEventListener('click', (e) => newTabMenu(e.currentTarget));
   $('#ws-refresh').innerHTML = svg('refresh');
   // abas do painel: ícone sempre, nome só na aba aberta (cabe num painel estreito)
   const WS_TAB_IC = { files: 'folder', activity: 'list', notebook: 'book', artifact: 'eye', results: 'sparkles' };

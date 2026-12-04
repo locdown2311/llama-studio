@@ -12,9 +12,8 @@ function setWsTab(tab) {
   $('#ws-notebook').hidden = tab !== 'notebook';
   if ($('#ws-artifact')) $('#ws-artifact').hidden = tab !== 'artifact';
   if ($('#ws-results')) $('#ws-results').hidden = tab !== 'results';
-  if ($('#ws-extra')) $('#ws-extra').hidden = tab !== 'extra';
   if (tab === 'results') drawResults();
-  if (tab === 'extra') drawExtraTab();
+
   ws.classList.toggle('tab-artifact', tab === 'artifact');
   // a aba Artefato só aparece quando há um artefato aberto (no painel estreito não cabem as quatro)
   ws.classList.toggle('has-art', tab === 'artifact' || !!S.art?.data);
@@ -73,53 +72,6 @@ function drawResults() {
   box.replaceChildren(
     sec(L('Resultados'), res, L('Criar um conteúdo: peça uma página, um documento, uma imagem…'), [L('Pedir um conteúdo'), () => { setEditorText(L('Crie ')); focusEditor(true); }]),
     sec(L('Fontes'), src, L('Anexe arquivos ou conecte aplicativos para a tarefa usar.'), [L('Anexar uma fonte'), () => { $('#plus-btn')?.click(); }]));
-}
-
-/* ------------------------------------------------------------ Nova aba: outra tarefa ou uma página, ao lado */
-function drawExtraTab() {
-  const box = $('#ws-extra');
-  if (!box) return;
-  const x = S.extraTab;
-  if (!x) { box.replaceChildren(h('div.res-empty', null, L('Escolha o que abrir em Nova aba.'))); return; }
-  if (x.kind === 'conv') {
-    const c = S.convs.find((y) => y.id === x.id);
-    if (!c) { box.replaceChildren(h('div.res-empty', null, L('Essa tarefa não existe mais.'))); return; }
-    const msgs = c.messages.filter((m) => (m.role === 'user' && !m.hidden) || (m.role === 'assistant' && splitThink(String(m.content || '')).text.trim()));
-    box.replaceChildren(
-      h('div.extra-head', null, h('b', null, c.title), h('span.spacer'), h('button.btn.sm', { type: 'button', onclick: () => selectConv(c.id) }, L('Abrir'))),
-      h('div.extra-conv', null, ...msgs.slice(-30).map((m) => h('div.extra-msg.' + m.role, null, m.role === 'user' ? h('div.extra-user', null, String(m.content || '').slice(0, 2000)) : h('div.md', { html: md(splitThink(String(m.content)).text.slice(0, 12000)) })))));
-    return;
-  }
-  if (x.kind === 'url') {
-    box.replaceChildren(
-      h('div.extra-head', null, h('span.conv-prev', { title: x.url }, x.url), h('span.spacer'), h('button.btn.sm', { type: 'button', onclick: () => window.open(x.url, '_blank', 'noopener') }, ic('external'), L('Abrir fora'))),
-      h('iframe.extra-frame', { src: x.url, sandbox: 'allow-scripts allow-same-origin allow-forms allow-popups', referrerpolicy: 'no-referrer' }),
-      h('small.muted.extra-note', null, L('Alguns sites não deixam abrir dentro de outro app; se ficar em branco, use Abrir fora.')));
-  }
-}
-
-function setExtraTab(x) {
-  S.extraTab = x;
-  const t = $('#ws-extra-tab');
-  t.hidden = !x;
-  if (x) {
-    const label = x.kind === 'conv' ? (S.convs.find((c) => c.id === x.id)?.title || L('Tarefa')) : (() => { try { return new URL(x.url).hostname; } catch { return x.url; } })();
-    t.replaceChildren(h('span', null, label.slice(0, 22)), h('span.ws-tab-x', { title: L('Fechar a aba'), onclick: (e) => { e.stopPropagation(); setExtraTab(null); setWsTab('files'); } }, '×'));
-    if (document.getElementById('ws').classList.contains('hidden')) toggleWs();
-    setWsTab('extra');
-  }
-}
-
-function newTabMenu(anchor) {
-  const recent = S.convs.filter((c) => !c.botId && c.id !== S.curId && c.messages.length).slice(0, 8);
-  const r = anchor.getBoundingClientRect();
-  const menu = h('div.ctx-menu.newtab-menu', { style: { left: Math.max(8, r.right - 280) + 'px', top: r.bottom + 4 + 'px' } },
-    h('div.pop-head', null, L('Nova aba')),
-    h('button.menu-item', { onclick: async () => { menu.remove(); const u = await promptBox(L('Página da web'), L('Endereço'), 'https://', L('Abrir')); if (u && /^https?:\/\/\S+$/i.test(u.trim())) setExtraTab({ kind: 'url', url: u.trim() }); } }, ic('globe'), L('Página da web…')),
-    recent.length ? h('div.pop-head', null, L('Outra tarefa')) : null,
-    ...recent.map((c) => h('button.menu-item', { onclick: () => { menu.remove(); setExtraTab({ kind: 'conv', id: c.id }); } }, ic('chat'), h('span.mi-main', null, c.title))));
-  document.body.append(menu);
-  setTimeout(() => document.addEventListener('mousedown', function off(e) { if (!menu.contains(e.target)) { menu.remove(); document.removeEventListener('mousedown', off); } }), 0);
 }
 
 let actTimer = 0;
