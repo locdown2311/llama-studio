@@ -209,7 +209,7 @@ async function execTool(name, args, info, tctx, tmsg) {
       const m = OUTSIDE_RE.exec(r.content || '');
       if (!m) break;
       // em segundo plano sem ninguém olhando (modo autônomo sem limites) não para para perguntar
-      const canAsk = tctx.conv && S.settings.askOutside !== false && !(typeof autonomous === 'function' && autonomous(tctx.conv) && S.settings.autoUnlimited !== false);
+      const canAsk = tctx.conv && !tctx.noAskOutside && S.settings.askOutside !== false && !(typeof autonomous === 'function' && autonomous(tctx.conv) && S.settings.autoUnlimited !== false);
       const grant = canAsk ? await outsideGate(name, tctx, tmsg, m[1], m[2]) : null;
       if (!grant) {
         r = { ...r, content: r.content.replace(OUTSIDE_RE, '') + (canAsk ? '\n' + L('O usuário não liberou esse caminho. Não tente chegar nele por outro caminho; siga dentro da pasta de trabalho ou pergunte a ele.') : '') };
