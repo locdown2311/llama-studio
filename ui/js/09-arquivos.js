@@ -23,7 +23,7 @@ function markFresh(p) {
 function renderWsPath() {
   const b = $('#ws-path');
   b.innerHTML = '';
-  b.append(ic('folderOpen'), h('div.ws-path-main', null, h('div.ws-path-name', null, basename(S.ws.path) || S.ws.path), h('div.ws-path-full', null, S.ws.path)), h('span.swap', null, L('Trocar')));
+  b.append(ic('folderOpen'), h('div.ws-path-main', null, h('div.ws-path-name', null, basename(S.ws.path) || S.ws.path), h('div.ws-path-full', null, S.ws.path)), h('span.swap', { html: svg('chev') }));
 }
 
 async function loadDir(rel) {
@@ -202,12 +202,12 @@ function drawMade() {
   box.hidden = false;
   const vals = [...marks.values()];
   const nNew = vals.filter((v) => v.kind === 'new').length; const nEdit = vals.length - nNew;
-  box.append(
-    h('span.made-sum', { title: L('Criados (N) e alterados (A) nesta conversa') }, ic('history'),
-      nNew ? h('b.mk-new', null, `${nNew} ${nNew === 1 ? L('novo') : L('novos')}`) : null,
-      nNew && nEdit ? ' · ' : '',
-      nEdit ? h('b.mk-edit', null, `${nEdit} ${nEdit === 1 ? L('alterado') : L('alterados')}`) : null),
-    h('button.made-btn' + (S.ws.onlyMade ? '.on' : ''), { type: 'button', title: S.ws.onlyMade ? L('Voltar para a árvore inteira') : L('Mostrar só o que esta conversa criou ou alterou'), onclick: () => { S.ws.onlyMade = !S.ws.onlyMade; drawMade(); renderTree(); } }, S.ws.onlyMade ? L('Mostrar tudo') : L('Só estes')));
+  const pick = (v) => { if (S.ws.onlyMade === v) return; S.ws.onlyMade = v; drawMade(); renderTree(); };
+  box.append(h('div.seg', { role: 'tablist' },
+    h('button' + (!S.ws.onlyMade ? '.on' : ''), { type: 'button', title: L('Voltar para a árvore inteira'), onclick: () => pick(false) }, L('Todos')),
+    h('button' + (S.ws.onlyMade ? '.on' : ''), { type: 'button', title: L('Mostrar só o que esta conversa criou ou alterou'), onclick: () => pick(true) }, L('Desta tarefa'),
+      nNew ? h('b.mk-new', { title: L('Criados nesta conversa') }, '+' + nNew) : null,
+      nEdit ? h('b.mk-edit', { title: L('Alterados nesta conversa') }, '~' + nEdit) : null)));
 }
 function madeBadge(mk) {
   const t = mk.kind === 'new' ? (mk.dir ? L('Pasta criada nesta conversa') : L('Criado nesta conversa')) + (mk.n > 1 ? L(' e alterado {0}x', mk.n - 1) : '') : L('Alterado nesta conversa{0}', mk.n > 1 ? L(' ({0}x)', mk.n) : '');
@@ -272,7 +272,7 @@ async function buildLevel(parent, rel, depth) {
     const open = it.dir && S.ws.expanded.has(r);
     const ft = ftype(it.name, it.dir);
     const node = h('div.node' + (it.dir ? '.dir' : '') + (open ? '.open' : '') + (S.ws.selected === r ? '.sel' : ''),
-      { style: { paddingLeft: 6 + depth * 14 + 'px' }, title: it.path, dataset: { rel: r, abs: it.path } },
+      { style: { paddingLeft: 6 + depth * 14 + 'px', '--d': depth }, title: it.path, dataset: { rel: r, abs: it.path } },
       h('span', { html: svg('chev', 'tw' + (it.dir ? '' : ' blank')), style: { display: 'contents' } }),
       h('span', { html: svg(it.dir ? (open ? 'folderOpen' : 'folder') : ft.icon, 'fi'), style: { display: 'contents', '--c': ft.color } }),
       h('span.nm', null, it.name),

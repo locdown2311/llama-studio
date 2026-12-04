@@ -3650,4 +3650,8 @@ const I18N_EN = {
   "Resultados e fontes": "Results and sources",
   "Maximizar": "Maximize",
   "Minimizar": "Minimize",
+  "Todos": "All",
+  "Desta tarefa": "This task",
+  "Criados nesta conversa": "Created in this chat",
+  "Alterados nesta conversa": "Changed in this chat",
 };

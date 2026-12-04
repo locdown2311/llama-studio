@@ -307,6 +307,28 @@ function initSideResize() {
   handle?.addEventListener('dblclick', () => { store.set('sideW', 0); document.documentElement.style.removeProperty('--side-w'); });
 }
 
+/** Largura do painel da direita: arraste a borda esquerda (duplo clique volta ao padrão). */
+function initWsResize() {
+  const handle = $('#ws-resize');
+  const w0 = store.get('wsW', 0);
+  if (w0) document.documentElement.style.setProperty('--ws-w', w0 + 'px');
+  handle?.addEventListener('pointerdown', (e) => {
+    if (MQ_WS.matches) return;
+    e.preventDefault();
+    handle.setPointerCapture(e.pointerId);
+    document.body.classList.add('side-resizing');
+    const move = (ev) => {
+      const w = Math.max(260, Math.min(Math.round(innerWidth * 0.5), Math.round(innerWidth - ev.clientX)));
+      document.documentElement.style.setProperty('--ws-w', w + 'px');
+      store.set('wsW', w);
+    };
+    const up = () => { handle.removeEventListener('pointermove', move); handle.removeEventListener('pointerup', up); document.body.classList.remove('side-resizing'); };
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', up);
+  });
+  handle?.addEventListener('dblclick', () => { store.set('wsW', 0); document.documentElement.style.removeProperty('--ws-w'); });
+}
+
 function toggleSide(open) { S.sideDrawer = open ?? !S.sideDrawer; if (S.sideDrawer) S.wsDrawer = false; applyLayout(); }
 function closeDrawers() { if (S.sideDrawer || S.wsDrawer) { S.sideDrawer = false; S.wsDrawer = false; applyLayout(); } }
 
