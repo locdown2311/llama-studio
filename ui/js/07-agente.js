@@ -1008,6 +1008,14 @@ function finishRun(conv, ac, forced) {
     for (const [id, fn] of S.approvals) if (asked.has(id)) { S.approvals.delete(id); fn('deny'); }
     updateBusy();
     conv.updatedAt = Date.now();
+    // primeira vitória (Primeiros passos): a conversa guiada recebeu a primeira resposta com texto
+    if (!ac.signal.aborted && !forced && conv.firstWin && !store.get("firstWinDone")) {
+      const said = [...conv.messages].reverse().find((m) => m.role === "assistant" && typeof m.content === "string" && splitThink(m.content).text.trim());
+      if (said) {
+        store.set("firstWinDone", true);
+        toast(L("Primeira vitória! O studio explicou sua pasta. Agora é só pedir do seu jeito."));
+      }
+    }
     saveConvs(); renderConvList();
     if (conv.id === S.curId) { renderMessages(false); renderComposer(); renderChatTitle(); }
     else if (!conv.queue?.length && !conv.messages.some((m) => m.role === 'error' && m === conv.messages[conv.messages.length - 1])) toast(L('"{0}" terminou de responder', conv.title));

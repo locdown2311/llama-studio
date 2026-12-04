@@ -124,6 +124,20 @@ sempre em português e custo em toda mensagem, inclusive robôs.
    mantém o Editar (`editFrom`, apaga as mensagens seguintes); a alternativa
    (correção como nova mensagem, sem apagar nada) foi descartada.
 
+## Primeira vitória — feita neste branch
+
+- Passo novo nos "Primeiros passos" (`ui/js/02-conversas.js`): "Ver o
+  studio explicar sua pasta" — um clique abre uma conversa nova com um
+  pedido pronto e só de leitura (o studio explica a pasta de trabalho) e
+  envia. Sem modelo, leva para escolher um; sem pasta, leva para escolher
+  uma.
+- O passo só aparece para quem ainda não teve resposta do modelo; quem já
+  usa o studio não o vê (a vitória por conta própria conta). Respeita
+  "Dispensar" e some quando tudo termina, como os outros passos.
+- Quando a conversa guiada recebe a primeira resposta com texto
+  (`finishRun` em `ui/js/07-agente.js`), o passo é marcado como feito
+  (`store firstWinDone`) e aparece a celebração ("Primeira vitória!").
+
 ## Segurança
 
 Nada aqui mexe no auditor, nos checkpoints, nas aprovações ou no

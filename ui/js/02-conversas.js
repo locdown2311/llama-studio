@@ -747,18 +747,23 @@ function priorityBox(box) {
 }
 
 /* ------------------------------------------------------------ Primeiros passos (pé da barra)
-   Cinco coisas que mostram o studio a quem chega; cada uma se marca sozinha quando acontece. Some ao terminar ou
+   Coisas que mostram o studio a quem chega; cada uma se marca sozinha quando acontece. Some ao terminar ou
    com "Dispensar". */
 let GS_TG = null;
 function gettingSteps() {
   const usedModel = S.convs.some((c) => !c.botId && c.messages.some((m) => m.role === "assistant"));
-  return [
+  const firstWinDone = store.get("firstWinDone", false);
+  const steps = [
     { t: L("Escolher um modelo"), sub: L("Um modelo no PC ou uma API (Groq, NVIDIA…)"), done: !!S.models?.models?.length, go: () => openSettings("api") },
     { t: L("Fazer o primeiro pedido"), sub: L("Peça qualquer coisa na tela inicial"), done: usedModel, go: () => { newConv(); setView("chat"); focusEditor(true); } },
+    { t: L("Ver o studio explicar sua pasta"), sub: L("Sua primeira vitória: um pedido pronto, só de leitura"), done: firstWinDone, go: () => startFirstWin(), firstWin: true },
     { t: L("Escolher a pasta de trabalho"), sub: L("Onde o studio lê e salva arquivos"), done: !!S.projects.length || (S.info?.recentWorkspaces || []).length > 1 || !!store.get("wsChosen", false), go: () => { newConv(); setView("chat"); setTimeout(() => $(".home-chip")?.click(), 100); } },
     { t: L("Criar um robô"), sub: L("Um ajudante que trabalha sozinho no horário dele"), done: !!(S.bots || []).length, go: () => { setView("bots"); botNewDialog(); } },
     { t: L("Falar com o studio pelo celular"), sub: L("Telegram ou a nuvem"), done: !!GS_TG || !!S.info?.cloud, go: () => { setView("bots"); telegramDialog(); } },
   ];
+  // quem já usa o studio e nunca fez a vitória guiada já teve a primeira vitória por conta própria: o passo some
+  if (usedModel && !firstWinDone) return steps.filter((s) => !s.firstWin);
+  return steps;
 }
 
 function drawGettingStarted() {
@@ -779,6 +784,21 @@ function drawGettingStarted() {
       ...steps.map((x) => h("button.gs-item" + (x.done ? ".done" : ""), { type: "button", onclick: () => { S.gsOpen = false; x.go(); drawGettingStarted(); } },
         h("span.gs-box", { html: x.done ? svg("check") : "" }), h("span.conv-text", null, h("span.conv-name", null, x.t), h("span.conv-prev", null, x.sub)))),
       h("button.gs-hide", { type: "button", onclick: () => { store.set("gsHide", true); drawGettingStarted(); } }, L("Dispensar"))) : null);
+}
+
+/* Primeira vitória (Primeiros passos): uma conversa nova com um pedido
+   pronto e só de leitura — o studio explica a pasta de trabalho. Sem
+   modelo, leva para escolher um; sem pasta, leva para escolher uma. */
+async function startFirstWin() {
+  if (!S.models?.models?.length) { openSettings("api"); toast(L("Escolha um modelo primeiro — depois eu te mostro a primeira vitória.")); return; }
+  const dir = wsOf(cur());
+  if (!dir) { newConv(); setView("chat"); setTimeout(() => $(".home-chip")?.click(), 100); return; }
+  const c = newConv(projectOf(cur())?.id);
+  c.firstWin = true;
+  setView("chat");
+  const nome = dir.split(/[\\/]/).filter(Boolean).pop() || dir;
+  const texto = L("Explique o que tem na pasta de trabalho \"{0}\": o que é cada coisa que você encontrar aí e o que dá para fazer com ela. Só leia os arquivos, não mude nada.", nome);
+  setTimeout(() => { setEditorText(texto); send().catch((e) => toast(String(e?.message || e), "err")); }, 100);
 }
 
 /** A palavra de estado da conversa na lista: rodando, esperando você, pronta (terminou e você não viu), erro. */
