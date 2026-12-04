@@ -554,13 +554,21 @@ function coordMsgDialog(conv, t) {
    edições"); o passo a passo, em português, fica a um clique. Atualiza sozinho enquanto a tarefa roda. */
 const COORD_MODAL_OPEN = new Set();
 let COORD_MODAL_DRAW = null;
+/** Recria o conteúdo do modal da tarefa preservando a rolagem: a do corpo e a de cada lista
+   de passos (`.cv-steps`, uma por tentativa). Sem isso, o redesenho de 1,5 s enquanto a tarefa
+   roda jogava a lista de passos de volta para o começo. */
+function coordRebuild(box, conv, t) {
+  const body = box.closest('.modal-body');
+  const keepScroll = body?.scrollTop;
+  const keepSteps = [...box.querySelectorAll('.cv-steps')].map((el) => el.scrollTop);
+  box.replaceChildren(...coordTaskBody(conv, t).filter(Boolean));
+  if (keepScroll != null && body) body.scrollTop = keepScroll;
+  [...box.querySelectorAll('.cv-steps')].forEach((el, i) => { if (keepSteps[i] != null) el.scrollTop = keepSteps[i]; });
+}
+
 function coordTaskModal(conv, t) {
   const box = h('div.cv-modal');
-  const draw = () => {
-    const keepScroll = box.closest('.modal-body')?.scrollTop;
-    box.replaceChildren(...coordTaskBody(conv, t).filter(Boolean));
-    if (keepScroll != null) box.closest('.modal-body').scrollTop = keepScroll;
-  };
+  const draw = () => coordRebuild(box, conv, t);
   draw();
   let timer = null;
   COORD_MODAL_DRAW = draw;
@@ -604,7 +612,7 @@ function coordTaskBody(conv, t) {
       ? h('div', null, h('div.md', { html: md(s) }), h('button.link.small', { type: 'button', onclick: () => { COORD_MODAL_OPEN.delete(t.id + ':' + k); coordRedraw(); } }, L('mostrar menos')))
       : h('div', null, h('div.md.cv-clip', { html: md(s.slice(0, max) + '…') }), h('button.link.small', { type: 'button', onclick: () => { COORD_MODAL_OPEN.add(t.id + ':' + k); coordRedraw(); } }, L('mostrar tudo')));
   };
-  const coordRedraw = () => { const b = document.querySelector('.modal .cv-modal'); if (b) b.replaceChildren(...coordTaskBody(conv, t).filter(Boolean)); };
+  const coordRedraw = () => { const b = document.querySelector('.modal .cv-modal'); if (b) coordRebuild(b, conv, t); };
   const mail = (conv.coord.mail || []).filter((x) => x.from === t.id || x.to === t.id || x.from === t.id + '-rev');
   const nowSub = work.find((s) => s.status === 'running') || revs.find((s) => s.status === 'running');
   const stepRow = (st) => h('div.cv-step-row.s-' + st.status, { title: st.name },
