@@ -160,6 +160,17 @@ sempre em português e custo em toda mensagem, inclusive robôs.
   (correção). Os sinais do texto do pedido são derivados da análise em
   `sinais_da_analise` e registrados dentro da própria `/api/inteligencia`.
 
+## Busca web — feita neste branch
+
+- **Fallback em tiers + Wikipedia** (`src/web.rs::search`): tier 0 é o
+  provedor configurado (Brave com chave ou SearXNG próprio); tier 1 é
+  DuckDuckGo + Bing em paralelo; tier 2, só se tudo falhar ou vier fraco,
+  é a API da Wikipedia (só texto, quase nunca bloqueia). Cada motor tem no
+  máximo 10 s (`ENGINE_TIMEOUT`); a desduplicação por URL (`merge`) vale
+  entre os tiers, e o campo `engine` da resposta lista os motores que
+  contribuíram. Quando só a Wikipedia responde, o texto avisa que os
+  resultados são enciclopédicos.
+
 ## Segurança
 
 Nada aqui mexe no auditor, nos checkpoints, nas aprovações ou no

@@ -2,8 +2,10 @@
 //! texto de uma página. Tudo pelo servidor, como as outras IAs fazem: nada de janela abrindo, e os links aparecem
 //! no chat para quem quiser conferir.
 //!
-//! Buscador: DuckDuckGo (sem chave) e, se ele recusar, o Bing. Com chave do Brave Search ou um SearXNG próprio
-//! (Configurações › Ferramentas), usa esses.
+//! Buscadores em cascata (tiers): com chave do Brave Search ou um SearXNG próprio (Configurações ›
+//! Ferramentas), usa esses primeiro; senão DuckDuckGo + Bing em paralelo; se tudo falhar ou vier fraco,
+//! a API da Wikipedia (só texto, quase nunca bloqueia). Cada motor tem no máximo 10 s: um motor
+//! lento ou bloqueado não come o orçamento da busca inteira.
 
 use crate::app::App;
 use serde_json::{json, Value};
@@ -12,6 +14,8 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
+
+/// Tempo máximo por motor de busca: um motor lento ou bloqueado não come o orçamento da busca inteira.
 
 #[derive(Default)]
 pub struct Hit {
@@ -219,7 +223,7 @@ async fn ddg(app: &App, q: &str, pt: bool) -> Result<Vec<Hit>, String> {
     // região só quando a pergunta é em português: forçar "br-pt" numa busca técnica em inglês traz páginas brasileiras
     // que mal têm a ver com as palavras-chave
     let kl = if pt { "br-pt" } else { "wt-wt" };
-    let (st, _, html) = get_text(app, &format!("https://html.duckduckgo.com/html/?q={}&kl={kl}", enc(q)), 20).await?;
+    let (st, _, html) = get_text(app, &format!("https://html.duckduckgo.com/html/?q={}&kl={kl}", enc(q)), ENGINE_TIMEOUT).await?;
     if st != 200 {
         return Err(format!("DuckDuckGo {st}"));
     }
@@ -252,7 +256,7 @@ fn parse_ddg(html: &str) -> Vec<Hit> {
 
 async fn bing(app: &App, q: &str, pt: bool) -> Result<Vec<Hit>, String> {
     let lang = if pt { "&setlang=pt-BR&cc=BR" } else { "&setlang=en" };
-    let (st, _, html) = get_text(app, &format!("https://www.bing.com/search?q={}{lang}", enc(q)), 20).await?;
+    let (st, _, html) = get_text(app, &format!("https://www.bing.com/search?q={}{lang}", enc(q)), ENGINE_TIMEOUT).await?;
     if st != 200 {
         return Err(format!("Bing {st}"));
     }
@@ -290,7 +294,7 @@ async fn brave(app: &App, key: &str, q: &str, n: usize) -> Result<Vec<Hit>, Stri
         .get(format!("https://api.search.brave.com/res/v1/web/search?q={}&count={n}", enc(q)))
         .header("X-Subscription-Token", key)
         .header("Accept", "application/json")
-        .timeout(Duration::from_secs(20))
+        .timeout(Duration::from_secs(ENGINE_TIMEOUT))
         .send()
         .await
         .map_err(|e| e.to_string())?;
@@ -308,7 +312,7 @@ async fn brave(app: &App, key: &str, q: &str, n: usize) -> Result<Vec<Hit>, Stri
 }
 
 async fn searxng(app: &App, base: &str, q: &str) -> Result<Vec<Hit>, String> {
-    let r = client(app).get(format!("{}/search?q={}&format=json", base.trim_end_matches('/'), enc(q))).timeout(Duration::from_secs(20)).send().await.map_err(|e| e.to_string())?;
+    let r = client(app).get(format!("{}/search?q={}&format=json", base.trim_end_matches('/'), enc(q))).timeout(Duration::from_secs(ENGINE_TIMEOUT)).send().await.map_err(|e| e.to_string())?;
     let v: Value = serde_json::from_slice(&r.bytes().await.map_err(|e| e.to_string())?).map_err(|e| LF!("SearXNG não devolveu JSON (ative format=json no settings.yml): {e}", "SearXNG did not return JSON (enable format=json in settings.yml): {e}"))?;
     Ok(v["results"].as_array().into_iter().flatten().map(|x| Hit {
         title: x["title"].as_str().unwrap_or("").to_string(),
@@ -316,6 +320,37 @@ async fn searxng(app: &App, base: &str, q: &str) -> Result<Vec<Hit>, String> {
         snippet: x["content"].as_str().unwrap_or("").to_string(),
         image: x["thumbnail"].as_str().or(x["img_src"].as_str()).unwrap_or("").to_string(),
     }).collect())
+}
+
+/// Último recurso: a API de busca da Wikipedia (só texto, sem raspar HTML). Devolve no máximo `n`
+/// resultados; quando é a única fonte, o texto da busca avisa que são só enciclopédicos.
+async fn wikipedia(app: &App, q: &str, pt: bool, n: usize) -> Result<Vec<Hit>, String> {
+    let lang = if pt { "pt" } else { "en" };
+    let r = client(app)
+        .get(format!("https://{lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch={}&srlimit={n}&srprop=snippet&format=json", enc(q)))
+        .header("Accept", "application/json")
+        .timeout(Duration::from_secs(ENGINE_TIMEOUT))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    let st = r.status().as_u16();
+    let v: Value = serde_json::from_slice(&r.bytes().await.map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    if st != 200 {
+        return Err(format!("Wikipedia {st}"));
+    }
+    Ok(parse_wikipedia(&v, lang))
+}
+
+fn parse_wikipedia(v: &Value, lang: &str) -> Vec<Hit> {
+    v["query"]["search"].as_array().into_iter().flatten().map(|x| {
+        let title = x["title"].as_str().unwrap_or("");
+        Hit {
+            title: title.to_string(),
+            url: format!("https://{lang}.wikipedia.org/wiki/{}", title.replace(' ', "_")),
+            snippet: strip_tags(x["snippet"].as_str().unwrap_or("")),
+            ..Default::default()
+        }
+    }).collect()
 }
 
 /// A pergunta parece português? (acentos ou palavras comuns) — decide a região do buscador.
@@ -405,15 +440,16 @@ pub async fn search(app: &App, args: &Value) -> Result<(String, Value), String> 
     let pt = looks_pt(&q);
     let mut used = String::new();
     let mut errs = vec![];
+    let (kw, phrases) = keywords(&q);
+    let weak = |v: &[Hit]| v.iter().take(5).filter(|h| relevance(h, &kw, &phrases) >= 0.5).count() < 2;
+    // tier 0: provedor configurado (Brave com chave ou SearXNG próprio)
     let mut hits = match cfg.provider.as_str() {
         "brave" if !cfg.key.is_empty() => { used = "brave".into(); brave(app, &cfg.key, &q, n.max(10)).await.unwrap_or_else(|e| { errs.push(e); vec![] }) }
         "searxng" if !cfg.url.is_empty() => { used = "searxng".into(); searxng(app, &cfg.url, &q).await.unwrap_or_else(|e| { errs.push(e); vec![] }) }
         _ => vec![],
     };
-    let (kw, phrases) = keywords(&q);
-    let weak = |v: &[Hit]| v.iter().take(5).filter(|h| relevance(h, &kw, &phrases) >= 0.5).count() < 2;
+    // tier 1: DuckDuckGo e Bing ao mesmo tempo, juntos — um cobre o que o outro erra
     if hits.is_empty() || weak(&hits) {
-        // sem chave: DuckDuckGo e Bing ao mesmo tempo, juntos — um cobre o que o outro erra
         let (d, b) = tokio::join!(ddg(app, &q, pt), bing(app, &q, pt));
         let d = d.unwrap_or_else(|e| { errs.push(e); vec![] });
         let b = b.unwrap_or_else(|e| { errs.push(e); vec![] });
@@ -423,6 +459,14 @@ pub async fn search(app: &App, args: &Value) -> Result<(String, Value), String> 
         if !b.is_empty() { names.push("bing".into()); }
         used = names.join("+");
         hits = merge(merge(hits, d), b);
+    }
+    // tier 2: último recurso, a API da Wikipedia (nunca raspa HTML e quase nunca bloqueia)
+    if hits.is_empty() || weak(&hits) {
+        let w = wikipedia(app, &q, pt, n.max(10)).await.unwrap_or_else(|e| { errs.push(e); vec![] });
+        if !w.is_empty() {
+            used = if used.is_empty() { "wikipedia".into() } else { format!("{used}+wikipedia") };
+            hits = merge(hits, w);
+        }
     }
     if hits.is_empty() {
         return Err(if errs.is_empty() { LF!("Nada encontrado para \"{q}\".", "Nothing found for \"{q}\".") } else { LF!("A pesquisa falhou: {}", "The search failed: {}", errs.join("; ")) });
@@ -441,13 +485,14 @@ pub async fn search(app: &App, args: &Value) -> Result<(String, Value), String> 
     scored.truncate(n);
     let low = scored.iter().filter(|x| x.0 >= 0.5).count() < 2;
     let hits: Vec<Hit> = scored.into_iter().map(|x| x.2).collect();
+    let wiki_note = if used == "wikipedia" { L!("\n\nSó a Wikipedia respondeu: os resultados abaixo são enciclopédicos. Para notícias e fatos recentes, tente de novo mais tarde.", "\n\nOnly Wikipedia answered: the results below are encyclopedic. For news and recent facts, try again later.") } else { String::new() };
     let text = hits.iter().enumerate().map(|(i, h)| format!("[{}] {}\n{}\n{}", i + 1, h.title, h.url, h.snippet)).collect::<Vec<_>>().join("\n\n");
     let tip = if low {
         L!("\n\nAtenção: poucos resultados têm as palavras-chave. Reformule com menos palavras e os termos exatos (nome do produto, versão, mensagem de erro entre aspas), em inglês se for assunto técnico, ou use site:dominio.com.", "\n\nNote: few results contain the keywords. Rephrase with fewer words and the exact terms (product name, version, error message in quotes), in English for technical topics, or use site:domain.com.")
     } else {
         ""
     };
-    let text = format!("{}{}\n\n{}", text, tip, L!("Para ler uma página, use web_fetch com a URL. Ao responder, cite as fontes como [título](url).", "To read a page, use web_fetch with the URL. When answering, cite sources as [title](url)."));
+    let text = format!("{}{}{}\n\n{}", text, tip, wiki_note, L!("Para ler uma página, use web_fetch com a URL. Ao responder, cite as fontes como [título](url).", "To read a page, use web_fetch with the URL. When answering, cite sources as [title](url)."));
     let data = json!({ "query": q, "engine": used, "results": hits.iter().map(|h| { let mut o = json!({"title": h.title, "url": h.url, "snippet": h.snippet}); if !h.image.is_empty() { o["image"] = json!(h.image); } o }).collect::<Vec<_>>() });
     Ok((text, data))
 }
@@ -525,6 +570,15 @@ mod t {
         let (kw, _) = keywords("go generics tutorial");
         let g = Hit { title: "Google Fonts".into(), url: "https://google.com".into(), snippet: "".into(), ..Default::default() };
         assert!(relevance(&g, &kw, &[]) < 0.34);
+    }
+    #[test]
+    fn wikipedia_parseia_a_api() {
+        let v: serde_json::Value = serde_json::from_str(r#"{"query":{"search":[{"title":"Llama (genus)","snippet":"The <span class=\"searchmatch\">llama</span> is a domesticated South American camelid."},{"title":"LLaMA","snippet":"LLaMA is a family of large language models."}]}}"#).unwrap();
+        let h = super::parse_wikipedia(&v, "en");
+        assert_eq!(h.len(), 2);
+        assert_eq!(h[0].url, "https://en.wikipedia.org/wiki/Llama_(genus)");
+        assert_eq!(h[0].snippet, "The llama is a domesticated South American camelid.");
+        assert!(super::parse_wikipedia(&serde_json::json!({}), "pt").is_empty());
     }
     #[test]
     fn html_vira_texto() {
