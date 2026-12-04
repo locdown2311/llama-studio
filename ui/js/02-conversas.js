@@ -2495,6 +2495,7 @@ function renderMessages(onlyLast) {
   if (!conv || !conv.messages.length) {
     box.innerHTML = "";
     box.append(renderEmpty());
+    coordTick();
     drawActivitySoon();
     return;
   }
