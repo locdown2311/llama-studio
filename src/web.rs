@@ -16,6 +16,7 @@ use std::time::Duration;
 const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
 
 /// Tempo máximo por motor de busca: um motor lento ou bloqueado não come o orçamento da busca inteira.
+const ENGINE_TIMEOUT: u64 = 10;
 
 #[derive(Default)]
 pub struct Hit {
@@ -553,7 +554,7 @@ pub async fn search(app: &App, args: &Value) -> Result<(String, Value), String> 
     // nada a ver — mas nunca esvazia a lista (ver `ordenar`)
     let hits = ordenar(hits, &kw, &phrases, fresh, n);
     let low = hits.iter().filter(|h| relevance(h, &kw, &phrases, fresh) >= 0.5).count() < 2;
-    let wiki_note = if used == "wikipedia" { L!("\n\nSó a Wikipedia respondeu: os resultados abaixo são enciclopédicos. Para notícias e fatos recentes, tente de novo mais tarde.", "\n\nOnly Wikipedia answered: the results below are encyclopedic. For news and recent facts, try again later.") } else { String::new() };
+    let wiki_note = if used == "wikipedia" { L!("\n\nSó a Wikipedia respondeu: os resultados abaixo são enciclopédicos. Para notícias e fatos recentes, tente de novo mais tarde.", "\n\nOnly Wikipedia answered: the results below are encyclopedic. For news and recent facts, try again later.") } else { "" };
     let text = hits.iter().enumerate().map(|(i, h)| format!("[{}] {}\n{}\n{}", i + 1, h.title, h.url, h.snippet)).collect::<Vec<_>>().join("\n\n");
     let tip = if low {
         L!("\n\nAtenção: poucos resultados têm as palavras-chave. Reformule com menos palavras e os termos exatos (nome do produto, versão, mensagem de erro entre aspas), em inglês se for assunto técnico, ou use site:dominio.com.", "\n\nNote: few results contain the keywords. Rephrase with fewer words and the exact terms (product name, version, error message in quotes), in English for technical topics, or use site:domain.com.")
