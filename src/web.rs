@@ -492,7 +492,7 @@ pub async fn search(app: &App, args: &Value) -> Result<(String, Value), String> 
     } else {
         ""
     };
-    let text = format!("{}{}{}\n\n{}", text, tip, wiki_note, L!("Para ler uma página, use web_fetch com a URL. Ao responder, cite as fontes como [título](url).", "To read a page, use web_fetch with the URL. When answering, cite sources as [title](url)."));
+    let text = format!("{}{}{}\n\n{}", text, tip, wiki_note, L!("IMPORTANTE: estes são só trechos curtos. Antes de responder, leia com web_fetch as páginas que importam e responda com base no conteúdo delas, citando as fontes como [título](url). Não responda só com os trechos.", "IMPORTANT: these are only short snippets. Before answering, read the pages that matter with web_fetch and answer based on their content, citing sources as [title](url). Do not answer from the snippets alone."));
     let data = json!({ "query": q, "engine": used, "results": hits.iter().map(|h| { let mut o = json!({"title": h.title, "url": h.url, "snippet": h.snippet}); if !h.image.is_empty() { o["image"] = json!(h.image); } o }).collect::<Vec<_>>() });
     Ok((text, data))
 }

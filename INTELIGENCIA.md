@@ -170,6 +170,11 @@ sempre em português e custo em toda mensagem, inclusive robôs.
   entre os tiers, e o campo `engine` da resposta lista os motores que
   contribuíram. Quando só a Wikipedia responde, o texto avisa que os
   resultados são enciclopédicos.
+- **Empurrar o modelo a ler a página**: o texto que `search` devolve e
+  a descrição da ferramenta `web_search` (`src/tools.rs`) agora dizem
+  com todas as letras que os trechos não bastam — é para ler as páginas
+  com `web_fetch` e responder com base no conteúdo lido, citando as
+  fontes. Sem mudar o comportamento da busca em si.
 
 ## Segurança
 
