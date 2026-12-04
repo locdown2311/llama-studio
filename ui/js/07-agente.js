@@ -457,11 +457,19 @@ async function runAgent(conv) {
     // memória relevante; vai como nota na mensagem do usuário, não no prompt
     // de sistema (o prompt precisa ficar estável para o cache do servidor).
     // Comandos (/meta, /goal, /spec) não passam por aqui: já têm fluxo próprio.
-    if (lastUserMsg && !lastUserMsg.inteligenciaNote && !lastUserMsg.goal && !/^\s*\/(meta|goal|spec|coordenar)\b/i.test(userContent(lastUserMsg))) {
+    if (lastUserMsg && !lastUserMsg.inteligencia && !lastUserMsg.goal && !/^\s*\/(meta|goal|spec|coordenar)\b/i.test(userContent(lastUserMsg))) {
       try {
         const proj = projectOf(conv);
         const r = await api('/api/inteligencia', { texto: userContent(lastUserMsg), projeto: proj?.id || 'global' });
         if (r?.bloco) lastUserMsg.inteligenciaNote = r.bloco;
+        // "Entendi assim" (parte 2 item 4): guarda também o objeto estruturado
+        // para a interface mostrar. A nota já foi para o modelo; o bloco
+        // aparece no próximo redesenho (a assinatura do bloco mudou).
+        if (r) {
+          lastUserMsg.inteligencia = { resumo: r.resumo, reescrita: r.reescrita, confianca: r.confianca,
+            perguntas: r.perguntas || [], suposicoes: r.suposicoes || [] };
+          scheduleRender();
+        }
       } catch { /* sem o bloco, a mensagem segue normal */ }
     }
     const base = started && Array.isArray(conv.skillBase) ? conv.skillBase.filter((id) => sel.skills.includes(id)) : sel.skills.slice();

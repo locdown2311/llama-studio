@@ -1763,6 +1763,7 @@ async fn inteligencia(State(app): S, b: Bytes) -> Res {
     ok(json!({
         "bloco": bloco,
         "resumo": resumo,
+        "reescrita": analise.reescrita,
         "confianca": analise.confianca,
         "perguntas": analise.perguntas,
         "suposicoes": analise.suposicoes,
