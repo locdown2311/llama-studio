@@ -388,8 +388,61 @@ fn keywords(q: &str) -> (Vec<String>, Vec<String>) {
     (kw, phrases)
 }
 
-/// Quanto o resultado tem a ver com a pergunta: fração das palavras-chave no título/link/trecho (título vale mais).
-fn relevance(h: &Hit, kw: &[String], phrases: &[String]) -> f32 {
+/// Ano atual (UTC), sem dependência de data: dias desde a época -> data civil (algoritmo de Hinnant).
+fn current_year() -> i64 {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) as i64;
+    let z = secs.div_euclid(86400) + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z.rem_euclid(146097);
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    if m <= 2 { y + 1 } else { y }
+}
+
+/// A pergunta pede atualidade? (ano atual/anterior, "hoje", "recente", "notícias"...)
+fn wants_fresh(q: &str) -> bool {
+    let f = fold(q);
+    let y = current_year();
+    if f.split(|c: char| !c.is_alphanumeric()).any(|w| w == y.to_string() || w == (y - 1).to_string()) {
+        return true;
+    }
+    const W: &[&str] = &["hoje", "agora", "atual", "atuais", "recente", "recentes", "ultimas", "ultimos", "noticias", "news", "lancamento"];
+    f.split(|c: char| !c.is_alphanumeric()).any(|w| W.contains(&w))
+}
+
+/// O texto menciona o ano atual ou o anterior (como ano isolado, não parte de outro número)?
+fn mentions_recent_year(text: &str, year: i64) -> bool {
+    let f = fold(text);
+    let (a, b) = (year.to_string(), (year - 1).to_string());
+    f.split(|c: char| !c.is_alphanumeric()).any(|w| w == a || w == b)
+}
+
+/// Domínio com autoridade para o assunto (enciclopédia, código-fonte, documentação oficial).
+fn authority_bonus(url: &str) -> f32 {
+    let host = url.split("://").nth(1).unwrap_or(url).split('/').next().unwrap_or("").trim_start_matches("www.").to_lowercase();
+    if host.ends_with("wikipedia.org")
+        || host == "github.com"
+        || host.ends_with("github.io")
+        || host.starts_with("docs.")
+        || host == "developer.mozilla.org"
+        || host == "learn.microsoft.com"
+        || host == "docs.python.org"
+        || host == "docs.rs"
+        || host == "stackoverflow.com"
+    {
+        0.1
+    } else {
+        0.0
+    }
+}
+
+/// Quanto o resultado tem a ver com a pergunta: fração das palavras-chave no título/link/trecho
+/// (título vale mais), mais um empurrão pequeno por autoridade do domínio e, quando a pergunta
+/// pede atualidade, por mencionar o ano atual/anterior. Nunca passa de 1,0.
+fn relevance(h: &Hit, kw: &[String], phrases: &[String], fresh: bool) -> f32 {
     if kw.is_empty() {
         return 1.0;
     }
@@ -406,7 +459,31 @@ fn relevance(h: &Hit, kw: &[String], phrases: &[String]) -> f32 {
             r *= 0.4;
         }
     }
-    r
+    r += authority_bonus(&h.url);
+    if fresh && mentions_recent_year(&format!("{} {}", h.title, h.snippet), current_year()) {
+        r += 0.1;
+    }
+    r.min(1.0)
+}
+
+/// Reordena pela relevância (estável: empate mantém a ordem do buscador) e descarta o que não
+/// tem nada a ver — mas nunca esvazia a lista: pergunta de nicho com poucos termos fica com os
+/// 3 melhores mesmo abaixo do corte (antes ficava com todos os fracos).
+fn ordenar(hits: Vec<Hit>, kw: &[String], phrases: &[String], fresh: bool, n: usize) -> Vec<Hit> {
+    let mut scored: Vec<(f32, usize, Hit)> = hits.into_iter().enumerate().map(|(i, h)| (relevance(&h, kw, phrases, fresh), i, h)).collect();
+    scored.sort_by(|a, b| {
+        let ka = (a.0 * 4.0).round() as i32; // faixas, para não bagunçar a ordem do buscador por diferenças pequenas
+        let kb = (b.0 * 4.0).round() as i32;
+        kb.cmp(&ka).then(a.1.cmp(&b.1))
+    });
+    let good = scored.iter().filter(|x| x.0 >= 0.34).count();
+    if good >= 3 {
+        scored.retain(|x| x.0 >= 0.34);
+    } else {
+        scored.truncate(3);
+    }
+    scored.truncate(n);
+    scored.into_iter().map(|x| x.2).collect()
 }
 
 /// Junta duas listas alternando (mantém a ordem de cada buscador) e tira repetidos.
@@ -441,7 +518,8 @@ pub async fn search(app: &App, args: &Value) -> Result<(String, Value), String> 
     let mut used = String::new();
     let mut errs = vec![];
     let (kw, phrases) = keywords(&q);
-    let weak = |v: &[Hit]| v.iter().take(5).filter(|h| relevance(h, &kw, &phrases) >= 0.5).count() < 2;
+    let fresh = wants_fresh(&q);
+    let weak = |v: &[Hit]| v.iter().take(5).filter(|h| relevance(h, &kw, &phrases, fresh) >= 0.5).count() < 2;
     // tier 0: provedor configurado (Brave com chave ou SearXNG próprio)
     let mut hits = match cfg.provider.as_str() {
         "brave" if !cfg.key.is_empty() => { used = "brave".into(); brave(app, &cfg.key, &q, n.max(10)).await.unwrap_or_else(|e| { errs.push(e); vec![] }) }
@@ -471,20 +549,10 @@ pub async fn search(app: &App, args: &Value) -> Result<(String, Value), String> 
     if hits.is_empty() {
         return Err(if errs.is_empty() { LF!("Nada encontrado para \"{q}\".", "Nothing found for \"{q}\".") } else { LF!("A pesquisa falhou: {}", "The search failed: {}", errs.join("; ")) });
     }
-    // reordena pela relevância (estável: empate mantém a ordem do buscador) e descarta o que não tem nada a ver
-    let mut scored: Vec<(f32, usize, Hit)> = hits.into_iter().enumerate().map(|(i, h)| (relevance(&h, &kw, &phrases), i, h)).collect();
-    scored.sort_by(|a, b| {
-        let ka = (a.0 * 4.0).round() as i32; // faixas, para não bagunçar a ordem do buscador por diferenças pequenas
-        let kb = (b.0 * 4.0).round() as i32;
-        kb.cmp(&ka).then(a.1.cmp(&b.1))
-    });
-    let good = scored.iter().filter(|x| x.0 >= 0.34).count();
-    if good >= 3 {
-        scored.retain(|x| x.0 >= 0.34);
-    }
-    scored.truncate(n);
-    let low = scored.iter().filter(|x| x.0 >= 0.5).count() < 2;
-    let hits: Vec<Hit> = scored.into_iter().map(|x| x.2).collect();
+    // reordena pela relevância (autoridade e recência entram no score) e descarta o que não tem
+    // nada a ver — mas nunca esvazia a lista (ver `ordenar`)
+    let hits = ordenar(hits, &kw, &phrases, fresh, n);
+    let low = hits.iter().filter(|h| relevance(h, &kw, &phrases, fresh) >= 0.5).count() < 2;
     let wiki_note = if used == "wikipedia" { L!("\n\nSó a Wikipedia respondeu: os resultados abaixo são enciclopédicos. Para notícias e fatos recentes, tente de novo mais tarde.", "\n\nOnly Wikipedia answered: the results below are encyclopedic. For news and recent facts, try again later.") } else { String::new() };
     let text = hits.iter().enumerate().map(|(i, h)| format!("[{}] {}\n{}\n{}", i + 1, h.title, h.url, h.snippet)).collect::<Vec<_>>().join("\n\n");
     let tip = if low {
@@ -563,13 +631,13 @@ mod t {
         assert!(kw.contains(&"llama.cpp".to_string()) && kw.contains(&"flash".to_string()), "{kw:?}");
         let bom = Hit { title: "llama.cpp: flash attention out of memory".into(), url: "https://github.com/ggml-org/llama.cpp/issues/1".into(), snippet: "".into(), ..Default::default() };
         let ruim = Hit { title: "Lanterna flash em promoção".into(), url: "https://loja.com.br".into(), snippet: "Atenção às ofertas".into(), ..Default::default() };
-        assert!(relevance(&bom, &kw, &ph) > 0.9);
-        assert!(relevance(&ruim, &kw, &ph) < 0.34);
+        assert!(relevance(&bom, &kw, &ph, false) > 0.9);
+        assert!(relevance(&ruim, &kw, &ph, false) < 0.34);
         assert!(looks_pt("como configurar o llama.cpp"));
         assert!(!looks_pt("llama.cpp flash attention vram"));
         let (kw, _) = keywords("go generics tutorial");
         let g = Hit { title: "Google Fonts".into(), url: "https://google.com".into(), snippet: "".into(), ..Default::default() };
-        assert!(relevance(&g, &kw, &[]) < 0.34);
+        assert!(relevance(&g, &kw, &[], false) < 0.34);
     }
     #[test]
     fn wikipedia_parseia_a_api() {
@@ -579,6 +647,44 @@ mod t {
         assert_eq!(h[0].url, "https://en.wikipedia.org/wiki/Llama_(genus)");
         assert_eq!(h[0].snippet, "The llama is a domesticated South American camelid.");
         assert!(super::parse_wikipedia(&serde_json::json!({}), "pt").is_empty());
+    }
+    #[test]
+    fn relevancia_tem_autoridade_e_recencia() {
+        let (kw, _) = keywords("llama flash attention");
+        let gen = Hit { title: "llama flash attention".into(), url: "https://blog-qualquer.com/a".into(), snippet: "".into(), ..Default::default() };
+        let gh = Hit { title: "llama flash attention".into(), url: "https://github.com/ggml-org/llama.cpp".into(), snippet: "".into(), ..Default::default() };
+        assert!(super::relevance(&gh, &kw, &[], false) > super::relevance(&gen, &kw, &[], false));
+        assert_eq!(super::authority_bonus("https://pt.wikipedia.org/wiki/Llama"), 0.1);
+        assert_eq!(super::authority_bonus("https://docs.rs/crate/serde"), 0.1);
+        assert_eq!(super::authority_bonus("https://loja.com.br/oferta"), 0.0);
+        let y = super::current_year();
+        assert!(y >= 2026);
+        assert!(super::mentions_recent_year(&format!("lancado em {y}"), y));
+        assert!(super::mentions_recent_year(&format!("versao de {}", y - 1), y));
+        assert!(!super::mentions_recent_year("versao 20261", y));
+        assert!(!super::mentions_recent_year("nada aqui", y));
+        assert!(super::wants_fresh("quais as noticias de hoje sobre IA"));
+        assert!(super::wants_fresh(&format!("lancamentos de {y}")));
+        assert!(!super::wants_fresh("como compilar o llama.cpp"));
+        let velho = Hit { title: "llama flash attention".into(), url: "https://blog-qualquer.com/a".into(), snippet: "texto antigo".into(), ..Default::default() };
+        let novo = Hit { title: format!("llama flash attention {y}"), url: "https://blog-qualquer.com/b".into(), snippet: "".into(), ..Default::default() };
+        assert!(super::relevance(&novo, &kw, &[], true) > super::relevance(&velho, &kw, &[], true));
+        assert_eq!(super::relevance(&novo, &kw, &[], false), super::relevance(&velho, &kw, &[], false));
+    }
+    #[test]
+    fn ordenar_garante_minimo() {
+        let (kw, ph) = keywords("zxqv kwyj");
+        let fracos: Vec<Hit> = (0..5).map(|i| Hit { title: format!("Coisa {i}"), url: format!("https://site{i}.com"), snippet: "".into(), ..Default::default() }).collect();
+        let top = super::ordenar(fracos, &kw, &ph, false, 8);
+        assert_eq!(top.len(), 3);
+        assert_eq!(top[0].title, "Coisa 0");
+        let (kw, ph) = keywords("llama flash");
+        let mut hits: Vec<Hit> = (0..3).map(|i| Hit { title: format!("llama flash {i}"), url: format!("https://a{i}.com"), snippet: "".into(), ..Default::default() }).collect();
+        hits.push(Hit { title: "Nada a ver".into(), url: "https://b.com".into(), snippet: "".into(), ..Default::default() });
+        hits.push(Hit { title: "Outra coisa".into(), url: "https://c.com".into(), snippet: "".into(), ..Default::default() });
+        let bons = super::ordenar(hits, &kw, &ph, false, 8);
+        assert_eq!(bons.len(), 3);
+        assert!(bons.iter().all(|h| h.title.contains("llama")));
     }
     #[test]
     fn html_vira_texto() {

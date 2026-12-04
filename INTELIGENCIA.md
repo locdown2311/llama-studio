@@ -192,6 +192,13 @@ sempre em português e custo em toda mensagem, inclusive robôs.
   correção" (uma vez por resposta; a correção pedida pelo studio não
   gera outra, para não entrar em cadeia). O painel pós-resposta continua
   existindo. A nota da pesquisa profunda entra como fonte da checagem.
+- **Reranking com mais sinais** (`src/web.rs::relevance`, `ordenar`):
+  bônus de autoridade (+0,1 para Wikipedia, GitHub, docs oficiais) e de
+  recência (+0,1 quando a pergunta pede atualidade e o resultado menciona
+  o ano atual/anterior; `current_year()` sem dependência externa). O
+  corte de 0,34 continua quando há 3+ bons, mas pergunta de nicho fica
+  com os 3 melhores mesmo abaixo do corte (antes ficava com todos os
+  fracos). O ranking virou a função pura `ordenar`, com testes.
 
 ## Segurança
 
