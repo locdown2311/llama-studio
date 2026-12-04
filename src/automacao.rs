@@ -15,6 +15,7 @@ use crate::app::App;
 use crate::entender;
 
 /// Limite de rodadas por meta (o mesmo padrão do `/meta` atual).
+#[allow(dead_code)] // ligado ao /meta na v2 parte 2
 pub const MAX_RODADAS: u32 = 30;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -46,6 +47,7 @@ pub struct Meta {
     pub status: StatusMeta,
 }
 
+#[allow(dead_code)] // métodos usados pelo /meta na v2 parte 2
 impl Meta {
     /// Meta nova: o plano inicial são as intenções do objetivo
     /// ("criar o site e depois publicar" vira 2 etapas).
@@ -149,12 +151,14 @@ impl Meta {
 }
 
 /// Verificação além do código de saída: o arquivo esperado existe?
+#[allow(dead_code)] // verificação da meta, v2 parte 2
 pub fn verificar_arquivo_existe(caminho: &str) -> bool {
     std::path::Path::new(caminho).is_file()
 }
 
 /// Verificação além do código de saída: o arquivo contém o trecho esperado?
 /// Erro de leitura volta como `Err` (não é "não achou", é "não consegui ver").
+#[allow(dead_code)] // verificação da meta, v2 parte 2
 pub fn verificar_conteudo(caminho: &str, trecho: &str) -> Result<bool, String> {
     let texto = std::fs::read_to_string(caminho).map_err(|e| e.to_string())?;
     Ok(texto.contains(trecho))

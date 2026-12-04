@@ -355,6 +355,7 @@ pub fn entidades_de(texto: &str) -> Vec<String> {
 
 /// O entendimento completo de um pedido, com o que falta para agir.
 #[derive(Clone, Debug, Default)]
+#[allow(dead_code)] // campos expostos pela rota /api/inteligencia
 pub struct Analise {
     pub original: String,
     pub normalizada: String,

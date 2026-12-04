@@ -166,6 +166,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/mcp/reconnect", post(mcp_reconnect))
         .route("/api/tools", post(tools_list))
         .route("/api/context", post(context))
+        .route("/api/inteligencia", post(inteligencia))
         .route("/api/tools/call", post(tools_call))
         .route("/api/tools/search", post(tools_search))
         .route("/api/update", get(update_check))
@@ -1739,6 +1740,33 @@ async fn context(State(app): S, b: Bytes) -> Res {
         }
     }
     ok(json!({ "text": text }))
+}
+
+/// Inteligência v1: entende o pedido e traz a memória relevante.
+/// POST /api/inteligencia {texto, projeto} -> {bloco, resumo, confianca,
+/// perguntas, suposicoes, memoria}. O bloco vai como nota na mensagem do
+/// usuário (não no prompt de sistema, que precisa ficar estável para o cache).
+async fn inteligencia(State(app): S, b: Bytes) -> Res {
+    let v = body(&b);
+    let texto = st(&v, "texto");
+    let projeto = st(&v, "projeto");
+    let projeto = if projeto.is_empty() { "global" } else { projeto };
+    let analise = crate::entender::analisar(texto);
+    let mem = crate::memoria::contexto_para_prompt(&app, projeto, texto);
+    let resumo = analise.resumo();
+    let mut bloco = resumo.clone();
+    if !mem.is_empty() {
+        bloco.push('\n');
+        bloco.push_str(&mem);
+    }
+    ok(json!({
+        "bloco": bloco,
+        "resumo": resumo,
+        "confianca": analise.confianca,
+        "perguntas": analise.perguntas,
+        "suposicoes": analise.suposicoes,
+        "memoria": mem,
+    }))
 }
 
 async fn tools_call(State(app): S, b: Bytes) -> Res {

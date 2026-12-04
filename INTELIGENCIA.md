@@ -64,16 +64,27 @@ cargo test entender memoria automacao
 O CI do repositório roda `cargo check --locked` no Windows em PRs, o que
 valida a compilação desta branch.
 
-## Próximos passos (v2, fora desta v1)
+## Integração (v2 parte 1 — feita neste branch)
 
-1. Chamar `bloco_inteligencia` ao montar o prompt da conversa.
-2. Registrar episódios ao fim da compactação (`memoria::registrar` com
-   origem `Correcao`/`Erro`/`Conquista`) e ligar `contexto_para_prompt`.
-3. Ligar `automacao::carregar`/`salvar` ao loop do `/meta` para a meta
+1. ✅ `bloco_inteligencia` no envio: rota `POST /api/inteligencia`
+   (`{texto, projeto}` → `{bloco, resumo, confianca, perguntas,
+   suposicoes, memoria}`); `runAgent` chama a rota e guarda o bloco como
+   nota da mensagem (`inteligenciaNote`), que entra no payload junto com
+   `skillNote`/`hookNote`/`catalogNote` — sem tocar no prompt de sistema
+   (que precisa ficar estável para o cache).
+2. ✅ `entender::expandir_busca` na busca da base de conhecimento
+   (`kb.rs`): `search_knowledge` agora acha com sinônimos e typos.
+3. ✅ Warnings de código morto limpos com `#[allow(dead_code)]` pontual
+   no que ainda aguarda ligação (`automacao`, `registrar`/`consolidar`).
+
+## Próximos passos (v2 parte 2)
+
+1. Registrar episódios ao fim da compactação (`memoria::registrar` com
+   origem `Correcao`/`Erro`/`Conquista`).
+2. Ligar `automacao::carregar`/`salvar` ao loop do `/meta` para a meta
    sobreviver a fechar o app.
-4. Usar `entender::expandir_busca` na busca da base de conhecimento
-   (`kb.rs`), para o `search_knowledge` achar com sinônimos e typos.
-5. Casos de prompts ruins em `tests/rotas/` para o roteador JS acompanhar.
+3. Casos de prompts ruins em `tests/rotas/` para o roteador JS acompanhar.
+4. Mostrar o "Entendi assim" na interface, com botão de corrigir.
 
 ## Segurança
 

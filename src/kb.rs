@@ -588,6 +588,13 @@ pub async fn search(app: std::sync::Arc<App>, v: Value) -> Result<Value, String>
             build_terms(idx);
             let q: Vec<String> = {
                 let mut t = terms(&query);
+                // inteligência: sinônimos e correção de typos, para a busca achar
+                // mesmo quando o usuário escreveu diferente do documento
+                for e in crate::entender::expandir_busca(&query) {
+                    if !t.contains(&e) {
+                        t.push(e);
+                    }
+                }
                 t.dedup();
                 t
             };

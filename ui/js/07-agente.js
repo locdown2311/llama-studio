@@ -453,6 +453,17 @@ async function runAgent(conv) {
       if (r?.block || r?.stop) { conv.messages.push({ role: 'error', content: L('Um plugin bloqueou esta mensagem: {0}', r.reason || r.stopReason || '') }); saveConvs(); return; }
       if (r?.context?.length) lastUserMsg.hookNote = r.context.join('\n\n');
     }
+    // inteligência: entende o pedido (typos, multi-intenção, negação) e traz a
+    // memória relevante; vai como nota na mensagem do usuário, não no prompt
+    // de sistema (o prompt precisa ficar estável para o cache do servidor).
+    // Comandos (/meta, /goal, /spec) não passam por aqui: já têm fluxo próprio.
+    if (lastUserMsg && !lastUserMsg.inteligenciaNote && !lastUserMsg.goal && !/^\s*\/(meta|goal|spec|coordenar)\b/i.test(userContent(lastUserMsg))) {
+      try {
+        const proj = projectOf(conv);
+        const r = await api('/api/inteligencia', { texto: userContent(lastUserMsg), projeto: proj?.id || 'global' });
+        if (r?.bloco) lastUserMsg.inteligenciaNote = r.bloco;
+      } catch { /* sem o bloco, a mensagem segue normal */ }
+    }
     const base = started && Array.isArray(conv.skillBase) ? conv.skillBase.filter((id) => sel.skills.includes(id)) : sel.skills.slice();
     conv.skillBase = base;
     const noted = new Set(conv.messages.flatMap((m) => m.skillIds || []));

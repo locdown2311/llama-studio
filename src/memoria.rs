@@ -18,6 +18,7 @@ use crate::entender;
 
 /// Teto de episódios por projeto; acima disso a consolidação poda os de
 /// menor valor.
+#[allow(dead_code)] // teto usado pela consolidação, v2 parte 2
 pub const MAX_EPISODIOS: usize = 200;
 /// Meia-vida da recência, em dias.
 const MEIA_VIDA_DIAS: f64 = 30.0;
@@ -53,6 +54,7 @@ pub fn agora() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
+#[allow(dead_code)]
 fn id_de(texto: &str, criado_em: u64) -> String {
     let mut h: u64 = 1469598103934665603;
     for b in format!("{texto}|{criado_em}").bytes() {
@@ -80,6 +82,7 @@ pub fn pontuar(e: &Episodio, termos_consulta: &[String], agora: u64) -> f32 {
     (0.55 * lexical + 0.25 * e.importancia + 0.20 * recencia + uso).min(1.0)
 }
 
+#[allow(dead_code)]
 fn valor(e: &Episodio, agora: u64) -> f32 {
     let dias = agora.saturating_sub(e.criado_em) as f64 / 86400.0;
     let recencia = 0.5f64.powf(dias / MEIA_VIDA_DIAS) as f32;
@@ -98,6 +101,7 @@ fn origem_nome(o: &Origem) -> &'static str {
 impl Memoria {
     /// Registra um episódio. Texto igual (normalizado) a um existente não
     /// duplica: reforça importância e uso. Devolve false nesse caso.
+    #[allow(dead_code)] // registro na compactação, v2 parte 2
     pub fn registrar(&mut self, texto: &str, projeto: &str, origem: Origem, importancia: f32) -> bool {
         let texto = texto.trim();
         if texto.is_empty() {
@@ -149,6 +153,7 @@ impl Memoria {
 
     /// Funde duplicados e poda até o teto, tirando os de menor valor
     /// (importância + recência + uso). Roda ao compactar a conversa.
+    #[allow(dead_code)] // consolidação na compactação, v2 parte 2
     pub fn consolidar(&mut self) {
         let mut vistos: HashSet<String> = HashSet::new();
         self.episodios.retain(|e| vistos.insert(entender::normalizar(&e.texto)));
@@ -206,7 +211,9 @@ pub fn salvar(app: &App, projeto: &str, mem: &Memoria) {
 pub fn contexto_para_prompt(app: &App, projeto: &str, consulta: &str) -> String {
     let mut mem = carregar(app, projeto);
     let ctx = mem.contexto(projeto, consulta, 5);
-    salvar(app, projeto, &mem);
+    if !mem.episodios.is_empty() {
+        salvar(app, projeto, &mem);
+    }
     ctx
 }
 
