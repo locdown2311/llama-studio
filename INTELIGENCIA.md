@@ -175,6 +175,15 @@ sempre em português e custo em toda mensagem, inclusive robôs.
   com todas as letras que os trechos não bastam — é para ler as páginas
   com `web_fetch` e responder com base no conteúdo lido, citando as
   fontes. Sem mudar o comportamento da busca em si.
+- **Pesquisa profunda** (`ui/js/07-agente.js`): gatilho manual
+  ("pesquisa profunda", "pesquise a fundo", "deep research") ou
+  automático (comparação: "vs", "comparar", "prós e contras", "qual é
+  melhor"...). Antes da resposta, o modelo planeja 2–4 sub-perguntas
+  (`sideAsk`), cada uma é buscada com `web_search` e as 2–3 melhores
+  páginas são lidas com `web_fetch`; o material vai como nota
+  (`pesquisaNote`) na mensagem do usuário, incluída em `apiMessages`.
+  Tetos: 4 sub-perguntas, 3 páginas cada, 24 mil caracteres no total;
+  qualquer falha só reduz o material, nunca trava a conversa.
 
 ## Segurança
 
