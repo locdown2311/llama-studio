@@ -580,7 +580,9 @@ fn eh_pagina_busca(url: &str) -> bool {
 fn eh_bloqueio_robo(body: &str) -> bool {
     let b = body.to_lowercase();
     ["cf-turnstile", "challenge-platform", "attention required", "verify you are human",
-     "datadome", "captcha", "cloudflare", "akamai", "anomaly-modal", "challenge-form"]
+     "datadome", "captcha", "cloudflare", "akamai", "anomaly-modal", "challenge-form",
+     "arkose", "perimeterx", "_incapsula_resource", "checking your browser",
+     "security check", "complete the challenge", "enable javascript and cookies"]
         .iter().any(|m| b.contains(m))
 }
 
@@ -657,6 +659,8 @@ mod t {
     fn bloqueio_robo() {
         assert!(super::eh_bloqueio_robo("<title>Attention Required! | Cloudflare</title>"));
         assert!(super::eh_bloqueio_robo("datadome captcha challenge"));
+        assert!(super::eh_bloqueio_robo("checking your browser before accessing the site"));
+        assert!(super::eh_bloqueio_robo("arkose labs challenge"));
         assert!(!super::eh_bloqueio_robo("<html><body>conteúdo normal da página</body></html>"));
     }
     #[test]
