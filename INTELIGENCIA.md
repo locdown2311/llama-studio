@@ -184,6 +184,14 @@ sempre em português e custo em toda mensagem, inclusive robôs.
   (`pesquisaNote`) na mensagem do usuário, incluída em `apiMessages`.
   Tetos: 4 sub-perguntas, 3 páginas cada, 24 mil caracteres no total;
   qualquer falha só reduz o material, nunca trava a conversa.
+- **Verificar antes de concluir** (`ui/js/15-comparar.js`,
+  `ui/js/07-agente.js`): quando o turno usou a web, a checagem de
+  afirmações que já existia agora pode corrigir sozinha — se achar
+  afirmação sem fonte ou que contradiz a fonte, o studio manda a
+  correção como pedido seguinte, sem esperar o usuário clicar em "Pedir
+  correção" (uma vez por resposta; a correção pedida pelo studio não
+  gera outra, para não entrar em cadeia). O painel pós-resposta continua
+  existindo. A nota da pesquisa profunda entra como fonte da checagem.
 
 ## Segurança
 

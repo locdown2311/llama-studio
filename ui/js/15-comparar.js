@@ -153,17 +153,21 @@ function webToolsOf(b) {
   return b.msgs.filter((m) => m.role === 'tool' && (m.name === 'web_search' || m.name === 'web_fetch') && !m.isError);
 }
 
-function maybeVerify(conv) {
+/** Verificação pós-resposta; com autoFix, corrige sozinha quando acha afirmação sem fonte
+    (item 4 da busca web) — uma vez por pedido, nunca em cadeia: a correção que o próprio
+    studio pediu (mensagem com verifyFix) não gera outra correção automática. */
+function maybeVerify(conv, { autoFix } = {}) {
   if (S.settings.verifyClaims === false) return;
   const blocks = blocksOf(conv);
   const b = blocks[blocks.length - 1];
   if (!b || b.type !== 'ai' || !webToolsOf(b).length) return;
   const last = abLastAssistant(b);
   if (!last || last.verify || splitThink(last.content || '').text.trim().length < 150) return;
-  verifyClaims(conv, b);
+  const prevUser = conv.messages.slice(0, b.start ?? conv.messages.length).reverse().find((m) => m.role === 'user' && !m.hidden);
+  verifyClaims(conv, b, { autoFix: !!autoFix && !prevUser?.verifyFix });
 }
 
-async function verifyClaims(conv, b) {
+async function verifyClaims(conv, b, { autoFix } = {}) {
   const last = abLastAssistant(b);
   if (!last || VERIFY_RUNS.has(last)) return;
   const web = webToolsOf(b);
@@ -179,6 +183,9 @@ async function verifyClaims(conv, b) {
     const docs = [];
     sources.forEach((s, i) => { const t = s.text.slice(0, Math.max(0, Math.min(14000, budget))); budget -= t.length; if (t) docs.push(`[F${i + 1}] ${s.url}\n${t}`); });
     if (snippets.length) docs.push(L('[Trechos dos resultados de busca]\n') + snippets.slice(0, 30).join('\n'));
+    // pesquisa profunda: o material lido no loop também vale como fonte (já está no texto da nota)
+    const deepNote = [...conv.messages].reverse().find((m) => m.role === 'user' && m.pesquisaNote)?.pesquisaNote;
+    if (deepNote) docs.push(L('[Pesquisa profunda — páginas lidas antes da resposta]\n') + String(deepNote).slice(0, 20000));
     if (!docs.length) throw new Error(L('nenhuma página lida para conferir'));
     const answer = splitThink(last.content || '').text;
     const sys = L('Você confere respostas contra fontes. Liste as afirmações factuais verificáveis da RESPOSTA (números, datas, nomes, versões, comportamentos; ignore opiniões e conselhos). Para cada uma, diga se as FONTES apoiam: "ok" (apoiada), "parcial" (só em parte), "sem_fonte" (as fontes não falam disso) ou "contradiz" (as fontes dizem outra coisa). Use só as fontes dadas, nunca o seu conhecimento. Responda só JSON: {"claims":[{"claim":"...","status":"ok|parcial|sem_fonte|contradiz","source":"URL ou vazio","note":"curto, só quando não for ok"}]}. No máximo 15 afirmações, as mais importantes.');
@@ -204,6 +211,15 @@ async function verifyClaims(conv, b) {
     if (!Array.isArray(v?.claims)) throw new Error(L('o verificador não devolveu a lista'));
     const claims = v.claims.filter((c) => c && c.claim).slice(0, 20).map((c) => ({ claim: String(c.claim), status: ['ok', 'parcial', 'sem_fonte', 'contradiz'].includes(c.status) ? c.status : 'sem_fonte', source: String(c.source || ''), note: String(c.note || '') }));
     last.verify = { status: 'done', claims, by: m.via || '', at: Date.now() };
+    // correção automática (item 4): afirmação sem fonte ou que contradiz a fonte volta para o
+    // modelo corrigir, sem esperar o usuário clicar em "Pedir correção". Uma vez por resposta.
+    if (autoFix && !last.verifyAutoFixed && claims.some((c) => c.status === 'sem_fonte' || c.status === 'contradiz')) {
+      last.verifyAutoFixed = true;
+      const lab = VERIFY_LABEL();
+      const list = claims.filter((c) => c.status !== 'ok').map((c) => `- ${c.claim} (${lab[c.status]}${c.note ? ': ' + c.note : ''})`).join('\n');
+      conv.messages.push({ role: 'notice', icon: 'alert', content: L('A verificação encontrou afirmações sem fonte; pedi a correção automaticamente.') });
+      sendFollowup(conv, L('A verificação contra as páginas lidas apontou estas afirmações da sua última resposta:\n{0}\n\nPesquise e leia fontes para cada uma. Corrija ou remova o que não se confirmar e cite a fonte do que ficar. Reescreva a resposta inteira já corrigida.', list), { verifyFix: true });
+    }
   } catch (e) {
     if (ac.signal.aborted) delete last.verify;
     else last.verify = { status: 'error', err: e.message || String(e) };
@@ -214,9 +230,9 @@ async function verifyClaims(conv, b) {
 }
 
 /** Manda um pedido do studio como mensagem do usuário (aparece na conversa) e roda a resposta. */
-function sendFollowup(conv, text) {
+function sendFollowup(conv, text, extra) {
   if (running(conv)) return;
-  submit(conv, { content: text, parts: [{ t: 'text', v: text }], refs: [] });
+  submit(conv, { content: text, parts: [{ t: 'text', v: text }], refs: [], ...(extra || {}) });
 }
 
 const VERIFY_LABEL = () => ({ ok: L('com fonte'), parcial: L('em parte'), sem_fonte: L('sem fonte'), contradiz: L('contradiz a fonte') });

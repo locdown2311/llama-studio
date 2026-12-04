@@ -1115,7 +1115,7 @@ function finishRun(conv, ac, forced) {
     const last2 = conv.messages[conv.messages.length - 1];
     nextInQueue(conv, ac.signal.aborted || last2?.role === 'error');
     if (!ac.signal.aborted && last2?.role === 'assistant' && !conv.queue?.length) maybeAskAB(conv);
-    if (!ac.signal.aborted && !forced && last2?.role === 'assistant') maybeVerify(conv);
+    if (!ac.signal.aborted && !forced && last2?.role === 'assistant') maybeVerify(conv, { autoFix: true });
   }
 }
 

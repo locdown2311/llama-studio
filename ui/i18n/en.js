@@ -2147,6 +2147,7 @@ const I18N_EN = {
   "{0} sem fonte": "{0} no source",
   "{0} contradiz": "{0} contradict",
   "A verificação contra as páginas lidas apontou estas afirmações da sua última resposta:\n{0}\n\nPesquise e leia fontes para cada uma. Corrija ou remova o que não se confirmar e cite a fonte do que ficar. Reescreva a resposta inteira já corrigida.": "The check against the pages read flagged these claims from your last answer:\n{0}\n\nSearch and read sources for each one. Fix or remove what does not hold up and cite the source of what stays. Rewrite the whole answer already fixed.",
+  "A verificação encontrou afirmações sem fonte; pedi a correção automaticamente.": "Verification found claims without a source; I asked for a correction automatically.",
   "Verificação": "Check",
   "nenhuma afirmação verificável": "no verifiable claims",
   "Pedir correção": "Ask for a fix",
