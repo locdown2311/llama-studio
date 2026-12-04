@@ -2990,6 +2990,36 @@ function pillEl(p) {
   return el;
 }
 
+// "Entendi assim" (parte 2 item 4): mostra o entendimento do pedido sob a
+// mensagem do usuário, só quando a confiança é baixa ou há perguntas.
+// Informativo + correção — não trava o agente, que já recebeu a nota e
+// já está agindo. "Corrigir" reusa o Editar existente (editFrom).
+function entendimentoEl(conv, m, idx) {
+  const it = m.inteligencia;
+  if (!it || it.ok) return null;
+  // sem reescrita: a linha "pedido entendido" era montada do texto normalizado
+  // e corrompia identificadores ("src/main.rs" virava "src main rs"). O bloco
+  // mostra só as perguntas — ou, sem perguntas, as suposições.
+  const perguntas = (it.perguntas || []).slice(0, 2);
+  const suposicoes = perguntas.length ? [] : (it.suposicoes || []).slice(0, 2);
+  if (!(it.confianca < 0.75 || perguntas.length || suposicoes.length)) return null;
+  return h('div.entendimento', null,
+    h('div.ent-linha', null,
+      ic('sparkles'),
+      h('span', null, L('Entendi assim:')),
+    ),
+    perguntas.map((p) => h('div.ent-pergunta', null, '• ' + p)),
+    suposicoes.map((s) => h('div.ent-pergunta', null, '• ' + s)),
+    h('div.ent-acoes', null,
+      h('button.chip', { onclick: () => { m.inteligencia.ok = true; saveConvs(); scheduleRender(); } }, L('Está certo')),
+      h('button.chip', { onclick: () => {
+        if (running(conv)) { toast(L('Espere a resposta terminar para corrigir.')); return; }
+        editFrom(conv, idx);
+      } }, L('Corrigir')),
+    ),
+  );
+}
+
 function renderUser(m, idx, conv) {
   const bubble = h("div.bubble");
 
@@ -3066,6 +3096,8 @@ function renderUser(m, idx, conv) {
     descNote,
 
     bubble,
+
+    entendimentoEl(conv, m, idx),
 
     autoChip(conv, m),
 

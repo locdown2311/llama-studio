@@ -43,7 +43,8 @@ function goalCommand(conv, raw) {
       // com todas as ferramentas, fazendo ele mesmo em vez de delegar)
       if (conv.coord && conv.coord.status !== 'active') { conv.coord.status = 'active'; delete conv.coord.endedAt; }
       saveConvs(); drawGoalBar(); if (typeof coordTick === 'function') coordTick();
-      submit(conv, { ...goalNext(conv, L('Retomada por você.'), ''), noBg: false, bg: true });
+      // retoma o espelho salvo (rodada, contadores, plano) antes de mandar a próxima rodada
+      carregarMeta(conv).catch(() => {}).finally(() => submit(conv, { ...goalNext(conv, L('Retomada por você.'), ''), noBg: false, bg: true }));
     }
     return true;
   }
@@ -56,9 +57,72 @@ function goalState(g, conv) {
   return { active: goalRound(g) + plan, done: L('alcançada'), stopped: L('parada'), limit: L('limite de rodadas'), stuck: L('sem progresso'), review: L('para conferir') }[g.status] || g.status;
 }
 
+// Metas persistentes (parte 2 item 2): o JS continua sendo a autoridade do
+// loop; o Rust é só um espelho durável (plano, rodada, contadores), para a
+// meta sobreviver a fechar o app. Falha de rede nunca quebra a meta.
+function metaParaSalvar(conv) {
+  const g = conv.goal;
+  if (!g) return null;
+  const statusMap = { active: 'Ativa', done: 'Concluida', stuck: 'Travada', stopped: 'Cancelada', limit: 'Travada', review: 'Travada' };
+  // contadores da sequência final de rodadas sem avanço (mais recente primeiro)
+  const seq = [];
+  for (let i = (g.log || []).length - 1; i >= 0; i--) {
+    const e = g.log[i];
+    if (e.done || e.unclear) break;
+    if (seq.length && e.reason !== seq[0].reason) break;
+    seq.push(e);
+  }
+  let tentativas = 0;
+  for (const e of seq) { if (e.sig === seq[0].sig) tentativas++; else break; }
+  return {
+    id: conv.id,
+    objetivo: g.text,
+    plano: (conv.todos || []).map((t) => ({ titulo: t.text, feita: t.status === 'done', verificacao: '' })),
+    rodada: g.round,
+    tentativas_sem_avanco: tentativas,
+    ultimo_motivo: seq.length ? (seq[0].reason || '') : '',
+    vezes_mesmo_motivo: seq.length,
+    status: statusMap[g.status] || 'Ativa',
+  };
+}
+
+async function salvarMeta(conv) {
+  const meta = metaParaSalvar(conv);
+  if (!meta) return;
+  try { await api('/api/metas/salvar', { meta }); } catch { /* o estado da conversa continua valendo */ }
+}
+
+async function criarMeta(conv, g) {
+  try {
+    const r = await api('/api/metas/criar', { id: conv.id, objetivo: g.text });
+    const plano = r?.meta?.plano;
+    if (plano?.length && !(conv.todos || []).length) {
+      conv.todos = plano.map((e) => ({ text: e.titulo, status: e.feita ? 'done' : 'pending' }));
+      saveConvs();
+    }
+  } catch { /* a meta segue sem o espelho */ }
+}
+
+async function carregarMeta(conv) {
+  const g = conv.goal;
+  if (!g) return;
+  try {
+    const r = await api('/api/metas/carregar?id=' + encodeURIComponent(conv.id));
+    const m = r?.meta;
+    if (!m) return;
+    if (typeof m.rodada === 'number') g.round = Math.max(g.round, m.rodada);
+    g.espelho = { tentativas_sem_avanco: m.tentativas_sem_avanco || 0, vezes_mesmo_motivo: m.vezes_mesmo_motivo || 0, ultimo_motivo: m.ultimo_motivo || '' };
+    if (m.plano?.length && !(conv.todos || []).length) {
+      conv.todos = m.plano.map((e) => ({ text: e.titulo, status: e.feita ? 'done' : 'pending' }));
+      saveConvs();
+    }
+  } catch { /* segue com o estado da conversa */ }
+}
+
 /** Começa uma meta: a primeira rodada é a própria mensagem (com o objetivo dito de forma explícita). */
 function goalStart(conv, g) {
   conv.goal = { text: g.text, check: g.check, max: g.max, round: 0, status: 'active', at: Date.now(), log: [] };
+  criarMeta(conv, g);
   saveConvs();
   drawGoalBar();
   const text = L('Objetivo (trabalhe até alcançar): {0}', g.text)
@@ -114,6 +178,7 @@ async function goalAfterTurn(conv, aborted) {
     return null;
   } finally {
     delete g.checking; saveConvs(); drawGoalBar();
+    salvarMeta(conv);
   }
 }
 
@@ -197,6 +262,7 @@ function goalEnd(conv, status, why) {
   const made = todos.length ? ' ' + L('Etapas concluídas: {0} de {1}.', todos.filter((t) => t.status === 'done').length, todos.length) : '';
   conv.messages.push({ role: 'notice', icon: status === 'done' ? 'check' : 'alert', goalEnd: status, content: (status === 'done' ? L('Meta alcançada em {0} rodada(s): {1}', g.round + 1, why) : L('Meta parada ({0}): {1}', goalState(g), why)) + made });
   saveConvs(); drawGoalBar();
+  salvarMeta(conv);
   if (conv.id === S.curId) scheduleRender();
   if (status === 'done') toast(L('Meta alcançada: {0}', g.text));
 }

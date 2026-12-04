@@ -3275,6 +3275,7 @@ const I18N_EN = {
   "{0} volta para a fila com a sua correção.": "{0} goes back to the queue with your fix.",
   "Comentar": "Comment",
   "Corrigir": "Fix",
+  "Entendi assim:": "Here's what I understood:",
   "Equipes e metas": "Teams and goals",
   "Tudo que trabalha sozinho, de todos os projetos: coordenações (um coordenador divide o objetivo e cada trabalhador faz uma parte, com revisão) e metas (/meta). As que estão rodando aparecem primeiro.": "Everything that works on its own, across all projects: coordinations (a coordinator splits the goal and each worker does one part, with review) and goals (/meta). Running ones come first.",
   "Só aplicar as mudanças na minha pasta depois que eu aprovar": "Only apply the changes to my folder after I approve",

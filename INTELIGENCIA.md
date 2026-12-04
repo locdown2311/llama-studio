@@ -1,0 +1,130 @@
+# Inteligência v1 — experimento (`experimento/inteligencia-v1`)
+
+Objetivo: uso mais esperto das ferramentas, memória melhor, automação
+melhor — e entender até o pior dos prompts. Sem dependência nova, sem
+embeddings, sem gastar tokens: tudo determinístico, em milissegundos.
+
+## O que já existia (não reinventado)
+
+- Roteador automático por palavras com voto ponderado, negação e aprendizado
+  com erros (`tests/rotas/`, `dados/ui/rotas.json`).
+- Memória de fatos global/por projeto; base de conhecimento com BM25.
+- `/meta`: objetivo em rodadas com juiz e conferência por comando.
+
+## O que entrou nesta v1
+
+### 1. Entender o pior prompt — `src/entender.rs`
+- Normalização PT/EN (sem acento, minúsculo) e radical curto de 7 letras,
+  as mesmas regras da base de conhecimento.
+- Correção de typos por distância de edição contra um vocabulário conhecido
+  (`confgurar` → `configurar`); sem candidato claro, não adivinha.
+- Sinônimos para expandir buscas (`procurar` → `buscar`, `pesquisar`...).
+- Verbos no infinitivo e no imperativo (`crie`, `corrija`, `rode`) com os
+  grupos de ferramentas sugeridos.
+- Multi-intenção: `crie o arquivo e depois rode os testes` vira 2 intenções;
+  `leia o arquivo e o relatório` continua sendo 1.
+- Negação explícita (`sem internet`, `não mexa em arquivos`, `só leitura`).
+- `analisar()` devolve confiança (0.05–0.95), perguntas bloqueantes e
+  suposições explícitas. Pedido vago (`faz aquilo la`) → confiança < 0.5 e
+  perguntas; pedido claro (`corrija o erro em src/main.rs`) → age direto.
+- `resumo()` gera o bloco "Entendimento do pedido" para o modelo conferir
+  antes de agir.
+
+### 2. Memória melhor — `src/memoria.rs`
+- Memória episódica por projeto (e global): o que foi feito, o que deu
+  errado, o que o usuário corrigiu. Fica em `dados/memoria/<projeto>.json`.
+- Ranqueamento na lembrança: léxico (0.55) + importância (0.25) + recência
+  com meia-vida de 30 dias (0.20) + uso. Lembrar conta como uso.
+- Duplicado não duplica: reforça importância e uso. Consolidação funde
+  duplicados e poda até 200 episódios, tirando os de menor valor.
+- `contexto()` devolve o bloco pronto para o prompt, vazio quando nada é
+  relevante. Projetos são isolados entre si.
+
+### 3. Automação melhor — `src/automacao.rs`
+- `Meta` persistente: o plano inicial sai do objetivo dividido em etapas;
+  o estado é salvo em `dados/metas/<id>.json` para retomar depois.
+- Trava detectada: 3 rodadas sem avanço ou o mesmo motivo 2 vezes →
+  `precisa_replanejar()`; `replanejar()` mantém o que já foi feito.
+- Verificação além do código de saída: `verificar_arquivo_existe` e
+  `verificar_conteudo` (com `Err` distinto de "não achou").
+
+### 4. Fachada — `src/inteligencia.rs`
+- `bloco_inteligencia(app, projeto, texto)` junta o resumo do entendimento
+  com a memória relevante num bloco só.
+
+## Testes
+
+Testes unitários em Rust dentro de cada módulo (8 em `entender`, 6 em
+`memoria`, 5 em `automacao`):
+
+```
+cargo test entender memoria automacao
+```
+
+O CI do repositório roda `cargo check --locked` no Windows em PRs, o que
+valida a compilação desta branch.
+
+## Integração (v2 parte 1 — feita neste branch)
+
+1. ✅ `bloco_inteligencia` no envio: rota `POST /api/inteligencia`
+   (`{texto, projeto}` → `{bloco, resumo, confianca, perguntas,
+   suposicoes, memoria}`); `runAgent` chama a rota e guarda o bloco como
+   nota da mensagem (`inteligenciaNote`), que entra no payload junto com
+   `skillNote`/`hookNote`/`catalogNote` — sem tocar no prompt de sistema
+   (que precisa ficar estável para o cache).
+2. ✅ `entender::expandir_busca` na busca da base de conhecimento
+   (`kb.rs`): `search_knowledge` agora acha com sinônimos e typos.
+3. ✅ Warnings de código morto limpos com `#[allow(dead_code)]` pontual
+   no que ainda aguarda ligação (`automacao`, `registrar`/`consolidar`).
+
+## Parte 2 — feita neste branch
+
+1. ✅ Registrar episódios ao fim da compactação: `registrarEpisodios`
+   (`ui/js/07-agente.js`, gancho em `maybeCompact`) classifica o trecho
+   arquivado (correção 0.9, erro 0.8, conquista 0.7, no máximo 3 por
+   compactação) e envia em lote para `POST /api/memoria/registrar`
+   (fire-and-forget, com `consolidar()` antes de salvar).
+2. ✅ Metas persistentes no `/meta` (nível 1 = espelho): rotas
+   `POST /api/metas/criar|salvar` e `GET /api/metas/carregar`; o JS cria
+   em `goalStart`, salva no fim de cada rodada e no `goalEnd`, e carrega
+   no `/meta continuar` e no `executorRun`. O JS é a autoridade do loop;
+   o Rust é espelho. Nível 2 (replanejar via `registrar_rodada`) fica
+   para depois.
+3. ✅ Casos de prompts ruins em `tests/rotas/prompts-ruins.mjs` (8 casos
+   medidos com o roteador real).
+4. ✅ "Entendi assim" na interface: `runAgent` guarda o objeto
+   estruturado (`inteligencia`) e `renderUser` mostra o bloco sob a
+   mensagem quando a confiança é < 0.75 ou há perguntas, com "Está certo"
+   e "Corrigir" (reusa o Editar existente).
+
+## Revisão do bloco "Entendimento do pedido"
+
+Problema (teste do usuário, 03/12/2026): o bloco ia em toda mensagem e
+atrapalhava pedidos claros — pergunta bloqueante genérica, reescrita
+normalizada corrompendo identificadores (`src/main.rs` → `src main rs`),
+sempre em português e custo em toda mensagem, inclusive robôs.
+
+1. Gating: a rota só devolve bloco não-vazio quando ele agrega valor
+   (`Analise::vale_bloco`): nunca para saudação/conversa fiada; sem bloco
+   quando confiança ≥ 0.75, sem perguntas e sem memória relevante; com
+   bloco quando a confiança é baixa, há perguntas reais ou há memória.
+   Sem bloco, o JS não grava nota nem objeto para a interface.
+2. Sem pergunta genérica quando há alvo claro (arquivo, identificador de
+   código, entidade) ou verbo reconhecível; "Em qual arquivo ou pasta?"
+   só para `corrigir`/`apagar` (não para `criar`). Verbos ampliados PT/EN
+   (renomear/rename, mover/move, copiar/copy, salvar/save, editar/edit...).
+3. Sem reescrita: a linha "pedido entendido" saiu do bloco e da interface
+   (o "Entendi assim" agora mostra só perguntas ou suposições). Nada no
+   bloco é montado a partir de termos normalizados; entidades vão verbatim.
+4. Idioma: `POST /api/inteligencia` aceita `lang` ("pt"/"en", padrão pt);
+   o JS envia `LANG` da interface.
+5. Robôs: `runAgent` não chama a rota quando a conversa é de robô
+   (mensagens do Telegram chegam por conversas de robô, então também ficam fora).
+6. Decisão do usuário (03/12/2026): o botão "Corrigir" do "Entendi assim"
+   mantém o Editar (`editFrom`, apaga as mensagens seguintes); a alternativa
+   (correção como nova mensagem, sem apagar nada) foi descartada.
+
+## Segurança
+
+Nada aqui mexe no auditor, nos checkpoints, nas aprovações ou no
+`main`. Branch experimental: nada vai para a `main` sem revisão.
