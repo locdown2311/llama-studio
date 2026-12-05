@@ -3318,16 +3318,19 @@ body.frameless .ws-head { padding-right: 124px; }
 .imgai .seg { flex-wrap: wrap; }
 
 /* Publicar pasta */
+.publicar-page [hidden] { display: none !important; }
 .publicar-page .pub-token { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 14px 16px; margin-bottom: 18px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; }
 .publicar-page .pub-token p { flex-basis: 100%; margin: 0; }
 .publicar-page .pub-token input { flex: 1 1 240px; min-width: 0; }
+.publicar-page .pub-provedor { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-bottom: 18px; }
+.publicar-page .pub-provedor select { max-width: 160px; }
 .pub-drop { border: 2px dashed var(--line); border-radius: 14px; padding: 44px 20px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; margin-bottom: 14px; }
 .pub-drop.over { border-color: var(--accent); background: var(--accent-soft); }
 .pub-drop-ico svg { width: 34px; height: 34px; color: var(--muted); }
 .pub-path { display: flex; gap: 10px; margin-bottom: 14px; }
 .pub-path input { flex: 1; min-width: 0; }
-#pub-token-form { display: flex; gap: 8px; flex: 1 1 320px; min-width: 0; }
-#pub-token-form .input { flex: 1; min-width: 0; }
+.pub-token-form { display: flex; gap: 8px; flex: 1 1 320px; min-width: 0; }
+.pub-token-form .input { flex: 1; min-width: 0; }
 .pub-escolhas-titulo { font-size: 13px; color: var(--muted); margin: 10px 0 6px; }
 .pub-escolha { display: block; width: 100%; text-align: left; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px 11px; font-family: var(--mono); font-size: 12.5px; cursor: pointer; margin-bottom: 6px; }
 .pub-escolha:hover { border-color: var(--accent-line); }

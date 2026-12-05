@@ -116,6 +116,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/publicar/criar-repo", post(publicar_criar_repo))
         .route("/api/publicar/enviar", post(publicar_enviar))
         .route("/api/github", get(github_info).post(github_token))
+        .route("/api/gitlab", get(gitlab_info).post(gitlab_token))
         .route("/api/schedules/state", get(sched_state))
         .route("/api/schedules/run", post(sched_run))
         .route("/api/os-notify", post(os_notify))
@@ -1344,6 +1345,15 @@ async fn github_info(State(app): S) -> Res {
 async fn github_token(State(app): S, b: Bytes) -> Res {
     let v = body(&b);
     ok(crate::publicar::salvar_token(&app, &v).map_err(bad)?)
+}
+
+async fn gitlab_info(State(app): S) -> Res {
+    ok(crate::publicar::info_gitlab(&app))
+}
+
+async fn gitlab_token(State(app): S, b: Bytes) -> Res {
+    let v = body(&b);
+    ok(crate::publicar::salvar_token_gitlab(&app, &v).map_err(bad)?)
 }
 async fn sched_state(State(app): S) -> Res {
     ok(crate::agenda::state(&app))

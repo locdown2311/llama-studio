@@ -1,7 +1,7 @@
-//! Publicar uma pasta como repositório novo no GitHub (página "Publicar").
+//! Publicar uma pasta como repositório novo no GitHub ou no GitLab (página "Publicar").
 //! O fluxo é em passos, para a página mostrar o progresso: analisar a pasta,
 //! preparar o git local (init + add + commit), criar o repositório na conta
-//! do GitHub com o token salvo no Studio e dar o push.
+//! do provedor escolhido com o token salvo no Studio e dar o push.
 //! O token nunca volta para a interface nem aparece em mensagens de erro: o
 //! push usa a URL com o token só como argumento do comando (não grava nada
 //! no `.git/config`, que fica com a URL normal do repositório).
@@ -14,10 +14,25 @@ use crate::app::App;
 
 const MAX_FILE: u64 = 100 * 1024 * 1024;
 const GH_API: &str = "https://api.github.com";
+const GL_API: &str = "https://gitlab.com/api/v4";
 const GITIGNORE_EXTRA: &[&str] = &["*.log", ".DS_Store", "Thumbs.db", "*.tmp"];
 
 fn token(app: &App) -> String {
     app.config.read().unwrap().github_token.trim().to_string()
+}
+
+fn gitlab_token(app: &App) -> String {
+    app.config.read().unwrap().gitlab_token.trim().to_string()
+}
+
+/// Provedor do pedido (`"github"` ou `"gitlab"`; vazio ou outro valor = GitHub).
+fn provedor(v: &Value) -> &'static str {
+    if v["provedor"].as_str().unwrap_or("") == "gitlab" { "gitlab" } else { "github" }
+}
+
+/// O `git-lfs` está instalado neste PC (para enviar arquivos acima de 100 MB).
+fn tem_lfs() -> bool {
+    crate::bins::which("git-lfs").is_some()
 }
 
 /// Tira o token de qualquer texto que possa voltar para a interface ou para os logs.
@@ -161,6 +176,7 @@ pub fn analisar(_app: &App, v: &Value) -> Result<Value, String> {
         "ignorados": vr.ignorados,
         "grandes": grandes,
         "grandes_total": grandes_total,
+        "tem_lfs": tem_lfs(),
         "tem_git": tem_git,
         "remoto": remoto,
     }))
@@ -190,20 +206,67 @@ fn gitignore(dir: &Path, grandes: &[(String, u64)]) -> Result<(), String> {
     std::fs::write(&alvo, texto).map_err(|e| e.to_string())
 }
 
-/// POST /api/publicar/preparar { pasta } — cria o git local (ou aproveita o
-/// que já existe) e deixa tudo commitado, pronto para o push.
+/// Gera (ou completa) o `.gitattributes` marcando os arquivos grandes para o
+/// Git LFS: com ele, o `git add` grava só um ponteiro e o push envia o
+/// conteúdo para o LFS do provedor. Sem LFS os arquivos grandes vão para o
+/// `.gitignore` (ver `gitignore`).
+fn gitattributes(dir: &Path, grandes: &[(String, u64)]) -> Result<(), String> {
+    let linhas: Vec<String> = grandes
+        .iter()
+        .map(|(rel, _)| {
+            let p = rel.replace('\\', "/").replace('"', "\\\"");
+            format!("\"/{p}\" filter=lfs diff=lfs merge=lfs -text")
+        })
+        .collect();
+    let alvo = dir.join(".gitattributes");
+    let atual = std::fs::read_to_string(&alvo).unwrap_or_default();
+    let faltando: Vec<String> = linhas.into_iter().filter(|l| !atual.lines().any(|a| a.trim() == l)).collect();
+    if faltando.is_empty() {
+        return Ok(());
+    }
+    let mut texto = atual;
+    if !texto.is_empty() && !texto.ends_with('\n') {
+        texto.push('\n');
+    }
+    if texto.is_empty() {
+        texto.push_str("# gerado pelo Llama Studio (Publicar)\n");
+    }
+    texto.push_str(&faltando.join("\n"));
+    texto.push('\n');
+    std::fs::write(&alvo, texto).map_err(|e| e.to_string())
+}
+
+/// POST /api/publicar/preparar { pasta, provedor, lfs } — cria o git local
+/// (ou aproveita o que já existe) e deixa tudo commitado, pronto para o
+/// push. Com `lfs: true` (e o git-lfs instalado), os arquivos acima de
+/// 100 MB vão pelo Git LFS em vez de ficarem de fora.
 pub fn preparar(_app: &App, v: &Value) -> Result<Value, String> {
     let dir = pasta_de(v)?;
     crate::ramos::git_bin()?;
+    let prov = provedor(v);
+    let usar_lfs = v["lfs"].as_bool().unwrap_or(false);
     let mut vr = Varredura { arquivos: 0, tamanho: 0, ignorados: 0, grandes: vec![] };
     varrer(&dir, &dir, &mut vr);
+    // com LFS os arquivos grandes vão para o .gitattributes; sem ele, para o .gitignore
+    let grandes_fora: Vec<(String, u64)> = if usar_lfs { vec![] } else { vr.grandes.clone() };
+    if usar_lfs && !vr.grandes.is_empty() && !tem_lfs() {
+        return Err(L!("Git LFS não está instalado neste PC (git-lfs.com). Sem ele, os arquivos acima de 100 MB ficam de fora.", "Git LFS is not installed on this PC (git-lfs.com). Without it, files over 100 MB are left out.").into());
+    }
     let tinha_git = dir.join(".git").exists();
     if !tinha_git {
         crate::ramos::git(&dir, &["init", "-b", "main"], &[], None)?;
-        gitignore(&dir, &vr.grandes)?;
+    }
+    if usar_lfs && !vr.grandes.is_empty() {
+        gitattributes(&dir, &vr.grandes)?;
+        // instala os filtros do LFS no .git/config local (só filtros, sem token)
+        crate::ramos::git(&dir, &["lfs", "install", "--local"], &[], None)?;
+    }
+    let msg_primeiro = if prov == "gitlab" { "Primeira publicação no GitLab" } else { "Primeira publicação no GitHub" };
+    if !tinha_git {
+        gitignore(&dir, &grandes_fora)?;
         crate::ramos::add_all(&dir, &[])?;
-        match crate::ramos::git(&dir, &["commit", "-m", "Primeira publicação no GitHub"], &[], None) {
-            Ok(_) => Ok(json!({"tinha_git": false, "commit": true})),
+        match crate::ramos::git(&dir, &["commit", "-m", msg_primeiro], &[], None) {
+            Ok(_) => Ok(json!({"tinha_git": false, "commit": true, "lfs": usar_lfs})),
             Err(e) => {
                 if e.contains("nothing to commit") {
                     Err(L!("Nada para publicar: a pasta não tem arquivos (ou tudo está na lista de ignorados).", "Nothing to publish: the folder has no files (or everything is ignored).").into())
@@ -213,14 +276,17 @@ pub fn preparar(_app: &App, v: &Value) -> Result<Value, String> {
             }
         }
     } else {
-        let status = crate::ramos::git(&dir, &["status", "--porcelain"], &[], None).unwrap_or_default();
-        if status.trim().is_empty() {
-            Ok(json!({"tinha_git": true, "commit": false}))
+        gitignore(&dir, &grandes_fora)?;
+        crate::ramos::add_all(&dir, &[])?;
+        let staged = crate::ramos::git(&dir, &["status", "--porcelain"], &[], None).unwrap_or_default();
+        if staged.trim().is_empty() {
+            Ok(json!({"tinha_git": true, "commit": false, "lfs": usar_lfs}))
         } else {
-            gitignore(&dir, &vr.grandes)?;
-            crate::ramos::add_all(&dir, &[])?;
-            crate::ramos::git(&dir, &["commit", "-m", "Atualização para publicação"], &[], None)?;
-            Ok(json!({"tinha_git": true, "commit": true}))
+            match crate::ramos::git(&dir, &["commit", "-m", "Atualização para publicação"], &[], None) {
+                Ok(_) => Ok(json!({"tinha_git": true, "commit": true, "lfs": usar_lfs})),
+                Err(e) if e.contains("nothing to commit") => Ok(json!({"tinha_git": true, "commit": false, "lfs": usar_lfs})),
+                Err(e) => Err(e),
+            }
         }
     }
 }
@@ -248,20 +314,86 @@ async fn gh(app: &App, metodo: &str, url: &str, corpo: Option<Value>) -> Result<
     Ok((status, v))
 }
 
-/// POST /api/publicar/criar-repo { nome, descricao, privado } — cria o
-/// repositório na conta do GitHub. Se o nome já existir, usa o repositório
+async fn gl(app: &App, metodo: &str, url: &str, corpo: Option<Value>) -> Result<(u16, Value), String> {
+    let tk = gitlab_token(app);
+    let mut rb = match metodo {
+        "POST" => app.web.post(url),
+        _ => app.web.get(url),
+    }
+    .header("User-Agent", "llama-studio")
+    .header("PRIVATE-TOKEN", &tk)
+    .timeout(Duration::from_secs(30));
+    if let Some(c) = corpo {
+        // sem o feature `json` do reqwest: corpo como texto, com o header manual
+        rb = rb.header("Content-Type", "application/json").body(serde_json::to_string(&c).unwrap_or_default());
+    }
+    let r = rb.send().await.map_err(|e| sem_token(&e.to_string(), &tk))?;
+    let status = r.status().as_u16();
+    let bytes = r.bytes().await.map_err(|e| sem_token(&e.to_string(), &tk))?;
+    let v: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    Ok((status, v))
+}
+
+/// Codifica um segmento de caminho de URL (o `usuario/repo` do GitLab vira um só segmento).
+fn url_encode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+/// Cria o projeto no GitLab. Se o caminho já existir (400 "has already been
+/// taken"), lê o projeto que já existe e devolve `ja_existia: true`.
+async fn criar_repo_gitlab(app: &App, nome: &str, descricao: &str, privado: bool) -> Result<Value, String> {
+    let tk = gitlab_token(app);
+    if tk.is_empty() {
+        return Err(L!("Salve o token do GitLab na página Publicar antes de publicar.", "Save your GitLab token on the Publish page before publishing.").into());
+    }
+    let nome = nome.strip_suffix(".git").unwrap_or(nome);
+    let visibilidade = if privado { "private" } else { "public" };
+    let (status, r) = gl(app, "POST", &format!("{GL_API}/projects"), Some(json!({"name": nome, "path": nome, "description": descricao, "visibility": visibilidade}))).await?;
+    match status {
+        201 => Ok(json!({"ja_existia": false, "nome": nome, "url": r["web_url"], "clone_url": r["http_url_to_repo"]})),
+        401 => Err(L!("Token do GitLab inválido ou expirado. Confira o token salvo na página Publicar.", "Invalid or expired GitLab token. Check the token saved on the Publish page.").into()),
+        // o GitLab devolve o erro como string ou como objeto { name: ["has already been taken"] }
+        400 if serde_json::to_string(&r["message"]).unwrap_or_default().contains("has already been taken") => {
+            let (_, eu) = gl(app, "GET", &format!("{GL_API}/user"), None).await?;
+            let login = eu["username"].as_str().unwrap_or("");
+            let (s2, r2) = gl(app, "GET", &format!("{GL_API}/projects/{}", url_encode(&format!("{login}/{nome}"))), None).await?;
+            if s2 == 200 {
+                Ok(json!({"ja_existia": true, "nome": nome, "url": r2["web_url"], "clone_url": r2["http_url_to_repo"]}))
+            } else {
+                Err(L!("Já existe um projeto com esse nome, mas não consegui ler os dados dele.", "A project with this name already exists, but I could not read it.").into())
+            }
+        }
+        _ => Err(L!("O GitLab devolveu {0}.", "GitLab returned {0}.")
+            .replacen("{0}", &status.to_string(), 1)
+            .into()),
+    }
+}
+
+/// POST /api/publicar/criar-repo { nome, descricao, privado, provedor } — cria o
+/// repositório na conta do provedor escolhido. Se o nome já existir, usa o repositório
 /// que já existe (não apaga nada) e devolve `ja_existia: true`.
 pub async fn criar_repo(app: &App, v: &Value) -> Result<Value, String> {
-    let tk = token(app);
-    if tk.is_empty() {
-        return Err(L!("Salve o token do GitHub na página Publicar antes de publicar.", "Save your GitHub token on the Publish page before publishing.").into());
-    }
+    let prov = provedor(v);
     let nome = limpar_nome(v["nome"].as_str().unwrap_or(""));
     if !nome_valido(&nome) {
         return Err(L!("Nome de repositório inválido.", "Invalid repository name.").into());
     }
     let descricao = v["descricao"].as_str().unwrap_or("").trim().to_string();
     let privado = v["privado"].as_bool().unwrap_or(true);
+    if prov == "gitlab" {
+        return criar_repo_gitlab(app, &nome, &descricao, privado).await;
+    }
+    let tk = token(app);
+    if tk.is_empty() {
+        return Err(L!("Salve o token do GitHub na página Publicar antes de publicar.", "Save your GitHub token on the Publish page before publishing.").into());
+    }
     let (status, r) = gh(app, "POST", &format!("{GH_API}/user/repos"), Some(json!({"name": nome, "description": descricao, "private": privado, "auto_init": false}))).await?;
     match status {
         201 => Ok(json!({"ja_existia": false, "nome": nome, "url": r["html_url"], "clone_url": r["clone_url"]})),
@@ -283,16 +415,25 @@ pub async fn criar_repo(app: &App, v: &Value) -> Result<Value, String> {
 }
 
 /// POST /api/publicar/enviar { pasta, clone_url } — aponta o remoto para o
-/// repositório criado e dá o push do ramo atual.
+/// repositório criado e dá o push do ramo atual. O provedor sai da URL: no
+/// GitLab o push usa `https://oauth2:<token>@gitlab.com/...` (usuário
+/// `oauth2`, token como senha); no GitHub, `https://<token>@github.com/...`.
+/// O token vai só na URL do comando, nunca no `.git/config`.
 pub fn enviar(app: &App, v: &Value) -> Result<Value, String> {
-    let tk = token(app);
-    if tk.is_empty() {
-        return Err(L!("Salve o token do GitHub na página Publicar antes de publicar.", "Save your GitHub token on the Publish page before publishing.").into());
-    }
     let dir = pasta_de(v)?;
     let clone_url = v["clone_url"].as_str().unwrap_or("").to_string();
-    if !clone_url.starts_with("https://github.com/") {
+    let gitlab = clone_url.starts_with("https://gitlab.com/");
+    if !gitlab && !clone_url.starts_with("https://github.com/") {
         return Err(L!("URL do repositório inválida.", "Invalid repository URL.").into());
+    }
+    let tk = if gitlab { gitlab_token(app) } else { token(app) };
+    if tk.is_empty() {
+        let msg = if gitlab {
+            L!("Salve o token do GitLab na página Publicar antes de publicar.", "Save your GitLab token on the Publish page before publishing.")
+        } else {
+            L!("Salve o token do GitHub na página Publicar antes de publicar.", "Save your GitHub token on the Publish page before publishing.")
+        };
+        return Err(msg.into());
     }
     let branch = crate::ramos::git(&dir, &["branch", "--show-current"], &[], None).unwrap_or_default();
     let branch = if branch.trim().is_empty() { "main".to_string() } else { branch };
@@ -306,7 +447,11 @@ pub fn enviar(app: &App, v: &Value) -> Result<Value, String> {
             crate::ramos::git(&dir, &["remote", "add", "origin", &clone_url], &[], None).map_err(|e| sem_token(&e, &tk))?;
         }
     }
-    let push_url = clone_url.replacen("https://", &format!("https://{tk}@"), 1);
+    let push_url = if gitlab {
+        clone_url.replacen("https://", &format!("https://oauth2:{tk}@"), 1)
+    } else {
+        clone_url.replacen("https://", &format!("https://{tk}@"), 1)
+    };
     crate::ramos::git(&dir, &["push", push_url.as_str(), branch.as_str()], &[], None).map_err(|e| sem_token(&e, &tk))?;
     let _ = crate::ramos::git(&dir, &["branch", "--set-upstream-to", &format!("origin/{branch}"), &branch], &[], None);
     Ok(json!({"ok": true, "branch": branch}))
@@ -323,4 +468,17 @@ pub fn salvar_token(app: &App, v: &Value) -> Result<Value, String> {
     app.config.write().unwrap().github_token = t;
     app.save_config();
     Ok(info(app))
+}
+
+/// GET /api/gitlab — só diz se já tem token salvo (o token nunca volta).
+pub fn info_gitlab(app: &App) -> Value {
+    json!({"tem_token": !gitlab_token(app).is_empty()})
+}
+
+/// POST /api/gitlab { token } — salva o token do GitLab.
+pub fn salvar_token_gitlab(app: &App, v: &Value) -> Result<Value, String> {
+    let t = v["token"].as_str().unwrap_or("").trim().to_string();
+    app.config.write().unwrap().gitlab_token = t;
+    app.save_config();
+    Ok(info_gitlab(app))
 }
