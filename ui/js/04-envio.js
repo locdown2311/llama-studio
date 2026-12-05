@@ -651,6 +651,12 @@ function isNetErr(e) {
   return e instanceof TypeError || /network ?error|failed to fetch|load failed|conexão .*caiu|connection .*dropped|respondeu (502|503|504)|responded (502|503|504)|ECONNRESET|socket hang up/i.test(m);
 }
 
+/** Limite de raciocínio que a própria API recebe nos parâmetros dela (0 = nenhum). */
+function apiThinkBudget(a) {
+  const p = a?.params || {};
+  return Number(p.thinking_budget || p.reasoning_tokens || p.reasoning?.max_tokens || p.thinking?.budget_tokens || p.reasoning_budget || 0) || 0;
+}
+
 /** O modelo da API pensou demais: o que ele já pensou vai junto, num pedido sem raciocínio, para ele agir já. */
 async function thinkCapFinish(msgs, tools, msg, signal, extra) {
   const thought = msg.reasoning;
@@ -683,8 +689,10 @@ async function streamCompletion(conv, system, tools, msg, signal) {
     extra._remote = true; extra._p = mainApi.id;
     // nas APIs o esforço nem sempre segura o modelo: passou do tamanho do raciocínio (~3,5 caracteres por token)
     // sem escrever nada, o studio corta e pede a resposta sem pensar mais
+    // se a própria API já tem um limite de raciocínio configurado (thinking_budget, reasoning_tokens...), quem
+    // corta é ela: o corte do studio ficaria por cima e interromperia antes do limite que você escolheu
     const n = THINK_LEN[thinkLen()];
-    if (n && extra._think === 'on') extra._thinkCap = Math.round(n * (conv._step ? 0.5 : 1) * 3.5);
+    if (n && extra._think === 'on' && !apiThinkBudget(mainApi)) extra._thinkCap = Math.round(n * (conv._step ? 0.5 : 1) * 3.5);
   }
   // a conexão caiu (rede, API ou llama-server reiniciando): tenta de novo do começo, até 2 vezes, sem
   // mostrar o erro; a parte que já tinha chegado é descartada (o pedido é o mesmo)
