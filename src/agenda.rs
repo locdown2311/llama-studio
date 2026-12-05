@@ -112,10 +112,8 @@ fn fmt_when(ms: u64, tz: i64) -> String {
     let mins = (local % DAY) / 60_000;
     // dias desde 1970-01-01 -> data civil (algoritmo de Hinnant)
     let z = days + 719_468;
-    let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
     let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
     let mp = (5 * doy + 2) / 153;
     let d = doy - (153 * mp + 2) / 5 + 1;
