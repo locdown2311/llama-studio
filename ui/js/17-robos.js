@@ -80,7 +80,6 @@ function botNote(conv, b) {
     L('Você trabalha sozinho: acorda num horário ou quando o usuário chama, faz a sua tarefa e posta o resultado nesta conversa, que é o seu canal com ele. Seja curto e direto: o que fez, o que achou e o que precisa dele. Não saia da sua função; se pedirem outra coisa, diga que não é o seu trabalho.'),
     b.task?.trim() ? L('Sua tarefa de sempre (quando acordar sem pedido específico): {0}', b.task.trim()) : '',
     L('Quando o usuário corrigir você ou disser como prefere as coisas, guarde com bot_memory (add) para seguir nas próximas vezes.'),
-    L('Para chamar uma ferramenta, escreva NOME(chave="valor", ...) numa linha — o studio executa na hora.'),
     mem.length ? L('## Seu caderno (o que o usuário te ensinou)\n{0}', mem.map((x, i) => `${i + 1}. ${x}`).join('\n')) : '',
     botChiefNote(b),
     botOthersNote(b),
