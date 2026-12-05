@@ -8,8 +8,6 @@ use std::time::Duration;
 use tokio::sync::Mutex;
 use tokio_tungstenite::tungstenite::Message;
 
-const PORT: u16 = 9333;
-
 type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
 struct Session {
@@ -25,6 +23,9 @@ pub struct Browser {
     /// trava a operação inteira (navegar + esperar + ler): sem ela, dois
     /// web_fetch concorrentes poderiam trocar de aba no meio da leitura.
     op: Mutex<()>,
+    /// o usuário assumiu o mouse: as ferramentas do agente que mexem na
+    /// página ficam bloqueadas até ele devolver (só leitura passa).
+    takeover: std::sync::Mutex<bool>,
 }
 
 const SNAPSHOT_JS: &str = r#"(() => {
@@ -71,9 +72,33 @@ pub fn find_exe() -> Option<PathBuf> {
     }
 }
 
+/// Tecla especial em (key, code, windowsVirtualKeyCode, texto do char).
+fn key_parts(key: &str) -> Option<(&'static str, u32, &'static str)> {
+    Some(match key.to_lowercase().as_str() {
+        "enter" => ("Enter", 13, "\r"),
+        "tab" => ("Tab", 9, ""),
+        "escape" | "esc" => ("Escape", 27, ""),
+        "backspace" => ("Backspace", 8, ""),
+        "arrowdown" | "down" => ("ArrowDown", 40, ""),
+        "arrowup" | "up" => ("ArrowUp", 38, ""),
+        "arrowleft" | "left" => ("ArrowLeft", 37, ""),
+        "arrowright" | "right" => ("ArrowRight", 39, ""),
+        "pagedown" => ("PageDown", 34, ""),
+        "pageup" => ("PageUp", 33, ""),
+        "delete" | "del" => ("Delete", 46, ""),
+        "home" => ("Home", 36, ""),
+        "end" => ("End", 35, ""),
+        _ => return None,
+    })
+}
+
 impl Browser {
-    pub fn new(root: &Path) -> Self {
-        Browser { profile: root.join("navegador"), port: PORT, headless: std::env::var_os("STUDIO_BROWSER_HEADLESS").is_some(), session: Mutex::new(None), op: Mutex::new(()) }
+    /// Navegador interno da conversa: sem janela, perfil próprio
+    /// (`navegador-interno`) e porta própria (9335). É ele que as ferramentas
+    /// browser_* controlam — o usuário vê no painel da conversa e pode assumir
+    /// o mouse (takeover). O web_fetch continua com a instância dele.
+    pub fn internal(root: &Path) -> Self {
+        Browser { profile: root.join("navegador-interno"), port: 9335, headless: true, session: Mutex::new(None), op: Mutex::new(()), takeover: std::sync::Mutex::new(false) }
     }
 
     /// Instância sem janela para o web_fetch: porta própria (9334) e perfil
@@ -81,7 +106,11 @@ impl Browser {
     /// disputar o perfil do navegador visível. Os cookies ficam no perfil:
     /// depois que um site libera uma vez, as próximas visitas passam direto.
     pub fn fetch_headless(root: &Path) -> Self {
-        Browser { profile: root.join("navegador-fetch"), port: 9334, headless: true, session: Mutex::new(None), op: Mutex::new(()) }
+        Browser { profile: root.join("navegador-fetch"), port: 9334, headless: true, session: Mutex::new(None), op: Mutex::new(()), takeover: std::sync::Mutex::new(false) }
+    }
+
+    fn takeover_on(&self) -> bool {
+        self.takeover.lock().map(|g| *g).unwrap_or(false)
     }
 
     async fn page_ws_url(http: &reqwest::Client, port: u16) -> Result<String, String> {
@@ -104,7 +133,7 @@ impl Browser {
             let exe = find_exe().ok_or(L!("Não encontrei o Edge nem o Chrome neste computador.", "Could not find Edge or Chrome on this computer."))?;
             let _ = std::fs::create_dir_all(&self.profile);
             let mut c = std::process::Command::new(&exe);
-            c.arg(format!("--remote-debugging-port={PORT}"))
+            c.arg(format!("--remote-debugging-port={}", self.port))
                 .arg(format!("--user-data-dir={}", self.profile.display()))
                 .args(["--no-first-run", "--no-default-browser-check", "--disable-features=Translate", "--new-window", "about:blank"]);
             #[cfg(not(windows))]
@@ -262,8 +291,102 @@ impl Browser {
         Ok((title, text))
     }
 
+    /// O navegador já está rodando (sessão aberta ou porta respondendo), sem
+    /// abrir um novo: estado e captura não devem ligar o navegador sozinhos.
+    async fn started(&self, http: &reqwest::Client) -> bool {
+        if self.session.lock().await.is_some() {
+            return true;
+        }
+        http.get(format!("http://127.0.0.1:{}/json/version", self.port)).timeout(Duration::from_secs(2)).send().await.is_ok()
+    }
+
+    /// Estado para o painel da conversa: URL, título, tamanho da janela e se
+    /// o usuário está com o mouse. Não abre o navegador sozinho.
+    pub async fn state(&self, http: &reqwest::Client) -> Value {
+        let takeover = self.takeover_on();
+        if !self.started(http).await {
+            return json!({"url": "", "title": "", "w": 0, "h": 0, "has_page": false, "takeover": takeover});
+        }
+        let (url, title, w, h) = match self.eval(http, "JSON.stringify({u: location.href, t: document.title, w: innerWidth, h: innerHeight})").await {
+            Ok(v) => serde_json::from_str::<Value>(v.as_str().unwrap_or("{}"))
+                .map(|d| (d["u"].as_str().unwrap_or("").to_string(), d["t"].as_str().unwrap_or("").to_string(), d["w"].as_u64().unwrap_or(0), d["h"].as_u64().unwrap_or(0)))
+                .unwrap_or_default(),
+            Err(_) => Default::default(),
+        };
+        json!({"url": url, "title": title, "w": w, "h": h, "has_page": !url.is_empty() && url != "about:blank", "takeover": takeover})
+    }
+
+    /// Captura atual da página (JPEG em data URL), sem gravar em disco. Erro
+    /// se o navegador ainda não abriu.
+    pub async fn shot(&self, http: &reqwest::Client) -> Result<String, String> {
+        if !self.started(http).await {
+            return Err(L!("O navegador interno ainda não abriu. Peça para abrir uma página primeiro.", "The internal browser is not open yet. Ask to open a page first.").into());
+        }
+        let r = self.cmd(http, "Page.captureScreenshot", json!({"format": "jpeg", "quality": 70})).await?;
+        Ok(format!("data:image/jpeg;base64,{}", r["data"].as_str().unwrap_or("")))
+    }
+
+    /// Entrada do usuário no modo takeover: mouse (pressed/released/moved/wheel),
+    /// tecla especial, texto, ou ligar/desligar o takeover.
+    pub async fn input(&self, http: &reqwest::Client, a: &Value) -> Result<Value, String> {
+        let op = a.get("op").and_then(Value::as_str).unwrap_or("");
+        if op == "takeover" {
+            if let Ok(mut g) = self.takeover.lock() {
+                *g = a.get("on").and_then(Value::as_bool).unwrap_or(false);
+            }
+            return Ok(json!({"ok": true, "takeover": self.takeover_on()}));
+        }
+        if !self.started(http).await {
+            return Err(L!("O navegador interno ainda não abriu.", "The internal browser is not open yet.").into());
+        }
+        match op {
+            "mouse" => {
+                let kind = a.get("kind").and_then(Value::as_str).unwrap_or("moved");
+                let ty = match kind {
+                    "pressed" => "mousePressed",
+                    "released" => "mouseReleased",
+                    "wheel" => "mouseWheel",
+                    _ => "mouseMoved",
+                };
+                let mut p = json!({"type": ty, "x": a.get("x").and_then(Value::as_f64).unwrap_or(0.0), "y": a.get("y").and_then(Value::as_f64).unwrap_or(0.0), "clickCount": 1});
+                if ty == "mousePressed" || ty == "mouseReleased" {
+                    p["button"] = json!("left");
+                }
+                if ty == "mouseWheel" {
+                    p["deltaX"] = json!(a.get("dx").and_then(Value::as_f64).unwrap_or(0.0));
+                    p["deltaY"] = json!(a.get("dy").and_then(Value::as_f64).unwrap_or(0.0));
+                }
+                self.cmd(http, "Input.dispatchMouseEvent", p).await?;
+            }
+            "key" => {
+                let (code, vk, text) = key_parts(a.get("key").and_then(Value::as_str).unwrap_or(""))
+                    .ok_or(L!("Teclas aceitas: Enter, Tab, Escape, Backspace, setas, PageDown, PageUp, Delete, Home, End.", "Accepted keys: Enter, Tab, Escape, Backspace, arrows, PageDown, PageUp, Delete, Home, End."))?;
+                self.send_key(http, code, vk, text).await?;
+            }
+            "text" => {
+                self.cmd(http, "Input.insertText", json!({"text": a.get("text").and_then(Value::as_str).unwrap_or("")})).await?;
+            }
+            _ => return Err(L!("op inválida: mouse, key, text ou takeover.", "Invalid op: mouse, key, text or takeover.").into()),
+        }
+        Ok(json!({"ok": true}))
+    }
+
+    async fn send_key(&self, http: &reqwest::Client, code: &str, vk: u32, text: &str) -> Result<(), String> {
+        for t in ["rawKeyDown", "char", "keyUp"] {
+            if t == "char" && text.is_empty() {
+                continue;
+            }
+            self.cmd(http, "Input.dispatchKeyEvent", json!({"type": t, "key": code, "code": code, "windowsVirtualKeyCode": vk, "text": if t == "char" { text } else { "" }})).await?;
+        }
+        Ok(())
+    }
+
     /// Executa uma ferramenta browser_*. Devolve (texto, imagens em data URL).
     pub async fn tool(&self, http: &reqwest::Client, ws_dir: &Path, name: &str, a: &Value) -> Result<(String, Vec<String>), String> {
+        // o usuário assumiu o mouse: o agente só lê até ele devolver
+        if self.takeover_on() && matches!(name, "browser_navigate" | "browser_click" | "browser_type" | "browser_press" | "browser_back" | "browser_eval") {
+            return Err(L!("O usuário está controlando o navegador agora. Avise-o e espere ele devolver o mouse.", "The user is controlling the browser right now. Tell them and wait for them to hand the mouse back.").into());
+        }
         let s = |k: &str| a.get(k).and_then(Value::as_str).unwrap_or("").to_string();
         let id = a.get("id").and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok()))).unwrap_or(0);
         match name {
@@ -310,24 +433,8 @@ impl Browser {
                 Ok((LF!("Digitei em [{id}].", "Typed into [{id}]."), vec![]))
             }
             "browser_press" => {
-                let key = s("key");
-                let (code, vk, text) = match key.to_lowercase().as_str() {
-                    "enter" => ("Enter", 13, "\r"),
-                    "tab" => ("Tab", 9, ""),
-                    "escape" | "esc" => ("Escape", 27, ""),
-                    "backspace" => ("Backspace", 8, ""),
-                    "arrowdown" | "down" => ("ArrowDown", 40, ""),
-                    "arrowup" | "up" => ("ArrowUp", 38, ""),
-                    "pagedown" => ("PageDown", 34, ""),
-                    "pageup" => ("PageUp", 33, ""),
-                    _ => return Err("Teclas aceitas: Enter, Tab, Escape, Backspace, ArrowDown, ArrowUp, PageDown, PageUp.".into()),
-                };
-                for t in ["rawKeyDown", "char", "keyUp"] {
-                    if t == "char" && text.is_empty() {
-                        continue;
-                    }
-                    self.cmd(http, "Input.dispatchKeyEvent", json!({"type": t, "key": code, "code": code, "windowsVirtualKeyCode": vk, "text": if t == "char" { text } else { "" }})).await?;
-                }
+                let (code, vk, text) = key_parts(&s("key")).ok_or("Teclas aceitas: Enter, Tab, Escape, Backspace, setas, PageDown, PageUp, Delete, Home, End.")?;
+                self.send_key(http, code, vk, text).await?;
                 Ok((format!("Tecla {code} enviada."), vec![]))
             }
             "browser_back" => {

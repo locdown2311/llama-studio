@@ -182,6 +182,9 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/metas/carregar", get(metas_carregar))
         .route("/api/tools/call", post(tools_call))
         .route("/api/tools/search", post(tools_search))
+        .route("/api/browser/state", get(browser_state))
+        .route("/api/browser/shot", get(browser_shot))
+        .route("/api/browser/input", post(browser_input))
         .route("/api/update", get(update_check))
         .route("/api/update/ui", post(update_ui))
         .route("/api/update/reset-ui", post(update_reset_ui))
@@ -1799,6 +1802,29 @@ async fn tools_list(State(app): S, b: Bytes) -> Res {
     }
     
     ok(built)
+}
+
+/// Navegador interno da conversa: estado para o painel (URL, título, tamanho, takeover).
+async fn browser_state(State(app): S) -> Res {
+    ok(app.browser_internal.state(&app.http).await)
+}
+
+/// Navegador interno da conversa: captura atual da página (data URL JPEG).
+async fn browser_shot(State(app): S) -> Res {
+    match app.browser_internal.shot(&app.http).await {
+        Ok(d) => ok(json!({"shot": d})),
+        Err(e) => Err(ApiErr(StatusCode::BAD_REQUEST, e)),
+    }
+}
+
+/// Navegador interno da conversa: entrada do usuário no modo takeover
+/// (mouse, tecla, texto) ou ligar/desligar o takeover.
+async fn browser_input(State(app): S, b: Bytes) -> Res {
+    let v = body(&b);
+    match app.browser_internal.input(&app.http, &v).await {
+        Ok(r) => ok(r),
+        Err(e) => Err(ApiErr(StatusCode::BAD_REQUEST, e)),
+    }
 }
 
 async fn tools_search(State(app): S, b: Bytes) -> Res {
