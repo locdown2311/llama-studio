@@ -366,7 +366,19 @@ impl Browser {
             "text" => {
                 self.cmd(http, "Input.insertText", json!({"text": a.get("text").and_then(Value::as_str).unwrap_or("")})).await?;
             }
-            _ => return Err(L!("op inválida: mouse, key, text ou takeover.", "Invalid op: mouse, key, text or takeover.").into()),
+            "reload" => {
+                self.cmd(http, "Page.reload", json!({})).await?;
+            }
+            "back" | "forward" => {
+                let hist = self.cmd(http, "Page.getNavigationHistory", json!({})).await?;
+                let cur = hist["currentIndex"].as_i64().unwrap_or(0);
+                let to = if op == "back" { cur - 1 } else { cur + 1 };
+                let entries = hist["entries"].as_array().cloned().unwrap_or_default();
+                if let Some(e) = usize::try_from(to).ok().and_then(|i| entries.get(i)) {
+                    self.cmd(http, "Page.navigateToHistoryEntry", json!({"entryId": e["id"]})).await?;
+                }
+            }
+            _ => return Err(L!("op inválida: mouse, key, text, back, forward, reload ou takeover.", "Invalid op: mouse, key, text, back, forward, reload or takeover.").into()),
         }
         Ok(json!({"ok": true}))
     }

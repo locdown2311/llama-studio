@@ -43,7 +43,7 @@ async function init() {
   $('#export-btn').addEventListener('click', () => togglePop('#pop-export', fillExportPop));
   $('#ws-refresh').innerHTML = svg('refresh');
   // abas do painel: ícone sempre, nome só na aba aberta (cabe num painel estreito)
-  const WS_TAB_IC = { files: 'folder', activity: 'list', notebook: 'book', artifact: 'eye', results: 'sparkles' };
+  const WS_TAB_IC = { files: 'folder', activity: 'list', notebook: 'book', artifact: 'eye', results: 'sparkles', browser: 'globe' };
   $$('.ws-tabs button[data-tab]').forEach((b) => {
     const ico = WS_TAB_IC[b.dataset.tab]; if (!ico) return;
     const t = b.textContent.trim();

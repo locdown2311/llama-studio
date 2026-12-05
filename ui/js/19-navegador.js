@@ -28,37 +28,42 @@ function navKeyKind(e) {
 }
 
 let navEl = null;
+/** O painel do navegador mora na aba "Navegador" do painel da direita (como no Codex): barra com voltar,
+ *  avançar, recarregar e o endereço; a página ocupa o resto da altura. */
 function navDock() {
   if (navEl) return navEl;
-  const url = h('input.input.browser-url', { type: 'text', placeholder: 'URL — ex.: http://127.0.0.1:8791', 'aria-label': L('URL do navegador interno') });
-  const go = h('button.btn.sm', { type: 'button', onclick: () => navGo(url.value) }, L('Ir'));
-  const modePage = h('button', { type: 'button', onclick: () => navMode('page') }, L('Página'));
-  const modeLive = h('button', { type: 'button', onclick: () => navMode('live') }, L('Ao vivo'));
-  const take = h('button.btn.sm', { type: 'button', onclick: () => navTakeover(!NAV.takeover) }, L('Assumir o mouse'));
-  const refresh = h('button.btn.sm', { type: 'button', onclick: () => navRefresh(true) }, L('Atualizar'));
-  const close = h('button.icon-btn', { type: 'button', 'aria-label': L('Fechar navegador'), html: svg('x'), onclick: () => navToggle(false) });
-  const frame = h('iframe.browser-frame', { sandbox: 'allow-scripts allow-same-origin allow-forms allow-popups allow-modals', title: L('Navegador interno') });
+  const ib = (icon, title, fn) => h('button.nav-ib', { type: 'button', title, 'aria-label': title, html: svg(icon), onclick: fn });
+  const back = ib('arrowLeft', L('Voltar'), () => navHist('back'));
+  const fwd = ib('arrowRight', L('Avançar'), () => navHist('forward'));
+  const reload = ib('refresh', L('Recarregar'), () => navHist('reload'));
+  const url = h('input.nav-url', { type: 'text', spellcheck: false, placeholder: L('Digite um endereço'), 'aria-label': L('URL do navegador interno'),
+    onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); navGo(url.value); url.blur(); } if (e.key === 'Escape') { url.value = NAV.url; url.blur(); } },
+    onfocus: () => url.select() });
+  const more = ib('more', L('Mais opções'), (e) => navMenu(e.currentTarget));
+  const frame = h('iframe.browser-frame', { sandbox: 'allow-scripts allow-same-origin allow-forms allow-popups allow-modals', title: L('Navegador interno'), referrerpolicy: 'no-referrer' });
   const shot = h('img.browser-shot', { alt: L('Página do navegador interno'), draggable: false, hidden: true });
-  const empty = h('div.browser-empty.muted', null, L('Peça ao agente para abrir uma página, ou digite uma URL acima.'));
-  const status = h('div.browser-status.muted');
+  const empty = h('div.browser-empty', null,
+    h('span.browser-empty-ico', { html: svg('globe') }),
+    h('b', null, L('Navegador interno')),
+    h('span.muted.browser-empty-msg'));
+  const live = h('span.nav-live', { title: L('Mostrando a tela do navegador do agente') }, L('Ao vivo'));
+  const takeBar = h('div.nav-takebar', { hidden: true }, h('span', null, L('Você está com o mouse: o agente está pausado. Esc devolve.')), h('button.btn.sm', { type: 'button', onclick: () => navTakeover(false) }, L('Devolver ao agente')));
   const view = h('div.browser-view', null, frame, shot, empty);
-  const bar = h('div.browser-bar', null, url, go, h('div.seg.sm', null, modePage, modeLive), take, refresh, close);
-  navEl = h('div.browser-dock', null, bar, view, status);
-  navEl._url = url; navEl._go = go; navEl._modePage = modePage; navEl._modeLive = modeLive;
-  navEl._take = take; navEl._frame = frame; navEl._shot = shot; navEl._empty = empty; navEl._status = status;
+  const bar = h('div.nav-bar', null, back, fwd, reload, h('div.nav-url-wrap', null, live, url), more);
+  navEl = h('div.browser-dock', null, bar, view, takeBar);
+  Object.assign(navEl, { _emptyMsg: empty.querySelector('.browser-empty-msg'), _url: url, _frame: frame, _shot: shot, _empty: empty, _live: live, _takeBar: takeBar, _back: back, _fwd: fwd });
   // entrada do usuário no modo Ao vivo com o mouse assumido
   const pos = (e) => { const r = shot.getBoundingClientRect(); return navToPage(e.clientX - r.left, e.clientY - r.top, r.width, r.height, NAV.vw, NAV.vh); };
   let lastMove = 0;
-  shot.addEventListener('mousedown', (e) => { if (!NAV.takeover) return; e.preventDefault(); shot.focus(); const p = pos(e); navInput({ op: 'mouse', kind: 'pressed', ...p }); });
-  shot.addEventListener('mouseup', (e) => { if (!NAV.takeover) return; const p = pos(e); navInput({ op: 'mouse', kind: 'released', ...p }); });
+  shot.addEventListener('mousedown', (e) => { if (!NAV.takeover) return; e.preventDefault(); shot.focus(); navInput({ op: 'mouse', kind: 'pressed', ...pos(e) }); });
+  shot.addEventListener('mouseup', (e) => { if (!NAV.takeover) return; navInput({ op: 'mouse', kind: 'released', ...pos(e) }); });
   shot.addEventListener('mousemove', (e) => {
     if (!NAV.takeover || e.buttons !== 1) return;
     const now = Date.now(); if (now - lastMove < 80) return; lastMove = now;
-    const p = pos(e); navInput({ op: 'mouse', kind: 'moved', ...p });
+    navInput({ op: 'mouse', kind: 'moved', ...pos(e) });
   });
-  shot.addEventListener('wheel', (e) => { if (!NAV.takeover) return; e.preventDefault(); const p = pos(e); navInput({ op: 'mouse', kind: 'wheel', ...p, dx: e.deltaX, dy: e.deltaY }); }, { passive: false });
+  shot.addEventListener('wheel', (e) => { if (!NAV.takeover) return; e.preventDefault(); navInput({ op: 'mouse', kind: 'wheel', ...pos(e), dx: e.deltaX, dy: e.deltaY }); }, { passive: false });
   shot.tabIndex = 0;
-  shot.draggable = false;
   shot.addEventListener('keydown', (e) => {
     if (!NAV.takeover) return;
     if (e.key === 'Escape') { e.preventDefault(); navTakeover(false); return; }
@@ -69,29 +74,70 @@ function navDock() {
   return navEl;
 }
 
+/** Menu "…": modo da exibição, assumir o mouse, abrir fora, fechar. */
+function navMenu(anchor) {
+  $$('.nav-menu').forEach((m) => m.remove());
+  const r = anchor.getBoundingClientRect();
+  let menu = null;
+  const item = (icon, t, sub, fn, on) => h('button.menu-item' + (on ? '.on' : ''), { type: 'button', onclick: () => { menu.remove(); fn(); } }, ic(icon), h('span.mi-main', null, t, sub ? h('span.mi-sub', null, sub) : null));
+  menu = h('div.ctx-menu.nav-menu', { style: { right: Math.max(8, innerWidth - r.right) + 'px', top: r.bottom + 4 + 'px' } },
+    item('globe', L('Página'), L('A página de verdade, rápida (sites que bloqueiam ficam em branco)'), () => navMode('page'), NAV.mode === 'page'),
+    item('eye', L('Ao vivo'), L('A tela do navegador do agente, como ele vê'), () => navMode('live'), NAV.mode === 'live'),
+    h('div.menu-sep'),
+    item('eye', NAV.takeover ? L('Devolver ao agente') : L('Assumir o mouse'), L('Você clica e digita na tela ao vivo; o agente espera'), () => navTakeover(!NAV.takeover)),
+    NAV.url ? item('external', L('Abrir no navegador do sistema'), '', () => window.open(NAV.url, '_blank', 'noopener')) : null,
+    h('div.menu-sep'),
+    item('x', L('Fechar o navegador'), '', () => navToggle(false)));
+  document.body.append(menu);
+  setTimeout(() => document.addEventListener('mousedown', function off(e) { if (!menu.contains(e.target)) { menu.remove(); document.removeEventListener('mousedown', off); } }), 0);
+}
+
 function navPlace() {
   const dock = navDock();
-  if (!dock.isConnected) {
-    const anchor = $('#coord-view');
-    (anchor?.parentNode || $('#view-chat')).insertBefore(dock, anchor ? anchor.nextSibling : null);
-  }
+  const host = $('#ws-browser');
+  if (host && dock.parentNode !== host) host.replaceChildren(dock);
   return dock;
 }
 
+let navPrevTab = 'files';
+/** Mostra o painel da direita (também na tela inicial, onde ele fica escondido por padrão). */
+function navRevealWs() {
+  if (document.body.classList.contains('conv-empty') && !MQ_WS.matches) { document.body.classList.add('ws-force'); S._wsForceId = S.curId; applyLayout(); }
+  if (!$('#ws').offsetWidth) toggleWs();
+}
 function navToggle(open) {
-  NAV.open = open === undefined ? !NAV.open : !!open;
-  const dock = navPlace();
-  dock.hidden = !NAV.open;
+  NAV.open = open === undefined ? !(NAV.open && S.wsTab === 'browser' && $('#ws').offsetWidth > 0) : !!open;
+  navPlace();
   $('#browser-btn')?.classList.toggle('on', NAV.open);
-  if (NAV.open) navRefresh();
+  if (NAV.open) {
+    if (S.wsTab !== 'browser') navPrevTab = S.wsTab || 'files';
+    navRevealWs();
+    setWsTab('browser');
+  } else {
+    clearInterval(navTimer);
+    if (S.wsTab === 'browser') setWsTab(navPrevTab === 'browser' ? 'files' : navPrevTab);
+    else $('#ws').classList.remove('has-browser');
+  }
+}
+
+/** A aba ficou visível: atualiza e liga a atualização do modo Ao vivo. */
+let navTimer = 0;
+function navOnShow() {
+  navPlace();
+  if (!NAV.open) { NAV.open = true; $('#browser-btn')?.classList.add('on'); }
+  navShow();
+  navRefresh(true);
+  clearInterval(navTimer);
+  navTimer = setInterval(() => {
+    if (S.wsTab !== 'browser' || !NAV.open || document.hidden || !$('#ws').offsetWidth) return;
+    if (NAV.mode === 'live' && !NAV.takeover) navRefreshShot();
+    navRefresh(false);
+  }, 2500);
 }
 
 function navMode(mode) {
   NAV.mode = mode;
-  const dock = navEl; if (!dock) return;
-  dock._modePage.classList.toggle('on', mode === 'page');
-  dock._modeLive.classList.toggle('on', mode === 'live');
-  dock._take.hidden = mode !== 'live';
+  store.set('navMode', mode);
   navShow();
   if (mode === 'live') navRefreshShot();
 }
@@ -100,29 +146,22 @@ function navTakeover(on) {
   if (on && NAV.mode !== 'live') navMode('live');
   api('/api/browser/input', { op: 'takeover', on }).then((r) => {
     NAV.takeover = !!r.takeover;
-    navDrawTakeover();
-    if (!NAV.takeover) navRefresh();
+    navShow();
+    if (NAV.takeover) navEl?._shot.focus(); else navRefresh(true);
   }).catch((e) => toast(e.message, 'err'));
-}
-
-function navDrawTakeover() {
-  const dock = navEl; if (!dock) return;
-  dock._take.textContent = NAV.takeover ? L('Devolver ao agente') : L('Assumir o mouse');
-  dock._shot.classList.toggle('takeover', NAV.takeover);
-  navShow();
 }
 
 async function navRefresh(forceShot) {
   const dock = navEl; if (!dock || !NAV.open) return;
   try {
     const st = await api('/api/browser/state');
-    NAV.url = st.url || ''; NAV.vw = st.w || 0; NAV.vh = st.h || 0;
+    const changed = (st.url || '') !== NAV.url;
+    NAV.url = st.url || ''; NAV.title = st.title || ''; NAV.vw = st.w || 0; NAV.vh = st.h || 0;
     NAV.takeover = !!st.takeover;
-    if (dock._url.value !== NAV.url) dock._url.value = NAV.url;
-    navDrawTakeover();
+    if (document.activeElement !== dock._url) dock._url.value = /^chrome-error:/.test(NAV.url) ? (NAV.typed || '') : NAV.url;
     navShow();
-    if (NAV.mode === 'live' && (forceShot || st.has_page)) navRefreshShot();
-  } catch (e) { /* sem o painel aberto não há o que mostrar */ }
+    if (NAV.mode === 'live' && (forceShot || changed) && st.has_page) navRefreshShot();
+  } catch (e) { /* navegador ainda fechado */ }
 }
 
 async function navRefreshShot() {
@@ -130,19 +169,43 @@ async function navRefreshShot() {
   try {
     const r = await api('/api/browser/shot');
     if (r.shot) { dock._shot.src = r.shot; NAV.shotAt = Date.now(); }
-  } catch (e) { /* sem página aberta: o estado já avisa */ }
+  } catch (e) { /* sem página aberta */ }
 }
 
 function navShow() {
   const dock = navEl; if (!dock) return;
-  const has = !!NAV.url && NAV.url !== 'about:blank';
+  const failed = /^chrome-error:/.test(NAV.url);
+  const has = !!NAV.url && NAV.url !== 'about:blank' && !failed;
   dock._empty.hidden = has;
+  dock._empty.classList.toggle('err', failed);
+  dock._emptyMsg.textContent = failed ? L('A página não abriu. Confira o endereço (e se o servidor está ligado).') : L('Digite um endereço acima ou peça ao agente para abrir uma página. Ele navega aqui e você acompanha.');
   dock._frame.hidden = !has || NAV.mode !== 'page';
   dock._shot.hidden = !has || NAV.mode !== 'live';
-  if (has && NAV.mode === 'page' && dock._frame.src !== NAV.url) dock._frame.src = NAV.url;
-  dock._status.textContent = NAV.takeover
-    ? L('Você está com o mouse — o agente está pausado. Clique e digite na página; Esc devolve o mouse.')
-    : (has ? NAV.url : L('Navegador fechado.'));
+  dock._live.hidden = NAV.mode !== 'live' || !has;
+  dock._takeBar.hidden = !NAV.takeover;
+  dock._shot.classList.toggle('takeover', NAV.takeover);
+  dock._back.disabled = dock._fwd.disabled = !has;
+  if (has && NAV.mode === 'page' && dock._frame.dataset.url !== NAV.url) { dock._frame.dataset.url = NAV.url; dock._frame.src = NAV.url; }
+  // a aba mostra o site aberto
+  const tab = $('.ws-tabs button[data-tab="browser"]');
+  if (tab) {
+    let host = ''; try { host = new URL(NAV.url).host; } catch { /* sem página */ }
+    const label = has ? (NAV.title || host || L('Navegador')).slice(0, 28) : L('Navegador');
+    tab.title = has ? (NAV.title ? NAV.title + ' — ' : '') + NAV.url : L('Navegador');
+    const l = tab.querySelector('.wt-l'); if (l) l.textContent = label;
+  }
+}
+
+/** Voltar, avançar e recarregar: no navegador do agente; o modo Página acompanha pela URL. */
+async function navHist(op) {
+  try {
+    await api('/api/browser/input', { op });
+    if (op === 'reload' && navEl) navEl._frame.dataset.url = '';
+    setTimeout(() => navRefresh(true), 350);
+  } catch (e) {
+    // o navegador do agente ainda não abriu: recarrega só a vista
+    if (op === 'reload' && navEl && NAV.url) { navEl._frame.dataset.url = ''; navShow(); } else toast(e.message, 'err');
+  }
 }
 
 /** POST de entrada no takeover; depois, atualiza a captura. */
@@ -159,7 +222,9 @@ async function navInput(body) {
 async function navGo(raw) {
   let url = String(raw || '').trim();
   if (!url) return;
-  if (!url.includes('://') && !url.startsWith('about:')) url = 'https://' + url;
+  // sem esquema: localhost, IP e endereço com porta vão por http (servidor de desenvolvimento); o resto, https
+  if (!url.includes('://') && !url.startsWith('about:')) url = (/^(localhost|127\.|0\.0\.0\.0|10\.|192\.168\.|\[?::1)|^[^/]+:\d+(\/|$)/i.test(url) ? 'http://' : 'https://') + url;
+  NAV.typed = url;
   if (navIsOwnOrigin(url)) { toast(L('Essa é a origem do próprio studio — não dá para abrir o app dentro dele mesmo.'), 'err'); return; }
   try {
     await api('/api/tools/call', { name: 'browser_navigate', arguments: JSON.stringify({ url }), ws: (typeof wsOf === 'function' && typeof cur === 'function') ? wsOf(cur()) : '' });
@@ -169,8 +234,8 @@ async function navGo(raw) {
 
 /** Chamado depois de uma ferramenta browser_* do agente: abre o painel na primeira navegação e acompanha. */
 function navAfterTool(name) {
-  if (name === 'browser_navigate' && !NAV.open) navToggle(true);
-  else if (NAV.open) navRefresh();
+  if (name === 'browser_navigate' && !(NAV.open && S.wsTab === 'browser')) navToggle(true);
+  else if (NAV.open) navRefresh(true);
 }
 
 // botão no cabeçalho da conversa
@@ -179,5 +244,5 @@ function navAfterTool(name) {
   if (!b) return;
   b.innerHTML = svg('globe');
   b.addEventListener('click', () => navToggle());
-  navMode('page');
+  NAV.mode = store.get('navMode', 'page') === 'live' ? 'live' : 'page';
 })();

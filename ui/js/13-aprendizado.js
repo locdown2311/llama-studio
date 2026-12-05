@@ -13,6 +13,10 @@ function setWsTab(tab) {
   if ($('#ws-artifact')) $('#ws-artifact').hidden = tab !== 'artifact';
   if ($('#ws-results')) $('#ws-results').hidden = tab !== 'results';
   if (tab === 'results') drawResults();
+  if ($('#ws-browser')) $('#ws-browser').hidden = tab !== 'browser';
+  ws.classList.toggle('tab-browser', tab === 'browser');
+  ws.classList.toggle('has-browser', tab === 'browser' || (typeof NAV !== 'undefined' && NAV.open));
+  if (tab === 'browser' && typeof navOnShow === 'function') navOnShow();
 
   ws.classList.toggle('tab-artifact', tab === 'artifact');
   // a aba Artefato só aparece quando há um artefato aberto (no painel estreito não cabem as quatro)
