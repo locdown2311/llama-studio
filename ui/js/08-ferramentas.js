@@ -4,7 +4,7 @@
 /* ============================================================ ferramentas internas */
 const TOOL_INFO = {
   web: { sec: L('Busca'), title: L('Pesquisar na web'), short: L('pesquisa'), desc: L('Pesquisa e lê páginas pelo servidor, sem abrir navegador; os links aparecem na conversa.') },
-  browser: { sec: L('Navegador'), title: L('Controlar o navegador'), short: 'navegador', desc: L('Abrir sites, ler páginas, clicar e preencher numa janela própria do Edge. Para sites com login ou que dependem de JavaScript.') },
+  browser: { sec: L('Navegador'), title: L('Controlar o navegador'), short: 'navegador', desc: L('Abrir sites, ler páginas, clicar e preencher no navegador interno da conversa. Para sites com login ou que dependem de JavaScript.') },
   computer: { sec: L('Computador'), title: L('Controlar o computador'), short: 'computador', desc: L('Abrir programas, ver janelas e elementos da tela, clicar, digitar e atalhos. Pede permissão, a não ser que você libere em Limites.') },
   read: { sec: L('Arquivos'), title: L('Ler arquivos'), short: 'ler', desc: L('Listar pastas, ler e procurar arquivos.') },
   edit: { sec: L('Arquivos'), title: L('Editar arquivos'), short: 'editar', desc: L('Trocar trechos de arquivos existentes.') },
@@ -219,6 +219,8 @@ async function execTool(name, args, info, tctx, tmsg) {
       r = await api('/api/tools/call', body, { signal: tctx.signal });
     }
     if (r?.isError && typeof r.content === 'string') r.content = r.content.replace(OUTSIDE_RE, '');
+    // o painel do navegador interno acompanha o que o agente fez
+    if (name.startsWith('browser_') && typeof navAfterTool === 'function') navAfterTool(name);
     return r;
   } catch (e) {
     if (e.name === 'AbortError' || tctx.signal?.aborted) return { content: L('Cancelado pelo usuário.'), isError: true };
