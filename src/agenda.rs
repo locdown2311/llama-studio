@@ -127,12 +127,18 @@ fn fmt_when(ms: u64, tz: i64) -> String {
 /// tarefas agendadas (têm "sched"); o que veio pelo Telegram conta. A conversa do próprio
 /// robô entra também: o usuário corrigindo o chefe ali é material de aprendizado.
 fn collect_prompts(app: &App, since: u64) -> Vec<(String, u64, String)> {
-    let order = ui_get(app, "convOrder").and_then(|v| v.as_array().cloned()).unwrap_or_default();
+    let order = ui_get(app, "convOrder")
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default();
     let mut out: Vec<(String, u64, String)> = vec![];
     for id in order.iter().filter_map(Value::as_str).take(60) {
-        let Some(c) = ui_get(app, &format!("c-{id}")) else { continue };
+        let Some(c) = ui_get(app, &format!("c-{id}")) else {
+            continue;
+        };
         let title: String = c["title"].as_str().unwrap_or("").chars().take(40).collect();
-        let Some(msgs) = c["messages"].as_array() else { continue };
+        let Some(msgs) = c["messages"].as_array() else {
+            continue;
+        };
         for m in msgs {
             if m["role"].as_str() != Some("user") || m["sched"].as_str().is_some() {
                 continue;
@@ -141,7 +147,12 @@ fn collect_prompts(app: &App, since: u64) -> Vec<(String, u64, String)> {
             if ts <= since {
                 continue;
             }
-            let text: String = m["content"].as_str().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ");
+            let text: String = m["content"]
+                .as_str()
+                .unwrap_or("")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
             if text.is_empty() {
                 continue;
             }
@@ -160,15 +171,24 @@ fn collect_prompts(app: &App, since: u64) -> Vec<(String, u64, String)> {
 /// separada da agenda.json, para não brigar com o estado do tick.
 fn observe_digest(app: &App, s: &Value) -> Option<String> {
     let bot_id = s["botId"].as_str()?;
-    let bots = ui_get(app, "bots").and_then(|v| v.as_array().cloned()).unwrap_or_default();
+    let bots = ui_get(app, "bots")
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default();
     let bot = bots.iter().find(|b| b["id"].as_str() == Some(bot_id))?;
     if bot["observe"].as_bool() != Some(true) {
         return None;
     }
     let id = s["id"].as_str().unwrap_or("");
-    let mut st: Map<String, Value> = std::fs::read(observe_state_file(app)).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).and_then(|v| v.as_object().cloned()).unwrap_or_default();
+    let mut st: Map<String, Value> = std::fs::read(observe_state_file(app))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
     let t = now();
-    let since = st.get(id).and_then(|v| v.as_u64()).unwrap_or(t.saturating_sub(24 * 3_600_000));
+    let since = st
+        .get(id)
+        .and_then(|v| v.as_u64())
+        .unwrap_or(t.saturating_sub(24 * 3_600_000));
     let items = collect_prompts(app, since);
     st.insert(id.to_string(), json!(t));
     let _ = std::fs::write(observe_state_file(app), Value::Object(st).to_string());

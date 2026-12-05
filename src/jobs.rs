@@ -298,16 +298,25 @@ fn quiet_now(app: &App) -> bool {
         let (h, m) = (h.trim().parse::<u64>().ok()?, m.trim().parse::<u64>().ok()?);
         (h < 24 && m < 60).then_some(h * 60 + m)
     }
-    let st = crate::uistate::get(app, "settings").map(|w| w["v"].clone()).unwrap_or(Value::Null);
+    let st = crate::uistate::get(app, "settings")
+        .map(|w| w["v"].clone())
+        .unwrap_or(Value::Null);
     let from = hhmm(&st["quietFrom"]).unwrap_or(23 * 60);
     let to = hhmm(&st["quietTo"]).unwrap_or(7 * 60 + 30);
     if from == to {
         return false;
     }
-    let tz = st["quietTz"].as_i64().unwrap_or(180).clamp(-14 * 60, 14 * 60);
+    let tz = st["quietTz"]
+        .as_i64()
+        .unwrap_or(180)
+        .clamp(-14 * 60, 14 * 60);
     let local = (crate::app::now_ms() as i64 - tz * 60_000).max(0) as u64;
     let n = (local / 60_000) % 1440;
-    if from < to { n >= from && n < to } else { n >= from || n < to }
+    if from < to {
+        n >= from && n < to
+    } else {
+        n >= from || n < to
+    }
 }
 
 pub async fn done(app: Arc<App>, v: &Value) {
