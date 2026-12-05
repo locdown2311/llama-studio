@@ -732,6 +732,15 @@ async function runAgent(conv) {
           saveConvs(); scheduleRender();
           continue;
         }
+        // afirmou que já fez ("guardei no caderno", "repassei") e parou sem chamar nada: pede para executar
+        // de verdade (mesmo teto e mesmo anti-repetição do reprompt de intenção)
+        if (tools?.length && healClaimedWithoutAction(said) && (g.reprompts || 0) < HEAL_MAX_REPROMPTS && healNormRepeat(said) !== g.lastReprompt) {
+          g.reprompts = (g.reprompts || 0) + 1;
+          g.lastReprompt = healNormRepeat(said);
+          conv.messages.push({ role: 'user', hidden: true, note: true, content: L('(Nota do studio: você afirmou que já fez algo, mas nenhuma ferramenta foi chamada. Chame a ferramenta correspondente agora para executar de verdade. Se nenhuma ferramenta era necessária, dê a resposta final sem afirmar que executou.)') });
+          saveConvs(); scheduleRender();
+          continue;
+        }
       }
       if (!msg.tool_calls?.length) {
         // verificador determinístico (uma vez por resposta): fatos checados em código antes de concluir
