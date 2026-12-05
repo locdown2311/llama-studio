@@ -154,7 +154,7 @@ svg { display: block; flex: none; width: 16px; height: 16px; }
 /* ------------------------------------------------------------ geral */
 .view { display: none; flex: 1; min-width: 0; }
 .view.active { display: flex; }
-#view-skills.active, #view-mcp.active, #view-settings.active, #view-server.active, #view-personas.active, #view-tools.active, #view-calendar.active, #view-procs.active, #view-artifacts.active, #view-coord.active, #view-bots.active, #view-addons.active { overflow-y: auto; }
+#view-skills.active, #view-mcp.active, #view-settings.active, #view-server.active, #view-personas.active, #view-tools.active, #view-calendar.active, #view-procs.active, #view-artifacts.active, #view-coord.active, #view-bots.active, #view-addons.active, #view-publicar.active { overflow-y: auto; }
 
 .btn {
   display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 13px;
@@ -3326,6 +3326,11 @@ body.frameless .ws-head { padding-right: 124px; }
 .pub-drop-ico svg { width: 34px; height: 34px; color: var(--muted); }
 .pub-path { display: flex; gap: 10px; margin-bottom: 14px; }
 .pub-path input { flex: 1; min-width: 0; }
+#pub-token-form { display: flex; gap: 8px; flex: 1 1 320px; min-width: 0; }
+#pub-token-form .input { flex: 1; min-width: 0; }
+.pub-escolhas-titulo { font-size: 13px; color: var(--muted); margin: 10px 0 6px; }
+.pub-escolha { display: block; width: 100%; text-align: left; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px 11px; font-family: var(--mono); font-size: 12.5px; cursor: pointer; margin-bottom: 6px; }
+.pub-escolha:hover { border-color: var(--accent-line); }
 .pub-resumo { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
 .pub-warn { background: var(--err-soft); border: 1px solid var(--err); border-radius: 10px; padding: 10px 12px; }
 .pub-warn ul { margin: 6px 0 0; padding-left: 18px; }
