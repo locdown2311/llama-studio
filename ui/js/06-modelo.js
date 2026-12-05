@@ -273,8 +273,19 @@ function apiCool(id) { API_COOL.set(id, Date.now() + 60000); }
 function apiCooled(id) { return (API_COOL.get(id) || 0) > Date.now(); }
 /** Próxima API da equipe dos exploradores para assumir uma tarefa: na ordem de preferência, fora as já
     tentadas e as que falharam há pouco. null = só resta o modelo local. */
-function explorerNext(tried) {
+function explorerNext(tried, conv) {
+  if (sameApiMode(conv)) { const m = mainApiForChat(conv)?.id; return m && !tried.has(m) && !apiCooled(m) ? m : null; }
   return apiForAll('explorer').find((id) => !tried.has(id) && !apiCooled(id)) || null;
+}
+/** /meta (sem /coordenar): todos os subagentes ficam na MESMA API da conversa (ou no modelo local, se ela roda
+    nele). Só o /coordenar espalha o trabalho por várias APIs ao mesmo tempo. */
+function sameApiMode(conv) {
+  return !!(conv && conv.goal?.status === 'active' && !conv.coord);
+}
+/** As APIs que trabalham para os subagentes desta conversa, na ordem (vazio = modelo local). */
+function teamFor(conv) {
+  if (sameApiMode(conv)) { const m = mainApiForChat(conv)?.id; return m && !apiCooled(m) ? [m] : []; }
+  return apiForAll('explorer').filter((id) => !apiCooled(id));
 }
 /** Por qual API externa esta função vai (id do provedor), ou null para o modelo local. */
 function apiFor(role) {

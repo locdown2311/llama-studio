@@ -205,7 +205,8 @@ async function goalJudge(conv, g, checkOut) {
     (checkOut ? L('CONFERÊNCIA (`{0}`): {1}\n{2}\n\n', g.check, checkOut.ok ? L('passou') : L('falhou'), checkOut.text) : '') + (plan ? L('PLANO DO AGENTE:\n{0}\n\n', plan) : ''), recent);
   // quem julga: a API de fundo e, se ela demorar ou falhar, a própria API da conversa (que acabou de responder).
   // Cada tentativa tem prazo próprio e um prazo "duro" por fora: a meta nunca fica parada em "Conferindo".
-  const apis = [...new Set([apiFor('background'), mainApiForChat(conv)?.id].filter(Boolean))];
+  // na /meta tudo fica na API da conversa (o juiz também); só o /coordenar usa várias APIs
+  const apis = sameApiMode(conv) ? [mainApiForChat(conv)?.id].filter(Boolean) : [...new Set([apiFor('background'), mainApiForChat(conv)?.id].filter(Boolean))];
   const ask = async (p, extra) => {
     const ac = new AbortController();
     g.checking = { api: apiLabel(apiById(p) || {}) || p, at: Date.now() };

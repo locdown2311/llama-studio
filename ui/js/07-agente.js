@@ -381,8 +381,8 @@ function guardBudget(conv, msg, g, step) {
 }
 
 /** Tamanho da equipe de exploradores, para o modelo saber em quantas partes vale dividir. */
-function exploreTeamNote() {
-  const n = apiForAll('explorer').reduce((t, id) => t + explorerConc(id), 0);
+function exploreTeamNote(conv) {
+  const n = teamFor(conv).reduce((t, id) => t + explorerConc(id), 0);
   return n > 1 ? ' ' + L('Há {0} exploradores disponíveis ao mesmo tempo: quando a investigação tiver várias partes, use multi_explore com até {0} subtarefas independentes de uma vez.', n) : '';
 }
 const EXPLORE_MORE_NOTE = L('Os subagentes explore rodam numa API externa: não usam o modelo local nem o contexto desta conversa. Para investigar (achar arquivos, entender uma pasta, ler mais de 2 ou 3 arquivos, pesquisar na web), prefira delegar aos subagentes em vez de ler você mesmo. Leia você mesmo só o trecho exato que vai editar.');
@@ -627,7 +627,7 @@ async function runAgent(conv) {
       S.settings.concise !== false && !['on', 'ultra'].includes(packLevels().caveman) ? CONCISE_NOTE : '',
       // exploradores numa API: não gastam o modelo local nem o contexto desta conversa, então vale delegar mais
       // a nota da equipe fica congelada na conversa: uma API que cai ou volta mudaria o prompt de sistema (e o cache)
-      groups.includes('explore') && apiFor('explorer') && S.settings.exploreMore !== false ? EXPLORE_MORE_NOTE + (started && typeof conv.teamNote === 'string' ? conv.teamNote : (conv.teamNote = exploreTeamNote())) : '',
+      groups.includes('explore') && (sameApiMode(conv) ? mainApiForChat(conv) : apiFor('explorer')) && S.settings.exploreMore !== false ? EXPLORE_MORE_NOTE + (sameApiMode(conv) ? exploreTeamNote(conv) : started && typeof conv.teamNote === 'string' ? conv.teamNote : (conv.teamNote = exploreTeamNote(conv))) : '',
       groups.includes('explore') && preferMulti(conv) ? MULTI_NOTE : '',
       persona?.prompt?.trim() ? L('# Personalidade: {0}\n{1}', persona.name, persona.prompt.trim()) : '',
       bot ? botNote(conv, bot) : '',
@@ -931,7 +931,7 @@ async function runAgent(conv) {
         const clash = explores.length > 1 && subWriteOn(tctx) ? scopeClash(tctx.ws, explores.map((e) => writeScope(e.args))) : '';
         if (clash) for (const e of explores) done(e, { content: clash, isError: true });
         else if (explores.length === 1) parallel.push(run(explores[0]));
-        else parallel.push(teamRun(explores.length, (i, apiId) => run(explores[i], apiId), ac.signal, Number(S.settings.maxConcurrentExplorers) || explores.length));
+        else parallel.push(teamRun(explores.length, (i, apiId) => run(explores[i], apiId), ac.signal, Number(S.settings.maxConcurrentExplorers) || explores.length, conv));
       }
       if (parallel.length || reads.length) await Promise.all([...parallel, ...reads]);
       // econômico: depois de um erro o modelo volta a pensar no passo seguinte

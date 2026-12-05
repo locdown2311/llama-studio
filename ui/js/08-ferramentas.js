@@ -405,8 +405,8 @@ async function listPlugins() {
    As APIs marcadas em Configurações › API externa › Subagentes exploradores, na ordem de preferência. */
 
 /** Estado de um subagente: a API em que ele está, as que já tentou e o slot local (se cair no modelo local). */
-function teamStart(apiId) {
-  const st = { tried: new Set(), remote: apiId || explorerNext(new Set()), extra: undefined, slotTried: false };
+function teamStart(apiId, conv) {
+  const st = { tried: new Set(), remote: apiId || explorerNext(new Set(), conv), extra: undefined, slotTried: false };
   if (st.remote) st.tried.add(st.remote);
   return st;
 }
@@ -429,7 +429,7 @@ async function teamStep(st, msgs, tools, m, tctx, tmsg) {
       const from = apiLabel(apiById(st.remote) || {});
       tmsg.apiErr = String(e.message || e).slice(0, 200);
       m.content = ''; m.reasoning = ''; m.tool_calls = [];
-      st.remote = explorerNext(st.tried);
+      st.remote = explorerNext(st.tried, tctx.conv);
       if (st.remote) { st.tried.add(st.remote); tmsg.runOn = { ...teamRunOn(st), moved: from }; }
       else tmsg.runOn = { local: true, fell: true };
       scheduleRender();
@@ -443,7 +443,7 @@ async function teamStep(st, msgs, tools, m, tctx, tmsg) {
 /** Roda `count` tarefas com a equipe: cada API é um trabalhador (com tantas vagas quantas ela aguenta) que
     puxa a próxima tarefa da fila ao terminar a dele. As rápidas fazem mais; ninguém espera um lote inteiro.
     runOne(i, apiId): apiId null = modelo local (sem API na equipe, ou todas falharam). */
-async function teamRun(count, runOne, signal, limit = count) {
+async function teamRun(count, runOne, signal, limit = count, conv = null) {
   let next = 0, running = 0;
   const worker = async (apiId) => {
     while (next < count && !signal.aborted) {
@@ -454,7 +454,8 @@ async function teamRun(count, runOne, signal, limit = count) {
       try { await runOne(i, apiId); } finally { running--; }
     }
   };
-  const team = apiForAll('explorer').filter((id) => !apiCooled(id));
+  // /meta: só a API da conversa; /coordenar e o resto: a equipe de exploradores inteira
+  const team = teamFor(conv);
   // as vagas se alternam entre as APIs (1ª de cada, depois a 2ª de cada...): as primeiras tarefas se espalham
   const seats = [];
   for (let k = 0; k < 8; k++) for (const id of team) if (k < explorerConc(id)) seats.push(id);
@@ -591,7 +592,7 @@ async function runExplorerInner(args, tctx, tmsg, apiId, root = tmsg, who = '') 
   if (writer) tmsg.files = asked;
   // fora do slot da conversa (ela fica esperando o relatório e não pode perder o cache)
   // equipe: a API indicada (multi_explore) ou a primeira da ordem que não falhou há pouco
-  const st = teamStart(apiId);
+  const st = teamStart(apiId, tctx.conv);
   // onde o subagente roda, para o cartão mostrar (API e modelo, ou local)
   tmsg.runOn = teamRunOn(st);
   tmsg.apiTokens = 0;
@@ -698,7 +699,7 @@ async function runMultiExplore(args, tctx, tmsg) {
     subMsg.content = r.content;
     scheduleRender();
     all[i] = { task: String(sub.task), where: String(sub.where || ''), content: r.content, isError: !!r.isError, by: teamBy(subMsg) };
-  }, tctx.signal, limit);
+  }, tctx.signal, limit, tctx.conv);
   if (tctx.signal.aborted) return { content: 'Cancelado.', isError: true };
   const sections = all.map((p, i) => {
     const head = `## Agente ${i + 1} (${p.by}): ${p.task}${p.where ? ' (' + p.where + ')' : ''}`;
