@@ -107,6 +107,7 @@ async function init() {
   $('#pick-mcp').addEventListener('click', () => togglePop('#pop-mcp', fillMcpPop));
   $('#pick-ws').addEventListener('click', () => togglePop('#pop-ws', fillWsPop));
   $('#ctx-meter').addEventListener('click', () => togglePop('#pop-ctx', fillCtxPop));
+  $('#nim-meter').addEventListener('click', () => togglePop('#pop-limits', fillLimitsPop));
   $('#pick-think').addEventListener('click', () => togglePop('#pop-think', fillThinkPop));
   $('#pick-approve').addEventListener('click', () => togglePop('#pop-approve', fillApprovePop));
   $('#pick-auto').addEventListener('click', () => togglePop('#pop-auto', fillAutoPop));

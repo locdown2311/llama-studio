@@ -164,6 +164,16 @@ async fn send_with_retries(app: &App, c: &ApiProvider, model: &str, body_str: &s
                 tokio::time::sleep(w).await;
             }
         }
+        // sem limite configurado, mas a própria API disse que os pedidos acabaram até zerar: espera em vez de levar 429
+        if !limited {
+            let w = app.limits.header_wait(c);
+            if !w.is_zero() {
+                if rotating {
+                    return Err(SendErr::Limit(w.as_secs() + 1, label(c)));
+                }
+                tokio::time::sleep(w).await;
+            }
+        }
         // API com limite (NIM ou configurado): espera uma vaga na janela de 60 s em vez de bater no limite
         // (as novas tentativas também contam); o limite do dia recusa na hora
         if limited {
@@ -187,6 +197,10 @@ async fn send_with_retries(app: &App, c: &ApiProvider, model: &str, body_str: &s
         }
 
         let res = rb.body(body_str.to_string()).send().await;
+        // o medidor da conversa: conta o pedido e lê os cabeçalhos de limite (com ou sem limite configurado)
+        if let Ok(r) = &res {
+            app.limits.observe(c, r.status().as_u16(), r.headers());
+        }
         match res {
 
             Err(e) if (e.is_connect() || e.is_request() || e.is_timeout()) && attempt < max_retries => {

@@ -87,6 +87,7 @@
       <div class="composer-wrap">
         <div class="todos" id="todos" hidden></div>
         <div class="queue" id="queue" hidden></div>
+        <div class="lim-warn" id="lim-warn" hidden></div>
         <div class="composer" id="composer">
           <div id="input" class="editor" contenteditable="true" role="textbox" aria-multiline="true" spellcheck="true"
                data-placeholder="Pergunte ou peça uma tarefa. / para comandos, @ para habilidades e arquivos"></div>
@@ -132,7 +133,10 @@
             </div>
             </div>
             <span class="spacer"></span>
-            <span class="nim-meter" id="nim-meter" hidden></span>
+            <div class="pick-wrap">
+              <button class="lim-chip" id="nim-meter" type="button" hidden></button>
+              <div class="popover right lim-pop" id="pop-limits"></div>
+            </div>
             <div class="pick-wrap">
               <button class="ctx-meter" id="ctx-meter" hidden></button>
               <div class="popover right" id="pop-ctx"></div>

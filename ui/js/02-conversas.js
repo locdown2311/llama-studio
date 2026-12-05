@@ -2357,14 +2357,15 @@ function renderChat() {
 // aqui é só o mostrador: pedidos na janela de 60 s, e quanto falta para abrir vaga quando enche.
 const NIM = { timer: 0, data: null, at: 0 };
 
-// O medidor vale para toda API com limite (o NIM vem com 40 por minuto; as outras, o que estiver configurado).
-function limitApi() { const a = mainApiForChat(); return a && (a.limited || isNimApi(a)) ? a : null; }
+// O medidor vale para toda conversa numa API: com limite configurado (o NIM vem com 40/min), com o limite que
+// a própria API informa nos cabeçalhos, ou só contando os pedidos do último minuto.
+function limitApi() { return mainApiForChat() || null; }
 function isNimModel() { return !!limitApi(); }
 
 function maybeStartNimPoll() {
   const el = $("#nim-meter");
   if (!el) return;
-  if (S.view !== "chat" || !isNimModel()) { stopNimPoll(); el.hidden = true; return; }
+  if (S.view !== "chat" || !isNimModel()) { stopNimPoll(); el.hidden = true; $("#lim-warn") && ($("#lim-warn").hidden = true); return; }
   if (NIM.timer) { drawNimMeter(); return; }
   updateNimStatusChat();
   // de segundo em segundo: redesenha a contagem regressiva; consulta o servidor a cada 3 s (1 s com resposta em curso)
@@ -2384,52 +2385,91 @@ async function updateNimStatusChat() {
   drawNimMeter();
 }
 
+/** Tudo o que se sabe do limite agora, num formato só (o medidor, o painel e o aviso leem daqui). */
+function limitModel() {
+  const d = NIM.data; const a = limitApi();
+  if (!d || !a || NIM.api?.id !== a.id) return null;
+  const age = Math.floor((Date.now() - NIM.at) / 1000);
+  const left = (n) => Math.max(0, (n || 0) - age);
+  const seen = d.seen || {};
+  const hdr = seen.api || null;
+  const m = { name: d.nim ? "NVIDIA NIM" : a.name || a.id, short: d.nim ? "NIM" : a.name || a.id, rows: [], src: [], rot: d.rot, used: 0, max: 0, pct: 0, wait: 0, level: "lo", min: seen.min || 0 };
+  // por minuto: o configurado manda (o studio segura a fila); senão, o que a API informa
+  if (d.limited && d.max > 0) {
+    m.used = d.used || 0; m.max = d.max; m.wait = left(d.wait_secs); m.win = 'min';
+    m.pct = Math.min(100, (m.used / (d.budget || d.max)) * 100);
+    m.rows.push({ k: L("Por minuto"), v: m.wait ? L("{0} de {1} · vaga em {2} s", m.used, m.max, m.wait) : L("{0} de {1}", m.used, m.max), pct: m.pct });
+    m.src.push(d.nim ? L("NIM: 40 por minuto") : L("configurado por você"));
+  }
+  if (hdr && hdr.req_limit) {
+    const used = Math.max(0, hdr.req_limit - (hdr.req_rem ?? hdr.req_limit));
+    const reset = left(hdr.req_reset);
+    const pct = Math.min(100, (used / hdr.req_limit) * 100);
+    m.rows.push({ k: L("Pedidos (segundo a API)"), v: L("restam {0} de {1}", hdr.req_rem ?? "?", hdr.req_limit) + (reset ? " · " + L("zera em {0}", limWait(reset)) : ""), pct });
+    if (!m.max) { m.used = used; m.max = hdr.req_limit; m.pct = pct; m.win = hdr.req_reset && hdr.req_reset <= 65 ? 'min' : ''; m.wait = (hdr.req_rem === 0 && reset) ? reset : 0; }
+  }
+  if (hdr && hdr.tok_limit) {
+    const reset = left(hdr.tok_reset);
+    m.rows.push({ k: L("Tokens (segundo a API)"), v: L("restam {0} de {1}", limNum(hdr.tok_rem ?? 0), limNum(hdr.tok_limit)) + (reset ? " · " + L("zera em {0}", limWait(reset)) : ""), pct: Math.min(100, ((hdr.tok_limit - (hdr.tok_rem ?? hdr.tok_limit)) / hdr.tok_limit) * 100) });
+  }
+  if (hdr) m.src.push(L("detectado nas respostas da API"));
+  if (d.rpd > 0) {
+    const dayOut = d.day >= d.rpd;
+    m.rows.push({ k: L("Por dia"), v: L("{0} de {1} · zera à meia-noite UTC ({2})", d.day, d.rpd, new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate() + 1)).toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit" })), pct: Math.min(100, (d.day / d.rpd) * 100) });
+    m.dayOut = dayOut;
+    if (!m.max) { m.used = d.day; m.max = d.rpd; m.pct = Math.min(100, (d.day / d.rpd) * 100); m.win = 'day'; }
+  }
+  if (!m.rows.length) m.rows.push({ k: L("Último minuto"), v: L("{0} pedidos (a API não informou o limite)", m.min) });
+  if (d.rot) m.rows.push({ k: L("Chave"), v: L("{0} de {1} (rotação)", d.rot.cur, d.rot.n) });
+  const rf = d.refused || (seen.r429 ? { ago: seen.r429.ago, wait: seen.r429.wait } : null);
+  if (rf) { m.refused = { ago: rf.ago, wait: left(rf.wait), why: rf.why || "", model: rf.model || "" }; m.rows.push({ k: L("Recusa da API"), v: L("erro 429 há {0}", limWait(rf.ago)) + (m.refused.wait ? " · " + L("espera {0}", limWait(m.refused.wait)) : ""), bad: true }); }
+  m.waiting = d.waiting || 0;
+  m.level = m.dayOut || m.wait > 0 ? "full" : m.refused?.wait ? "refused" : m.pct >= 80 ? "hi" : m.pct >= 50 ? "mid" : "lo";
+  return m;
+}
+const limNum = (n) => (n >= 1e6 ? L("{0} mi", (n / 1e6).toFixed(1).replace(/\.0$/, "")) : n >= 1e3 ? L("{0} mil", Math.round(n / 1e3)) : String(n));
+const limWait = (s) => (s >= 3600 ? L("{0} h", Math.round(s / 360) / 10) : s >= 60 ? L("{0} min", Math.round(s / 60)) : L("{0} s", s));
+
 function drawNimMeter() {
   const el = $("#nim-meter");
   if (!el) return;
-  const d = NIM.data;
-  const a = limitApi();
-  if (!d || !a || !d.limited || NIM.api?.id !== a.id) { el.hidden = true; return; }
-  const name = d.nim ? "NIM" : a.name || a.id;
-  const full = d.nim ? "NVIDIA NIM" : a.name || a.id;
-  const age = Math.floor((Date.now() - NIM.at) / 1000);
-  const wait = Math.max(0, (d.wait_secs || 0) - age);
-  const dayOut = d.rpd > 0 && d.day >= d.rpd;
-  const perMin = d.max > 0;
-  // rotação de chaves sem limite configurado: o medidor só diz qual chave está em uso
-  const rot = d.rot ? L(" · chave {0}/{1}", d.rot.cur, d.rot.n) : "";
-  if (d.rot && !perMin && !(d.rpd > 0)) {
-    el.hidden = false; el.className = "nim-meter lo";
-    el.innerHTML = `<i style="width:0%"></i><span class="nm-long">${esc((a.name || a.id) + rot)}</span><span class="nm-short">${esc(L('chave {0}/{1}', d.rot.cur, d.rot.n))}</span>`;
-    el.title = L("{0}: rotação de chaves, usando a chave {1} de {2}. Quando uma acaba, a próxima entra na hora.", a.name || a.id, d.rot.cur, d.rot.n);
-    return;
-  }
-  const budget = d.budget || d.max || 1;
-  const pct = dayOut ? 100 : perMin ? Math.min(100, (d.used / budget) * 100) : Math.min(100, (d.day / d.rpd) * 100);
-  // 429 do provedor para este modelo com a fila folgada: não é a sua cota, é o modelo (sobrecarregado ou com limite próprio)
-  const rf = d.refused;
-  const rfWait = rf ? Math.max(0, (rf.wait || 0) - age) : 0;
-  const lvl = dayOut || wait > 0 || (perMin && d.used >= budget) ? "full" : rfWait > 0 ? "refused" : pct >= 80 ? "hi" : pct >= 50 ? "mid" : "lo";
+  const m = limitModel();
+  const warn = $("#lim-warn");
+  if (!m) { el.hidden = true; if (warn) warn.hidden = true; return; }
   el.hidden = false;
-  el.className = "nim-meter " + lvl;
-  const day = d.rpd > 0 ? L(" · hoje {0}/{1}", d.day, d.rpd) : "";
-  const txt = dayOut ? L("{0}: limite do dia", name)
-    : rfWait > 0 && wait === 0 ? L("{0} {1}/{2} · recusou, {3}s", name, d.used, d.max, rfWait)
-    : !perMin ? L("{0} hoje {1}/{2}", name, d.day, d.rpd)
-    : wait > 0 ? L("{0} {1}/{2} · {3}s", name, d.used, d.max, wait) + day
-    : L("{0} {1}/{2}", name, d.used, d.max) + day;
-  // no celular só os números (o nome inteiro empurrava o botão de enviar para fora da tela)
-  const short = dayOut ? L("limite do dia") : wait > 0 ? `${d.used}/${d.max} · ${wait}s` : rfWait > 0 && wait === 0 ? `${d.used}/${d.max} · ${rfWait}s` : perMin ? `${d.used}/${d.max}` : `${d.day}/${d.rpd}`;
-  el.innerHTML = `<i style="width:${pct.toFixed(0)}%"></i><span class="nm-long">${esc(txt + rot)}</span><span class="nm-short">${esc(short)}</span>`;
-  el.title = (dayOut
-    ? L("{0}: os {1} pedidos do dia acabaram. Até a meia-noite UTC os pedidos vão para outra API ou para o modelo local.", full, d.rpd)
-    : !perMin ? L("{0}: {1} de {2} pedidos hoje (renova à meia-noite UTC).", full, d.day, d.rpd)
-    : wait > 0
-    ? L("{0}: limite de {1} pedidos por minuto atingido. Os pedidos ficam na fila e saem sozinhos em {2}s.", full, d.max, wait)
-    : L("{0}: {1} de {2} pedidos no último minuto. O studio usa até {3} e guarda {4} para a conversa (exploradores e tarefas de fundo esperam antes).", full, d.used, d.max, budget, d.reserve || 0))
-    + (d.rpd > 0 && !dayOut && perMin ? " " + L("Hoje: {0} de {1}.", d.day, d.rpd) : "")
-    + (d.waiting ? " " + L("{0} na fila agora.", d.waiting) : "")
-    + (rf ? "\n\n" + L("Há {0}s o provedor recusou o modelo {1} com 429 (com {2} pedidos seus no minuto, abaixo do limite). Isso costuma ser o modelo sobrecarregado do lado de lá ou uma cota própria dele, não o seu limite de {3}/min. O studio espera só esse modelo; os outros da mesma conta seguem. Se repetir muito, ponha um modelo reserva nesta API ou troque de modelo.", rf.ago, rf.model, rf.used, d.max) + (rf.why ? "\n" + L("O provedor disse: {0}", rf.why) : "") : "");
+  el.className = "lim-chip " + m.level;
+  // anel: quanto da janela já foi usado (sem limite conhecido, fica vazio e mostra só o contador)
+  const r = 6, C = 2 * Math.PI * r, f = m.max ? (m.pct / 100) * C : 0;
+  const txt = m.dayOut ? L("limite do dia") : m.wait ? L("vaga em {0}s", m.wait) : m.refused?.wait ? L("429 · {0}s", m.refused.wait) : m.max ? `${m.used}/${m.max}` : L("{0}/min", m.min);
+  el.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="${r}" class="lr-bg"/><circle cx="8" cy="8" r="${r}" class="lr-fg" stroke-dasharray="${f.toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 8 8)"/></svg><span>${esc(txt)}</span>`;
+  el.title = L("Limite de pedidos de {0}: {1}", m.name, m.rows.map((x) => x.k + " " + x.v).join("; "));
+  el.setAttribute("aria-label", el.title);
+  if ($("#pop-limits")?.classList.contains("open")) fillLimitsPop();
+  // aviso acima da caixa de texto: só quando importa
+  if (warn) {
+    const msg = m.dayOut ? L("Os pedidos do dia em {0} acabaram. Até a meia-noite UTC as mensagens vão para outra API ou para o modelo local.", m.name)
+      : m.wait ? (m.waiting ? L("Na fila de {0}: {1} pedido(s) esperando; vaga em {2} s. Eles saem sozinhos.", m.name, m.waiting, m.wait) : L("Limite por minuto de {0} atingido: o próximo pedido espera {1} s.", m.name, m.wait))
+      : m.refused?.wait ? L("{0} recusou o último pedido (erro 429). O studio espera {1} e tenta de novo.", m.name, limWait(m.refused.wait))
+      : m.pct >= 80 && m.max ? L("Perto do limite de {0}: {1}/{2}{3}. Os próximos pedidos podem esperar alguns segundos.", m.name, m.used, m.max, m.win === 'day' ? L(" hoje") : m.win === 'min' ? L(" por minuto") : "")
+      : "";
+    warn.hidden = !msg;
+    if (msg) { warn.className = "lim-warn " + m.level; warn.replaceChildren(h("span", { html: svg("clock" in ICONS ? "clock" : "info") }), h("span", null, msg)); }
+  }
+}
+
+function fillLimitsPop() {
+  const pop = $("#pop-limits"); const m = limitModel();
+  if (!pop) return;
+  if (!m) { pop.replaceChildren(h("div.pop-head", null, L("Sem API nesta conversa"))); return; }
+  pop.replaceChildren(
+    h("div.lim-head", null, h("b", null, m.name), m.waiting ? h("span.muted.small", null, L("{0} na fila", m.waiting)) : null),
+    ...m.rows.map((r) => h("div.lim-row" + (r.bad ? ".bad" : ""), null,
+      h("div.lim-line", null, h("span", null, r.k), h("span.lim-v", null, r.v)),
+      r.pct != null ? h("div.lim-bar", null, h("i", { style: { width: r.pct.toFixed(0) + "%" }, class: r.pct >= 80 ? "hi" : r.pct >= 50 ? "mid" : "" })) : null)),
+    m.refused?.why ? h("div.lim-why", null, L("A API disse: {0}", m.refused.why)) : null,
+    h("div.lim-foot", null,
+      h("span.muted", null, m.src.length ? L("Fonte: {0}", m.src.join(" + ")) : L("Sem limite conhecido")),
+      h("button.linklike", { type: "button", onclick: () => { closePops(); openSettings("api"); } }, L("Ajustar limites"))));
 }
 
 /* ------------------------------------------------------------ chat */

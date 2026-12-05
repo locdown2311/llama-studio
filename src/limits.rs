@@ -31,9 +31,91 @@ struct Refusal {
     used: usize,
 }
 
+/// O que a própria API diz nos cabeçalhos de cada resposta (x-ratelimit-*, anthropic-ratelimit-*).
+#[derive(Default, Clone)]
+struct Hdr {
+    req_limit: Option<u64>,
+    req_rem: Option<u64>,
+    req_reset: Option<std::time::Instant>,
+    tok_limit: Option<u64>,
+    tok_rem: Option<u64>,
+    tok_reset: Option<std::time::Instant>,
+    at: Option<std::time::Instant>,
+}
+
+/// O que o studio viu de uma conta, com ou sem limite configurado: pedidos no último minuto, os cabeçalhos
+/// de limite da última resposta e o último 429.
+#[derive(Default)]
+struct Seen {
+    hits: Vec<std::time::Instant>,
+    hdr: Hdr,
+    last429: Option<(std::time::Instant, u64)>,
+}
+
+/// Quanto falta para zerar: "1s", "6m0s", "2m59.56s", "20ms" (OpenAI, Groq), segundos, época em s ou ms
+/// (OpenRouter) ou data RFC 3339 (Anthropic).
+fn parse_reset(v: &str) -> Option<std::time::Duration> {
+    use std::time::Duration;
+    let v = v.trim();
+    if v.is_empty() {
+        return None;
+    }
+    let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as f64;
+    if let Ok(n) = v.parse::<f64>() {
+        return Some(if n > 1e12 {
+            Duration::from_millis((n - now_ms).max(0.0) as u64)
+        } else if n > 1e9 {
+            Duration::from_millis((n * 1000.0 - now_ms).max(0.0) as u64)
+        } else {
+            Duration::from_millis((n * 1000.0).max(0.0) as u64)
+        });
+    }
+    if v.len() >= 19 && v.as_bytes()[4] == b'-' && v.as_bytes()[10] == b'T' {
+        // AAAA-MM-DDTHH:MM:SS(.fff)Z
+        let num = |a: usize, b: usize| v.get(a..b).and_then(|x| x.parse::<i64>().ok());
+        let (y, m, d, hh, mm, ss) = (num(0, 4)?, num(5, 7)?, num(8, 10)?, num(11, 13)?, num(14, 16)?, num(17, 19)?);
+        let (yy, mo) = if m <= 2 { (y - 1, m + 9) } else { (y, m - 3) };
+        let era = yy.div_euclid(400);
+        let yoe = yy - era * 400;
+        let doy = (153 * mo + 2) / 5 + d - 1;
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+        let days = era * 146_097 + doe - 719_468;
+        let at = (days * 86_400 + hh * 3600 + mm * 60 + ss) as f64 * 1000.0;
+        return Some(Duration::from_millis((at - now_ms).max(0.0) as u64));
+    }
+    // durações com unidades
+    let mut total = 0f64;
+    let mut num = String::new();
+    let mut chars = v.chars().peekable();
+    let mut any = false;
+    while let Some(ch) = chars.next() {
+        if ch.is_ascii_digit() || ch == '.' {
+            num.push(ch);
+            continue;
+        }
+        let n: f64 = num.parse().ok()?;
+        num.clear();
+        let mult = match ch {
+            'h' => 3_600_000.0,
+            'm' if chars.peek() == Some(&'s') => {
+                chars.next();
+                1.0
+            }
+            'm' => 60_000.0,
+            's' => 1000.0,
+            'd' => 86_400_000.0,
+            _ => return None,
+        };
+        total += n * mult;
+        any = true;
+    }
+    any.then(|| Duration::from_millis(total as u64))
+}
+
 #[derive(Default)]
 pub struct Limits {
     queues: Mutex<HashMap<String, Arc<Nim>>>,
+    seen: Mutex<HashMap<String, Seen>>,
     days: Mutex<Days>,
     /// conta|modelo -> último 429
     refusals: Mutex<HashMap<String, Refusal>>,
@@ -162,9 +244,83 @@ impl Limits {
         self.refusals.lock().unwrap_or_else(|e| e.into_inner()).get(&format!("{}|{}", r.key, model)).map(|x| x.until.saturating_duration_since(now)).unwrap_or_default()
     }
 
+    /// Cada resposta da API: conta o pedido (mesmo sem limite configurado) e guarda os cabeçalhos de limite.
+    pub fn observe(&self, c: &ApiProvider, status: u16, h: &reqwest::header::HeaderMap) {
+        let now = std::time::Instant::now();
+        let get = |names: &[&str]| names.iter().find_map(|n| h.get(*n).and_then(|v| v.to_str().ok()).map(str::to_string));
+        let num = |names: &[&str]| get(names).and_then(|v| v.trim().split(&[',', ';'][..]).next().and_then(|x| x.trim().parse::<f64>().ok())).map(|x| x.max(0.0) as u64);
+        let reset = |names: &[&str]| get(names).and_then(|v| parse_reset(&v)).map(|d| now + d);
+        let req_limit = num(&["x-ratelimit-limit-requests", "anthropic-ratelimit-requests-limit", "x-ratelimit-limit", "ratelimit-limit"]);
+        let req_rem = num(&["x-ratelimit-remaining-requests", "anthropic-ratelimit-requests-remaining", "x-ratelimit-remaining", "ratelimit-remaining"]);
+        let tok_limit = num(&["x-ratelimit-limit-tokens", "anthropic-ratelimit-tokens-limit"]);
+        let tok_rem = num(&["x-ratelimit-remaining-tokens", "anthropic-ratelimit-tokens-remaining"]);
+        let mut m = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        let s = m.entry(account(c)).or_default();
+        s.hits.retain(|t| now.saturating_duration_since(*t) < crate::nim::WINDOW);
+        s.hits.push(now);
+        if req_limit.is_some() || req_rem.is_some() || tok_limit.is_some() || tok_rem.is_some() {
+            s.hdr = Hdr {
+                req_limit,
+                req_rem,
+                req_reset: reset(&["x-ratelimit-reset-requests", "anthropic-ratelimit-requests-reset", "x-ratelimit-reset", "ratelimit-reset"]),
+                tok_limit,
+                tok_rem,
+                tok_reset: reset(&["x-ratelimit-reset-tokens", "anthropic-ratelimit-tokens-reset"]),
+                at: Some(now),
+            };
+        }
+        if status == 429 {
+            let secs = get(&["retry-after"]).and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(15);
+            s.last429 = Some((now, secs));
+        }
+    }
+
+    /// A API disse na última resposta que os pedidos acabaram (restam 0) e quando zera: quanto esperar antes
+    /// de mandar outro (até 90 s; mais que isso, o pedido vai e a API decide). Vale sem limite configurado.
+    pub fn header_wait(&self, c: &ApiProvider) -> std::time::Duration {
+        let now = std::time::Instant::now();
+        let m = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(s) = m.get(&account(c)) else { return Default::default() };
+        let h = &s.hdr;
+        if h.req_rem != Some(0) || !h.at.is_some_and(|t| now.saturating_duration_since(t).as_secs() < 120) {
+            return Default::default();
+        }
+        let w = h.req_reset.map(|t| t.saturating_duration_since(now)).unwrap_or_default();
+        if w.as_secs() > 90 { Default::default() } else { w }
+    }
+
+    /// O que foi visto da conta (para o medidor), em JSON: pedidos no último minuto, o limite que a API informou
+    /// (com quanto falta para zerar) e o último 429.
+    fn seen_json(&self, c: &ApiProvider) -> Value {
+        let now = std::time::Instant::now();
+        let mut m = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(s) = m.get_mut(&account(c)) else { return json!({ "min": 0 }) };
+        s.hits.retain(|t| now.saturating_duration_since(*t) < crate::nim::WINDOW);
+        let secs = |t: Option<std::time::Instant>| t.map(|t| { let d = t.saturating_duration_since(now); if d.is_zero() { 0 } else { d.as_secs() + 1 } });
+        let mut v = json!({ "min": s.hits.len() });
+        let h = &s.hdr;
+        // cabeçalhos de mais de 1 hora não valem mais nada
+        if h.at.is_some_and(|t| now.saturating_duration_since(t).as_secs() < 3600) {
+            let age = h.at.map(|t| now.saturating_duration_since(t).as_secs()).unwrap_or(0);
+            v["api"] = json!({
+                "req_limit": h.req_limit, "req_rem": h.req_rem, "req_reset": secs(h.req_reset),
+                "tok_limit": h.tok_limit, "tok_rem": h.tok_rem, "tok_reset": secs(h.tok_reset),
+                "age": age,
+            });
+        }
+        if let Some((t, w)) = s.last429 {
+            let ago = now.saturating_duration_since(t).as_secs();
+            if ago < 300 {
+                v["r429"] = json!({ "ago": ago, "wait": w.saturating_sub(ago) });
+            }
+        }
+        v
+    }
+
     /// Para o medidor da conversa.
     pub fn status(&self, app: &App, c: &ApiProvider) -> Value {
-        let Some(r) = rule(&app.cfg(), c) else { return json!({ "limited": false }) };
+        let seen = self.seen_json(c);
+        let Some(r) = rule(&app.cfg(), c) else { return json!({ "limited": false, "seen": seen }) };
         let day = self.day_used(app, &r.key);
         let mut v = json!({ "limited": true, "nim": r.nim, "max": r.rpm, "rpd": r.rpd, "day": day, "window_secs": crate::nim::WINDOW.as_secs() });
         if r.rpm > 0 {
@@ -187,6 +343,7 @@ impl Limits {
                 v["refused"] = json!({ "model": c.model.trim(), "why": x.why, "ago": ago, "wait": if wait.is_zero() { 0 } else { wait.as_secs() + 1 }, "used": x.used });
             }
         }
+        v["seen"] = seen;
         v
     }
 }
@@ -197,6 +354,40 @@ mod t {
 
     fn p(id: &str, base: &str, key: &str, rpm: u32, rpd: u32) -> ApiProvider {
         ApiProvider { id: id.into(), base: base.into(), key: key.into(), rpm, rpd, ..Default::default() }
+    }
+
+    #[test]
+    fn formatos_do_reset() {
+        use std::time::Duration;
+        assert_eq!(parse_reset("1s"), Some(Duration::from_secs(1)));
+        assert_eq!(parse_reset("6m0s"), Some(Duration::from_secs(360)));
+        assert_eq!(parse_reset("2m59.56s"), Some(Duration::from_millis(179_560)));
+        assert_eq!(parse_reset("20ms"), Some(Duration::from_millis(20)));
+        assert_eq!(parse_reset("1h2m"), Some(Duration::from_secs(3720)));
+        assert_eq!(parse_reset("30"), Some(Duration::from_secs(30)));
+        let in_a_min = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() + 60_000;
+        let d = parse_reset(&in_a_min.to_string()).unwrap();
+        assert!(d.as_secs() >= 58 && d.as_secs() <= 60, "{d:?}");
+        assert!(parse_reset("2020-01-01T00:00:00Z").unwrap().is_zero());
+        assert!(parse_reset("2999-01-01T00:00:00Z").unwrap().as_secs() > 1_000_000);
+        assert_eq!(parse_reset("abc"), None);
+    }
+
+    #[test]
+    fn le_os_cabecalhos() {
+        let l = Limits::default();
+        let c = p("x", "https://api.exemplo.com/v1", "k", 0, 0);
+        let mut h = reqwest::header::HeaderMap::new();
+        h.insert("x-ratelimit-limit-requests", "60".parse().unwrap());
+        h.insert("x-ratelimit-remaining-requests", "57".parse().unwrap());
+        h.insert("x-ratelimit-reset-requests", "3s".parse().unwrap());
+        l.observe(&c, 200, &h);
+        l.observe(&c, 200, &reqwest::header::HeaderMap::new());
+        let v = l.seen_json(&c);
+        assert_eq!(v["min"], 2);
+        // a resposta sem cabeçalhos não apaga o que a anterior disse
+        assert_eq!((v["api"]["req_limit"].as_u64(), v["api"]["req_rem"].as_u64()), (Some(60), Some(57)));
+        assert!(v["api"]["req_reset"].as_u64().unwrap() <= 3);
     }
 
     #[test]
