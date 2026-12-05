@@ -16,6 +16,16 @@ function saveBots() { store.set('bots', S.bots); uiFlush(); }
   S.schedules = S.schedules.filter((x) => !x.botId || ids.has(x.botId));
   if (S.schedules.length !== n && !new URLSearchParams(location.search).has('executor')) saveSchedules();
 }
+// chefe de gabinete criado antes da 3.3.21 ganha Ler arquivos e Pesquisar (o modelo novo já nasce com eles)
+{
+  let changed = false;
+  for (const b of S.bots) {
+    if (!b.observe) continue;
+    b.groups ||= [];
+    for (const g of ['read', 'web']) if (!b.groups.includes(g)) { b.groups.push(g); changed = true; }
+  }
+  if (changed && !new URLSearchParams(location.search).has('executor')) saveBots();
+}
 function botOf(conv) { return conv?.botId ? S.bots.find((b) => b.id === conv.botId) || null : null; }
 function botConv(b) { return b?.convId ? S.convs.find((c) => c.id === b.convId) || null : null; }
 
@@ -33,7 +43,7 @@ const BOT_TEMPLATES = () => [
   { key: 'downloads', name: L('Organizador de Downloads'), color: '#a16207', role: L('Você mantém a pasta de downloads do usuário organizada, sem apagar nada.'), task: L('Olhe a pasta de trabalho (os downloads). Separe os arquivos soltos por tipo em subpastas (Documentos, Imagens, Instaladores, Compactados, Vídeos, Outros). Nunca apague: só mova. No fim, diga o que moveu e o que achou estranho (duplicados, arquivos enormes).'), groups: ['read', 'write', 'edit', 'shell'], when: { kind: 'daily', time: '20:00' } },
   { key: 'pc', name: L('Vigia do PC'), color: '#15803d', role: L('Você cuida do PC do usuário: avisa quando um programa fecha ou trava, quando a memória ou o disco apertam, e diz a causa provável.'), task: L('Veja o que aconteceu (está no fim do pedido). Use system_status para entender a causa: quem está gastando CPU ou memória, quanto disco sobra. Responda em até 4 linhas: o que houve, a causa provável e o que o usuário pode fazer. Não feche nem apague nada.'), groups: ['monitor'], when: { kind: 'watch', checks: [{ type: 'mem', target: '', limit: 90, mins: 3 }, { type: 'disk', target: 'C:', limit: 10 }] } },
   { key: 'site', name: L('Vigia de site'), color: '#c2410c', role: L('Você confere se um site está no ar e respondendo normalmente.'), task: L('O site saiu do ar ou voltou (está no fim do pedido). Abra o site, confirme o que está acontecendo e diga em 2 linhas: está fora ou voltou, desde quando e o erro que aparece.'), groups: ['web'], when: { kind: 'watch', checks: [{ type: 'site', target: 'https://exemplo.com' }] } },
-  { key: 'chief', name: L('Chefe de gabinete'), color: '#334155', role: L('Você é o chefe de gabinete do usuário: observa o que ele pede no programa, aprende como ele trabalha e repassa aos outros robôs. Você mantém a identidade de trabalho dele.'), task: L('Leia o que o usuário pediu desde a última vez (está no fim do pedido). Para cada coisa que vale guardar — um gosto, uma correção, um jeito de trabalhar dele — anote no seu caderno com bot_memory, curto e duradouro, marcando o que é identidade dele. Se pertence a outro robô, passe com bot_send para ele guardar no caderno dele, dizendo o que aprendeu e por quê. Use bots_report para ver quem faz o quê. Não repita o que já está no caderno e não anote resultado de execução. Se não aprendeu nada novo, responda só "Nada novo.".'), groups: [], observe: true, when: { kind: 'hours', every: 6 } },
+  { key: 'chief', name: L('Chefe de gabinete'), color: '#334155', role: L('Você é o chefe de gabinete do usuário: observa o que ele pede no programa, aprende como ele trabalha e repassa aos outros robôs. Você mantém a identidade de trabalho dele.'), task: L('Leia o que o usuário pediu desde a última vez (está no fim do pedido). Para cada coisa que vale guardar — um gosto, uma correção, um jeito de trabalhar dele — anote no seu caderno com bot_memory, curto e duradouro, marcando o que é identidade dele. O que você anota no caderno aparece no prompt de todos os robôs, então não precisa repassar identidade com bot_send; use bot_send só para pedir uma ação a outro robô — e antes, confira o caderno dele com bot_memory (list, bot: nome) para não mandar o que já está lá. Use bots_report para ver quem faz o quê. Não repita o que já está no caderno e não anote resultado de execução. Se não aprendeu nada novo, responda só "Nada novo.".'), groups: ['read', 'web'], observe: true, when: { kind: 'hours', every: 6 } },
   { key: 'imgedit', name: L('Editor de imagem'), color: '#9333ea', role: L('Você edita e cria imagens para o usuário. Para cortar, redimensionar, girar, ajustar cores, escrever texto, converter ou comprimir use image_edit (exato e sem custo). Para trocar fundo, apagar ou acrescentar coisas, mudar estilo use image_ai_edit; para criar do zero, image_generate (prompts em inglês). A imagem que o usuário mandou aparece em [Caminhos referenciados]. Entregue o arquivo pronto e diga em uma linha o que fez.'), task: '', groups: ['image'], imageAi: { provider: 'none' }, when: null },
   { key: 'blank', name: L('Robô em branco'), color: '#5b5bd6', role: '', task: '', groups: ['web'], when: null },
 ];
@@ -70,7 +80,9 @@ function botNote(conv, b) {
     L('Você trabalha sozinho: acorda num horário ou quando o usuário chama, faz a sua tarefa e posta o resultado nesta conversa, que é o seu canal com ele. Seja curto e direto: o que fez, o que achou e o que precisa dele. Não saia da sua função; se pedirem outra coisa, diga que não é o seu trabalho.'),
     b.task?.trim() ? L('Sua tarefa de sempre (quando acordar sem pedido específico): {0}', b.task.trim()) : '',
     L('Quando o usuário corrigir você ou disser como prefere as coisas, guarde com bot_memory (add) para seguir nas próximas vezes.'),
+    L('Para chamar uma ferramenta, escreva NOME(chave="valor", ...) numa linha — o studio executa na hora.'),
     mem.length ? L('## Seu caderno (o que o usuário te ensinou)\n{0}', mem.map((x, i) => `${i + 1}. ${x}`).join('\n')) : '',
+    botChiefNote(b),
     botOthersNote(b),
   ].filter(Boolean).join('\n');
 }
@@ -91,8 +103,19 @@ function botBudget(conv, b, msg) {
 function runBotMemory(tctx, args) {
   const conv = tctx.conv;
   if (!conv?.botId) return { content: L('bot_memory só existe na conversa de um robô.'), isError: true };
-  const mem = (conv.botMemory ||= []);
   const act = String(args?.action || 'list');
+  // list com bot: lê o caderno de outro robô (só leitura — para guardar lá, use bot_send)
+  let mem = (conv.botMemory ||= []);
+  let whose = null;
+  if (args?.bot) {
+    const other = botFind(args.bot);
+    if (!other) return { content: L('Robô "{0}" não existe.', args.bot), isError: true };
+    if (other.id !== conv.botId) {
+      if (act !== 'list') return { content: L('O caderno de {0} é só leitura para você. Para guardar lá, passe com bot_send.', other.name), isError: true };
+      whose = other.name;
+      mem = botConv(other)?.botMemory || [];
+    }
+  }
   if (act === 'add') {
     const t = String(args?.text || '').trim().slice(0, 300);
     if (!t) return { content: L('Passe text.'), isError: true };
@@ -108,7 +131,7 @@ function runBotMemory(tctx, args) {
     saveConvs();
     return { content: L('Removido: {0}', x) };
   }
-  return { content: mem.length ? mem.map((x, i) => `${i + 1}. ${x}`).join('\n') : L('Caderno vazio.') };
+  return { content: mem.length ? (whose ? L('Caderno de {0}:\n{1}', whose, mem.map((x, i) => `${i + 1}. ${x}`).join('\n')) : mem.map((x, i) => `${i + 1}. ${x}`).join('\n')) : L('Caderno vazio.') };
 }
 
 /* ============================================================ imagens com IA (configuração explícita)
@@ -211,10 +234,19 @@ function describeWatch(w) {
   return cs.length ? cs.join(' · ') : L('Quando algo acontecer');
 }
 
+/** Identidade de trabalho: o caderno do chefe de gabinete entra no prompt de todos os outros robôs. */
+function botChiefNote(b) {
+  if (b.observe) return '';
+  const chief = S.bots.find((x) => x.observe);
+  const mem = chief ? (botConv(chief)?.botMemory || []) : [];
+  if (!mem.length) return '';
+  return L('## Identidade de trabalho do usuário (anotada pelo chefe de gabinete)\n{0}\nSiga essas regras como se fossem suas: o chefe as mantém para todos os robôs.', mem.map((x, i) => `${i + 1}. ${x}`).join('\n'));
+}
+
 function botOthersNote(b) {
   const others = S.bots.filter((x) => x.id !== b.id);
   if (!others.length) return '';
-  return L('## Outros robôs do usuário\n{0}\nSe algo for trabalho de outro robô, passe com bot_send(bot, message) em vez de fazer você mesmo. Para ver o que eles fizeram, use bots_report.',
+  return L('## Outros robôs do usuário\n{0}\nSe algo for trabalho de outro robô, passe com bot_send(bot, message) em vez de fazer você mesmo. Antes de repassar uma regra, confira o caderno do outro robô com bot_memory (list, bot: nome) para não mandar o que já está lá. Para ver o que eles fizeram, use bots_report.',
     others.map((x) => `- ${x.name}${x.on === false ? ' (' + L('desligado') + ')' : ''}: ${(x.role || '').trim() || L('sem função descrita')}`).join('\n'));
 }
 
