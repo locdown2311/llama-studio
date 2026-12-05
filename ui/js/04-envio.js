@@ -958,12 +958,10 @@ function repairCalls(calls, tools) {
    ferramentas: <tool_call>{json}</tool_call> (Hermes/Qwen), <function=x><parameter=k>v</parameter>
    (Qwen3.5/MiniCPM), <arg_key>/<arg_value> (GLM), [TOOL_CALLS] (Mistral), os marcadores do DeepSeek e
    do Kimi, <|tool_call_start|>[f(a=1)] (LFM), <invoke name=…> (MiniMax), call:x{k:<|"|>v<|"|>} (Gemma),
-   <|python_tag|>x.call(…) (Llama 3), o JSON solto {"name":…,"parameters":…} e a chamada nua
-   nome(chave="valor", …) — esta última, sem marcador, só vale para ferramentas ativas. Aqui eles viram
-   chamadas de verdade. Como no original: o que está dentro do raciocínio (<think>, [THINK]) é ensaio e
-   nunca vale; exemplo dentro de bloco de código também não; formatos sem marcador (JSON solto, call:x{…},
-   chamada nua) só valem para ferramentas ativas; chamada cortada no fim (sem fechar) é completada.
-   Aspas corrompidas <|"> viram " antes de analisar (alguns modelos as emitem no lugar da aspa). */
+   <|python_tag|>x.call(…) (Llama 3) e o JSON solto {"name":…,"parameters":…}. Aqui eles viram chamadas
+   de verdade. Como no original: o que está dentro do raciocínio (<think>, [THINK]) é ensaio e nunca vale;
+   exemplo dentro de bloco de código também não; formatos sem marcador (JSON solto, call:x{…}) só valem
+   para ferramentas ativas; chamada cortada no fim (sem fechar) é completada. */
 const HEAL_MAX_CALLS = 8; // como _MAX_TOOL_CALLS_PER_TURN: texto não tem a gramática como limite
 
 /** Fim do objeto/array balanceado que começa em `i` (respeita strings e escapes); -1 se não fecha. */
@@ -1023,67 +1021,6 @@ function healKwargs(src) {
   return out;
 }
 
-/** Fim do `)` que fecha o `(` de `i`; -1 se não fecha. Aspas: a aspa que abre e a que fecha são
-    distinguidas pelo que vem depois — `)`, `,` ou fim fecham a string; o resto é aspa literal
-    dentro do valor (o Kimi escreve text:"a loja" refere-se à X", com aspas internas, e um
-    alternador simples de abre/fecha deixaria o `)` final "dentro" da string). */
-function healParenEnd(t, i) {
-  let depth = 0, str = null, esc = false;
-  for (let k = i; k < t.length; k++) {
-    const c = t[k];
-    if (str) {
-      if (esc) { esc = false; continue; }
-      if (c === '\\') { esc = true; continue; }
-      if (c === str) {
-        let j = k + 1;
-        while (t[j] === ' ' || t[j] === '\t') j++;
-        if (t[j] === ')' || t[j] === ',' || t[j] === undefined) str = null;
-      }
-      continue;
-    }
-    if (c === '"' || c === "'") str = c;
-    else if (c === '(') depth++;
-    else if (c === ')') { depth--; if (!depth) return k; }
-  }
-  return -1;
-}
-
-/** Argumentos da chamada nua: chave="valor" ou chave:"valor", com aspas gananciosas — o valor que
-    começa com `"` vai até a última aspa antes da próxima `chave=`/`chave:` ou do fim. Necessário
-    porque alguns modelos escrevem o valor com aspas internas literais (text:"a loja" refere-se à X");
-    o healKwargs normal pararia no segundo `"` e truncaria o valor. O separador é `=` ou `:`: o Kimi
-    escreve action:"add" (dois-pontos), outros escrevem action="add". */
-function healBareKwargs(src) {
-  const out = {};
-  let i = 0;
-  const n = src.length;
-  while (i < n) {
-    const km = /^[A-Za-z_]\w*\s*[=:]/.exec(src.slice(i));
-    if (!km) { i++; continue; }
-    const key = km[0].replace(/\s*[=:]$/, '');
-    i += km[0].length;
-    while (src[i] === ' ' || src[i] === '\t') i++;
-    if (src[i] === '"' || src[i] === "'") {
-      const q = src[i];
-      const rest = src.slice(i + 1);
-      const nextKey = /,\s*[A-Za-z_]\w*\s*[=:]/.exec(rest);
-      const seg = rest.slice(0, nextKey ? nextKey.index : rest.length);
-      const close = seg.lastIndexOf(q);
-      out[key] = (close >= 0 ? seg.slice(0, close) : seg).replace(new RegExp('\\\\' + q, 'g'), q);
-      i += 1 + (close >= 0 ? close + 1 : seg.length);
-    } else {
-      const m = /^[^,)]*/.exec(src.slice(i));
-      let v = (m ? m[0] : '').trim();
-      if (v === 'True') v = true; else if (v === 'False') v = false; else if (v === 'None') v = null;
-      else { const num = Number(v); if (v !== '' && !Number.isNaN(num)) v = num; }
-      out[key] = v;
-      i += m ? m[0].length : 0;
-    }
-    while (src[i] === ' ' || src[i] === '\t' || src[i] === ',') i++;
-  }
-  return out;
-}
-
 /** Argumentos do Gemma: chaves sem aspas e textos entre <|"|>…<|"|>. */
 function healGemmaArgs(src) {
   const strs = [];
@@ -1117,9 +1054,7 @@ function healToolCalls(content, enabled) {
   const en = new Set(enabled || []);
   // um bloco ```json que embrulha só a chamada é a chamada (o modelo formatou), não um exemplo
   const fence = /^\s*```(?:json|tool_call|xml)?[ \t]*\r?\n([\s\S]*?)\r?\n```\s*$/i.exec(raw);
-  let t = fence ? fence[1] : raw;
-  // aspas corrompidas <|"> viram " antes de analisar (o delimitador do Gemma é <|"|>, outro texto, não muda)
-  t = t.replace(/<\|">/g, '"');
+  const t = fence ? fence[1] : raw;
   const m = healMask(t);
   const calls = [];
   const cuts = [];
@@ -1228,21 +1163,6 @@ function healToolCalls(content, enabled) {
     const close = t.indexOf('<tool_call|>', end);
     push(r[2], healGemmaArgs(src), r.index, close >= 0 && !t.slice(end, close).trim() ? close + 12 : end);
   }
-  // Chamada nua: nome(chave="valor", ...) sem marcador — só ferramentas ativas.
-  // É o formato que modelos como o Kimi emitem quando não usam o campo de ferramentas.
-  const reBare = /(?<![\w.\"'`])([A-Za-z_][\w.]*)\s*\(/g;
-  while ((r = reBare.exec(m))) {
-    if (taken(r.index)) continue;
-    const name = r[1];
-    if (!en.has(name)) continue;
-    const open = t.indexOf('(', r.index);
-    if (open < 0) continue;
-    const close = healParenEnd(t, open);
-    const end = close >= 0 ? close + 1 : t.length;
-    const args = healBareKwargs(t.slice(open + 1, close >= 0 ? close : t.length));
-    if (!Object.keys(args).length) continue;
-    push(name, args, r.index, end);
-  }
   // JSON solto no começo da resposta: {"name": "x", "parameters": {…}} (ou uma lista deles), só ferramentas ativas
   if (!calls.length) {
     const lead = /^\s*/.exec(m)[0].length;
@@ -1268,7 +1188,4 @@ const HEAL_INTENT = /(\b(i['’](ll|m going to|m gonna)|i am (going to|gonna)|i 
 const HEAL_REPROMPT_MAX_CHARS = 2000;
 const HEAL_MAX_REPROMPTS = 3;
 function healIntentWithoutAction(text) { const s = String(text || '').trim(); return s.length > 0 && s.length < HEAL_REPROMPT_MAX_CHARS && HEAL_INTENT.test(s); }
-// O modelo afirma que já fez ("guardei no caderno", "repassei") e termina sem chamar nada.
-const HEAL_CLAIM = /(\b(guardei|anotei|repassei|enviei|salvei|adicionei|removi|atualizei|registrei|passei|marquei)\b|\bi\s+(have\s+)?(saved|added|sent|updated|stored|noted|removed)\b|\b(saved|added|sent|stored)\s+(it|that|this|them)?\s*(to|in|on)\b)/im;
-function healClaimedWithoutAction(text) { const s = String(text || '').trim(); return s.length > 0 && s.length < HEAL_REPROMPT_MAX_CHARS && HEAL_CLAIM.test(s); }
 function healNormRepeat(t) { return String(t || '').toLowerCase().split(/\s+/).map((w) => w.replace(/[.,;:!?"'`()[\]{}<>‘’“”]+$/, '').replace(/^["'`([{‘“]+/, '') || w).join(' ').trim(); }
