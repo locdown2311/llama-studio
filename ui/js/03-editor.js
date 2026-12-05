@@ -285,7 +285,7 @@ function updatePickers() {
   ab.parentElement.hidden = !!(c && typeof botOf === 'function' && botOf(c));
   ab.classList.add('icon-only'); ab.classList.remove('chip-btn'); ab.classList.toggle('on', ap !== 'writes');
   const apLabel = APPROVE_OPTS().find((o) => o[0] === ap)?.[1] || ap;
-  ab.replaceChildren(ic(ap === 'never' ? 'zap' in ICONS ? 'zap' : 'check' : 'shield'));
+  ab.replaceChildren(ic(ap === 'never' ? 'zap' in ICONS ? 'zap' : 'check' : ap === 'all' ? 'lock' : 'shield'));
   ab.title = L('Aprovação: {0}\nQuando o studio pede sua permissão nesta tarefa', apLabel); ab.setAttribute('aria-label', ab.title);
   const al = autoLevelOf(c);
   iconBtn($('#pick-auto'), ic(al === 'desligado' ? 'ban' : 'signpost'), L('Recursos automáticos: {0}', AUTO_LEVELS.find((o) => o[0] === al)[1]), al !== 'equilibrado', 0, al === 'desligado' ? 'var(--muted)' : al === 'liberal' ? '#d99a1e' : 'var(--accent)', L('Automático'));
