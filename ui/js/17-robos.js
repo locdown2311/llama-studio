@@ -288,6 +288,15 @@ function botPlain(t) {
   return String(t || '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/[*_`#>]+/g, '').replace(/\n{2,}/g, '\n').trim();
 }
 
+/** Horário de silêncio (Configurações dos robôs): de madrugada o robô trabalha, mas não notifica. */
+function quietNow() {
+  const mins = (s) => { const [h, m] = String(s || '').split(':').map(Number); return ((h || 0) * 60 + (m || 0)) % 1440; };
+  const f = mins(S.settings.quietFrom || '23:00'), t = mins(S.settings.quietTo || '07:30');
+  if (f === t) return false;
+  const n = new Date().getHours() * 60 + new Date().getMinutes();
+  return f < t ? n >= f && n < t : n >= f || n < t;
+}
+
 function botAfterRun(conv) {
   const b = botOf(conv);
   if (!b) return;
@@ -299,7 +308,7 @@ function botAfterRun(conv) {
   saveConvs();
   const trig = [...conv.messages].reverse().find((m) => m.role === 'user');
   const looking = !EXECUTOR && document.hasFocus() && ((S.view === 'bots' && S.botSel === b.id) || (S.view === 'chat' && S.curId === conv.id));
-  if (b.notify !== false && !looking && trig?.via !== 'telegram') api('/api/os-notify', { title: b.name, body: botPlain(text) }).catch(() => {});
+  if (b.notify !== false && !looking && trig?.via !== 'telegram' && !quietNow()) api('/api/os-notify', { title: b.name, body: botPlain(text) }).catch(() => {});
   // artefatos desta execução (o último de cada um) vão junto para o Telegram
   const from = trig ? conv.messages.lastIndexOf(trig) : 0;
   const arts = new Map();
@@ -409,6 +418,11 @@ function renderBotsPage() {
         h('button.btn', { type: 'button', onclick: () => telegramDialog() }, ic('plane'), 'Telegram'),
         h('button.btn', { type: 'button', onclick: () => emailAccountsDialog() }, ic('mail' in ICONS ? 'mail' : 'link'), L('Contas de email')),
         h('button.btn.primary', { type: 'button', onclick: () => botNewDialog() }, ic('plus'), L('Novo robô')))),
+    h('div.inline', { style: { alignItems: 'center', marginBottom: '14px' } }, h('span', null, L('Silêncio das')),
+      h('input.input', { type: 'time', value: S.settings.quietFrom || '23:00', style: { maxWidth: '110px' }, onchange: (e) => { S.settings.quietFrom = e.target.value || '23:00'; S.settings.quietTz = new Date().getTimezoneOffset(); store.set('settings', S.settings); } }),
+      h('span', null, L('às')),
+      h('input.input', { type: 'time', value: S.settings.quietTo || '07:30', style: { maxWidth: '110px' }, onchange: (e) => { S.settings.quietTo = e.target.value || '07:30'; S.settings.quietTz = new Date().getTimezoneOffset(); store.set('settings', S.settings); } }),
+      h('span.muted.small', null, L('De madrugada os robôs trabalham, mas não tocam notificação. O resultado fica na conversa deles.'))),
     S.bots.length ? h('div.bots-body', null, botList(), botPane(S.bots.find((b) => b.id === S.botSel))) : botEmpty());
 }
 
@@ -564,18 +578,32 @@ function botEditDialog(b0, tpl) {
     if (kind === 'weekly') whenBox.append(dayBox, h('div.inline', null, h('span', null, L('às')), time));
     if (kind === 'hours') whenBox.append(h('div.inline', null, h('span', null, L('a cada')), every, h('span', null, L('horas'))));
   };
-  const seg = h('div.seg', null, [['manual', L('Só quando eu chamar')], ['daily', L('Todo dia')], ['weekly', L('Dias da semana')], ['hours', L('A cada N horas')], ['email', L('Quando chegar email')], ['watch', L('Quando algo acontecer')]].map(([v, l]) => h('button', { type: 'button', class: kind === v ? 'on' : '', onclick: (e) => { kind = v; e.currentTarget.parentElement.querySelectorAll('button').forEach((x) => x.classList.remove('on')); e.currentTarget.classList.add('on'); drawWhen(); } }, l)));
+  const seg = h('div.seg', null, [['manual', L('Só quando eu chamar')], ['daily', L('Todo dia')], ['weekly', L('Dias da semana')], ['hours', L('A cada N horas')], ['email', L('Quando chegar email')], ['watch', L('Quando algo acontecer')]].map(([v, l]) => h('button', { type: 'button', class: kind === v ? 'on' : '', onclick: (e) => { kind = v; e.currentTarget.parentElement.querySelectorAll('button').forEach((x) => x.classList.remove('on')); e.currentTarget.classList.add('on'); drawWhen(); drawRules(); } }, l)));
   drawWhen();
   if (!S.emailAccounts) loadEmailAccounts().then(() => { if (kind === 'email') drawWhen(); });
   // ferramentas e conectores
   const gset = new Set(b.groups || []);
   const imgCfg = { provider: 'none', ...(b.imageAi || {}) };
   const imgRow = h('div.field', { hidden: !gset.has('image') }, h('label', null, L('Imagens com IA')), imageAiBox(imgCfg), h('small', null, L('Para trocar fundo, apagar ou acrescentar coisas, mudar estilo e criar imagens do zero.')));
-  const gBox = h('div.bot-checks', null, ...BOT_GROUPS().map(([g, l]) => h('label.kb-on', null, h('input', { type: 'checkbox', checked: gset.has(g), onchange: (e) => { e.target.checked ? gset.add(g) : gset.delete(g); imgRow.hidden = !gset.has('image'); } }), h('span', null, l))));
+  const gBox = h('div.bot-checks', null, ...BOT_GROUPS().map(([g, l]) => h('label.kb-on', null, h('input', { type: 'checkbox', checked: gset.has(g), onchange: (e) => { e.target.checked ? gset.add(g) : gset.delete(g); imgRow.hidden = !gset.has('image'); drawRules(); } }), h('span', null, l))));
   const mset = new Set(b.mcp || []);
   const mBox = S.mcp.length ? h('div.bot-checks', null, ...S.mcp.map((s) => h('label.kb-on', null, h('input', { type: 'checkbox', checked: mset.has(s.name), onchange: (e) => { e.target.checked ? mset.add(s.name) : mset.delete(s.name); } }), h('span', null, s.name + (s.status === 'connected' ? '' : ' (' + L('desconectado') + ')'))))) : h('small.muted', null, L('Nenhum conector configurado. Conectores (MCP) dão acesso a serviços como email, agenda e Slack.'));
   let approve = b.approve || 'sensitive';
   const apBox = h('div.bot-checks', null, ...BOT_APPROVE().map(([v, l, d]) => h('label.kb-on', { title: d }, h('input', { type: 'radio', name: 'bot-ap', checked: approve === v, onchange: () => { approve = v; } }), h('span', null, l))));
+  // regras por ferramenta: valem mais que o modo de aprovação (só as que mudam algo)
+  const RULE_GROUPS = [['write', L('Criar arquivos')], ['edit', L('Editar arquivos')], ['email', L('Email (enviar)')], ['shell', L('Rodar comandos')], ['browser', L('Navegador')], ['computer', L('Controlar o PC')], ['image', L('Imagens')], ['notebook', L('Caderno de notas')], ['artifact', L('Artefatos')]];
+  const rules = { ...(b.rules || {}) };
+  const rulesBox = h('div', null);
+  const drawRules = () => {
+    const implied = kind === 'email' ? ['email'] : [];
+    const enabled = RULE_GROUPS.filter(([g]) => gset.has(g) || implied.includes(g));
+    rulesBox.replaceChildren(...enabled.map(([g, l]) => {
+      const cur = rules[g] || '';
+      return h('div.inline', { style: { alignItems: 'center', justifyContent: 'space-between' } }, h('span', null, l),
+        h('div.seg.sm', null, [['', L('Segue o modo')], ['auto', L('Pode sozinho')], ['ask', L('Pergunta antes')]].map(([v, ll]) => h('button', { type: 'button', class: cur === v ? 'on' : '', onclick: () => { if (v) rules[g] = v; else delete rules[g]; drawRules(); } }, ll))));
+    }), enabled.length ? null : h('small.muted', null, L('Ative uma ferramenta que muda algo (criar arquivos, email, comandos...) para criar uma regra.')));
+  };
+  drawRules();
   const perDay = h('input.input', { type: 'number', min: 0, max: 1000, value: b.perDay ?? 24, style: { maxWidth: '100px' } });
   const ntf = h('input', { type: 'checkbox', checked: b.notify !== false });
   const tgo = h('input', { type: 'checkbox', checked: b.telegram !== false });
@@ -594,6 +622,7 @@ function botEditDialog(b0, tpl) {
       imgRow,
       row(L('Conectores'), mBox),
       row(L('Aprovação'), apBox),
+      row(L('Regras por ferramenta'), rulesBox, L('Valem mais que o modo de aprovação: "Pode sozinho" nunca pergunta, "Pergunta antes" sempre pergunta.')),
       row(L('Avisos quando terminar'), avisos),
       row(L('Limite por dia'), perDay, L('Execuções por dia (as suas e as do horário). 0 = sem limite.')),
       row(L('Modelo'), model)),
@@ -613,7 +642,8 @@ function botEditDialog(b0, tpl) {
           checks.splice(0, checks.length, ...ok);
           if (checks.some((c) => c.type !== 'site')) gset.add('monitor');
         }
-        Object.assign(b, { name: nm, role: role.value.trim(), task: task.value.trim(), groups: [...gset], mcp: [...mset], approve, perDay: Math.max(0, Number(perDay.value) || 0), modelId: model.value || null, notify: ntf.checked, telegram: tgo.checked, imageAi: gset.has('image') ? { ...imgCfg } : undefined });
+        for (const g of Object.keys(rules)) if (!gset.has(g)) delete rules[g];
+        Object.assign(b, { name: nm, role: role.value.trim(), task: task.value.trim(), groups: [...gset], mcp: [...mset], approve, rules, perDay: Math.max(0, Number(perDay.value) || 0), modelId: model.value || null, notify: ntf.checked, telegram: tgo.checked, imageAi: gset.has('image') ? { ...imgCfg } : undefined });
         b.when = kind === 'manual' ? null : { kind, ...(kind === 'daily' || kind === 'weekly' ? { time: time.value || '08:00' } : {}), ...(kind === 'weekly' ? { days: [...days].sort() } : {}), ...(kind === 'hours' ? { every: Math.max(1, Math.min(720, Number(every.value) || 6)), from: b0?.when?.kind === 'hours' ? b0.when.from : Date.now() } : {}), ...(kind === 'email' ? { account: acct, filter: filter.value.trim(), every: Math.max(1, Math.min(60, Number(mins.value) || 2)) } : {}), ...(kind === 'watch' ? { checks: checks.map((c) => ({ ...c, target: String(c.target || '').trim() })) } : {}) };
         const i = S.bots.findIndex((x) => x.id === b.id);
         if (i >= 0) S.bots[i] = b; else { S.bots.push(b); api("/api/nivel/sinal", { sinal: "robo" }).catch(() => {}); }

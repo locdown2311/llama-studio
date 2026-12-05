@@ -491,6 +491,10 @@ function needsApproval(info, conv) {
   if (bot) {
     if (bot.approve === 'none') return false;
     if (info.group === 'bot') return false;
+    // regras por ferramenta: valem mais que o modo do robô
+    const rule = bot.rules?.[info.group];
+    if (rule === 'auto') return false;
+    if (rule === 'ask') return true;
     if (bot.approve === 'all') return true;
     if (info.source === 'mcp') return !!info.mutating;
     return (info.source === 'builtin' || info.source === 'client') && !!info.mutating;
