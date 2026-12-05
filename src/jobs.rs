@@ -288,6 +288,37 @@ pub fn answer(v: Value) {
     }
 }
 
+/// Horário de silêncio (página dos robôs): de madrugada a tarefa roda, mas a notificação de
+/// conclusão não vai. Erros e pedidos de permissão sempre notificam. O fuso vem da interface
+/// (getTimezoneOffset, como o da Agenda: Brasília = 180).
+fn quiet_now(app: &App) -> bool {
+    fn hhmm(v: &Value) -> Option<u64> {
+        let s = v.as_str()?;
+        let (h, m) = s.split_once(':')?;
+        let (h, m) = (h.trim().parse::<u64>().ok()?, m.trim().parse::<u64>().ok()?);
+        (h < 24 && m < 60).then_some(h * 60 + m)
+    }
+    let st = crate::uistate::get(app, "settings")
+        .map(|w| w["v"].clone())
+        .unwrap_or(Value::Null);
+    let from = hhmm(&st["quietFrom"]).unwrap_or(23 * 60);
+    let to = hhmm(&st["quietTo"]).unwrap_or(7 * 60 + 30);
+    if from == to {
+        return false;
+    }
+    let tz = st["quietTz"]
+        .as_i64()
+        .unwrap_or(180)
+        .clamp(-14 * 60, 14 * 60);
+    let local = (crate::app::now_ms() as i64 - tz * 60_000).max(0) as u64;
+    let n = (local / 60_000) % 1440;
+    if from < to {
+        n >= from && n < to
+    } else {
+        n >= from || n < to
+    }
+}
+
 pub async fn done(app: Arc<App>, v: &Value) {
     let id = v["job"].as_str().unwrap_or("");
     let ok = v["ok"].as_bool().unwrap_or(true);
@@ -306,6 +337,9 @@ pub async fn done(app: Arc<App>, v: &Value) {
     };
     let text: String = v["text"].as_str().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ").chars().take(160).collect();
     let head = if ok { LF!("Pronto: {title}", "Done: {title}") } else { LF!("A tarefa parou: {title}", "The task stopped: {title}") };
+    if ok && quiet_now(&app) {
+        return;
+    }
     crate::cloud::notify(&app, &head, &text, &format!("/?c={conv}")).await;
 }
 

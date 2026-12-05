@@ -99,6 +99,111 @@ pub fn next_after(s: &Value, after: u64) -> Option<u64> {
     }
 }
 
+/* ---------------------------------------------------------------- chefe observador (fase 2) */
+
+fn observe_state_file(app: &App) -> std::path::PathBuf {
+    app.root.join("observe-state.json")
+}
+
+/// "DD/MM HH:MM" no fuso da tarefa (getTimezoneOffset, como o da Agenda: Brasília = 180).
+fn fmt_when(ms: u64, tz: i64) -> String {
+    let local = (ms as i64 - tz * 60_000).max(0) as u64;
+    let days = (local / DAY) as i64;
+    let mins = (local % DAY) / 60_000;
+    // dias desde 1970-01-01 -> data civil (algoritmo de Hinnant)
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    format!("{:02}/{:02} {:02}:{:02}", d, m, mins / 60, mins % 60)
+}
+
+/// Pedidos do usuário desde `since`: (conversa, ts, texto). Pula os pedidos que são
+/// tarefas agendadas (têm "sched"); o que veio pelo Telegram conta. A conversa do próprio
+/// robô entra também: o usuário corrigindo o chefe ali é material de aprendizado.
+fn collect_prompts(app: &App, since: u64) -> Vec<(String, u64, String)> {
+    let order = ui_get(app, "convOrder")
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default();
+    let mut out: Vec<(String, u64, String)> = vec![];
+    for id in order.iter().filter_map(Value::as_str).take(60) {
+        let Some(c) = ui_get(app, &format!("c-{id}")) else {
+            continue;
+        };
+        let title: String = c["title"].as_str().unwrap_or("").chars().take(40).collect();
+        let Some(msgs) = c["messages"].as_array() else {
+            continue;
+        };
+        for m in msgs {
+            if m["role"].as_str() != Some("user") || m["sched"].as_str().is_some() {
+                continue;
+            }
+            let ts = m["ts"].as_u64().unwrap_or(0);
+            if ts <= since {
+                continue;
+            }
+            let text: String = m["content"]
+                .as_str()
+                .unwrap_or("")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            if text.is_empty() {
+                continue;
+            }
+            out.push((title.clone(), ts, text.chars().take(300).collect()));
+        }
+    }
+    out.sort_by_key(|(_, ts, _)| *ts);
+    if out.len() > 30 {
+        out.drain(..out.len() - 30);
+    }
+    out
+}
+
+/// Se a tarefa é de um robô observador, devolve o que o usuário pediu desde a última vez
+/// (nada quando não há nada novo). A marca de "última vez" fica em observe-state.json,
+/// separada da agenda.json, para não brigar com o estado do tick.
+fn observe_digest(app: &App, s: &Value) -> Option<String> {
+    let bot_id = s["botId"].as_str()?;
+    let bots = ui_get(app, "bots")
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default();
+    let bot = bots.iter().find(|b| b["id"].as_str() == Some(bot_id))?;
+    if bot["observe"].as_bool() != Some(true) {
+        return None;
+    }
+    let id = s["id"].as_str().unwrap_or("");
+    let mut st: Map<String, Value> = std::fs::read(observe_state_file(app))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    let t = now();
+    let since = st
+        .get(id)
+        .and_then(|v| v.as_u64())
+        .unwrap_or(t.saturating_sub(24 * 3_600_000));
+    let items = collect_prompts(app, since);
+    st.insert(id.to_string(), json!(t));
+    let _ = std::fs::write(observe_state_file(app), Value::Object(st).to_string());
+    if items.is_empty() {
+        return None;
+    }
+    let tz = s["when"]["tz"].as_i64().unwrap_or(180);
+    let mut out = String::from(L!("\n\n(O que o usuário pediu desde a última vez — nas conversas dele, não nas suas. Aprenda com isso: o que vale guardar, anote no caderno; o que é de outro robô, repasse para ele. Se não aprendeu nada novo, responda só \"Nada novo.\")", "\n\n(What the user asked since last time — in their conversations, not yours. Learn from it: what is worth keeping, write it in your notebook; what belongs to another bot, pass it on. If you learned nothing new, just answer \"Nothing new.\")"));
+    for (title, ts, text) in items {
+        out.push_str(&format!("\n- [{}] {}: {}", title, fmt_when(ts, tz), text));
+    }
+    out.push(')');
+    Some(out)
+}
+
 /// Cria a conversa (ou acrescenta o pedido na mesma) e põe na fila do executor.
 pub fn fire(app: &App, s: &Value) -> Result<String, String> {
     let id = s["id"].as_str().ok_or("tarefa sem id")?;
@@ -121,7 +226,11 @@ pub fn fire(app: &App, s: &Value) -> Result<String, String> {
             "\n\n(Scheduled task \"{name}\", running on its own: nobody is watching right now. Do not ask; decide what you need and say at the end what you decided.)"
         )
     };
-    let content = format!("{prompt}{note}");
+    let mut content = format!("{prompt}{note}");
+    // robô observador: o que o usuário pediu desde a última vez vai no fim do pedido
+    if let Some(digest) = observe_digest(app, s) {
+        content.push_str(&digest);
+    }
     let msg = json!({ "role": "user", "content": content, "parts": [{ "t": "text", "v": content }], "refs": if s["refs"].is_array() { s["refs"].clone() } else { json!([]) }, "ts": t, "sched": id, "via": s["via"], "tgMsg": s["tgMsg"] });
     // mesma conversa de sempre: acrescenta o pedido nela, se ainda existir
     if s["reuse"].as_bool() == Some(true) {
@@ -282,5 +391,13 @@ mod tests {
         let o = json!({"when": {"kind": "once", "at": T + 100}});
         assert_eq!(next_after(&o, T), Some(T + 100));
         assert_eq!(next_after(&o, T + 200), None);
+    }
+
+    #[test]
+    fn observador_formata_data() {
+        // T = 20/11/2026 06:00 UTC = 03:00 em Brasília
+        assert_eq!(fmt_when(T, 180), "20/11 03:00");
+        assert_eq!(fmt_when(T, 0), "20/11 06:00");
+        assert_eq!(fmt_when(T + 25 * 3_600_000, 180), "21/11 04:00");
     }
 }

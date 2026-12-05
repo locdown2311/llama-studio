@@ -33,7 +33,7 @@ const BOT_TEMPLATES = () => [
   { key: 'downloads', name: L('Organizador de Downloads'), color: '#a16207', role: L('Você mantém a pasta de downloads do usuário organizada, sem apagar nada.'), task: L('Olhe a pasta de trabalho (os downloads). Separe os arquivos soltos por tipo em subpastas (Documentos, Imagens, Instaladores, Compactados, Vídeos, Outros). Nunca apague: só mova. No fim, diga o que moveu e o que achou estranho (duplicados, arquivos enormes).'), groups: ['read', 'write', 'edit', 'shell'], when: { kind: 'daily', time: '20:00' } },
   { key: 'pc', name: L('Vigia do PC'), color: '#15803d', role: L('Você cuida do PC do usuário: avisa quando um programa fecha ou trava, quando a memória ou o disco apertam, e diz a causa provável.'), task: L('Veja o que aconteceu (está no fim do pedido). Use system_status para entender a causa: quem está gastando CPU ou memória, quanto disco sobra. Responda em até 4 linhas: o que houve, a causa provável e o que o usuário pode fazer. Não feche nem apague nada.'), groups: ['monitor'], when: { kind: 'watch', checks: [{ type: 'mem', target: '', limit: 90, mins: 3 }, { type: 'disk', target: 'C:', limit: 10 }] } },
   { key: 'site', name: L('Vigia de site'), color: '#c2410c', role: L('Você confere se um site está no ar e respondendo normalmente.'), task: L('O site saiu do ar ou voltou (está no fim do pedido). Abra o site, confirme o que está acontecendo e diga em 2 linhas: está fora ou voltou, desde quando e o erro que aparece.'), groups: ['web'], when: { kind: 'watch', checks: [{ type: 'site', target: 'https://exemplo.com' }] } },
-  { key: 'chief', name: L('Chefe de gabinete'), color: '#334155', role: L('Você coordena os outros robôs do usuário: resume o dia deles e repassa pedidos para quem cuida de cada coisa.'), task: L('Use bots_report para ver o que os outros robôs fizeram nas últimas 24 horas. Escreva um resumo curto: o que precisa da atenção do usuário primeiro (prazos, erros, robôs parados), depois uma linha por robô. Se algo de um robô depende de outro, passe o pedido com bot_send. Não repita o que não mudou.'), groups: [], when: { kind: 'daily', time: '18:00' } },
+  { key: 'chief', name: L('Chefe de gabinete'), color: '#334155', role: L('Você é o chefe de gabinete do usuário: observa o que ele pede no programa, aprende como ele trabalha e repassa aos outros robôs. Você mantém a identidade de trabalho dele.'), task: L('Leia o que o usuário pediu desde a última vez (está no fim do pedido). Para cada coisa que vale guardar — um gosto, uma correção, um jeito de trabalhar dele — anote no seu caderno com bot_memory, curto e duradouro, marcando o que é identidade dele. Se pertence a outro robô, passe com bot_send para ele guardar no caderno dele, dizendo o que aprendeu e por quê. Use bots_report para ver quem faz o quê. Não repita o que já está no caderno e não anote resultado de execução. Se não aprendeu nada novo, responda só "Nada novo.".'), groups: [], observe: true, when: { kind: 'hours', every: 6 } },
   { key: 'imgedit', name: L('Editor de imagem'), color: '#9333ea', role: L('Você edita e cria imagens para o usuário. Para cortar, redimensionar, girar, ajustar cores, escrever texto, converter ou comprimir use image_edit (exato e sem custo). Para trocar fundo, apagar ou acrescentar coisas, mudar estilo use image_ai_edit; para criar do zero, image_generate (prompts em inglês). A imagem que o usuário mandou aparece em [Caminhos referenciados]. Entregue o arquivo pronto e diga em uma linha o que fez.'), task: '', groups: ['image'], imageAi: { provider: 'none' }, when: null },
   { key: 'blank', name: L('Robô em branco'), color: '#5b5bd6', role: '', task: '', groups: ['web'], when: null },
 ];
@@ -288,6 +288,15 @@ function botPlain(t) {
   return String(t || '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/[*_`#>]+/g, '').replace(/\n{2,}/g, '\n').trim();
 }
 
+/** Horário de silêncio (Configurações dos robôs): de madrugada o robô trabalha, mas não notifica. */
+function quietNow() {
+  const mins = (s) => { const [h, m] = String(s || '').split(':').map(Number); return ((h || 0) * 60 + (m || 0)) % 1440; };
+  const f = mins(S.settings.quietFrom || '23:00'), t = mins(S.settings.quietTo || '07:30');
+  if (f === t) return false;
+  const n = new Date().getHours() * 60 + new Date().getMinutes();
+  return f < t ? n >= f && n < t : n >= f || n < t;
+}
+
 function botAfterRun(conv) {
   const b = botOf(conv);
   if (!b) return;
@@ -299,7 +308,7 @@ function botAfterRun(conv) {
   saveConvs();
   const trig = [...conv.messages].reverse().find((m) => m.role === 'user');
   const looking = !EXECUTOR && document.hasFocus() && ((S.view === 'bots' && S.botSel === b.id) || (S.view === 'chat' && S.curId === conv.id));
-  if (b.notify !== false && !looking && trig?.via !== 'telegram') api('/api/os-notify', { title: b.name, body: botPlain(text) }).catch(() => {});
+  if (b.notify !== false && !looking && trig?.via !== 'telegram' && !quietNow()) api('/api/os-notify', { title: b.name, body: botPlain(text) }).catch(() => {});
   // artefatos desta execução (o último de cada um) vão junto para o Telegram
   const from = trig ? conv.messages.lastIndexOf(trig) : 0;
   const arts = new Map();
@@ -409,6 +418,11 @@ function renderBotsPage() {
         h('button.btn', { type: 'button', onclick: () => telegramDialog() }, ic('plane'), 'Telegram'),
         h('button.btn', { type: 'button', onclick: () => emailAccountsDialog() }, ic('mail' in ICONS ? 'mail' : 'link'), L('Contas de email')),
         h('button.btn.primary', { type: 'button', onclick: () => botNewDialog() }, ic('plus'), L('Novo robô')))),
+    h('div.inline', { style: { alignItems: 'center', marginBottom: '14px' } }, h('span', null, L('Silêncio das')),
+      h('input.input', { type: 'time', value: S.settings.quietFrom || '23:00', style: { maxWidth: '110px' }, onchange: (e) => { S.settings.quietFrom = e.target.value || '23:00'; S.settings.quietTz = new Date().getTimezoneOffset(); store.set('settings', S.settings); } }),
+      h('span', null, L('às')),
+      h('input.input', { type: 'time', value: S.settings.quietTo || '07:30', style: { maxWidth: '110px' }, onchange: (e) => { S.settings.quietTo = e.target.value || '07:30'; S.settings.quietTz = new Date().getTimezoneOffset(); store.set('settings', S.settings); } }),
+      h('span.muted.small', null, L('De madrugada os robôs trabalham, mas não tocam notificação. O resultado fica na conversa deles.'))),
     S.bots.length ? h('div.bots-body', null, botList(), botPane(S.bots.find((b) => b.id === S.botSel))) : botEmpty());
 }
 
@@ -564,18 +578,33 @@ function botEditDialog(b0, tpl) {
     if (kind === 'weekly') whenBox.append(dayBox, h('div.inline', null, h('span', null, L('às')), time));
     if (kind === 'hours') whenBox.append(h('div.inline', null, h('span', null, L('a cada')), every, h('span', null, L('horas'))));
   };
-  const seg = h('div.seg', null, [['manual', L('Só quando eu chamar')], ['daily', L('Todo dia')], ['weekly', L('Dias da semana')], ['hours', L('A cada N horas')], ['email', L('Quando chegar email')], ['watch', L('Quando algo acontecer')]].map(([v, l]) => h('button', { type: 'button', class: kind === v ? 'on' : '', onclick: (e) => { kind = v; e.currentTarget.parentElement.querySelectorAll('button').forEach((x) => x.classList.remove('on')); e.currentTarget.classList.add('on'); drawWhen(); } }, l)));
+  const seg = h('div.seg', null, [['manual', L('Só quando eu chamar')], ['daily', L('Todo dia')], ['weekly', L('Dias da semana')], ['hours', L('A cada N horas')], ['email', L('Quando chegar email')], ['watch', L('Quando algo acontecer')]].map(([v, l]) => h('button', { type: 'button', class: kind === v ? 'on' : '', onclick: (e) => { kind = v; e.currentTarget.parentElement.querySelectorAll('button').forEach((x) => x.classList.remove('on')); e.currentTarget.classList.add('on'); drawWhen(); drawRules(); } }, l)));
   drawWhen();
   if (!S.emailAccounts) loadEmailAccounts().then(() => { if (kind === 'email') drawWhen(); });
   // ferramentas e conectores
   const gset = new Set(b.groups || []);
   const imgCfg = { provider: 'none', ...(b.imageAi || {}) };
   const imgRow = h('div.field', { hidden: !gset.has('image') }, h('label', null, L('Imagens com IA')), imageAiBox(imgCfg), h('small', null, L('Para trocar fundo, apagar ou acrescentar coisas, mudar estilo e criar imagens do zero.')));
-  const gBox = h('div.bot-checks', null, ...BOT_GROUPS().map(([g, l]) => h('label.kb-on', null, h('input', { type: 'checkbox', checked: gset.has(g), onchange: (e) => { e.target.checked ? gset.add(g) : gset.delete(g); imgRow.hidden = !gset.has('image'); } }), h('span', null, l))));
+  const gBox = h('div.bot-checks', null, ...BOT_GROUPS().map(([g, l]) => h('label.kb-on', null, h('input', { type: 'checkbox', checked: gset.has(g), onchange: (e) => { e.target.checked ? gset.add(g) : gset.delete(g); imgRow.hidden = !gset.has('image'); drawRules(); } }), h('span', null, l))));
   const mset = new Set(b.mcp || []);
   const mBox = S.mcp.length ? h('div.bot-checks', null, ...S.mcp.map((s) => h('label.kb-on', null, h('input', { type: 'checkbox', checked: mset.has(s.name), onchange: (e) => { e.target.checked ? mset.add(s.name) : mset.delete(s.name); } }), h('span', null, s.name + (s.status === 'connected' ? '' : ' (' + L('desconectado') + ')'))))) : h('small.muted', null, L('Nenhum conector configurado. Conectores (MCP) dão acesso a serviços como email, agenda e Slack.'));
   let approve = b.approve || 'sensitive';
   const apBox = h('div.bot-checks', null, ...BOT_APPROVE().map(([v, l, d]) => h('label.kb-on', { title: d }, h('input', { type: 'radio', name: 'bot-ap', checked: approve === v, onchange: () => { approve = v; } }), h('span', null, l))));
+  const obs = h('input', { type: 'checkbox', checked: b.observe === true });
+  // regras por ferramenta: valem mais que o modo de aprovação (só as que mudam algo)
+  const RULE_GROUPS = [['write', L('Criar arquivos')], ['edit', L('Editar arquivos')], ['email', L('Email (enviar)')], ['shell', L('Rodar comandos')], ['browser', L('Navegador')], ['computer', L('Controlar o PC')], ['image', L('Imagens')], ['notebook', L('Caderno de notas')], ['artifact', L('Artefatos')]];
+  const rules = { ...(b.rules || {}) };
+  const rulesBox = h('div', null);
+  const drawRules = () => {
+    const implied = kind === 'email' ? ['email'] : [];
+    const enabled = RULE_GROUPS.filter(([g]) => gset.has(g) || implied.includes(g));
+    rulesBox.replaceChildren(...enabled.map(([g, l]) => {
+      const cur = rules[g] || '';
+      return h('div.inline', { style: { alignItems: 'center', justifyContent: 'space-between' } }, h('span', null, l),
+        h('div.seg.sm', null, [['', L('Segue o modo')], ['auto', L('Pode sozinho')], ['ask', L('Pergunta antes')]].map(([v, ll]) => h('button', { type: 'button', class: cur === v ? 'on' : '', onclick: () => { if (v) rules[g] = v; else delete rules[g]; drawRules(); } }, ll))));
+    }), enabled.length ? null : h('small.muted', null, L('Ative uma ferramenta que muda algo (criar arquivos, email, comandos...) para criar uma regra.')));
+  };
+  drawRules();
   const perDay = h('input.input', { type: 'number', min: 0, max: 1000, value: b.perDay ?? 24, style: { maxWidth: '100px' } });
   const ntf = h('input', { type: 'checkbox', checked: b.notify !== false });
   const tgo = h('input', { type: 'checkbox', checked: b.telegram !== false });
@@ -590,10 +619,12 @@ function botEditDialog(b0, tpl) {
       row(L('Função'), role, L('Um trabalho só. Quanto mais focado, melhor ele faz.')),
       row(L('Tarefa de quando acorda'), task),
       row(L('Quando'), h('div', null, seg, whenBox), L('Com horário, ele roda em segundo plano mesmo com a janela fechada (o studio precisa estar aberto na bandeja).')),
+      row(L('Observador'), h('div.bot-checks', null, h('label.kb-on', null, obs, h('span', null, L('Observar os pedidos do usuário e aprender com eles')))), L('A cada vez que acorda, ele recebe o que o usuário pediu desde a última vez e anota o que vale guardar, repassando aos outros robôs.')),
       row(L('Ferramentas'), gBox, L('Só o que a função pede. Um robô de notícias não precisa rodar comandos.')),
       imgRow,
       row(L('Conectores'), mBox),
       row(L('Aprovação'), apBox),
+      row(L('Regras por ferramenta'), rulesBox, L('Valem mais que o modo de aprovação: "Pode sozinho" nunca pergunta, "Pergunta antes" sempre pergunta.')),
       row(L('Avisos quando terminar'), avisos),
       row(L('Limite por dia'), perDay, L('Execuções por dia (as suas e as do horário). 0 = sem limite.')),
       row(L('Modelo'), model)),
@@ -613,7 +644,8 @@ function botEditDialog(b0, tpl) {
           checks.splice(0, checks.length, ...ok);
           if (checks.some((c) => c.type !== 'site')) gset.add('monitor');
         }
-        Object.assign(b, { name: nm, role: role.value.trim(), task: task.value.trim(), groups: [...gset], mcp: [...mset], approve, perDay: Math.max(0, Number(perDay.value) || 0), modelId: model.value || null, notify: ntf.checked, telegram: tgo.checked, imageAi: gset.has('image') ? { ...imgCfg } : undefined });
+        for (const g of Object.keys(rules)) if (!gset.has(g)) delete rules[g];
+        Object.assign(b, { name: nm, role: role.value.trim(), task: task.value.trim(), groups: [...gset], mcp: [...mset], approve, rules, observe: obs.checked, perDay: Math.max(0, Number(perDay.value) || 0), modelId: model.value || null, notify: ntf.checked, telegram: tgo.checked, imageAi: gset.has('image') ? { ...imgCfg } : undefined });
         b.when = kind === 'manual' ? null : { kind, ...(kind === 'daily' || kind === 'weekly' ? { time: time.value || '08:00' } : {}), ...(kind === 'weekly' ? { days: [...days].sort() } : {}), ...(kind === 'hours' ? { every: Math.max(1, Math.min(720, Number(every.value) || 6)), from: b0?.when?.kind === 'hours' ? b0.when.from : Date.now() } : {}), ...(kind === 'email' ? { account: acct, filter: filter.value.trim(), every: Math.max(1, Math.min(60, Number(mins.value) || 2)) } : {}), ...(kind === 'watch' ? { checks: checks.map((c) => ({ ...c, target: String(c.target || '').trim() })) } : {}) };
         const i = S.bots.findIndex((x) => x.id === b.id);
         if (i >= 0) S.bots[i] = b; else { S.bots.push(b); api("/api/nivel/sinal", { sinal: "robo" }).catch(() => {}); }
