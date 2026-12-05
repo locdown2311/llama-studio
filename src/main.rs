@@ -50,6 +50,7 @@ mod plugins;
 mod packs;
 mod procmem;
 mod projmap;
+mod publicar;
 mod ramos;
 mod remote;
 mod share;

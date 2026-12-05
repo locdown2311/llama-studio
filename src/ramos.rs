@@ -12,7 +12,7 @@ use std::process::Command;
 
 use crate::app::App;
 
-const SKIP: &[&str] = &[".git", "node_modules", "target", "dist", "build", "__pycache__", ".venv", "venv", ".next", ".cache", "obj", ".vs", ".gradle", "coverage"];
+pub(crate) const SKIP: &[&str] = &[".git", "node_modules", "target", "dist", "build", "__pycache__", ".venv", "venv", ".next", ".cache", "obj", ".vs", ".gradle", "coverage"];
 const MAX_COPY: u64 = 1024 * 1024 * 1024;
 const MAX_FILE: u64 = 100 * 1024 * 1024;
 
@@ -24,20 +24,20 @@ fn root(app: &App) -> PathBuf {
     app.root.join("ramos")
 }
 
-fn git_bin() -> Result<PathBuf, String> {
+pub(crate) fn git_bin() -> Result<PathBuf, String> {
     crate::bins::which("git").ok_or_else(|| L!("O ramo com pasta própria usa o Git, que não está instalado (git-scm.com). Sem ele, o ramo usa a mesma pasta da conversa original.", "A branch with its own folder uses Git, which is not installed (git-scm.com). Without it, the branch uses the same folder as the original chat.").to_string())
 }
 
 /// `git add -A` sem o que a cópia já ignora (node_modules, dist, target...): o agente do ramo recria essas
 /// pastas, e indexá-las dá erro no Windows (o `.bin/esbuild` do npm é um link que o git não abre) e enche o diff.
-fn add_all(dir: &Path, env: &[(&str, &str)]) -> Result<String, String> {
+pub(crate) fn add_all(dir: &Path, env: &[(&str, &str)]) -> Result<String, String> {
     let mut args = vec!["add", "-A", "--"];
     let ex: Vec<String> = SKIP.iter().map(|s| format!(":(exclude,glob)**/{s}/**")).collect();
     args.extend(ex.iter().map(String::as_str));
     git(dir, &args, env, None)
 }
 
-fn git(dir: &Path, args: &[&str], env: &[(&str, &str)], input: Option<&[u8]>) -> Result<String, String> {
+pub(crate) fn git(dir: &Path, args: &[&str], env: &[(&str, &str)], input: Option<&[u8]>) -> Result<String, String> {
     let mut c = Command::new(git_bin()?);
     c.arg("-C").arg(dir).args(args).envs(env.iter().copied());
     // identidade só para os commits internos do studio (não mexe na configuração da pessoa)

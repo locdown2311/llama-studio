@@ -111,6 +111,11 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/fork/diff", post(fork_diff))
         .route("/api/fork/apply", post(fork_apply))
         .route("/api/fork/remove", post(fork_remove))
+        .route("/api/publicar/analisar", post(publicar_analisar))
+        .route("/api/publicar/preparar", post(publicar_preparar))
+        .route("/api/publicar/criar-repo", post(publicar_criar_repo))
+        .route("/api/publicar/enviar", post(publicar_enviar))
+        .route("/api/github", get(github_info).post(github_token))
         .route("/api/schedules/state", get(sched_state))
         .route("/api/schedules/run", post(sched_run))
         .route("/api/os-notify", post(os_notify))
@@ -1308,6 +1313,37 @@ async fn fork_apply(State(app): S, b: Bytes) -> Res {
 async fn fork_remove(State(app): S, b: Bytes) -> Res {
     let v = body(&b);
     ok(tokio::task::spawn_blocking(move || crate::ramos::remove(&app, &v)).await.map_err(|e| bad(e.to_string()))?.map_err(bad)?)
+}
+
+// ---------------------------------------------------------------- Publicar pasta no GitHub
+
+async fn publicar_analisar(State(app): S, b: Bytes) -> Res {
+    let v = body(&b);
+    ok(tokio::task::spawn_blocking(move || crate::publicar::analisar(&app, &v)).await.map_err(|e| bad(e.to_string()))?.map_err(bad)?)
+}
+
+async fn publicar_preparar(State(app): S, b: Bytes) -> Res {
+    let v = body(&b);
+    ok(tokio::task::spawn_blocking(move || crate::publicar::preparar(&app, &v)).await.map_err(|e| bad(e.to_string()))?.map_err(bad)?)
+}
+
+async fn publicar_criar_repo(State(app): S, b: Bytes) -> Res {
+    let v = body(&b);
+    crate::publicar::criar_repo(&app, &v).await.map(ok).map_err(bad)?
+}
+
+async fn publicar_enviar(State(app): S, b: Bytes) -> Res {
+    let v = body(&b);
+    ok(tokio::task::spawn_blocking(move || crate::publicar::enviar(&app, &v)).await.map_err(|e| bad(e.to_string()))?.map_err(bad)?)
+}
+
+async fn github_info(State(app): S) -> Res {
+    ok(crate::publicar::info(&app))
+}
+
+async fn github_token(State(app): S, b: Bytes) -> Res {
+    let v = body(&b);
+    ok(crate::publicar::salvar_token(&app, &v).map_err(bad)?)
 }
 async fn sched_state(State(app): S) -> Res {
     ok(crate::agenda::state(&app))

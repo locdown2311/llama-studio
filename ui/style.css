@@ -3316,3 +3316,28 @@ body.frameless .ws-head { padding-right: 124px; }
 .imgai-models { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 @media (max-width: 600px) { .imgai-models { grid-template-columns: 1fr; } }
 .imgai .seg { flex-wrap: wrap; }
+
+/* Publicar pasta */
+.publicar-page .pub-token { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 14px 16px; margin-bottom: 18px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; }
+.publicar-page .pub-token p { flex-basis: 100%; margin: 0; }
+.publicar-page .pub-token input { flex: 1 1 240px; min-width: 0; }
+.pub-drop { border: 2px dashed var(--line); border-radius: 14px; padding: 44px 20px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; margin-bottom: 14px; }
+.pub-drop.over { border-color: var(--accent); background: var(--accent-soft); }
+.pub-drop-ico svg { width: 34px; height: 34px; color: var(--muted); }
+.pub-path { display: flex; gap: 10px; margin-bottom: 14px; }
+.pub-path input { flex: 1; min-width: 0; }
+.pub-resumo { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
+.pub-warn { background: var(--err-soft); border: 1px solid var(--err); border-radius: 10px; padding: 10px 12px; }
+.pub-warn ul { margin: 6px 0 0; padding-left: 18px; }
+.pub-field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
+.pub-check { display: flex; gap: 8px; align-items: center; margin-bottom: 14px; }
+.pub-steps { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
+.pub-step { display: flex; gap: 6px; align-items: center; padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); }
+.pub-step-ico { display: grid; }
+.pub-step-ico svg { width: 15px; height: 15px; }
+.pub-step.ok { color: var(--ok); border-color: var(--ok); }
+.pub-step.err { color: var(--err); border-color: var(--err); }
+.pub-step.run { color: var(--accent-ink); border-color: var(--accent); }
+.pub-step.run .pub-step-ico svg { animation: spin .9s linear infinite; }
+.pub-ok { display: flex; gap: 10px; align-items: flex-start; background: var(--ok-soft); border: 1px solid var(--ok); border-radius: 12px; padding: 12px 14px; }
+.pub-ok svg { width: 18px; height: 18px; color: var(--ok); flex: none; margin-top: 2px; }

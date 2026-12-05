@@ -43,6 +43,8 @@ pub struct Config {
     pub use_rtk: bool,
     /// token do Hugging Face para modelos restritos
     pub hf_token: String,
+    /// token do GitHub para publicar pastas (página Publicar); nunca volta para a interface
+    pub github_token: String,
     /// Configurações de personalização da interface
     pub ui_settings: Value,
     /// idioma da interface e do que o modelo recebe: "pt" ou "en" (vazio = ainda não escolhido)
@@ -146,6 +148,7 @@ impl Default for Config {
             compact_output: true,
             use_rtk: true,
             hf_token: String::new(),
+            github_token: String::new(),
             api_base: String::new(),
             api_key: String::new(),
             api_model: String::new(),
