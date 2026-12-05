@@ -260,39 +260,42 @@ function updatePickers() {
   pm.title = pending ? L('{0}: será carregado no lugar de {1} quando você enviar', want.name, modelById(S.models.active)?.name || L('o atual')) : (want?.model || S.model || S.info.llamaUrl || '');
   pm.querySelector('.caret').style.transform = 'rotate(90deg)';
 
-  // só ícone; o nome aparece na dica e no menu ao clicar
-  const iconBtn = (el, icon, title, on, badge, color) => {
+  // só ícone na barra; o nome aparece na dica e no menu ao clicar. O rótulo
+  // (label) só aparece quando o grupo de ajustes está aberto (CSS .bar-label).
+  const iconBtn = (el, icon, title, on, badge, color, label) => {
     el.innerHTML = ''; el.classList.add('icon-only'); el.classList.toggle('on', !!on);
     el.style.setProperty('--on', color || '');
     el.append(icon);
     if (badge) el.append(h('span.badge', null, String(badge)));
+    if (label) el.append(h('span.bar-label', null, label));
     el.title = title; el.setAttribute('aria-label', title);
   };
   const pers = personaOf(c);
   iconBtn($('#pick-persona'), pers ? h('span.p-ava', { style: { background: pers.color } }, (pers.name[0] || '?').toUpperCase()) : ic('user'),
-    pers ? L('Personalidade: {0}', pers.name) : L('Personalidade: nenhuma'), !!pers, 0, pers?.color);
-  // esforço ao lado do modelo, em palavras (como "GPT · Médio")
+    pers ? L('Personalidade: {0}', pers.name) : L('Personalidade: nenhuma'), !!pers, 0, pers?.color, pers ? pers.name : L('Personalidade'));
+  // esforço ao lado do modelo, só o ícone (o nível vai na dica e no menu)
   const tk = thinkOf(c);
   const tb = $('#pick-think');
-  tb.classList.remove('icon-only'); tb.classList.toggle('on', tk !== thinkDefault());
-  tb.replaceChildren(h('span', null, THINK_SHORT()[tk] || tk));
+  tb.classList.add('icon-only'); tb.classList.remove('chip-btn'); tb.classList.toggle('on', tk !== thinkDefault());
+  tb.replaceChildren(ic('brain'));
   tb.title = L('Raciocínio: {0}', THINK_OPTS.find((o) => o[0] === tk)[1]); tb.setAttribute('aria-label', tb.title);
-  // aprovação sempre à vista
+  // aprovação sempre à vista, só o ícone (o modo atual vai na dica)
   const ap = approvalOf(c);
   const ab = $('#pick-approve');
   ab.parentElement.hidden = !!(c && typeof botOf === 'function' && botOf(c));
-  ab.classList.toggle('on', ap !== 'writes');
-  ab.replaceChildren(ic(ap === 'never' ? 'zap' in ICONS ? 'zap' : 'check' : 'shield'), h('span', null, APPROVE_OPTS().find((o) => o[0] === ap)?.[1] || ap));
-  ab.title = L('Quando o studio pede sua permissão nesta tarefa'); ab.setAttribute('aria-label', ab.title);
+  ab.classList.add('icon-only'); ab.classList.remove('chip-btn'); ab.classList.toggle('on', ap !== 'writes');
+  const apLabel = APPROVE_OPTS().find((o) => o[0] === ap)?.[1] || ap;
+  ab.replaceChildren(ic(ap === 'never' ? 'zap' in ICONS ? 'zap' : 'check' : 'shield'));
+  ab.title = L('Aprovação: {0}\nQuando o studio pede sua permissão nesta tarefa', apLabel); ab.setAttribute('aria-label', ab.title);
   const al = autoLevelOf(c);
-  iconBtn($('#pick-auto'), ic(al === 'desligado' ? 'ban' : 'signpost'), L('Recursos automáticos: {0}', AUTO_LEVELS.find((o) => o[0] === al)[1]), al !== 'equilibrado', 0, al === 'desligado' ? 'var(--muted)' : al === 'liberal' ? '#d99a1e' : 'var(--accent)');
+  iconBtn($('#pick-auto'), ic(al === 'desligado' ? 'ban' : 'signpost'), L('Recursos automáticos: {0}', AUTO_LEVELS.find((o) => o[0] === al)[1]), al !== 'equilibrado', 0, al === 'desligado' ? 'var(--muted)' : al === 'liberal' ? '#d99a1e' : 'var(--accent)', L('Automático'));
   const pl = planOf(c);
-  iconBtn($('#pick-plan'), ic('list'), pl ? L('Modo plano: ligado (o modelo só investiga e propõe)') : L('Modo plano: desligado'), pl, 0, '#0e9f8a');
+  iconBtn($('#pick-plan'), ic('list'), pl ? L('Modo plano: ligado (o modelo só investiga e propõe)') : L('Modo plano: desligado'), pl, 0, '#0e9f8a', L('Modo plano'));
   const skNames = act.skills.map((id) => S.skills.find((k) => k.id === id)?.name || id);
-  iconBtn($('#pick-skills'), ic('sparkles'), nSk ? L('Habilidades: {0}', skNames.join(', ') || nSk) : L('Habilidades: nenhuma'), nSk > 0, nSk, 'var(--skill)');
-  iconBtn($('#pick-mcp'), ic('plug'), nMcp ? L('Conectores: {0}', act.mcp.join(', ') || nMcp) : L('Conectores: nenhum'), nMcp > 0, nMcp, 'var(--mcp)');
+  iconBtn($('#pick-skills'), ic('sparkles'), nSk ? L('Habilidades: {0}', skNames.join(', ') || nSk) : L('Habilidades: nenhuma'), nSk > 0, nSk, 'var(--skill)', L('Habilidades'));
+  iconBtn($('#pick-mcp'), ic('plug'), nMcp ? L('Conectores: {0}', act.mcp.join(', ') || nMcp) : L('Conectores: nenhum'), nMcp > 0, nMcp, 'var(--mcp)', L('Conectores'));
   const proj = projectOf(c);
-  iconBtn($('#pick-ws'), ic('folder'), proj ? L('Projeto: {0}\n{1}', proj.name, S.ws.path) : L('Espaço de trabalho: {0}', S.ws.path || '...'), !!proj, 0, '#b07a14');
+  iconBtn($('#pick-ws'), ic('folder'), proj ? L('Projeto: {0}\n{1}', proj.name, S.ws.path) : L('Espaço de trabalho: {0}', S.ws.path || '...'), !!proj, 0, '#b07a14', proj ? proj.name : L('Espaço de trabalho'));
   drawMoreBtn();
 }
 
@@ -306,7 +309,7 @@ function drawMoreBtn() {
   b.setAttribute('aria-expanded', String(open));
   const n = tray.querySelectorAll('.bar-btn.on').length;
   b.innerHTML = '';
-  b.append(ic('sliders'), h('span.more-label', null, L('Ajustes')), n && !open ? h('span.more-n', null, String(n)) : '', h('span.more-chev', { html: svg('down') }));
+  b.append(ic('sliders'), n && !open ? h('span.more-n', null, String(n)) : '', h('span.more-chev', { html: svg('down') }));
   b.title = open ? L('Recolher os ajustes da conversa') : L('Personalidade, modo plano, recursos automáticos, habilidades, conectores e pasta');
 }
 
