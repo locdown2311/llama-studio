@@ -25,7 +25,7 @@ function fillApprovePop() {
       if (!c) return;
       c.approval = v; if (v !== 'never') c.autoApprove = false;
       saveConvs(); updatePickers();
-    } }, ic(v === 'never' ? 'zap' in ICONS ? 'zap' : 'circle' : v === 'all' ? 'lock' : 'shield'), h('span.mi-main', null, l, h('span.mi-sub', null, d)), v === curv ? ic('check') : null));
+    } }, ic(v === 'never' ? 'zap' in ICONS ? 'zap' : 'circle' : v === 'all' ? 'unlock' : 'shield'), h('span.mi-main', null, l, h('span.mi-sub', null, d)), v === curv ? ic('check') : null));
   }
   pop.append(h('div.pop-foot.muted.small', null, L('O padrão das tarefas novas fica em Configurações › Segurança.')));
 }

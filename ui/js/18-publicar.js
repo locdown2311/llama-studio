@@ -67,6 +67,34 @@ async function pubTokenStatus() {
   $('#pub-token-trocar').hidden = !r.tem_token;
 }
 
+async function pubDropItems(dt) {
+  const items = [...(dt.items || [])].filter((i) => i.kind === 'file');
+  for (const it of items) {
+    const entry = it.webkitGetAsEntry?.();
+    if (!entry?.isDirectory) continue;
+    try {
+      const res = await api('/api/locate', { name: entry.name, isDir: true });
+      const ms = res.matches || [];
+      if (ms.length === 1) { $('#pub-path').value = ms[0].path; pubAnalisar(); return true; }
+      if (ms.length > 1) { pubShowChoices(ms); return true; }
+    } catch { /* cai no aviso do drop */ }
+  }
+  return false;
+}
+
+function pubShowChoices(matches) {
+  const box = $('#pub-escolhas');
+  if (!box) return;
+  box.replaceChildren(
+    h('div.pub-escolhas-titulo', null, L('Encontrei mais de uma pasta com esse nome:')),
+    ...matches.map((m) => h('button.pub-escolha', { type: 'button', onclick: () => { $('#pub-path').value = m.path; box.replaceChildren(); pubAnalisar(); } }, m.path)));
+}
+
+async function pubProcurar() {
+  const p = await pickPath({ title: L('Escolher pasta para publicar'), mode: 'dir', start: $('#pub-path')?.value.trim() || S.info.home });
+  if (p) { $('#pub-path').value = p; pubAnalisar(); }
+}
+
 async function pubSalvarToken() {
   const t = $('#pub-token-input').value.trim();
   if (!t) { toast(L('Cole o token.'), 'err'); return; }
@@ -135,7 +163,7 @@ async function renderPublicarPage() {
         h('b', null, L('Token do GitHub')),
         h('span.muted', { id: 'pub-token-estado' }, L('Sem token do GitHub salvo.')),
         h('div#pub-token-form', null,
-          h('input#pub-token-input', { type: 'password', placeholder: L('Cole o token aqui'), autocomplete: 'off' }),
+          h('input.input#pub-token-input', { type: 'password', placeholder: L('Cole o token aqui'), autocomplete: 'off' }),
           h('button.btn.sm', { type: 'button', onclick: pubSalvarToken }, L('Salvar token'))),
         h('button.btn.sm#pub-token-trocar', { type: 'button', hidden: true, onclick: () => { $('#pub-token-form').hidden = false; $('#pub-token-trocar').hidden = true; } }, L('Trocar o token')),
         h('p.muted.small', null, L('Token clássico com o escopo repo, criado em '), h('a', { href: 'https://github.com/settings/tokens', target: '_blank', rel: 'noreferrer' }, 'github.com/settings/tokens'), L('. Ele fica só neste PC e nunca aparece na tela.'))),
@@ -144,12 +172,14 @@ async function renderPublicarPage() {
         h('b', null, L('Arraste uma pasta aqui')),
         h('span.muted', null, L('ou cole o caminho da pasta abaixo'))),
       h('div.pub-path', null,
-        h('input#pub-path', { type: 'text', placeholder: 'C:\\caminho\\da\\pasta', autocomplete: 'off' }),
+        h('input.input#pub-path', { type: 'text', placeholder: 'C:\\caminho\\da\\pasta', autocomplete: 'off' }),
+        h('button.btn', { type: 'button', onclick: pubProcurar }, L('Procurar')),
         h('button.btn#pub-analisar', { type: 'button', onclick: pubAnalisar }, L('Analisar'))),
+      h('div#pub-escolhas'),
       h('div#pub-resumo'),
       h('div#pub-form', { hidden: true },
-        h('div.pub-field', null, h('label', { for: 'pub-nome' }, L('Nome do repositório')), h('input#pub-nome', { type: 'text', autocomplete: 'off' })),
-        h('div.pub-field', null, h('label', { for: 'pub-desc' }, L('Descrição (opcional)')), h('input#pub-desc', { type: 'text', autocomplete: 'off' })),
+        h('div.pub-field', null, h('label', { for: 'pub-nome' }, L('Nome do repositório')), h('input.input#pub-nome', { type: 'text', autocomplete: 'off' })),
+        h('div.pub-field', null, h('label', { for: 'pub-desc' }, L('Descrição (opcional)')), h('input.input#pub-desc', { type: 'text', autocomplete: 'off' })),
         h('label.pub-check', null, h('input#pub-privado', { type: 'checkbox' }), h('span', null, L('Repositório privado'))),
         h('button.btn.primary#pub-publicar', { type: 'button', onclick: pubPublicar }, L('Publicar no GitHub'))),
       h('div#pub-passos'),
@@ -159,14 +189,19 @@ async function renderPublicarPage() {
     const dz = $('#pub-drop');
     dz.addEventListener('dragover', (e) => { e.preventDefault(); dz.classList.add('over'); });
     dz.addEventListener('dragleave', () => dz.classList.remove('over'));
-    dz.addEventListener('drop', (e) => {
+    dz.addEventListener('drop', async (e) => {
       e.preventDefault();
       dz.classList.remove('over');
       const uris = (e.dataTransfer.getData('text/uri-list') || '').split(/\r?\n/).filter((l) => l && !l.startsWith('#'));
       const paths = uris.map(fileUriToPath).filter(Boolean);
       if (paths.length) { $('#pub-path').value = paths[0]; pubAnalisar(); return; }
       const text = e.dataTransfer.getData('text/plain');
-      if (text && /^"?([A-Za-z]:\\|\\\\|\/)/.test(text.trim())) { $('#pub-path').value = text.trim().replace(/^"|"$/g, ''); pubAnalisar(); }
+      if (text && /^"?([A-Za-z]:\\|\\\\|\/)/.test(text.trim())) { $('#pub-path').value = text.trim().replace(/^"|"$/g, ''); pubAnalisar(); return; }
+      // O arraste do Explorer nem sempre entrega text/uri-list: tenta pelas
+      // entradas do drop e resolve o caminho no disco via /api/locate
+      // (mesma rota que acha arquivos soltos no chat).
+      if (await pubDropItems(e.dataTransfer)) return;
+      toast(L('Não consegui ler a pasta solta — cole o caminho ou use Procurar'), 'warn');
     });
     $('#pub-path').addEventListener('keydown', (e) => { if (e.key === 'Enter') pubAnalisar(); });
   }
