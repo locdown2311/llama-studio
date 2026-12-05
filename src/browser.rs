@@ -139,7 +139,8 @@ impl Browser {
             #[cfg(not(windows))]
             c.arg("--no-sandbox");
             if self.headless {
-                c.arg("--headless=new");
+                // sem janela o Chrome abre em ~780x380: pequeno para o modelo ler a página e para o painel Ao vivo
+                c.args(["--headless=new", "--window-size=1280,900"]);
             }
             #[cfg(windows)]
             {

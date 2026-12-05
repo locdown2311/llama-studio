@@ -234,8 +234,10 @@ async function navGo(raw) {
 
 /** Chamado depois de uma ferramenta browser_* do agente: abre o painel na primeira navegação e acompanha. */
 function navAfterTool(name) {
+  // o modelo clicou, digitou ou rodou script: só o Ao vivo mostra o estado da página dele (a Página é outra sessão)
+  if (NAV.mode === 'page' && /^browser_(click|type|press|eval)$/.test(name)) { NAV.mode = 'live'; navShow(); }
   if (name === 'browser_navigate' && !(NAV.open && S.wsTab === 'browser')) navToggle(true);
-  else if (NAV.open) navRefresh(true);
+  else if (NAV.open) { navRefresh(true); if (NAV.mode === 'live') navRefreshShot(); }
 }
 
 // botão no cabeçalho da conversa
@@ -244,5 +246,6 @@ function navAfterTool(name) {
   if (!b) return;
   b.innerHTML = svg('globe');
   b.addEventListener('click', () => navToggle());
-  NAV.mode = store.get('navMode', 'page') === 'live' ? 'live' : 'page';
+  // padrão: Ao vivo, que mostra o navegador que o modelo controla (cliques, campos preenchidos, login)
+  NAV.mode = store.get('navMode', 'live') === 'page' ? 'page' : 'live';
 })();

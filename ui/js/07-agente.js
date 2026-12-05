@@ -481,6 +481,9 @@ async function runAgent(conv) {
     if (bot) { act.mcp = [...(bot.mcp || [])]; act.skills = [...(bot.skills || [])]; }
     // gerar e editar com IA só entram com um serviço escolhido (Imagens com IA)
     { const gi = groups.indexOf('image_ai'); if (gi >= 0) groups.splice(gi, 1); if (groups.includes('image') && imageAiReady(imageAiCfg(conv))) groups.push('image_ai'); }
+    // pedido de navegador (painel aberto, ou a mensagem fala de site/página/link): o navegador interno entra
+    // mesmo que o roteamento automático não tenha escolhido (só fica de fora se você desligou o grupo)
+    if (!bot && !groups.includes('browser') && S.settings.tools.browser !== false && browserWanted(conv)) groups.push('browser');
     // conversa de um projeto de vídeo: a equipe escreve as cenas (video_scenes)
     if (projectOf(conv)?.video && !groups.includes('video')) groups.push('video');
     // coordenador: os trabalhadores usam todos os grupos; ele mesmo fica só com ler, pesquisar e o quadro
@@ -1687,9 +1690,17 @@ function restoreToolDef(names) {
     parameters: { type: 'object', properties: { names: { type: 'array', items: { type: 'string' } } }, required: ['names'] } } };
 }
 /** Aplica o corte à lista de ferramentas devolvida pelo servidor. */
+/** O pedido é de navegador (o painel está aberto ou a mensagem fala de site, página, link, localhost...)? */
+function browserWanted(conv) {
+  if (typeof NAV !== 'undefined' && NAV.open) return true;
+  const u = [...(conv.messages || [])].reverse().find((m) => m.role === 'user' && !m.hidden);
+  return /navegador|browser|\bsite\b|p[aá]gina|\burl\b|link|localhost|127\.0\.0\.1|https?:\/\/|www\.|\blogin\b|entrar n[oa]|clicar|clique|formul[aá]rio|preencher|testar o (site|app)|abr[aei]r? (o|a|no|na) /i.test(userContent(u || {}) || '');
+}
+
 function applyPrune(conv, r) {
-  // carregada de propósito (search_tools) não é cortada
-  const cut = (conv.pruned || []).filter((n) => !(conv.extraTools || []).includes(n));
+  // carregada de propósito (search_tools) não é cortada; as do navegador também não, quando o pedido é de navegador
+  const keepNav = browserWanted(conv);
+  const cut = (conv.pruned || []).filter((n) => !(conv.extraTools || []).includes(n) && !(keepNav && n.startsWith('browser_')));
   r.offered = (r.tools || []).map((t) => t.function?.name).filter(Boolean);
   if (!cut.length) return r;
   const out = (r.tools || []).filter((t) => cut.includes(t.function?.name));
