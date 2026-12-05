@@ -2101,7 +2101,7 @@ const I18N_EN = {
   "Pesquisar na web": "Search the web",
   "pesquisa": "search",
   "Pesquisa e lê páginas pelo servidor, sem abrir navegador; os links aparecem na conversa.": "Searches and reads pages through the server, without opening a browser; the links show up in the chat.",
-  "Abrir sites, ler páginas, clicar e preencher numa janela própria do Edge. Para sites com login ou que dependem de JavaScript.": "Open sites, read pages, click and fill in a dedicated Edge window. For sites with login or that depend on JavaScript.",
+  "Abrir sites, ler páginas, clicar e preencher no navegador interno da conversa. Para sites com login ou que dependem de JavaScript.": "Open sites, read pages, click and fill in the conversation's internal browser. For sites with login or that depend on JavaScript.",
   "Não existe a mensagem #{0} nesta conversa (vai de 0 a {1}).": "There is no message #{0} in this chat (it goes from 0 to {1}).",
   "resultado de {0}": "result of {0}",
   "\n[... cortado em {0} caracteres]": "\n[... cut at {0} characters]",

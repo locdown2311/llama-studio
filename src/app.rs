@@ -198,7 +198,8 @@ pub struct App {
     /// cliente para a internet (atualizações), respeita proxy do sistema
     pub web: reqwest::Client,
     pub mcp: Mcp,
-    pub browser: Browser,
+    /// Navegador interno da conversa (porta e perfil próprios, sem janela).
+    pub browser_internal: Browser,
     /// Navegador sem janela do web_fetch (porta e perfil próprios).
     pub browser_fetch: Browser,
     pub llama: Llama,
@@ -281,7 +282,7 @@ impl App {
             llama: Llama::new(&llama_dir, &app_dir, &root),
             app_dir,
             llama_dir,
-            browser: Browser::new(&root),
+            browser_internal: Browser::internal(&root),
             browser_fetch: Browser::fetch_headless(&root),
             root,
             config: RwLock::new(config),
