@@ -379,7 +379,15 @@ impl Browser {
                     self.cmd(http, "Page.navigateToHistoryEntry", json!({"entryId": e["id"]})).await?;
                 }
             }
-            _ => return Err(L!("op inválida: mouse, key, text, back, forward, reload ou takeover.", "Invalid op: mouse, key, text, back, forward, reload or takeover.").into()),
+            // onde está o elemento [id] (centro, em px da página), já rolado para a vista: o painel Ao vivo
+            // leva o cursor da IA até ele antes do clique
+            "locate" => {
+                let id = a.get("id").and_then(Value::as_u64).unwrap_or(0);
+                let js = format!("(() => {{ const e = document.querySelector('[data-sid=\"{id}\"]'); if (!e) return null; e.scrollIntoView({{block:'center'}}); const r = e.getBoundingClientRect(); const t = (e.innerText || e.value || e.placeholder || e.getAttribute('aria-label') || e.title || e.name || e.tagName || '').trim().replace(/\\s+/g, ' ').slice(0, 40); return {{ x: r.left + r.width / 2, y: r.top + Math.min(r.height / 2, 20), label: t }}; }})()");
+                let v = self.eval(http, &js).await?;
+                return Ok(json!({"ok": !v.is_null(), "at": v}));
+            }
+            _ => return Err(L!("op inválida: mouse, key, text, back, forward, reload, locate ou takeover.", "Invalid op: mouse, key, text, back, forward, reload, locate or takeover.").into()),
         }
         Ok(json!({"ok": true}))
     }

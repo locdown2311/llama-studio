@@ -203,6 +203,8 @@ async function execTool(name, args, info, tctx, tmsg) {
     }
     // a conversa é dona dos comandos (o Parar encerra os dela); o pedido cai junto se a resposta for cancelada
     if (tctx.conv) body.run = tctx.conv.id;
+    // Ao vivo: o cursor da IA vai até o elemento antes de clicar ou digitar
+    if (/^browser_(click|type)$/.test(name) && typeof navBeforeTool === 'function') await navBeforeTool(name, args || {});
     let r = await api('/api/tools/call', body, { signal: tctx.signal });
     // caminho fora da pasta de trabalho: pergunta se libera e repete (até 3 caminhos na mesma chamada)
     for (let i = 0; i < 3 && r?.isError; i++) {

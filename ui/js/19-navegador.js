@@ -232,6 +232,60 @@ async function navGo(raw) {
   } catch (e) { toast(e.message, 'err'); }
 }
 
+/* ---- cursor da IA no Ao vivo: vai até o elemento, mostra o que vai fazer e "clica" */
+const CURSOR_SVG = '<svg viewBox="0 0 24 24" width="22" height="22"><path d="M4 2.5 19.5 12l-6.6 1.6 3.9 7-2.8 1.5-3.9-7-5 4.6z" fill="#0f9d7a" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg>';
+function navCursorEl() {
+  const view = navEl?.querySelector('.browser-view');
+  if (!view) return null;
+  let c = view.querySelector('.ai-cursor');
+  if (!c) {
+    c = h('div.ai-cursor', { 'aria-hidden': 'true' }, h('span.ai-cursor-ico', { html: CURSOR_SVG }), h('span.ai-cursor-tag'));
+    view.append(c);
+  }
+  return c;
+}
+/** Ponto da página (px CSS) -> ponto dentro da vista, considerando a captura encaixada (contain, no topo). */
+function navPagePoint(x, y) {
+  const shot = navEl?._shot;
+  if (!shot || !NAV.vw) return null;
+  const W = shot.clientWidth, H = shot.clientHeight;
+  const nw = shot.naturalWidth || NAV.vw, nh = shot.naturalHeight || NAV.vh;
+  const k = Math.min(W / nw, H / nh);
+  const dx = (W - nw * k) / 2;
+  const sx = nw / NAV.vw; // captura x página (1 sem escala)
+  return { left: dx + x * sx * k, top: y * sx * k };
+}
+let navCursorHide = 0;
+function navCursorTo(x, y, label, kind) {
+  const c = navCursorEl(); const p = navPagePoint(x, y);
+  if (!c || !p) return;
+  clearTimeout(navCursorHide);
+  const first = !c.classList.contains('on');
+  if (first) { c.style.transition = 'none'; c.style.left = (p.left - 60) + 'px'; c.style.top = (p.top + 50) + 'px'; void c.offsetWidth; c.style.transition = ''; }
+  c.classList.add('on');
+  c.querySelector('.ai-cursor-tag').textContent = (kind === 'type' ? L('Digitando em') : L('Clicando em')) + (label ? ` “${label}”` : '');
+  c.style.left = p.left + 'px'; c.style.top = p.top + 'px';
+  navCursorHide = setTimeout(() => c.classList.remove('on'), 4500);
+}
+function navCursorClick() {
+  const c = navCursorEl(); if (!c?.classList.contains('on')) return;
+  const ring = h('span.ai-cursor-ring'); c.append(ring); setTimeout(() => ring.remove(), 700);
+}
+/** Antes de browser_click/browser_type: só com o painel em Ao vivo e visível; atrasa o agente menos de 1 s. */
+async function navBeforeTool(name, args) {
+  if (!NAV.open || NAV.mode !== 'live' || S.wsTab !== 'browser' || !$('#ws').offsetWidth || NAV.takeover) return;
+  const id = Number(args.id); if (!id) return;
+  try {
+    const r = await api('/api/browser/input', { op: 'locate', id });
+    if (!r.ok || !r.at) return;
+    await navRefreshShot(); // a página pode ter rolado até o elemento
+    navCursorTo(r.at.x, r.at.y, r.at.label, name === 'browser_type' ? 'type' : 'click');
+    await new Promise((ok) => setTimeout(ok, 650));
+    navCursorClick();
+    await new Promise((ok) => setTimeout(ok, 180));
+  } catch { /* sem o cursor, a ferramenta segue normal */ }
+}
+
 /** Chamado depois de uma ferramenta browser_* do agente: abre o painel na primeira navegação e acompanha. */
 function navAfterTool(name) {
   // o modelo clicou, digitou ou rodou script: só o Ao vivo mostra o estado da página dele (a Página é outra sessão)

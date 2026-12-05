@@ -3759,4 +3759,6 @@ const I18N_EN = {
   "Página do navegador interno": "Internal browser page",
   "Essa é a origem do próprio studio — não dá para abrir o app dentro dele mesmo.": "That's the studio's own origin — the app can't be opened inside itself.",
   "A página não abriu. Confira o endereço (e se o servidor está ligado).": "The page didn't open. Check the address (and whether the server is running).",
+  "Digitando em": "Typing into",
+  "Clicando em": "Clicking",
 };
