@@ -728,7 +728,7 @@ async function runAgent(conv) {
         if (tools?.length && healIntentWithoutAction(said) && (g.reprompts || 0) < HEAL_MAX_REPROMPTS && healNormRepeat(said) !== g.lastReprompt) {
           g.reprompts = (g.reprompts || 0) + 1;
           g.lastReprompt = healNormRepeat(said);
-          conv.messages.push({ role: 'user', hidden: true, note: true, content: L('(Nota do studio: você tem ferramentas ativas. Se uma ferramenta for necessária para atender o pedido ou para fazer o que você acabou de descrever, chame-a agora. Se nenhuma for necessária, dê a resposta final no formato pedido.)') });
+          conv.messages.push({ role: 'user', hidden: true, note: true, content: L('(Nota do studio: você tem ferramentas ativas. Se uma ferramenta for necessária para atender o pedido ou para fazer o que você acabou de descrever, chame-a agora, escrevendo NOME(chave="valor", ...) — o studio executa na hora. Se nenhuma for necessária, dê a resposta final no formato pedido.)') });
           saveConvs(); scheduleRender();
           continue;
         }
@@ -737,7 +737,7 @@ async function runAgent(conv) {
         if (tools?.length && healClaimedWithoutAction(said) && (g.reprompts || 0) < HEAL_MAX_REPROMPTS && healNormRepeat(said) !== g.lastReprompt) {
           g.reprompts = (g.reprompts || 0) + 1;
           g.lastReprompt = healNormRepeat(said);
-          conv.messages.push({ role: 'user', hidden: true, note: true, content: L('(Nota do studio: você afirmou que já fez algo, mas nenhuma ferramenta foi chamada. Chame a ferramenta correspondente agora para executar de verdade. Se nenhuma ferramenta era necessária, dê a resposta final sem afirmar que executou.)') });
+          conv.messages.push({ role: 'user', hidden: true, note: true, content: L('(Nota do studio: você afirmou que já fez algo, mas nenhuma ferramenta foi chamada. Chame a ferramenta correspondente agora, escrevendo NOME(chave="valor", ...) — o studio executa na hora. Se nenhuma ferramenta era necessária, dê a resposta final sem afirmar que executou.)') });
           saveConvs(); scheduleRender();
           continue;
         }
