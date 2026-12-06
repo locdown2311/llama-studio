@@ -330,19 +330,63 @@ function toast(msg, kind = '') {
   setTimeout(() => { t.style.transition = 'opacity .3s'; t.style.opacity = '0'; setTimeout(() => t.remove(), 300); }, kind === 'err' ? 5000 : 2600);
 }
 
+function prefersReducedMotion() { return matchMedia('(prefers-reduced-motion: reduce)').matches; }
+function scrollMotion() { return prefersReducedMotion() ? 'auto' : 'smooth'; }
+
+function focusableIn(root) {
+  return $$('a[href], button, input, select, textarea, summary, [tabindex], [contenteditable="true"]', root)
+    .filter((el) => !el.disabled && el.tabIndex >= 0 && !el.closest('[inert]') && el.getClientRects().length && getComputedStyle(el).visibility === 'visible');
+}
+
+function keepTabInside(event, ...roots) {
+  const items = roots.flatMap(focusableIn);
+  const i = items.indexOf(document.activeElement);
+  if (i >= 0 && (event.shiftKey ? i > 0 : i < items.length - 1)) return;
+  event.preventDefault();
+  (event.shiftKey ? items.at(-1) : items[0])?.focus();
+}
+
 function modal({ title, body, foot, wide, onClose }) {
+  const root = $('#modal-root');
+  const previousFocus = document.activeElement;
   const back = h('div.modal-back');
-  const close = () => { back.remove(); document.removeEventListener('keydown', onKey); onClose?.(); };
-  const onKey = (e) => { if (e.key === 'Escape') close(); };
-  document.addEventListener('keydown', onKey);
-  const m = h('div.modal' + (wide ? '.wide' : ''), { role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
+  const topModal = () => $$('.modal-back:not(.closing)', root).at(-1);
+  const syncFocus = () => {
+    const top = topModal();
+    $('#app').inert = !!top;
+    for (const child of root.children) child.inert = child !== top;
+  };
+  const close = () => {
+    if (!back.isConnected || back.classList.contains('closing')) return;
+    const wasTop = topModal() === back;
+    if (prefersReducedMotion()) back.remove();
+    else {
+      back.classList.add('closing');
+      setTimeout(() => back.remove(), 180);
+    }
+    document.removeEventListener('keydown', onKey);
+    syncFocus();
+    if (wasTop) {
+      if (previousFocus?.isConnected && !previousFocus.closest('[inert]') && previousFocus.getClientRects().length) previousFocus.focus();
+      else (topModal()?.querySelector('.modal') || (S.view === 'chat' ? $('#input') : focusableIn($('.view.active'))[0]))?.focus();
+    }
+    onClose?.();
+  };
+  const onKey = (e) => {
+    if (topModal() !== back || e.defaultPrevented) return;
+    if (e.key === 'Escape') { e.preventDefault(); close(); }
+    if (e.key === 'Tab') keepTabInside(e, m);
+  };
+  const m = h('div.modal' + (wide ? '.wide' : ''), { role: 'dialog', tabindex: '-1', 'aria-modal': 'true', 'aria-label': title },
     h('div.modal-head', null, h('h3', null, title), h('button.icon-btn', { onclick: close, 'aria-label': L('Fechar'), html: svg('x') })),
     h('div.modal-body', null, body),
     foot ? h('div.modal-foot', null, foot) : null);
   back.append(m);
   back.addEventListener('mousedown', (e) => { if (e.target === back) close(); });
-  $('#modal-root').append(back);
-  setTimeout(() => m.querySelector('input, textarea, select')?.focus(), 30);
+  root.append(back);
+  document.addEventListener('keydown', onKey);
+  syncFocus();
+  (focusableIn(m).find((el) => el.matches('input:not([type=checkbox]):not([type=radio]), textarea, select')) || m).focus();
   return { close, el: m };
 }
 
@@ -623,12 +667,13 @@ function applyTheme() {
 /** No celular a lista e o painel ficam um embaixo do outro: ao escolher na lista, rola até o painel. */
 function narrowScrollTo(sel) {
   if (!matchMedia('(max-width: 760px)').matches) return;
-  requestAnimationFrame(() => $(sel)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  requestAnimationFrame(() => $(sel)?.scrollIntoView({ behavior: scrollMotion(), block: 'start' }));
 }
 
 function setView(v) {
   S.view = v;
   if (S.sideDrawer) toggleSide(false);
+  if (v !== 'chat' && S.wsDrawer) closeDrawers();
   $$('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === v && v !== 'chat'));
   const inSet = v === 'settings' || SET_EMBED.some(([id]) => id === v);
   $$('.view').forEach((s) => s.classList.toggle('active', s.id === (inSet ? 'view-settings' : 'view-' + v)));

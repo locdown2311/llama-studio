@@ -12,7 +12,7 @@
 </head>
 <body>
 <div id="app">
-  <button class="square-btn" id="side-btn" title="Menu" aria-label="Abrir o menu"></button>
+  <button class="square-btn" id="side-btn" title="Menu" aria-label="Abrir o menu" aria-controls="side" aria-expanded="false"></button>
   <div id="scrim" hidden></div>
   <aside id="side">
     <div class="side-top">
@@ -76,7 +76,7 @@
             <button class="square-btn" id="export-btn" title="Exportar a tarefa" aria-label="Exportar a tarefa"></button>
             <div class="popover down right" id="pop-export"></div>
           </div>
-          <button class="square-btn" id="toggle-ws" title="Mostrar ou ocultar o espaço de trabalho" aria-label="Espaço de trabalho"></button>
+          <button class="square-btn" id="toggle-ws" title="Mostrar ou ocultar o espaço de trabalho" aria-label="Espaço de trabalho" aria-controls="ws" aria-expanded="false"></button>
         </div>
       </header>
       <div id="messages" class="messages" role="log" aria-live="polite"></div>
@@ -88,8 +88,9 @@
         <div class="todos" id="todos" hidden></div>
         <div class="queue" id="queue" hidden></div>
         <div class="lim-warn" id="lim-warn" hidden></div>
+        <div class="chat-readiness" id="chat-readiness" hidden></div>
         <div class="composer" id="composer">
-          <div id="input" class="editor" contenteditable="true" role="textbox" aria-multiline="true" spellcheck="true"
+          <div id="input" class="editor" contenteditable="true" tabindex="0" role="textbox" aria-label="Mensagem" aria-multiline="true" spellcheck="true"
                data-placeholder="Pergunte algo ou peça uma tarefa"></div>
           <div class="bar">
             <div class="bar-inputs pick-wrap">

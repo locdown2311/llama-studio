@@ -19,6 +19,11 @@ function takeEditor() {
 async function send(now) {
   const busy = running(cur());
   if (busy && editorEmpty()) { stop(); return; }
+  if (!busy && !cur()?.bg && !editorEmpty() && chatReadiness()) {
+    drawChatReadiness();
+    $('#chat-readiness button')?.focus();
+    return;
+  }
   let item = takeEditor();
   if (!item) return;
   followBottom = true; // mandou mensagem: acompanha a resposta

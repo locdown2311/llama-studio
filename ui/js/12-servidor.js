@@ -329,55 +329,132 @@ function drawEngines() {
 
 /* ------------------------------------------------------------ primeira abertura: guia */
 async function maybeOnboard(force = false) {
-  // na nuvem não há motor nem modelo local: o começo é escolher uma API
   if (S.info.cloud) {
-    if (!(S.info.apis || []).length && !store.get('cloudOnb', false)) { store.set('cloudOnb', true); openSettings('api'); toast(L('Na nuvem o studio conversa pelas APIs. Adicione uma para começar.')); }
+    if (force) openSettings('api');
+    drawChatReadiness();
     return;
   }
   if (!force && store.get('onboarded', false)) return;
-  const E = await loadEngines(true);
-  await loadModels();
-  const needEngine = !E?.currentExists;
-  const needModel = !S.models.models.length;
-  if (!force && !needEngine && !needModel) { store.set('onboarded', true); return; }
+  if (!force && ['ok', 'loading'].includes(S.health.status)) { store.set('onboarded', true); return; }
   openOnboarding();
 }
 
+const STARTER_REPO = 'unsloth/Qwen3.5-4B-GGUF';
+let setupTask = null, setupStatus = '', setupError = '';
+const setupPause = () => new Promise((resolve) => setTimeout(resolve, 1000));
+
+function reportSetup(text) {
+  setupStatus = text;
+  $('.modal-back:not(.closing) #onb')?.dispatchEvent(new Event('setup-progress'));
+}
+
+async function waitSetupDownload(url, id, label) {
+  for (;;) {
+    const job = (await api(url)).jobs.find((j) => j.id === id);
+    if (job?.status === 'done') return job;
+    if (job?.status !== 'downloading') throw new Error(job?.error || L('O download foi interrompido. Tente novamente.'));
+    reportSetup(job.total ? `${label} · ${Math.min(100, Math.floor(job.done / job.total * 100))}%` : label);
+    await setupPause();
+  }
+}
+
+async function prepareLocalChat() {
+  let server = await api('/api/llama');
+  if (!['ready', 'external', 'loading', 'external-loading'].includes(server.state)) {
+    reportSetup(L('Preparando o motor…'));
+    const engines = await api('/api/engines');
+    if (!engines.currentExists) {
+      let job = engines.jobs.find((j) => j.status === 'downloading');
+      if (!job) {
+        const installed = engines.installed.find((e) => e.id.startsWith(engines.suggest + '-'))
+          || engines.installed.find((e) => e.id.startsWith('cpu-'));
+        if (installed) await api('/api/engines/use', { path: installed.path });
+        else {
+          const catalog = await api('/api/engines?check=1');
+          if (catalog.error) throw new Error(catalog.error);
+          const available = catalog.available.filter((a) => !a.missing);
+          const choice = available.find((a) => a.id === catalog.suggest) || available.find((a) => a.id === 'cpu') || available[0];
+          if (!choice) throw new Error(L('Nenhum motor compatível foi encontrado.'));
+          job = (await api('/api/engines/install', { variant: choice.id, activate: false })).find((j) => j.variant === choice.id);
+          if (!job) throw new Error(L('O download foi interrompido. Tente novamente.'));
+        }
+      }
+      if (job) {
+        const done = await waitSetupDownload('/api/engines', job.id, L('Baixando o motor…'));
+        const engine = (await api('/api/engines')).installed.find((e) => e.id === `${done.variant}-${done.tag}`);
+        if (!engine) throw new Error(L('O motor baixado não foi encontrado.'));
+        if (!engine.active) await api('/api/engines/use', { path: engine.path });
+      }
+    }
+    await loadModels();
+    const chosen = convModel(cur());
+    let id = chosen && !chosen.model.startsWith('remote:') ? chosen.id : S.models.models.find((m) => !m.model.startsWith('remote:'))?.id;
+    if (!id && (!server.config?.Model || server.config.Model.startsWith('remote:'))) {
+      reportSetup(L('Preparando o modelo…'));
+      const { files } = await api('/api/hf/files?repo=' + encodeURIComponent(STARTER_REPO));
+      const file = files.find((f) => f.quant === 'Q4_K_M') || files.find((f) => /^Q4/.test(f.quant));
+      if (!file) throw new Error(L('O modelo recomendado não está disponível. Escolha outro modelo.'));
+      const { jobs } = await api('/api/hf/downloads');
+      const pending = jobs.find((j) => j.repo === STARTER_REPO && j.name === file.name && j.status === 'downloading');
+      const job = pending || await api('/api/hf/download', { repo: STARTER_REPO, name: file.name, parts: file.parts, size: file.size });
+      id = (await waitSetupDownload('/api/hf/downloads', job.id, L('Baixando o modelo…'))).profile;
+      if (!id) throw new Error(L('O modelo baixado não foi encontrado.'));
+    }
+    reportSetup(L('Iniciando o modelo…'));
+    if (id) { await loadModels(); await activateModel(id, true); }
+    else S.llama = noteLlama(await api('/api/llama/start', {}));
+    server = await api('/api/llama');
+  }
+
+  reportSetup(L('Verificando se o modelo responde…'));
+  for (let attempt = 0; attempt < 180; attempt++) {
+    if (['ready', 'external'].includes(server.state)) {
+      await checkHealth();
+      if (S.health.status === 'ok') return;
+    }
+    if (server.state === 'stopped' && attempt > 2) throw new Error(L('O modelo parou antes de ficar pronto. Verifique o servidor ou tente outra vez.'));
+    await setupPause();
+    server = await api('/api/llama');
+  }
+  throw new Error(L('O modelo ainda está carregando. Tente verificar novamente.'));
+}
+
 function openOnboarding() {
-  if ($('#onb')) return;
-  const body = h('div.onb#onb');
-  const draw = () => {
-    body.innerHTML = '';
-    const E = S.engines || {};
-    const engOk = !!E.currentExists && !E.jobs?.some((j) => j.status === 'downloading');
-    const modelOk = S.models.models.length > 0;
-    const step = (n, done, title, sub, content) => h('div.onb-step' + (done ? '.done' : ''), null,
-      h('div.onb-n', null, done ? h('span', { html: svg('check') }) : String(n)),
-      h('div.onb-main', null, h('div.onb-title', null, title), h('div.onb-sub', null, sub), content));
-    const engBox = h('div'); engineCards(engBox, { compact: true });
-    const langRow = h('div.onb-lang', null, h('span', { html: svg('globe') }),
-      ...[['pt', 'Português'], ['en', 'English']].map(([v, l]) => h('button.chip' + (LANG === v ? '.on' : ''), { type: 'button', onclick: () => { if (v !== LANG) setLang(v); } }, l)));
-    body.append(langRow,
-      h('p.onb-lead', null, L('Dois passos e você já pode conversar com um modelo rodando no seu computador.')),
-      step(1, engOk, L('Instale o motor'), E.gpus?.length ? L('Encontrei: {0}. Já marquei o recomendado.', E.gpus.join(', ')) : L('Escolha conforme a sua placa de vídeo. Em dúvida, Vulkan.'), engOk && !E.jobs?.some((j) => j.status === 'downloading') ? null : engBox),
-      step(2, modelOk, L('Baixe um modelo'), modelOk ? L('{0} modelo(s) na lista.', S.models.models.length) : L('Modelos GGUF do Hugging Face. Para começar, algo entre 4B e 9B em Q4_K_M roda bem na maioria das placas.'),
-        modelOk ? null : h('div.onb-models', null,
-          ...[[L('Qwen3.5 9B'), 'unsloth/Qwen3.5-9B-GGUF'], [L('Qwen3.5 4B (leve)'), 'unsloth/Qwen3.5-4B-GGUF'], [L('Gemma 4'), L('gemma 4 gguf')]].map(([l, q]) => h('button.chip', { onclick: () => openHf(q) }, ic('download'), l)),
-          h('button.btn.sm', { onclick: () => openHf() }, ic('search'), L('Procurar outro')))));
+  if ($('.modal-back:not(.closing) #onb')) return;
+  const status = h('p.onb-status', { role: 'status' });
+  const detail = h('details.onb-error', { hidden: true }, h('summary', null, L('Detalhes do erro')), h('p'));
+  const langRow = h('div.onb-lang', null, ic('globe'),
+    ...[['pt', 'Português'], ['en', 'English']].map(([v, l]) => h('button.chip' + (LANG === v ? '.on' : ''), { type: 'button', onclick: () => { if (v !== LANG) setLang(v); } }, l)));
+  const body = h('div.onb#onb', null, langRow,
+    h('p.onb-lead', null, L('O Studio pode instalar e verificar um modelo de texto para conversar no seu computador. Isso pode baixar alguns GB.')),
+    status, detail,
+    h('details.onb-manual', null, h('summary', null, L('Configurar manualmente')),
+      h('div.onb-models', null,
+        h('button.btn', { type: 'button', onclick: () => { m.close(); setView('server'); } }, L('Abrir motores e modelos')),
+        h('button.btn', { type: 'button', onclick: () => openHf() }, L('Procurar outro modelo')))));
+  const prepare = h('button.btn.primary', { type: 'button', onclick: () => {
+    if (S.health.status === 'ok') { m.close(); focusEditor(); return; }
+    if (setupTask) return;
+    setupError = '';
+    setupTask = prepareLocalChat().catch((e) => { setupError = e.message; })
+      .finally(() => { setupTask = null; reportSetup(''); drawChatReadiness(); });
+    reportSetup(L('Preparando o chat…'));
+  } });
+  const update = () => {
+    const ready = S.health.status === 'ok' && !setupTask;
+    prepare.disabled = !!setupTask;
+    prepare.textContent = ready ? L('Abrir chat') : setupError ? L('Tentar novamente') : L('Preparar o chat');
+    status.textContent = ready ? L('Modelo pronto para conversar.') : setupError ? L('Não foi possível preparar o chat. Verifique a conexão ou tente a configuração manual.') : setupStatus;
+    status.hidden = !status.textContent;
+    detail.hidden = ready || !setupError;
+    detail.querySelector('p').textContent = setupError;
   };
-  body.addEventListener('refresh', draw);
-  draw();
-  const timer = setInterval(async () => { if (!document.body.contains(body)) { clearInterval(timer); return; } await loadModels(); draw(); }, 2500);
+  body.addEventListener('setup-progress', update);
+  update();
   const m = modal({
     title: L('Boas-vindas ao Llama Studio'), wide: true, body: [body],
-    foot: [h('button.btn', { onclick: () => { store.set('onboarded', true); m.close(); } }, L('Configurar depois')),
-      h('button.btn.primary', { onclick: async () => {
-        store.set('onboarded', true); m.close();
-        if (S.engines?.currentExists && S.models.models.length) {
-          if (!S.models.active) { try { await activateModel(S.models.models[0].id); } catch (e) { toast(e.message, 'err'); } }
-          else if (S.llama?.state === 'stopped') startLlama();
-        }
-      } }, L('Começar'))],
+    foot: [h('button.btn', { type: 'button', onclick: () => m.close() }, L('Configurar depois')), prepare],
+    onClose: () => store.set('onboarded', true),
   });
 }
 
@@ -886,16 +963,16 @@ async function checkHealth() {
   const canStart = status === 'offline' && S.llama && !S.llama.running && S.llama.config?.Model;
   // a conversa aberta pode estar usando uma API remota: aí quem manda é o ping dela, não o llama-server
   const w = convModel(cur());
-  const api = w?.model?.startsWith('remote:') ? (S.info.apis || []).find((a) => a.id === w.model.slice(7)) : null;
-  const sig = status + S.model + S.info.llamaUrl + canStart + (cur()?.modelId || '') + (api ? api.id + api.online : '');
+  const provider = w?.model?.startsWith('remote:') ? (S.info.apis || []).find((a) => a.id === w.model.slice(7)) : null;
+  const sig = status + S.model + S.info.llamaUrl + canStart + (cur()?.modelId || '') + (provider ? provider.id + provider.online : '');
   if (sig === lastHealth) return;
   lastHealth = sig;
   const el = $('#server-status'); el.innerHTML = '';
-  if (api) {
-    const on = api.online === true ? 'ok' : api.online === false ? 'err' : 'idle';
+  if (provider) {
+    const on = provider.online === true ? 'ok' : provider.online === false ? 'err' : 'idle';
     el.append(h('span.dot.' + on), h('div.ss-main', null,
-      h('div.ss-title', null, L('API {0}', api.name || api.model)),
-      h('div.ss-sub', { title: api.base }, on === 'ok' ? L('conectada') : on === 'err' ? L('sem resposta') : L('verificando'))));
+      h('div.ss-title', null, L('API {0}', provider.name || provider.model)),
+      h('div.ss-sub', { title: provider.base }, on === 'ok' ? L('conectada') : on === 'err' ? L('sem resposta') : L('verificando'))));
     el.style.cursor = 'pointer';
     el.onclick = () => setView('settings');
     updatePickers(); renderChatTitle();

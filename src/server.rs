@@ -49,9 +49,14 @@ fn strs(v: &Value, k: &str) -> Vec<String> {
 fn q<'a>(q: &'a HashMap<String, String>, k: &str) -> &'a str {
     q.get(k).map(String::as_str).unwrap_or("")
 }
-/// Pasta de trabalho da conversa (a do projeto) ou a geral.
-/// A pasta de trabalho pedida (a do projeto da conversa) ou, sem nenhuma, a global. Se a pasta pedida não existe,
-/// é erro: cair na global em silêncio fazia o agente trabalhar (e gravar arquivos) na pasta errada.
+fn conversation_workspaces(app: &App) -> Option<PathBuf> {
+    if app::cloud() {
+        return None;
+    }
+    std::path::absolute(app.root.join("cadernos")).ok().map(|p| app::normalize(&p))
+}
+
+/// Pastas automáticas são criadas no primeiro acesso. Pastas externas precisam existir.
 fn ws_of(app: &App, p: &str) -> Result<PathBuf, ApiErr> {
     let p = p.trim();
     if p.is_empty() {
@@ -60,6 +65,15 @@ fn ws_of(app: &App, p: &str) -> Result<PathBuf, ApiErr> {
     let pb = PathBuf::from(p);
     if pb.is_absolute() && pb.is_dir() {
         return Ok(app::normalize(&pb));
+    }
+    if let Some(root) = conversation_workspaces(app) {
+        let id = pb.file_name().and_then(|name| name.to_str()).and_then(|name| name.strip_prefix("conv-"));
+        if pb.parent() == Some(root.as_path()) && id.is_some_and(|id| {
+            !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric())
+        }) {
+            std::fs::create_dir_all(&pb).map_err(|e| bad(e.to_string()))?;
+            return Ok(pb);
+        }
     }
     Err(ApiErr(StatusCode::NOT_FOUND, LF!("A pasta do projeto não existe: {}. Crie a pasta ou corrija o caminho do projeto.", "The project folder does not exist: {}. Create it or fix the project path.", p)))
 }
@@ -798,6 +812,7 @@ async fn state(State(app): S) -> Res {
     let c = app.cfg();
     ok(json!({
         "workspace": c.workspace,
+        "conversationWorkspaces": conversation_workspaces(&app),
         "recentWorkspaces": c.recent_workspaces,
         "llamaUrl": c.llama_url,
         "extraSkillsDirs": c.extra_skills_dirs,
@@ -1067,7 +1082,9 @@ async fn set_workspace(State(app): S, b: Bytes) -> Res {
     let s = p.to_string_lossy().into_owned();
     {
         let mut c = app.config.write().unwrap();
-        c.workspace = s.clone();
+        if v["forConversation"].as_bool() != Some(true) || app::cloud() {
+            c.workspace = s.clone();
+        }
         c.recent_workspaces.retain(|x| !x.eq_ignore_ascii_case(&s));
         c.recent_workspaces.insert(0, s.clone());
         c.recent_workspaces.truncate(8);

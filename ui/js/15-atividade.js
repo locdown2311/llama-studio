@@ -261,6 +261,8 @@ function drawActivity() {
 const MQ_WS = matchMedia('(max-width: 1100px)');
 const MQ_SIDE = matchMedia('(max-width: 860px)');
 S.wsDrawer = false; S.sideDrawer = false;
+let activeDrawer = '';
+let drawerReturnFocus;
 
 function fitWsDrawer() {
   if (!S.wsDrawer || !MQ_WS.matches) return;
@@ -270,17 +272,44 @@ function fitWsDrawer() {
 
 function applyLayout() {
   const narrow = MQ_WS.matches;
+  if (!MQ_SIDE.matches) S.sideDrawer = false;
+  const drawer = S.sideDrawer ? 'side' : narrow && S.wsDrawer ? 'ws' : '';
+  if (drawer && !activeDrawer) drawerReturnFocus = document.activeElement;
   const hid = narrow ? !S.wsDrawer : store.get('wsHidden', false);
   $('#ws').classList.toggle('hidden', hid);
   const autoHid = !narrow && document.body.classList.contains('conv-empty') && !document.body.classList.contains('ws-force');
   $('#toggle-ws').classList.toggle('on', !hid && !autoHid);
-  if (!MQ_SIDE.matches) S.sideDrawer = false;
+  $('#toggle-ws').setAttribute('aria-expanded', String(!hid && !autoHid));
+  $('#side-btn').setAttribute('aria-expanded', String(S.sideDrawer));
   // no computador a barra pode ficar recolhida (botão no topo dela; o de menu traz de volta)
   document.body.classList.toggle('side-collapsed', !MQ_SIDE.matches && store.get('sideCollapsed', false));
   document.body.classList.toggle('side-open', S.sideDrawer);
   document.body.classList.toggle('ws-drawer', narrow && S.wsDrawer);
   $('#scrim').hidden = !((narrow && S.wsDrawer) || S.sideDrawer);
   fitWsDrawer();
+
+  $('#side').inert = (MQ_SIDE.matches && !S.sideDrawer) || drawer === 'ws';
+  $('#side-btn').inert = !!drawer;
+  $('#ws').inert = hid || autoHid;
+  for (const view of $$('.view')) view.inert = drawer === 'side';
+  for (const child of $$('#chat > :not(.composer-wrap)')) child.inert = drawer === 'ws';
+  const menuClose = $('#side-collapse');
+  const compact = String(MQ_SIDE.matches);
+  if (menuClose.dataset.compact !== compact) {
+    const label = compact === 'true' ? L('Fechar o menu') : L('Recolher a barra');
+    menuClose.dataset.compact = compact;
+    menuClose.title = label; menuClose.setAttribute('aria-label', label);
+    menuClose.replaceChildren(ic(compact === 'true' ? 'x' : 'panel'));
+  }
+  if (drawer !== activeDrawer && !$('#app').inert) {
+    if (drawer) $(drawer === 'side' ? '#side-collapse' : '#ws-close').focus();
+    else {
+      const fallback = activeDrawer === 'side' ? '#side-btn' : '#toggle-ws';
+      const target = drawerReturnFocus;
+      (target?.getClientRects().length && !target.closest('[inert]') ? target : $(fallback)).focus();
+    }
+  }
+  activeDrawer = drawer;
 }
 function toggleWs() {
   // na tela inicial o painel fica escondido; o botão mostra só nesta conversa, sem mudar a preferência

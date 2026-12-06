@@ -92,7 +92,7 @@ function jumpTo(start, toolId) {
   const el = $(`#messages [data-start="${start}"]`);
   if (!el) return;
   const target = toolId ? $$('.tool', el).find((t) => t.dataset.id === toolId) || el : el;
-  target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  target.scrollIntoView({ behavior: scrollMotion(), block: 'center' });
   target.classList.add('flash'); setTimeout(() => target.classList.remove('flash'), 1400);
 }
 

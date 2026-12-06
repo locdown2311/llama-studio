@@ -219,7 +219,7 @@ function drawCtxMeter() {
   const R = 7, C = 2 * Math.PI * R;
   el.className = 'ctx-meter ' + lvl;
   el.hidden = !nCtx;
-  el.innerHTML = `<svg viewBox="0 0 18 18" width="18" height="18" aria-hidden="true"><circle cx="9" cy="9" r="${R}" class="trk"/><circle cx="9" cy="9" r="${R}" class="val" stroke-dasharray="${(pct / 100 * C).toFixed(2)} ${C.toFixed(2)}" transform="rotate(-90 9 9)"/></svg><span>${esc(L('Contexto'))} · ${used ? (exact ? '' : '~') + Math.round(pct) + '%' : '0%'}</span>`;
+  el.innerHTML = `<svg viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="${R}" class="trk"/><circle cx="9" cy="9" r="${R}" class="val" stroke-dasharray="${(pct / 100 * C).toFixed(2)} ${C.toFixed(2)}" transform="rotate(-90 9 9)"/></svg><span><span class="meter-label">${esc(L('Contexto'))}</span>${used ? (exact ? '' : '~') + Math.round(pct) + '%' : '0%'}</span>`;
   el.title = L('Contexto: {0} de {1} tokens ({2}%){3}. Clique para detalhes.', used.toLocaleString(LOCALE), nCtx.toLocaleString(LOCALE), pct.toFixed(0), exact ? '' : L(', estimado'));
   el.setAttribute('aria-label', el.title);
 }
@@ -434,6 +434,10 @@ async function streamRaw(messages, tools, msg, signal, onDelta, extra = {}) {
         // Armazena o tempo de rate limit na mensagem para a UI exibir
         msg._rateLimitWait = waitMs;
       } catch { /* texto */ }
+      if (!_remote && res.status === 502) {
+        checkHealth().catch(() => {});
+        throw new Error(L('O modelo local ficou indisponível. Verifique a configuração e tente novamente.'));
+      }
       throw new Error(_remote ? L('API externa respondeu {0}: {1}', res.status, String(m).slice(0, 600)) : L('llama-server respondeu {0}: {1}', res.status, String(m).slice(0, 600)));
     }
   }

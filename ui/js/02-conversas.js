@@ -98,10 +98,19 @@ function personaOf(c) {
   return id ? allPersonas().find((p) => p.id === id) || null : null;
 }
 
-/** Pasta de trabalho da conversa: a do projeto ou a geral. */
+let draftWorkspaceId;
+
+function usesConversationWorkspace(c) {
+  return !!S.info.conversationWorkspaces && !c?.forkWs?.dir && !projectOf(c)?.dir &&
+    !c?.workspace && (!c || c.privateWorkspace);
+}
 
 function wsOf(c) {
-  return c?.forkWs?.dir || projectOf(c)?.dir || S.info.workspace || "";
+  if (usesConversationWorkspace(c)) {
+    const id = c?.id || (draftWorkspaceId ||= uid());
+    return `${S.info.conversationWorkspaces}${S.info.sep || "\\"}conv-${id}`;
+  }
+  return c?.forkWs?.dir || projectOf(c)?.dir || c?.workspace || S.info.workspace || "";
 }
 
 /** Painel de arquivos acompanha a pasta da conversa aberta. */
@@ -146,14 +155,17 @@ function newConv(projectId) {
   const modelId = S.draftModel;
   S.draftModel = undefined;
 
+  const id = !proj && !cur() && draftWorkspaceId ? draftWorkspaceId : uid();
+  draftWorkspaceId = undefined;
   const c = {
-    id: uid(),
+    id,
     title: L("Nova tarefa"),
     messages: [],
     createdAt: Date.now(),
     updatedAt: Date.now(),
     autoApprove: false,
     projectId: proj ? proj.id : null,
+    privateWorkspace: !proj && !!S.info.conversationWorkspaces,
     personaId,
     modelId: modelId || null,
     think: S.draftThink || undefined,
@@ -2197,7 +2209,7 @@ function drawToEnd() {
   const show = !followBottom && box.scrollHeight - box.scrollTop - box.clientHeight > 200;
   if (!b) {
     if (!show) return;
-    b = h("button.to-end#to-end", { type: "button", title: L("Ir para o fim"), "aria-label": L("Ir para o fim"), onclick: () => { box.scrollTo({ top: box.scrollHeight, behavior: "smooth" }); followBottom = true; setTimeout(drawToEnd, 400); } }, ic("down"));
+    b = h("button.to-end#to-end", { type: "button", title: L("Ir para o fim"), "aria-label": L("Ir para o fim"), onclick: () => { box.scrollTo({ top: box.scrollHeight, behavior: scrollMotion() }); followBottom = true; setTimeout(drawToEnd, prefersReducedMotion() ? 0 : 400); } }, ic("down"));
     box.parentElement.append(b);
   }
   b.classList.toggle("on", show);
@@ -2315,7 +2327,7 @@ function leaveHome(update) {
     renderHomeExtras();
     if (typeof applyLayout === 'function') applyLayout();
   };
-  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const calm = prefersReducedMotion();
   if (document.startViewTransition && !calm) {
     body.classList.add('vt-home');
     const t = document.startViewTransition(run);
@@ -2441,7 +2453,7 @@ function drawNimMeter() {
   // anel: quanto da janela já foi usado (sem limite conhecido, fica vazio e mostra só o contador)
   const r = 6, C = 2 * Math.PI * r, f = m.max ? (m.pct / 100) * C : 0;
   const txt = m.dayOut ? L("limite do dia") : m.wait ? L("vaga em {0}s", m.wait) : m.refused?.wait ? L("429 · {0}s", m.refused.wait) : m.max ? `${m.used}/${m.max}` : L("{0}/min", m.min);
-  el.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="${r}" class="lr-bg"/><circle cx="8" cy="8" r="${r}" class="lr-fg" stroke-dasharray="${f.toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 8 8)"/></svg><span>${esc(L("Pedidos · {0}", txt))}</span>`;
+  el.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="${r}" class="lr-bg"/><circle cx="8" cy="8" r="${r}" class="lr-fg" stroke-dasharray="${f.toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 8 8)"/></svg><span><span class="meter-label">${esc(L("Pedidos"))}</span>${esc(txt)}</span>`;
   el.title = L("Limite de pedidos de {0}: {1}", m.name, m.rows.map((x) => x.k + " " + x.v).join("; "));
   el.setAttribute("aria-label", el.title);
   if ($("#pop-limits")?.classList.contains("open")) fillLimitsPop();
@@ -2723,7 +2735,7 @@ function renderHomeExtras() {
   box.hidden = !empty || simpleMode();
   if (box.hidden) { box.replaceChildren(); return; }
   const proj = projectOf(cur());
-  const folder = proj ? proj.name : basename(S.ws.path || '') || L('Escolher pasta');
+  const folder = proj ? proj.name : usesConversationWorkspace(cur()) ? L('Escolher pasta') : basename(S.ws.path || '') || L('Escolher pasta');
   const chips = h('div.home-chips', null,
     h('div.pick-wrap', null,
       h('button.home-chip', { type: 'button', title: S.ws.path || '', onclick: () => togglePop('#pop-ws-home', () => fillWsPop('#pop-ws-home')) }, ic('folder'), h('span', null, folder)),
@@ -2734,7 +2746,7 @@ function renderHomeExtras() {
     if (!ex) { setView('bots'); botNewDialog(); return; }
     HOME_CAT = HOME_CAT === name ? null : name; renderHomeExtras();
   } }, ic(icon in ICONS ? icon : 'sparkles'), h('span', null, name))));
-  const scroll = (d) => strip.scrollBy({ left: d * 240, behavior: 'smooth' });
+  const scroll = (d) => strip.scrollBy({ left: d * 240, behavior: scrollMotion() });
   const row = h('div.home-cats-row', null, h('button.home-arrow', { type: 'button', 'aria-label': L('Voltar'), onclick: () => scroll(-1) }, ic('chev')), strip, h('button.home-arrow.right', { type: 'button', 'aria-label': L('Mais'), onclick: () => scroll(1) }, ic('chev')));
   const cat = cats.find((c) => c[1] === HOME_CAT);
   const examples = cat?.[2] ? h('div.home-examples', null, ...cat[2].map((t) => h('button.home-example', { type: 'button', onclick: () => { setEditorText(t); focusEditor(true); } }, ic('chev'), h('span', null, t)))) : null;
@@ -3161,6 +3173,10 @@ function renderUser(m, idx, conv) {
     entendimentoEl(conv, m, idx),
 
     autoChip(conv, m),
+
+    h("details.msg-mobile-actions", null,
+      h("summary", { "aria-label": L("Ações da mensagem") }, ic("more")),
+      h("button.btn.ghost", { type: "button", onclick: () => editFrom(conv, idx) }, ic("edit"), L("Editar"))),
 
     h(
       "div.chips",
@@ -4720,6 +4736,7 @@ function forkConv(conv, idx) {
   };
   delete c.pinned;
   delete c.forkWs;
+  if (usesConversationWorkspace(conv)) c.workspace = wsOf(conv);
   S.convs.unshift(c);
   saveConvs();
   selectConv(c.id);
