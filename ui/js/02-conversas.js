@@ -2441,7 +2441,7 @@ function drawNimMeter() {
   // anel: quanto da janela já foi usado (sem limite conhecido, fica vazio e mostra só o contador)
   const r = 6, C = 2 * Math.PI * r, f = m.max ? (m.pct / 100) * C : 0;
   const txt = m.dayOut ? L("limite do dia") : m.wait ? L("vaga em {0}s", m.wait) : m.refused?.wait ? L("429 · {0}s", m.refused.wait) : m.max ? `${m.used}/${m.max}` : L("{0}/min", m.min);
-  el.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="${r}" class="lr-bg"/><circle cx="8" cy="8" r="${r}" class="lr-fg" stroke-dasharray="${f.toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 8 8)"/></svg><span>${esc(txt)}</span>`;
+  el.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="${r}" class="lr-bg"/><circle cx="8" cy="8" r="${r}" class="lr-fg" stroke-dasharray="${f.toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 8 8)"/></svg><span>${esc(L("Pedidos · {0}", txt))}</span>`;
   el.title = L("Limite de pedidos de {0}: {1}", m.name, m.rows.map((x) => x.k + " " + x.v).join("; "));
   el.setAttribute("aria-label", el.title);
   if ($("#pop-limits")?.classList.contains("open")) fillLimitsPop();
