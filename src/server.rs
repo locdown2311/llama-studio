@@ -203,6 +203,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/tools/search", post(tools_search))
         .route("/api/browser/state", get(browser_state))
         .route("/api/browser/shot", get(browser_shot))
+        .route("/api/browser/stream", get(browser_stream))
         .route("/api/browser/input", post(browser_input))
         .route("/api/update", get(update_check))
         .route("/api/update/ui", post(update_ui))
@@ -360,7 +361,8 @@ async fn guard(req: Request, next: Next) -> Response {
     }
     let path = req.uri().path();
     // o <video> da página não manda cabeçalhos: o arquivo renderizado é só leitura
-    let is_api = path.starts_with("/api/") && !(req.method() == Method::GET && path == "/api/videos/file");
+    // a transmissão ao vivo do navegador (MJPEG num <img>) também não: ela confere a própria chave
+    let is_api = path.starts_with("/api/") && !(req.method() == Method::GET && (path == "/api/videos/file" || path == "/api/browser/stream"));
     let is_proxy_write = req.method() != Method::GET && !is_api && path != "/" && !path.contains('.');
     if (is_api || is_proxy_write) && req.headers().get("x-studio").map(|v| v.as_bytes()) != Some(b"1") {
         return (StatusCode::FORBIDDEN, Json(json!({"error":L!("Cabeçalho ausente", "Missing header")}))).into_response();
@@ -1888,10 +1890,45 @@ async fn tools_list(State(app): S, b: Bytes) -> Res {
 
 /// Navegador interno da conversa: estado para o painel (URL, título, tamanho, takeover).
 async fn browser_state(State(app): S) -> Res {
-    ok(app.browser_internal.state(&app.http).await)
+    let mut st = app.browser_internal.state(&app.http).await;
+    st["stream"] = json!(format!("/api/browser/stream?k={}", crate::browser::stream_key()));
+    ok(st)
 }
 
 /// Navegador interno da conversa: captura atual da página (data URL JPEG).
+/// Transmissão ao vivo do navegador interno, em MJPEG (multipart/x-mixed-replace): o <img> do painel mostra
+/// cada quadro assim que o Chrome desenha. Exige a chave de /api/browser/state.
+async fn browser_stream(State(app): S, Query(q): Query<HashMap<String, String>>) -> Response {
+    if !same_secret(q.get("k").map(|s| s.as_bytes()).unwrap_or(b""), crate::browser::stream_key().as_bytes()) {
+        return (StatusCode::FORBIDDEN, "k").into_response();
+    }
+    let (viewer, rx) = match app.browser_internal.watch(&app.http).await {
+        Ok(x) => x,
+        Err(e) => return (StatusCode::NOT_FOUND, e).into_response(),
+    };
+    // o primeiro quadro sai na hora (o último guardado); depois, um a cada mudança da página
+    let stream = futures_util::stream::unfold((viewer, rx, true), |(viewer, mut rx, first)| async move {
+        if !first && rx.changed().await.is_err() {
+            return None;
+        }
+        let frame = rx.borrow_and_update().clone();
+        let part = match frame {
+            Some(b) => {
+                let mut v = format!("--quadro\r\nContent-Type: image/jpeg\r\nContent-Length: {}\r\n\r\n", b.len()).into_bytes();
+                v.extend_from_slice(&b);
+                v.extend_from_slice(b"\r\n");
+                v
+            }
+            None => vec![],
+        };
+        Some((Ok::<_, std::io::Error>(bytes::Bytes::from(part)), (viewer, rx, false)))
+    });
+    let mut r = Response::new(Body::from_stream(stream));
+    r.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("multipart/x-mixed-replace; boundary=quadro"));
+    r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    r
+}
+
 async fn browser_shot(State(app): S) -> Res {
     match app.browser_internal.shot(&app.http).await {
         Ok(d) => ok(json!({"shot": d})),

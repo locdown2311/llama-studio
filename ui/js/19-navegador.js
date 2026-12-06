@@ -6,7 +6,18 @@
    teclado do usuário vão direto para a página e o agente fica bloqueado até
    devolver. */
 
-const NAV = { open: false, mode: 'page', takeover: false, url: '', vw: 0, vh: 0, shotAt: 0 };
+const NAV = { open: false, mode: 'page', takeover: false, url: '', vw: 0, vh: 0, shotAt: 0, stream: '', streaming: false, streamFail: 0 };
+
+/** Ao vivo de verdade: o <img> recebe a transmissão MJPEG do navegador do agente (um quadro a cada mudança
+ *  da página). Só fica ligada com a aba visível; se falhar, volta para a captura a cada 2,5 s por 1 minuto. */
+function navStreamSync() {
+  const dock = navEl; if (!dock) return;
+  const has = !!NAV.url && NAV.url !== 'about:blank' && !/^chrome-error:/.test(NAV.url);
+  const want = NAV.open && S.wsTab === 'browser' && NAV.mode === 'live' && has && !!NAV.stream && !document.hidden && Date.now() - NAV.streamFail > 60000;
+  if (want && !NAV.streaming) { NAV.streaming = true; dock._shot.src = NAV.stream + '&t=' + Date.now(); }
+  else if (!want && NAV.streaming) { NAV.streaming = false; dock._shot.removeAttribute('src'); }
+}
+document.addEventListener('visibilitychange', () => { try { navStreamSync(); } catch { /* ainda carregando */ } });
 
 /** escala: quantos px da página cabem em 1 px exibido da captura. */
 function navScale(dispW, vw) { return vw > 0 && dispW > 0 ? vw / dispW : 1; }
@@ -41,7 +52,8 @@ function navDock() {
     onfocus: () => url.select() });
   const more = ib('more', L('Mais opções'), (e) => navMenu(e.currentTarget));
   const frame = h('iframe.browser-frame', { sandbox: 'allow-scripts allow-same-origin allow-forms allow-popups allow-modals', title: L('Navegador interno'), referrerpolicy: 'no-referrer' });
-  const shot = h('img.browser-shot', { alt: L('Página do navegador interno'), draggable: false, hidden: true });
+  const shot = h('img.browser-shot', { alt: L('Página do navegador interno'), draggable: false, hidden: true,
+    onerror: () => { if (!NAV.streaming) return; NAV.streaming = false; NAV.streamFail = Date.now(); navRefreshShot(); } });
   const empty = h('div.browser-empty', null,
     h('span.browser-empty-ico', { html: svg('globe') }),
     h('b', null, L('Navegador interno')),
@@ -115,6 +127,7 @@ function navToggle(open) {
     setWsTab('browser');
   } else {
     clearInterval(navTimer);
+    navStreamSync();
     if (S.wsTab === 'browser') setWsTab(navPrevTab === 'browser' ? 'files' : navPrevTab);
     else $('#ws').classList.remove('has-browser');
   }
@@ -130,7 +143,7 @@ function navOnShow() {
   clearInterval(navTimer);
   navTimer = setInterval(() => {
     if (S.wsTab !== 'browser' || !NAV.open || document.hidden || !$('#ws').offsetWidth) return;
-    if (NAV.mode === 'live' && !NAV.takeover) navRefreshShot();
+    if (NAV.mode === 'live' && !NAV.takeover && !NAV.streaming) navRefreshShot();
     navRefresh(false);
   }, 2500);
 }
@@ -157,7 +170,7 @@ async function navRefresh(forceShot) {
     const st = await api('/api/browser/state');
     const changed = (st.url || '') !== NAV.url;
     NAV.url = st.url || ''; NAV.title = st.title || ''; NAV.vw = st.w || 0; NAV.vh = st.h || 0;
-    NAV.takeover = !!st.takeover;
+    NAV.takeover = !!st.takeover; NAV.stream = st.stream || '';
     if (document.activeElement !== dock._url) dock._url.value = /^chrome-error:/.test(NAV.url) ? (NAV.typed || '') : NAV.url;
     navShow();
     if (NAV.mode === 'live' && (forceShot || changed) && st.has_page) navRefreshShot();
@@ -166,6 +179,8 @@ async function navRefresh(forceShot) {
 
 async function navRefreshShot() {
   const dock = navEl; if (!dock || NAV.mode !== 'live') return;
+  navStreamSync();
+  if (NAV.streaming) return;
   try {
     const r = await api('/api/browser/shot');
     if (r.shot) { dock._shot.src = r.shot; NAV.shotAt = Date.now(); }
@@ -194,6 +209,7 @@ function navShow() {
     tab.title = has ? (NAV.title ? NAV.title + ' — ' : '') + NAV.url : L('Navegador');
     const l = tab.querySelector('.wt-l'); if (l) l.textContent = label;
   }
+  navStreamSync();
 }
 
 /** Voltar, avançar e recarregar: no navegador do agente; o modo Página acompanha pela URL. */

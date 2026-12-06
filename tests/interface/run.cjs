@@ -18,6 +18,7 @@ function testBackend() {
     gitFiles: [{ code: 'MM', path: 'relatorio.md' }, { code: '??', path: 'novo.txt' }, { code: ' D', path: 'apagado.txt' }],
     gitActions: [],
     attachments: [],
+    savedSkills: [],
     response(path, query, request) {
       switch (path) {
         case '/api/state': return { workspace: 'C:/teste', conversationWorkspaces: 'C:/teste/cadernos', version: 'teste', lang: 'pt', apis: [] };
@@ -31,6 +32,7 @@ function testBackend() {
         case '/api/models': return { models: downloaded ? [model] : [], active: ready ? model.id : '' };
         case '/api/models/activate': ready = true; return { state: 'ready', config: {} };
         case '/api/skills': return { skills: [] };
+        case '/api/skills/save': this.savedSkills.push(request); return { id: request.name };
         case '/api/mcp': return { servers: [] };
         case '/api/context': return { text: '' };
         case '/api/tools': return { tools: [], meta: {}, catalog: '' };
@@ -81,18 +83,20 @@ async function run() {
     const errors = [];
     const setupTrace = [];
     let pendingReply;
+    let skillReply;
     page.on('pageerror', (error) => errors.push(error.stack || error.message));
     await page.route('http://studio.test/**', async (route) => {
       const { pathname, searchParams } = new URL(route.request().url());
       if (pathname === '/v1/chat/completions' || pathname === '/remote/v1/chat/completions') {
         backend.requests++;
         if (pendingReply) await pendingReply;
-        const chunk = { choices: [{ delta: { content: 'Resposta de teste.' }, finish_reason: 'stop' }] };
+        const result = skillReply?.(route.request().postDataJSON());
+        const chunk = { choices: [{ delta: { content: result?.text || 'Resposta de teste.' }, finish_reason: result ? result.finish : 'stop' }] };
         return route.fulfill({ contentType: 'text/event-stream', body: `data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n` });
       }
       if (pathname === '/props') return route.fulfill({ json: { model_alias: 'Modelo de teste', n_ctx: 32768 } });
       if (pathname.startsWith('/api/')) {
-        const hasJson = ['/api/ws/git/action', '/api/ws/import-file'].includes(pathname);
+        const hasJson = ['/api/ws/git/action', '/api/ws/import-file', '/api/skills/save'].includes(pathname);
         const response = backend.response(pathname, searchParams, hasJson ? route.request().postDataJSON() : undefined);
         if (/\/(llama|engines|models|hf)/.test(pathname)) setupTrace.push([pathname, response]);
         return route.fulfill({ json: response });
@@ -362,12 +366,13 @@ async function run() {
     await feedback.getByText('Pedido concluído. Veja o resultado abaixo.').waitFor();
 
     const card = page.locator('.bot-item[data-bot-drop="bot-native"]');
-    await card.scrollIntoViewIfNeeded();
     const position = await card.evaluate((el) => {
+      el.scrollIntoView({ block: 'center', behavior: 'instant' });
       const rect = el.getBoundingClientRect();
-      return [(rect.left + rect.width / 2) * devicePixelRatio, (rect.top + rect.height / 2) * devicePixelRatio];
+      const point = [(rect.left + rect.width / 2) * devicePixelRatio, (rect.top + rect.height / 2) * devicePixelRatio];
+      studioNativeDrag(true, ...point);
+      return point;
     });
-    await page.evaluate(([x, y]) => studioNativeDrag(true, x, y), position);
     assert(await card.evaluate((el) => el.classList.contains('bot-file-over')));
     await page.evaluate(([x, y]) => studioNativeDrop(['C:/tmp/desktop.txt'], x, y), position);
     await page.waitForFunction(() => botConv(S.bots[1])?.messages.some((m) => m.refs?.some((r) => r.name === 'desktop.txt')));
@@ -386,8 +391,73 @@ async function run() {
     await pane.locator('input[type=file]').setInputFiles({ name: 'celular.txt', mimeType: 'text/plain', buffer: Buffer.from('Arquivo no celular') });
     await page.waitForFunction(() => botConv(S.bots[0])?.messages.some((m) => m.refs?.some((r) => r.name === 'celular.txt')));
     await feedback.getByText('Pedido concluído. Veja o resultado abaixo.').waitFor();
-    assert.deepEqual(errors, []);
     console.log('Robôs: arraste no navegador, entrega nativa ao cartão certo, seletor móvel e estados dos pedidos: ok.');
+
+    const complete = [
+      'NOME: revisar-relatorio', 'DESCRIÇÃO: Use para validar um relatório.', '---', '# Revisar relatório',
+      '## Quando usar', 'Ao revisar um relatório de trabalho.',
+      '## Pré-requisitos', 'Confirme que a pasta de trabalho está acessível.',
+      '## Procedimento', '1. Revise as entradas.', '2. Aplique a correção usada no meio da conversa.',
+      '## Recuperação de falhas', 'Se a leitura falhar, confira o caminho.',
+      '## Verificação', 'Confirme a saída. Na conversa, a validação terminou com código zero.',
+      'FIM_DA_HABILIDADE',
+    ].join('\n');
+    const notes = [];
+    const attempts = [];
+    let truncated = false;
+    skillReply = ({ messages, max_tokens }) => {
+      const system = messages[0].content;
+      const source = messages[1].content;
+      if (system.includes('FIM_DAS_NOTAS')) {
+        notes.push(source);
+        return { text: (source.includes('CORREÇÃO_INTERMEDIÁRIA') ? 'Correção no meio da conversa.' : 'Evidência resumida.') + '\nFIM_DAS_NOTAS', finish: 'stop' };
+      }
+      if (!system.includes('FIM_DA_HABILIDADE')) return;
+      attempts.push({ source, maxTokens: max_tokens });
+      if (truncated) return { text: complete.replace('Confirme a saída. Na conversa, a validação terminou com código zero.', ''), finish: 'stop' };
+      return attempts.length === 1 ? { text: complete.slice(0, -90), finish: 'length' } : { text: complete, finish: 'stop' };
+    };
+    await page.evaluate(async () => {
+      S.nCtx = 8192;
+      S.settings.autoSkill = 'auto';
+      const messages = [{ role: 'user', content: 'Revise o relatório.' }];
+      for (let i = 0; i < 18; i++) {
+        messages.push({
+          role: 'assistant', content: ('Etapa ' + i + ': verifique a entrada antes de continuar. ').repeat(35),
+          tool_calls: [{ id: 'chamada-' + i, function: { name: 'run_command', arguments: JSON.stringify({ command: 'validar ' + 'parametro '.repeat(22) + (i === 9 ? 'CORREÇÃO_INTERMEDIÁRIA' : '') }) } }],
+        }, { role: 'tool', tool_call_id: 'chamada-' + i, status: 'ok', content: 'Validação terminou com código zero.' });
+      }
+      messages.push({ role: 'assistant', finish: 'stop', content: 'Revisão concluída e verificada.' });
+      await maybeAutoSkill({ id: 'skill-completa', title: 'Revisão longa', messages }, { writes: 1 });
+    });
+    assert(notes.length > 1);
+    assert(notes.some((text) => text.includes('CORREÇÃO_INTERMEDIÁRIA')));
+    assert(attempts[1].source.includes('Correção no meio da conversa.'));
+    assert(attempts[1].maxTokens > attempts[0].maxTokens);
+    assert.equal(backend.savedSkills.length, 1);
+    assert(backend.savedSkills[0].body.endsWith('a validação terminou com código zero.'));
+    assert(!backend.savedSkills[0].body.includes('FIM_DA_HABILIDADE'));
+
+    truncated = true;
+    const failure = await page.evaluate(async () => {
+      const conv = { id: 'skill-incompleta', title: 'Revisão curta', messages: [
+        { role: 'user', content: 'Revise o relatório.' }, { role: 'assistant', finish: 'stop', content: 'Revisei o relatório.' },
+      ] };
+      await maybeAutoSkill(conv, { writes: 1 });
+      return { offered: conv.skillOffered, notice: conv.messages.at(-1)?.content };
+    });
+    assert.equal(failure.offered, undefined);
+    assert.match(failure.notice, /não foi salva/);
+    assert.equal(backend.savedSkills.length, 1);
+    assert.equal(attempts.length, 4);
+    const legacy = await page.evaluate(() => {
+      const note = { role: 'notice', skill: true, content: 'Sugestão anterior' };
+      const card = renderBlock({ type: 'notice', msgs: [note], start: 0 }, { skillDraft: { name: 'rascunho-antigo', body: '# Rascunho' } }, false);
+      return [...card.querySelectorAll('button')].map((button) => button.textContent.trim());
+    });
+    assert(legacy.includes('Revisar') && !legacy.includes('Ativar'));
+    assert.deepEqual(errors, []);
+    console.log('Habilidades automáticas: etapas intermediárias, recuperação após limite e bloqueio de rascunho incompleto: ok.');
   } finally { await browser.close(); }
 }
 

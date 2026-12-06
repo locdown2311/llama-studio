@@ -3667,3 +3667,8 @@ body.frameless .ws-head { padding-right: 124px; }
 .mem-firm { background: color-mix(in srgb, var(--accent) 14%, var(--card)); color: var(--accent-ink, var(--accent)); }
 .mem-old { background: var(--hover); color: var(--text-2); }
 .bot-checks.col { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; padding-left: 4px; }
+/* × para fechar o navegador na própria aba */
+.ws-tabs button[data-tab] .wt-x { display: none; width: 18px; height: 18px; margin: 0 -4px 0 2px; border-radius: 5px; place-items: center; color: var(--muted); }
+.ws-tabs button[data-tab] .wt-x svg { width: 12px; height: 12px; }
+.ws-tabs button[data-tab]:hover .wt-x, .ws-tabs button[data-tab].on .wt-x, .ws-tabs button[data-tab] .wt-x:focus-visible { display: grid; }
+.ws-tabs button[data-tab] .wt-x:hover { background: var(--hover); color: var(--text); }

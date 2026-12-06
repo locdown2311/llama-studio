@@ -15,10 +15,61 @@ struct Session {
     next: u64,
 }
 
+/// Transmissão ao vivo da página (Page.startScreencast): o Chrome manda um quadro JPEG cada vez que a tela muda.
+/// Uma conexão própria com a aba recebe os quadros e guarda o último; quem assiste (o painel, por MJPEG) é
+/// avisado a cada quadro novo. Sem ninguém assistindo, a transmissão para.
+#[derive(Clone)]
+pub struct Cast {
+    frame: std::sync::Arc<tokio::sync::watch::Sender<Option<std::sync::Arc<Vec<u8>>>>>,
+    viewers: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    running: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Cast {
+    fn new() -> Self {
+        Cast { frame: std::sync::Arc::new(tokio::sync::watch::channel(None).0), viewers: Default::default(), running: Default::default() }
+    }
+}
+
+/// Conta quem está assistindo; ao sair (o painel fechou a conexão), desconta.
+pub struct Viewer(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+impl Drop for Viewer {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Chave do endereço da transmissão (o <img> não manda o cabeçalho X-Studio): nova a cada vez que o studio
+/// abre, derivada da chave do executor sem revelá-la, e só entregue pela rota de estado (que exige o cabeçalho).
+pub fn stream_key() -> &'static str {
+    static K: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    K.get_or_init(|| {
+        use sha2::Digest;
+        let d = sha2::Sha256::digest(format!("navegador-ao-vivo:{}", crate::jobs::exec_token()).as_bytes());
+        d.iter().take(16).map(|b| format!("{b:02x}")).collect()
+    })
+}
+
+/// Aceleração de hardware no Chrome sem janela (que por padrão desenha por software): no Windows pelo
+/// Direct3D 11, no Mac pelo Metal. No Linux sem tela o padrão fica. STUDIO_BROWSER_GPU=0 desliga.
+fn gpu_args() -> Vec<&'static str> {
+    if std::env::var("STUDIO_BROWSER_GPU").is_ok_and(|v| v == "0") {
+        return vec![];
+    }
+    if cfg!(windows) {
+        vec!["--enable-gpu", "--use-angle=d3d11", "--enable-gpu-rasterization"]
+    } else if cfg!(target_os = "macos") {
+        vec!["--enable-gpu", "--use-angle=metal", "--enable-gpu-rasterization"]
+    } else {
+        vec![]
+    }
+}
+
 pub struct Browser {
     profile: PathBuf,
     port: u16,
     headless: bool,
+    pub cast: Cast,
     session: Mutex<Option<Session>>,
     /// trava a operação inteira (navegar + esperar + ler): sem ela, dois
     /// web_fetch concorrentes poderiam trocar de aba no meio da leitura.
@@ -98,7 +149,7 @@ impl Browser {
     /// browser_* controlam — o usuário vê no painel da conversa e pode assumir
     /// o mouse (takeover). O web_fetch continua com a instância dele.
     pub fn internal(root: &Path) -> Self {
-        Browser { profile: root.join("navegador-interno"), port: 9335, headless: true, session: Mutex::new(None), op: Mutex::new(()), takeover: std::sync::Mutex::new(false) }
+        Browser { profile: root.join("navegador-interno"), port: 9335, headless: true, cast: Cast::new(), session: Mutex::new(None), op: Mutex::new(()), takeover: std::sync::Mutex::new(false) }
     }
 
     /// Instância sem janela para o web_fetch: porta própria (9334) e perfil
@@ -106,7 +157,7 @@ impl Browser {
     /// disputar o perfil do navegador visível. Os cookies ficam no perfil:
     /// depois que um site libera uma vez, as próximas visitas passam direto.
     pub fn fetch_headless(root: &Path) -> Self {
-        Browser { profile: root.join("navegador-fetch"), port: 9334, headless: true, session: Mutex::new(None), op: Mutex::new(()), takeover: std::sync::Mutex::new(false) }
+        Browser { profile: root.join("navegador-fetch"), port: 9334, headless: true, cast: Cast::new(), session: Mutex::new(None), op: Mutex::new(()), takeover: std::sync::Mutex::new(false) }
     }
 
     fn takeover_on(&self) -> bool {
@@ -141,6 +192,7 @@ impl Browser {
             if self.headless {
                 // sem janela o Chrome abre em ~780x380: pequeno para o modelo ler a página e para o painel Ao vivo
                 c.args(["--headless=new", "--window-size=1280,900"]);
+                c.args(gpu_args());
             }
             #[cfg(windows)]
             {
@@ -317,6 +369,33 @@ impl Browser {
         json!({"url": url, "title": title, "w": w, "h": h, "has_page": !url.is_empty() && url != "about:blank", "takeover": takeover})
     }
 
+    /// Começa a assistir a transmissão ao vivo: liga o screencast se ainda não estiver rodando.
+    /// Devolve o contador (solte para parar de assistir) e o receptor dos quadros.
+    pub async fn watch(&self, http: &reqwest::Client) -> Result<(Viewer, tokio::sync::watch::Receiver<Option<std::sync::Arc<Vec<u8>>>>), String> {
+        use std::sync::atomic::Ordering;
+        if !self.started(http).await {
+            return Err(L!("O navegador interno ainda não abriu.", "The internal browser is not open yet.").into());
+        }
+        self.cast.viewers.fetch_add(1, Ordering::SeqCst);
+        let viewer = Viewer(self.cast.viewers.clone());
+        if !self.cast.running.swap(true, Ordering::SeqCst) {
+            let (port, http, cast) = (self.port, http.clone(), self.cast.clone());
+            tokio::spawn(async move {
+                // a aba pode mudar (o agente abriu outra) ou o navegador reiniciar: religa enquanto alguém assiste
+                let mut fails = 0;
+                while cast.viewers.load(Ordering::SeqCst) > 0 && fails < 30 {
+                    match screencast(port, &http, &cast).await {
+                        Ok(()) => fails = 0,
+                        Err(_) => fails += 1,
+                    }
+                    tokio::time::sleep(Duration::from_millis(if fails > 0 { 2000 } else { 300 })).await;
+                }
+                cast.running.store(false, Ordering::SeqCst);
+            });
+        }
+        Ok((viewer, self.cast.frame.subscribe()))
+    }
+
     /// Captura atual da página (JPEG em data URL), sem gravar em disco. Erro
     /// se o navegador ainda não abriu.
     pub async fn shot(&self, http: &reqwest::Client) -> Result<String, String> {
@@ -486,4 +565,59 @@ pub fn save_capture(ws_dir: &Path, prefix: &str, bytes: &[u8]) -> Result<PathBuf
     let p = dir.join(format!("{prefix}-{}.jpg", crate::app::now_ms()));
     std::fs::write(&p, bytes).map_err(|e| e.to_string())?;
     Ok(p)
+}
+
+/// Laço do screencast: conexão própria com a aba, quadros JPEG até ninguém mais assistir (ou a aba fechar).
+/// Se a aba mudar (o agente abriu outra), o laço termina e o próximo a assistir liga de novo.
+async fn screencast(port: u16, http: &reqwest::Client, cast: &Cast) -> Result<(), String> {
+    use base64::Engine;
+    use std::sync::atomic::Ordering;
+    let url = Browser::page_ws_url(http, port).await?;
+    let (mut ws, _) = tokio_tungstenite::connect_async(url.as_str()).await.map_err(|e| e.to_string())?;
+    let start = json!({"id": 1, "method": "Page.startScreencast", "params": {"format": "jpeg", "quality": 70, "maxWidth": 1280, "maxHeight": 900, "everyNthFrame": 1}});
+    ws.send(Message::Text(start.to_string().into())).await.map_err(|e| e.to_string())?;
+    let mut idle = 0u32;
+    let mut next = 2u64;
+    loop {
+        // a cada 2 s sem quadro confere se alguém ainda assiste (página parada não manda quadro)
+        let m = match tokio::time::timeout(Duration::from_secs(2), ws.next()).await {
+            Ok(Some(Ok(m))) => m,
+            Ok(_) => break,
+            Err(_) => {
+                if cast.viewers.load(Ordering::SeqCst) == 0 {
+                    idle += 1;
+                    if idle >= 2 {
+                        break;
+                    }
+                }
+                continue;
+            }
+        };
+        let Ok(t) = m.to_text() else { continue };
+        let Ok(v) = serde_json::from_str::<Value>(t) else { continue };
+        if v["method"] != "Page.screencastFrame" {
+            continue;
+        }
+        let p = &v["params"];
+        let ack = json!({"id": next, "method": "Page.screencastFrameAck", "params": {"sessionId": p["sessionId"]}});
+        next += 1;
+        if ws.send(Message::Text(ack.to_string().into())).await.is_err() {
+            break;
+        }
+        if let Ok(b) = base64::engine::general_purpose::STANDARD.decode(p["data"].as_str().unwrap_or("")) {
+            cast.frame.send_replace(Some(std::sync::Arc::new(b)));
+        }
+        if cast.viewers.load(Ordering::SeqCst) == 0 {
+            idle += 1;
+            if idle >= 2 {
+                break;
+            }
+        } else {
+            idle = 0;
+        }
+    }
+    let stop = json!({"id": next, "method": "Page.stopScreencast", "params": {}});
+    let _ = ws.send(Message::Text(stop.to_string().into())).await;
+    let _ = ws.close(None).await;
+    Ok(())
 }

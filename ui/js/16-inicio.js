@@ -52,6 +52,10 @@ async function init() {
     const t = b.textContent.trim();
     b.title = t; b.setAttribute('aria-label', t);
     b.replaceChildren(h('span.wt-i', { html: svg(ico) }), h('span.wt-l', null, t));
+    // o navegador fecha pela própria aba (o × aparece com o mouse em cima ou com a aba aberta)
+    if (b.dataset.tab === 'browser') b.append(h('span.wt-x', { role: 'button', tabindex: 0, title: L('Fechar o navegador'), 'aria-label': L('Fechar o navegador'), html: svg('x'),
+      onclick: (e) => { e.stopPropagation(); navToggle(false); },
+      onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); navToggle(false); } } }));
   });
   initWsResize();
   $('#ws-open').innerHTML = svg('external');
