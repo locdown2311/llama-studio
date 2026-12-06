@@ -3788,6 +3788,7 @@ const I18N_EN = {
   "vaga em {0}s": "slot in {0}s",
   "429 · {0}s": "429 · {0}s",
   "Limite de pedidos de {0}: {1}": "Request limit for {0}: {1}",
+  "Pedidos · {0}": "Requests · {0}",
   "Os pedidos do dia em {0} acabaram. Até a meia-noite UTC as mensagens vão para outra API ou para o modelo local.": "Today's requests on {0} are used up. Until midnight UTC messages go to another API or the local model.",
   "Na fila de {0}: {1} pedido(s) esperando; vaga em {2} s. Eles saem sozinhos.": "In {0}'s queue: {1} request(s) waiting; slot in {2} s. They go out on their own.",
   "Limite por minuto de {0} atingido: o próximo pedido espera {1} s.": "{0}'s per-minute limit reached: the next request waits {1} s.",

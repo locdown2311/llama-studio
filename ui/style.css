@@ -461,9 +461,14 @@ svg { display: block; flex: none; width: 16px; height: 16px; }
 .bar { position: relative; display: flex; align-items: center; gap: 6px; padding: 6px 10px 10px; flex-wrap: wrap; min-width: 0; }
 .bar-inputs, .bar-actions { display: flex; align-items: center; gap: inherit; }
 .bar .bar-inputs { position: static; flex: 1 1 160px; min-width: 0; }
-.bar-inputs > .bar-btn, .bar-actions { flex: none; }
-.bar-actions { margin-inline-start: auto; }
+.bar-inputs > .bar-btn, .bar-actions > button { flex: none; }
+.bar-actions { margin-inline-start: auto; max-width: 100%; min-width: 0; }
 .bar-inputs > .popover { left: 8px; max-width: calc(100% - 16px); }
+.composer-meters.pick-wrap { position: static; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px 4px; min-width: 0; }
+.composer-meters:not(:has(> button:not([hidden]))) { display: none; }
+.composer-meters > .popover { left: auto; right: 8px; max-width: calc(100% - 16px); }
+.composer-meters > button { max-width: 100%; }
+.composer-meters > button > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .bar-btn[hidden] { display: none; }
 .pick-wrap { position: relative; }
 .bar-btn {
@@ -973,7 +978,6 @@ body.tree-dragging, body.tree-dragging * { cursor: grabbing !important; user-sel
 .tcard.wrap { align-items: flex-start; }
 .bin-link { white-space: nowrap; }
 .send { flex-shrink: 0; }
-.pick-wrap:has(> #ctx-meter) { flex-shrink: 0; }
 .ctx-parts { margin: 0 0 4px 10px; padding-left: 8px; border-left: 2px solid var(--line); }
 .ctx-row.sub { font-size: 12px; padding: 1px 0; color: var(--muted); }
 .ctx-row.sub b { font-weight: 500; color: var(--text-2); }
@@ -2101,7 +2105,7 @@ details.verify.warn summary svg { color: var(--warn); }
 .mem-when { font-size: 11.5px; white-space: nowrap; }
 
 /* ---------------- modo simples: só a pergunta e a resposta ---------------- */
-.simple #pick-model, .simple #more-btn, .simple #bar-more,
+.simple #pick-model, .simple #more-btn, .simple #bar-more, .simple .composer-meters,
 .simple #toggle-ws, .simple #ws, .simple #server-status, .simple .search kbd,
 .simple .nav-item:not(#nav-new):not([data-view="settings"]),
 .simple .tl:not(.live) .tl-item.k-think,
@@ -2322,13 +2326,11 @@ details.verify.warn summary svg { color: var(--warn); }
 #pick-model { background: var(--hover); }
 .send, .send.stop { box-shadow: none; }
 
-/* Opções da conversa em linhas, com os medidores no rodapé. */
+/* Opções da conversa em linhas. */
 .bar-more.open { display: grid; gap: 2px; }
 .bar-more .bar-btn.icon-only { width: 100%; padding: 0 9px; justify-content: flex-start; }
 .bar-more .bar-label { order: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .bar-more .bar-btn.icon-only .badge { position: static; order: 2; margin-inline-start: auto; box-shadow: none; }
-.composer-meters { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px; border-top: 1px solid var(--line); }
-.composer-meters:not(:has(button:not([hidden]))) { display: none; }
 .more-btn { display: inline-flex; align-items: center; gap: 6px; padding: 0 9px; color: var(--text-2); }
 .more-btn svg { width: 15px; height: 15px; }
 .more-btn .more-n { min-width: 17px; height: 17px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: #fff; font-size: 10.5px; font-weight: 600; display: inline-grid; place-items: center; }
