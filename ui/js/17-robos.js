@@ -391,11 +391,11 @@ function botAsksPanel() {
 /* ============================================================ imagens com IA (configuração explícita)
    Gerar e editar com IA precisam de um serviço escolhido de propósito: no robô (Editar › Imagens com IA) ou, no chat,
    em Configurações › Ferramentas. Sem escolha, o robô só faz as edições no PC (image_edit). */
-const IMAGE_AI = () => [['none', L('Desligada')], ['nvidia', 'NVIDIA FLUX'], ['alibaba', 'Alibaba Qwen-Image'], ['openai', L('OpenAI e compatíveis')]];
+const IMAGE_AI = () => [['none', L('Desligada')], ['nvidia', 'NVIDIA Cosmos3 Nano'], ['alibaba', 'Alibaba Qwen-Image'], ['openai', L('OpenAI e compatíveis')]];
 /** Cada serviço: quais APIs servem (pelo endereço), os modelos padrão e a explicação. */
 const IMAGE_AI_INFO = {
   nvidia: { match: (a) => /nvidia\.com/i.test(a.base || ''), need: () => L('Nenhuma API da NVIDIA em Configurações › API externa. Adicione uma (NVIDIA NIM) com a sua chave nvapi-... e volte aqui.'),
-    note: () => L('A mesma chave nvapi-... da NVIDIA serve para os modelos de conversa e para o FLUX. Gerar usa o FLUX schnell (ou dev, na qualidade alta); editar usa o FLUX Kontext.') },
+    note: () => L('A mesma chave nvapi-... da conversa. O Cosmos3 Nano gera imagens (image_generate) e vídeos de um texto ou animando uma imagem (video_generate). Ele não edita imagens: para trocar fundo ou apagar coisas, use Alibaba ou OpenAI. O Testar confere se a sua conta tem a API liberada.') },
   alibaba: { match: (a) => /aliyuncs\.com|dashscope|alibabacloud/i.test(a.base || ''), model: 'qwen-image-2.0-pro', edit: 'qwen-image-2.0-pro',
     need: () => L('Nenhuma API da Alibaba (Model Studio / DashScope) em Configurações › API externa. Adicione uma com a sua chave sk-... e volte aqui.'),
     note: () => L('Usa a mesma chave sk-... da conversa, no mesmo servidor (Singapura ou Pequim, cada um com a sua chave). O Qwen-Image 2.0 gera e edita; outros: qwen-image-edit-plus, qwen-image-edit-max.') },

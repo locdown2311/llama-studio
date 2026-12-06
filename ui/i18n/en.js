@@ -4014,4 +4014,10 @@ const I18N_EN = {
   "Configurar manualmente": "Set up manually",
   "Abrir motores e modelos": "Open engines and models",
   "Procurar outro modelo": "Find another model",
+  "A mesma chave nvapi-... da NVIDIA serve para os modelos de conversa, o FLUX e o Cosmos3 Nano. Editar usa o FLUX Kontext. Vídeo (video_generate) usa o Cosmos3 Nano: de um texto ou animando uma imagem.": "The same NVIDIA nvapi-... key works for chat models, FLUX and Cosmos3 Nano. Editing uses FLUX Kontext. Video (video_generate) uses Cosmos3 Nano: from text or by animating an image.",
+  "Gerar imagens com": "Generate images with",
+  "O Testar usa o que estiver escolhido aqui. Com o Cosmos3 Nano, ele também confere se a sua conta tem a API liberada (o vídeo usa a mesma).": "Test uses whatever is chosen here. With Cosmos3 Nano, it also checks whether your account has the API enabled (video uses the same one).",
+  "Gerou o vídeo": "Generated the video",
+  "A mesma chave nvapi-... da conversa. O Cosmos3 Nano gera imagens (image_generate) e vídeos de um texto ou animando uma imagem (video_generate). Ele não edita imagens: para trocar fundo ou apagar coisas, use Alibaba ou OpenAI. O Testar confere se a sua conta tem a API liberada.": "The same nvapi-... key as the chat. Cosmos3 Nano generates images (image_generate) and videos from text or by animating an image (video_generate). It doesn't edit images: to change backgrounds or remove things, use Alibaba or OpenAI. Test checks whether your account has the API enabled.",
+  "Editar imagens no PC (cortar, redimensionar, texto, cores, converter) e gerar com IA (imagens e vídeos com o Cosmos3 Nano da NVIDIA, ou imagens com Alibaba e OpenAI, que também editam).": "Edit images on the PC (crop, resize, text, colors, convert) and generate with AI (images and videos with NVIDIA Cosmos3 Nano, or images with Alibaba and OpenAI, which also edit).",
 };

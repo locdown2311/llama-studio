@@ -24,7 +24,7 @@ const TOOL_INFO = {
   memory: { sec: L('Planejamento'), title: L('Memória'), short: L('memória'), desc: L('Guardar e esquecer fatos sobre você e o projeto entre conversas (Configurações → Memória).') },
   kb: { sec: L('Busca'), title: L('Base de conhecimento do projeto'), short: L('base de conhecimento'), desc: L('Liga em cada projeto (Configurar projeto): o modelo procura nos documentos escolhidos.') },
   email: { sec: L('Busca'), title: L('Email'), short: 'email', desc: L('Listar, ler, marcar e criar rascunhos nas contas de email ligadas em Robôs › Contas de email. Nunca envia: as respostas ficam nos Rascunhos.') },
-  image: { sec: L('Busca'), title: L('Imagens'), short: L('imagens'), desc: L('Editar imagens no PC (cortar, redimensionar, texto, cores, converter) e gerar ou editar com IA pelo FLUX da NVIDIA (usa a chave da API da NVIDIA).') },
+  image: { sec: L('Busca'), title: L('Imagens'), short: L('imagens'), desc: L('Editar imagens no PC (cortar, redimensionar, texto, cores, converter) e gerar com IA (imagens e vídeos com o Cosmos3 Nano da NVIDIA, ou imagens com Alibaba e OpenAI, que também editam).') },
   monitor: { sec: L('Busca'), title: L('Estado do PC'), short: 'pc', desc: L('Ver CPU, memória, discos e os programas que mais gastam, com aviso de janela travada.') },
   explore: { sec: L('Subagentes'), title: L('Subagentes exploradores'), short: 'exploradores', desc: L('Investigação com contexto próprio, vários em paralelo. Com a escrita ligada, também criam e editam os arquivos que o modelo der a cada um.') },
 };
@@ -196,7 +196,7 @@ async function execTool(name, args, info, tctx, tmsg) {
       return { content: L('Carregadas para os próximos passos:\n') + r.tools.map((t) => `- ${t.name} (${t.server}): ${t.description}`).join('\n'), isError: false };
     }
     // IA de imagem: o serviço escolhido (do robô ou de Configurações) vai junto; nada é adivinhado no servidor
-    if (/^image_(generate|ai_edit)$/.test(name) && args && typeof args === 'object') args = { ...args, _image: imageAiCfg(tctx.conv) };
+    if (/^(image_(generate|ai_edit)|video_generate)$/.test(name) && args && typeof args === 'object') args = { ...args, _image: imageAiCfg(tctx.conv) };
     const body = { name, arguments: typeof args === 'string' ? args : JSON.stringify(args ?? {}), allow: allowOf(tctx), ws: tctx.ws };
     // ponto de restauração: o servidor guarda o arquivo antes de mexer
     const owner = tmsg?._cpOwner || tmsg;

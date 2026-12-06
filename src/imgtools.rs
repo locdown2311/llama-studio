@@ -1,10 +1,11 @@
 //! Imagens para os robôs e o chat (grupo "image"):
 //! - image_edit: edições comuns no próprio PC (cortar, redimensionar, girar, cores, desfoque, texto, converter,
 //!   comprimir, juntar), com a crate `image`. Sem modelo de imagem e sem custo.
-//! - image_generate e image_ai_edit: geração e edição com IA: FLUX da NVIDIA, Qwen-Image da Alibaba ou a API de
-//!   imagens da OpenAI (e compatíveis). Abaixo, o FLUX da NVIDIA (build.nvidia.com), usando a
-//!   chave da API da NVIDIA que já está em Configurações › API externa. Não é o formato da OpenAI: é o
-//!   /v1/genai/black-forest-labs/<modelo>, que devolve artifacts[0].base64 (JPEG).
+//! - image_generate e image_ai_edit: geração e edição com IA: Cosmos3 Nano da NVIDIA (só gera), Qwen-Image da
+//!   Alibaba ou a API de imagens da OpenAI (e compatíveis).
+//! - video_generate: vídeo curto com o Cosmos3 Nano da NVIDIA (de um texto ou animando uma imagem), com a chave
+//!   nvapi- que já está em Configurações › API externa. POST /v1/cosmos/nvidia/cosmos3-nano, que devolve
+//!   b64_video (MP4) ou b64_image (JPEG), na hora ou com 202 + NVCF-REQID para acompanhar.
 //!
 //! O resultado sempre vai para a pasta "imagens" do espaço de trabalho, com nome novo (a original fica intacta),
 //! e volta em data.image para a conversa mostrar a miniatura e o Telegram mandar a foto.
@@ -401,7 +402,7 @@ async fn fetch_url(app: &App, url: &str) -> Result<Vec<u8>, String> {
     Ok(r.bytes().await.map_err(|e| e.to_string())?.to_vec())
 }
 
-/// Extensão pelo conteúdo (PNG da Alibaba e da OpenAI, JPEG do FLUX).
+/// Extensão pelo conteúdo (PNG da Alibaba e da OpenAI, JPEG do Cosmos).
 fn ext_of(bytes: &[u8]) -> &'static str {
     match image::guess_format(bytes) {
         Ok(ImageFormat::Png) => "png",
@@ -528,63 +529,6 @@ fn openai_size(aspect: &str) -> &'static str {
     }
 }
 
-/* ---- NVIDIA (FLUX) */
-
-fn genai_base() -> String {
-    std::env::var("STUDIO_NVIDIA_GENAI").unwrap_or_else(|_| "https://ai.api.nvidia.com/v1/genai".into())
-}
-
-async fn flux(app: &App, key: &str, model: &str, body: Value, extra_header: Option<(&str, String)>) -> Result<Vec<u8>, String> {
-    let key = key.to_string();
-    let mut rq = app
-        .http
-        .post(format!("{}/black-forest-labs/{model}", genai_base()))
-        .header("Authorization", format!("Bearer {key}"))
-        .header("Accept", "application/json")
-        .header("Content-Type", "application/json")
-        .body(body.to_string())
-        .timeout(Duration::from_secs(180));
-    if let Some((k, v)) = extra_header {
-        rq = rq.header(k, v);
-    }
-    let r = rq.send().await.map_err(|e| LF!("Não consegui falar com a NVIDIA: {}", "Couldn't reach NVIDIA: {}", e.to_string().replace(&key, "***")))?;
-    let status = r.status();
-    let b = r.bytes().await.map_err(|e| e.to_string())?;
-    let v: Value = serde_json::from_slice(&b).unwrap_or_else(|_| json!({ "raw": String::from_utf8_lossy(&b).chars().take(300).collect::<String>() }));
-    if !status.is_success() {
-        let d = v["detail"].to_string();
-        let msg = if status.as_u16() == 401 || status.as_u16() == 403 {
-            L!("A NVIDIA recusou a chave (ou o modelo não está liberado para ela em build.nvidia.com).", "NVIDIA refused the key (or the model isn't enabled for it on build.nvidia.com).").to_string()
-        } else if status.as_u16() == 429 {
-            L!("Limite de pedidos da NVIDIA: espere um pouco.", "NVIDIA rate limit: wait a little.").to_string()
-        } else {
-            format!("NVIDIA {status}: {}", if d == "null" { v.to_string().chars().take(300).collect::<String>() } else { d.chars().take(400).collect::<String>() })
-        };
-        return Err(msg);
-    }
-    let a = &v["artifacts"][0];
-    match a["finishReason"].as_str() {
-        Some("CONTENT_FILTERED") => return Err(L!("A NVIDIA bloqueou a imagem pelo filtro de conteúdo.", "NVIDIA blocked the image with its content filter.").into()),
-        Some("ERROR") => return Err(L!("A NVIDIA não conseguiu gerar a imagem.", "NVIDIA couldn't generate the image.").into()),
-        _ => {}
-    }
-    let b64 = a["base64"].as_str().ok_or_else(|| LF!("Resposta sem imagem: {}", "Response without image: {}", v.to_string().chars().take(200).collect::<String>()))?;
-    base64::engine::general_purpose::STANDARD.decode(b64).map_err(|e| e.to_string())
-}
-
-/// Proporção → largura e altura aceitas pelo FLUX (múltiplos de 64, até 1344 de lado no schnell/dev).
-fn dims(aspect: &str) -> (u32, u32) {
-    match aspect.trim() {
-        "16:9" => (1344, 768),
-        "9:16" => (768, 1344),
-        "4:3" => (1152, 896),
-        "3:4" => (896, 1152),
-        "3:2" => (1216, 832),
-        "2:3" => (832, 1216),
-        _ => (1024, 1024),
-    }
-}
-
 async fn image_generate(app: &App, ws: &Path, args: &Value) -> Result<(String, Value), String> {
     let prompt = args["prompt"].as_str().unwrap_or("").trim().to_string();
     if prompt.is_empty() {
@@ -597,15 +541,9 @@ async fn image_generate(app: &App, ws: &Path, args: &Value) -> Result<(String, V
         "alibaba" => (qwen_image(app, &ai, &ai.model, vec![json!({ "text": prompt })], Some(qwen_size(aspect)), seed).await?, ai.model.clone()),
         "openai" => (openai_image(app, &ai, None, &ai.model, &prompt, openai_size(aspect)).await?, ai.model.clone()),
         _ => {
-            let quality = args["quality"].as_str().unwrap_or("fast");
-            let (model, steps) = if quality == "best" { ("flux.1-dev", 30) } else { ("flux.1-schnell", 4) };
-            let (w, h) = dims(aspect);
-            let mut body = json!({ "prompt": prompt, "width": w, "height": h, "steps": steps, "seed": seed.unwrap_or(0) });
-            if model == "flux.1-dev" {
-                body["mode"] = json!("base");
-                body["cfg_scale"] = json!(3.5);
-            }
-            (flux(app, &ai.key, model, body, None).await?, format!("{model}, {w}x{h}"))
+            let tier = if args["quality"].as_str() == Some("fast") { "480" } else { "720" };
+            let v = cosmos(app, &ai.key, json!({ "model_mode": "text2image", "prompt": prompt, "resolution": cosmos_res(tier, aspect) })).await?;
+            (cosmos_bytes(app, &v, "b64_image").await?, format!("Cosmos3 Nano, {tier}p"))
         }
     };
     let slug: String = prompt.chars().filter(|c| c.is_alphanumeric() || *c == ' ').take(30).collect::<String>().trim().replace(' ', "-").to_lowercase();
@@ -614,43 +552,141 @@ async fn image_generate(app: &App, ws: &Path, args: &Value) -> Result<(String, V
     Ok((LF!("Imagem gerada ({label}) e salva em {}.", "Image generated ({label}) and saved to {}.", out.display()), json!({ "image": out.to_string_lossy() })))
 }
 
-/// Sobe a imagem como "asset" da NVIDIA (para modelos que não aceitam a imagem direto no pedido).
-async fn nvcf_asset(app: &App, key: &str, bytes: &[u8]) -> Result<String, String> {
-    let key = key.to_string();
-    let desc = "llama-studio";
-    let r = app
-        .http
-        .post("https://api.nvcf.nvidia.com/v2/nvcf/assets")
-        .header("Authorization", format!("Bearer {key}"))
-        .header("Content-Type", "application/json")
-        .header("Accept", "application/json")
-        .body(json!({ "contentType": "image/png", "description": desc }).to_string())
-        .timeout(Duration::from_secs(30))
-        .send()
-        .await
-        .map_err(|e| e.to_string().replace(&key, "***"))?;
-    let v: Value = serde_json::from_slice(&r.bytes().await.map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    let (Some(id), Some(url)) = (v["assetId"].as_str(), v["uploadUrl"].as_str()) else {
-        return Err(LF!("A NVIDIA não criou o envio da imagem: {}", "NVIDIA didn't create the image upload: {}", v.to_string().chars().take(200).collect::<String>()));
+/* ---- NVIDIA Cosmos3 Nano: imagem e vídeo a partir de texto ou de uma imagem */
+
+fn cosmos_url() -> String {
+    std::env::var("STUDIO_NVIDIA_COSMOS").unwrap_or_else(|_| "https://ai.api.nvidia.com/v1/cosmos/nvidia/cosmos3-nano".into())
+}
+fn nvcf_status_url(id: &str) -> String {
+    format!("{}/{id}", std::env::var("STUDIO_NVCF_STATUS").unwrap_or_else(|_| "https://api.nvcf.nvidia.com/v2/nvcf/pexec/status".into()))
+}
+
+/// Proporção → sufixo do Cosmos ("480_16_9").
+fn cosmos_res(tier: &str, aspect: &str) -> String {
+    let a = match aspect.trim() {
+        "1:1" => "1_1",
+        "9:16" => "9_16",
+        "4:3" => "4_3",
+        "3:4" => "3_4",
+        _ => "16_9",
     };
-    let up = app
+    format!("{tier}_{a}")
+}
+
+/// Segundos → quadros aceitos (4k+1, de 25 até o máximo da resolução).
+fn cosmos_frames(seconds: f64, fps: u32, tier: &str) -> u32 {
+    let max = match tier {
+        "256" => 397,
+        "720" => 197,
+        _ => 297,
+    };
+    let n = ((seconds.clamp(1.0, 20.0) * fps as f64) / 4.0).round() as u32 * 4 + 1;
+    n.clamp(25, max)
+}
+
+/// Um pedido ao Cosmos. Responde na hora ou com 202 + NVCF-REQID (aí consulta até terminar, até 15 min).
+/// Devolve o JSON final (b64_video ou b64_image).
+async fn cosmos(app: &App, key: &str, body: Value) -> Result<Value, String> {
+    let key = key.to_string();
+    let net = |e: reqwest::Error| LF!("Não consegui falar com a NVIDIA: {}", "Couldn't reach NVIDIA: {}", e.to_string().replace(&key, "***"));
+    let mut r = app
         .http
-        .put(url)
-        .header("Content-Type", "image/png")
-        .header("x-amz-meta-nvcf-asset-description", desc)
-        .body(bytes.to_vec())
-        .timeout(Duration::from_secs(60))
+        .post(cosmos_url())
+        .header("Authorization", format!("Bearer {key}"))
+        .header("Accept", "application/json")
+        .header("Content-Type", "application/json")
+        .body(body.to_string())
+        .timeout(Duration::from_secs(600))
         .send()
         .await
-        .map_err(|e| e.to_string())?;
-    if !up.status().is_success() {
-        return Err(LF!("Envio da imagem para a NVIDIA falhou ({}).", "Uploading the image to NVIDIA failed ({}).", up.status()));
+        .map_err(net)?;
+    let t0 = std::time::Instant::now();
+    while r.status().as_u16() == 202 {
+        let id = r.headers().get("nvcf-reqid").and_then(|v| v.to_str().ok()).map(str::to_string).ok_or(L!("A NVIDIA aceitou o pedido mas não mandou o número para acompanhar.", "NVIDIA accepted the request but sent no id to follow it."))?;
+        if t0.elapsed() > Duration::from_secs(900) {
+            return Err(LF!("O vídeo passou de 15 minutos e parei de esperar (pedido {}). Tente mais curto ou em 480p.", "The video took over 15 minutes and I stopped waiting (request {}). Try shorter or at 480p.", id));
+        }
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        r = app.http.get(nvcf_status_url(&id)).header("Authorization", format!("Bearer {key}")).header("Accept", "application/json").timeout(Duration::from_secs(120)).send().await.map_err(net)?;
     }
-    Ok(id.to_string())
+    let status = r.status();
+    let b = r.bytes().await.map_err(|e| e.to_string())?;
+    let v: Value = serde_json::from_slice(&b).unwrap_or_else(|_| json!({ "raw": String::from_utf8_lossy(&b).chars().take(300).collect::<String>() }));
+    if !status.is_success() {
+        let detail = ["detail", "message", "error", "raw"].iter().map(|k| &v[*k]).find(|x| !x.is_null()).map(|x| x.as_str().map(str::to_string).unwrap_or_else(|| x.to_string())).unwrap_or_default();
+        let detail: String = detail.replace(&key, "***").chars().take(400).collect();
+        return Err(match status.as_u16() {
+            401 | 403 => L!("A NVIDIA recusou a chave para o Cosmos3 Nano.", "NVIDIA refused the key for Cosmos3 Nano.").to_string(),
+            // conhecido: o playground funciona, mas a API devolve 404 em contas que não têm "Public API Endpoints" liberado
+            404 => LF!("A NVIDIA respondeu 404 ({}). Com o Cosmos3 Nano isso costuma ser a conta: o playground do build.nvidia.com funciona, mas a API não está liberada para contas gratuitas pessoais. Peça a liberação em forums.developer.nvidia.com (\"Public API Endpoints\") ou use outra chave.", "NVIDIA answered 404 ({}). With Cosmos3 Nano this is usually the account: the build.nvidia.com playground works, but the API isn't enabled for free personal accounts. Ask for access on forums.developer.nvidia.com (\"Public API Endpoints\") or use another key.", detail),
+            422 => LF!("A NVIDIA recusou o pedido (pedido inválido ou filtro de segurança): {}", "NVIDIA rejected the request (invalid request or safety filter): {}", detail),
+            429 => L!("Limite de pedidos da NVIDIA: espere um pouco.", "NVIDIA rate limit: wait a little.").to_string(),
+            _ => format!("NVIDIA {status}: {detail}"),
+        });
+    }
+    Ok(v)
+}
+
+/// O arquivo que o Cosmos devolveu: base64 no JSON ou um link (baixado sem a chave).
+async fn cosmos_bytes(app: &App, v: &Value, field: &str) -> Result<Vec<u8>, String> {
+    let pick = |v: &Value| -> Option<String> { v[field].as_str().or_else(|| v["data"][0][field].as_str()).or_else(|| v["artifacts"][0]["base64"].as_str()).map(str::to_string) };
+    if let Some(b64) = pick(v) {
+        let b64 = b64.split_once("base64,").map(|x| x.1.to_string()).unwrap_or(b64);
+        return base64::engine::general_purpose::STANDARD.decode(b64.trim()).map_err(|e| e.to_string());
+    }
+    if let Some(url) = ["url", "video_url", "image_url", "result_url"].iter().find_map(|k| v[*k].as_str()) {
+        return fetch_url(app, url).await;
+    }
+    Err(LF!("A NVIDIA respondeu sem o arquivo: {}", "NVIDIA answered without the file: {}", v.to_string().chars().take(200).collect::<String>()))
+}
+
+async fn video_generate(app: &App, ws: &Path, args: &Value) -> Result<(String, Value), String> {
+    let ai = ai_cfg(app, args)?;
+    if ai.provider != "nvidia" {
+        return Err(L!("Vídeo com IA usa o Cosmos3 Nano da NVIDIA: em Imagens com IA, escolha NVIDIA e uma API com chave nvapi-.", "AI video uses NVIDIA's Cosmos3 Nano: under AI images, pick NVIDIA and an API with an nvapi- key.").into());
+    }
+    let prompt = args["prompt"].as_str().unwrap_or("").trim().to_string();
+    let path = args["path"].as_str().unwrap_or("").trim().to_string();
+    if prompt.is_empty() && path.is_empty() {
+        return Err(L!("Passe prompt (descreva o vídeo, em inglês) e, se quiser animar uma imagem, path.", "Pass prompt (describe the video, in English) and, to animate an image, path.").into());
+    }
+    let tier = if args["quality"].as_str() == Some("best") { "720" } else { "480" };
+    let fps = 24;
+    let frames = cosmos_frames(args["seconds"].as_f64().unwrap_or(5.0), fps, tier);
+    let mut body = json!({ "resolution": cosmos_res(tier, args["aspect"].as_str().unwrap_or("16:9")), "num_frames": frames, "fps": fps });
+    if !prompt.is_empty() {
+        body["prompt"] = json!(prompt);
+    }
+    if path.is_empty() {
+        body["model_mode"] = json!("text2video");
+    } else {
+        let src = input_path(ws, &path)?;
+        let img = load(&src)?;
+        let img = if img.width().max(img.height()) > 1568 { img.resize(1568, 1568, imageops::FilterType::Lanczos3) } else { img };
+        let mut jpg: Vec<u8> = vec![];
+        img.to_rgb8().write_to(&mut std::io::Cursor::new(&mut jpg), ImageFormat::Jpeg).map_err(|e| e.to_string())?;
+        body["model_mode"] = json!("image2video");
+        body["input_reference"] = json!(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(&jpg)));
+    }
+    let t0 = std::time::Instant::now();
+    let v = cosmos(app, &ai.key, body).await?;
+    let bytes = cosmos_bytes(app, &v, "b64_video").await?;
+    let base = if prompt.is_empty() { std::path::Path::new(&path).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default() } else { prompt.clone() };
+    let slug: String = base.chars().filter(|c| c.is_alphanumeric() || *c == ' ').take(30).collect::<String>().trim().replace(' ', "-").to_lowercase();
+    let out = output_path(ws, &format!("video-{}", if slug.is_empty() { "cosmos".into() } else { slug }), "mp4")?;
+    std::fs::write(&out, &bytes).map_err(|e| e.to_string())?;
+    let secs = frames as f64 / fps as f64;
+    Ok((
+        LF!("Vídeo gerado (Cosmos3 Nano, {}p, {:.1} s, em {} s) e salvo em {}. Tem marca d'água invisível SynthID da NVIDIA.", "Video generated (Cosmos3 Nano, {}p, {:.1} s, in {} s) and saved to {}. It has NVIDIA's invisible SynthID watermark.", tier, secs, t0.elapsed().as_secs(), out.display()),
+        json!({ "video": out.to_string_lossy() }),
+    ))
 }
 
 async fn image_ai_edit(app: &App, ws: &Path, args: &Value) -> Result<(String, Value), String> {
     let ai = ai_cfg(app, args)?;
+    if ai.provider == "nvidia" {
+        return Err(L!("Com a NVIDIA (Cosmos3 Nano) não há edição de imagem por IA: o Cosmos só gera imagens e vídeos. Para trocar fundo, apagar ou acrescentar coisas, escolha Alibaba ou OpenAI em Imagens com IA. Cortar, girar, cores e texto: use image_edit. Para animar esta imagem: video_generate com path.", "With NVIDIA (Cosmos3 Nano) there's no AI image editing: Cosmos only generates images and videos. To change background, remove or add things, pick Alibaba or OpenAI under AI images. Crop, rotate, colors and text: use image_edit. To animate this image: video_generate with path.").into());
+    }
     let src = input_path(ws, args["path"].as_str().unwrap_or(""))?;
     let prompt = args["prompt"].as_str().unwrap_or("").trim().to_string();
     if prompt.is_empty() {
@@ -665,19 +701,7 @@ async fn image_ai_edit(app: &App, ws: &Path, args: &Value) -> Result<(String, Va
     let (bytes, label) = match ai.provider.as_str() {
         "alibaba" => (qwen_image(app, &ai, &ai.edit_model, vec![json!({ "image": inline }), json!({ "text": prompt })], None, args["seed"].as_u64()).await?, ai.edit_model.clone()),
         "openai" => (openai_image(app, &ai, Some((&png, "imagem.png")), &ai.edit_model, &prompt, "auto").await?, ai.edit_model.clone()),
-        _ => {
-            let body = |image: String| json!({ "prompt": prompt, "image": image, "aspect_ratio": "match_input_image", "steps": 30, "cfg_scale": 3.5, "seed": args["seed"].as_u64().unwrap_or(0) });
-            // 1º: a imagem direto no pedido; se a NVIDIA recusar, 2º: pelo envio de "asset"
-            let b = match flux(app, &ai.key, "flux.1-kontext-dev", body(inline), None).await {
-                Ok(b) => b,
-                Err(e1) if e1.starts_with("NVIDIA 4") => {
-                    let id = nvcf_asset(app, &ai.key, &png).await.map_err(|e2| format!("{e1} / {e2}"))?;
-                    flux(app, &ai.key, "flux.1-kontext-dev", body(format!("data:image/png;asset_id,{id}")), Some(("NVCF-INPUT-ASSET-REFERENCES", id.clone()))).await.map_err(|e2| format!("{e1} / {e2}"))?
-                }
-                Err(e) => return Err(e),
-            };
-            (b, "FLUX Kontext".to_string())
-        }
+        _ => unreachable!("nvidia recusado antes"),
     };
     let stem = src.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "imagem".into());
     let out = output_path(ws, &format!("{stem}-ia"), ext_of(&bytes))?;
@@ -693,7 +717,10 @@ pub async fn test(app: &App, v: &Value) -> Result<Value, String> {
     let bytes = match ai.provider.as_str() {
         "alibaba" => qwen_image(app, &ai, &ai.model, vec![json!({ "text": prompt })], Some("1024*1024".into()), None).await?,
         "openai" => openai_image(app, &ai, None, &ai.model, prompt, "1024x1024").await?,
-        _ => flux(app, &ai.key, "flux.1-schnell", json!({ "prompt": prompt, "width": 768, "height": 768, "steps": 4, "seed": 0 }), None).await?,
+        _ => {
+            let v = cosmos(app, &ai.key, json!({ "model_mode": "text2image", "prompt": prompt, "resolution": "480_1_1" })).await?;
+            cosmos_bytes(app, &v, "b64_image").await?
+        }
     };
     let mime = if ext_of(&bytes) == "jpg" { "jpeg".to_string() } else { ext_of(&bytes).to_string() };
     Ok(json!({ "ok": true, "ms": t0.elapsed().as_millis() as u64, "image": format!("data:image/{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(&bytes)) }))
@@ -707,6 +734,7 @@ pub async fn tool(app: &Arc<App>, ws: &Path, name: &str, args: &Value) -> Result
         }
         "image_generate" => image_generate(app, ws, args).await,
         "image_ai_edit" => image_ai_edit(app, ws, args).await,
+        "video_generate" => video_generate(app, ws, args).await,
         _ => Err(format!("{name}?")),
     }
 }
@@ -722,6 +750,16 @@ mod tests {
         img.put_pixel(10, 10, Rgba([0, 0, 0, 255]));
         DynamicImage::ImageRgba8(img).save(d.join("a.png")).unwrap();
         d
+    }
+
+    #[test]
+    fn cosmos_quadros_e_resolucao() {
+        assert_eq!(cosmos_frames(5.0, 24, "480"), 121);
+        assert_eq!(cosmos_frames(0.2, 24, "480"), 25);
+        assert_eq!(cosmos_frames(20.0, 24, "720"), 197);
+        assert_eq!(cosmos_frames(8.0, 24, "480") % 4, 1);
+        assert_eq!(cosmos_res("480", "9:16"), "480_9_16");
+        assert_eq!(cosmos_res("720", "qualquer"), "720_16_9");
     }
 
     #[test]
@@ -751,6 +789,5 @@ mod tests {
         assert_eq!(color("#ff0000"), Rgba([255, 0, 0, 255]));
         assert_eq!(color("preto"), Rgba([0, 0, 0, 255]));
         assert_eq!(px(&json!({"w": "50%"}), "w", 400), Some(200));
-        assert_eq!(dims("16:9"), (1344, 768));
     }
 }
