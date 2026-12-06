@@ -500,6 +500,7 @@ function needsApproval(info, conv) {
   // robô: a aprovação é a do perfil dele
   const bot = typeof botOf === 'function' ? botOf(conv) : null;
   if (bot) {
+    if (conv._dry) return false; // teste: nada de verdade acontece, não há o que aprovar
     if (bot.approve === 'none') return false;
     if (info.group === 'bot') return false;
     // regras por ferramenta: valem mais que o modo do robô

@@ -105,6 +105,7 @@ function botNote(conv, b) {
     L('Você trabalha sozinho: acorda num horário ou quando o usuário chama, faz a sua tarefa e posta o resultado nesta conversa, que é o seu canal com ele. Seja curto e direto: o que fez, o que achou e o que precisa dele. Não saia da sua função; se pedirem outra coisa, diga que não é o seu trabalho.'),
     b.task?.trim() ? L('Sua tarefa de sempre (quando acordar sem pedido específico): {0}', b.task.trim()) : '',
     L('Quando o usuário corrigir você ou disser como prefere as coisas, guarde com bot_memory (add) para seguir nas próximas vezes.'),
+    b.onlyNews ? L('Quando acordar sozinho e não houver nada novo ou importante, responda exatamente "Nada novo." e mais nada (o usuário não é avisado).') : '',
     mem.length ? L('## Seu caderno (o que o usuário te ensinou)\n{0}', mem.map((x, i) => `${i + 1}. ${x}`).join('\n')) : '',
     botChiefNote(b),
     botOthersNote(b),
@@ -117,7 +118,8 @@ function botBudget(conv, b, msg) {
   const day = new Date().toDateString();
   if (conv.botRuns?.day !== day) conv.botRuns = { day, n: 0 };
   const max = Number(b.perDay) || 0;
-  if (max && conv.botRuns.n >= max) return false;
+  if (max && conv.botRuns.n >= max) { conv.botStop = 'runs'; return false; }
+  if (Number(b.tokDay) > 0 && (conv.botRuns.tok || 0) >= Number(b.tokDay)) { conv.botStop = 'tok'; return false; }
   conv.botRuns.n++;
   msg.botCounted = true;
   return true;
@@ -378,8 +380,20 @@ function botAfterRun(conv) {
   const text = last.role === 'error' ? L('Erro: {0}', String(last.content || '')) : splitThink(String(last.content || '')).text.trim();
   if (!text) return;
   last.notified = true;
-  saveConvs();
   const trig = [...conv.messages].reverse().find((m) => m.role === 'user');
+  // histórico: uma linha por execução (quando, quanto durou, de onde veio, tokens, deu certo)
+  const from0 = trig ? conv.messages.lastIndexOf(trig) : 0;
+  const run = conv.messages.slice(from0);
+  const tokens = run.reduce((t, m) => t + (m.usage?.total_tokens || 0), 0);
+  const day = new Date().toDateString();
+  if (conv.botRuns?.day === day) conv.botRuns.tok = (conv.botRuns.tok || 0) + tokens;
+  const via = trig?.dry ? 'test' : trig?.via === 'telegram' ? 'telegram' : trig?.sched ? 'auto' : 'manual';
+  (conv.botLog ||= []).push({ at: Date.now(), ms: trig?.ts ? Date.now() - trig.ts : 0, ok: last.role !== 'error', via, tokens, steps: run.filter((m) => m.role === 'tool').length, api: mainApiForChat(conv)?.name || (convModel(conv)?.name || '') });
+  if (conv.botLog.length > 60) conv.botLog.splice(0, conv.botLog.length - 60);
+  saveConvs();
+  // teste: nada vai para fora; "só com novidade": "Nada novo." fica só na conversa
+  if (trig?.dry) return;
+  if (b.onlyNews && botNoNews(text)) return;
   const looking = !EXECUTOR && document.hasFocus() && ((S.view === 'bots' && S.botSel === b.id) || (S.view === 'chat' && S.curId === conv.id));
   if (b.notify !== false && !looking && trig?.via !== 'telegram' && !quietNow()) api('/api/os-notify', { title: b.name, body: botPlain(text) }).catch(() => {});
   // artefatos desta execução (o último de cada um) vão junto para o Telegram
@@ -392,6 +406,49 @@ function botAfterRun(conv) {
     if (m.role === 'tool' && m.data?.image && !m.isError) images.push(m.data.image);
   }
   if (b.telegram !== false) api('/api/telegram/send', { botId: b.id, name: b.name, text, replyTo: trig?.tgMsg ?? null, artifacts: [...arts.values()], images: images.slice(-4) }).catch(() => {});
+}
+
+/** A resposta é "nada novo" (o robô olhou e não achou nada)? */
+function botNoNews(text) {
+  const t = String(text || '').trim().toLowerCase().replace(/[*_`#>]/g, '');
+  return t.length < 160 && /^(nada (de )?novo|sem novidades?|nenhuma novidade|nada a (relatar|reportar)|nothing new|no news|no updates?)\b/.test(t);
+}
+
+/** Pausa de todos os robôs (só os gatilhos automáticos; pedir na mão e pelo Telegram continua valendo). */
+function botsPausedUntil() { return Number(S.settings.botsPausedUntil) || 0; }
+function botsPaused() { return botsPausedUntil() > Date.now(); }
+function botsPause(ms) {
+  S.settings.botsPausedUntil = ms ? Date.now() + ms : 0;
+  store.set('settings', S.settings); // o servidor lê daqui (agenda, vigia e email não acordam robôs pausados)
+  renderBotsPage();
+  toast(ms ? L('Robôs pausados até {0}.', new Date(S.settings.botsPausedUntil).toLocaleString(LOCALE, { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })) : L('Robôs de volta.'));
+}
+function botsPauseMenu(anchor) {
+  const r = anchor.getBoundingClientRect();
+  const tomorrow = () => { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(7, 0, 0, 0); return d - Date.now(); };
+  const item = (t, fn) => h('button.menu-item', { type: 'button', onclick: () => { menu.remove(); fn(); } }, h('span.mi-main', null, t));
+  const menu = h('div.ctx-menu.nav-menu', { style: { right: Math.max(8, innerWidth - r.right) + 'px', top: r.bottom + 4 + 'px' } },
+    botsPaused() ? item(L('Retomar agora'), () => botsPause(0)) : null,
+    item(L('Pausar por 1 hora'), () => botsPause(3600e3)),
+    item(L('Pausar por 2 horas'), () => botsPause(7200e3)),
+    item(L('Pausar por 4 horas'), () => botsPause(4 * 3600e3)),
+    item(L('Pausar até amanhã às 7h'), () => botsPause(tomorrow())));
+  document.body.append(menu);
+  setTimeout(() => document.addEventListener('mousedown', function off(e) { if (!menu.contains(e.target)) { menu.remove(); document.removeEventListener('mousedown', off); } }), 0);
+}
+
+/** Histórico do robô: as últimas execuções. */
+function botHistory(c) {
+  const log = (c?.botLog || []).slice(-12).reverse();
+  if (!log.length) return h('div.muted.small', null, L('As execuções aparecem aqui: quando, de onde, quanto durou e quanto gastou.'));
+  const VIA = { auto: L('automático'), manual: L('você'), telegram: 'Telegram', test: L('teste') };
+  const dur = (ms) => (ms >= 60000 ? L('{0} min', Math.round(ms / 60000)) : L('{0} s', Math.max(1, Math.round(ms / 1000))));
+  return h('table.bot-log', null,
+    h('thead', null, h('tr', null, ...[L('Quando'), L('Origem'), L('Duração'), L('Ferramentas'), L('Tokens'), ''].map((x) => h('th', null, x)))),
+    h('tbody', null, ...log.map((r) => h('tr', null,
+      h('td', null, fmtStamp(r.at)), h('td', null, VIA[r.via] || r.via), h('td', null, dur(r.ms)), h('td', null, String(r.steps || 0)),
+      h('td', { title: r.api || '' }, r.tokens ? r.tokens.toLocaleString(LOCALE) : '—'),
+      h('td', null, h('span.bot-dot.' + (r.ok ? 'ok' : 'err'), { title: r.ok ? L('deu certo') : L('deu erro') }))))));
 }
 
 function telegramDialog() {
@@ -462,17 +519,20 @@ function drawBotBadge() {
 }
 
 /* ---- rodar agora ---- */
-async function botRunNow(b, text) {
+async function botRunNow(b, text, opt = {}) {
   const c = ensureBotConv(b);
   if (running(c) || c.bg) { toast(L('{0} já está trabalhando.', b.name)); return; }
-  const prompt = String(text || b.task || '').trim();
+  let prompt = String(text || b.task || '').trim();
   if (!prompt) { toast(L('Escreva a tarefa do robô primeiro (Editar).'), 'err'); return; }
-  const msg = { role: 'user', content: prompt, parts: [{ t: 'text', v: prompt }], refs: [], ts: Date.now() };
+  // teste: as ferramentas que mudam algo não executam de verdade (o studio responde como simulação)
+  if (opt.dry) prompt += '\n\n' + L('(Execução de TESTE: ferramentas que criam, movem, apagam, enviam ou mudam algo não são executadas de verdade; o studio devolve uma simulação. Siga como se tivessem funcionado e, no fim, liste o que você faria de verdade.)');
+  const msg = { role: 'user', content: prompt, parts: [{ t: 'text', v: prompt }], refs: [], ts: Date.now(), ...(opt.dry ? { dry: true } : {}) };
   c.messages.push(msg);
   c.updatedAt = Date.now();
   saveConvs();
   // pelo celular (central): em segundo plano, pode fechar o app; no PC roda aqui na hora (o horário usa o executor)
-  if (bgMode()) await startBg(c);
+  // (o teste roda sempre aqui, para você ver)
+  if (bgMode() && !opt.dry) await startBg(c);
   else { runAgent(c).finally(() => { if (S.view === 'bots') renderBotsPage(); drawBotBadge(); }); }
   renderBotsPage();
 }
@@ -488,6 +548,7 @@ function renderBotsPage() {
     h('header.page-head', null,
       h('div', null, h('h1', null, L('Robôs')), h('p.lead', null, L('Cada robô tem um trabalho só e trabalha sozinho, no horário dele ou quando você chama, inclusive com a janela fechada (o studio fica na bandeja). Ele posta o resultado na conversa dele; responda ali para corrigir, e ele anota no caderno.'))),
       h('div.page-actions', null,
+        h('button.btn' + (botsPaused() ? '.warn' : ''), { type: 'button', title: L('Pausar os gatilhos automáticos de todos os robôs'), onclick: (e) => botsPauseMenu(e.currentTarget) }, ic(botsPaused() ? 'play' : 'pause' in ICONS ? 'pause' : 'stop'), botsPaused() ? L('Pausados até {0}', new Date(botsPausedUntil()).toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' })) : L('Pausar todos')),
         h('button.btn', { type: 'button', onclick: () => telegramDialog() }, ic('plane'), 'Telegram'),
         h('button.btn', { type: 'button', onclick: () => emailAccountsDialog() }, ic('mail' in ICONS ? 'mail' : 'link'), L('Contas de email')),
         h('button.btn.primary', { type: 'button', onclick: () => botNewDialog() }, ic('plus'), L('Novo robô')))),
@@ -553,13 +614,14 @@ function botPane(b) {
       h('span.bot-state.' + k, null, label)),
     h('div.bot-acts', null,
       h('button.btn.primary.sm', { type: 'button', disabled: busy || b.on === false, onclick: () => botRunNow(b) }, ic('play'), L('Rodar agora')),
+      h('button.btn.sm', { type: 'button', disabled: busy, title: L('Roda a tarefa sem mudar nada: criar, mover, apagar e enviar viram simulação. Você vê o que ele faria.'), onclick: () => botRunNow(b, '', { dry: true }) }, ic('eye'), L('Testar sem mudar nada')),
       h('button.btn.sm', { type: 'button', onclick: () => { const cc = ensureBotConv(b); selectConv(cc.id); setView('chat'); botMarkSeen(cc); } }, ic('chat'), L('Abrir a conversa')),
       h('button.btn.sm', { type: 'button', onclick: () => botEditDialog(b) }, ic('edit' in ICONS ? 'edit' : 'gear'), L('Editar')),
       h('button.btn.sm', { type: 'button', onclick: () => { b.on = b.on === false; saveBots(); botSyncSchedule(b); renderBotsPage(); } }, ic(b.on === false ? 'play' : 'stop'), b.on === false ? L('Ligar') : L('Desligar')),
       h('button.btn.sm.danger', { type: 'button', onclick: () => botDelete(b) }, ic('trash'), L('Apagar'))),
     h('div.bot-facts', null,
       h('div', null, h('span.muted', null, L('Quando')), h('b', null, botWhenText(b.when))),
-      h('div', null, h('span.muted', null, L('Hoje')), h('b', null, b.perDay ? L('{0} de {1} execuções', runs, b.perDay) : L('{0} execuções', runs))),
+      h('div', null, h('span.muted', null, L('Hoje')), h('b', null, (b.perDay ? L('{0} de {1} execuções', runs, b.perDay) : L('{0} execuções', runs)) + (() => { const tk = c?.botRuns?.day === new Date().toDateString() ? c.botRuns.tok || 0 : 0; return tk || b.tokDay ? ' · ' + (b.tokDay ? L('{0} de {1} tokens', tk.toLocaleString(LOCALE), Number(b.tokDay).toLocaleString(LOCALE)) : L('{0} tokens', tk.toLocaleString(LOCALE))) : ''; })())),
       h('div', null, h('span.muted', null, L('Ferramentas')), h('b', null, [...(b.groups || []).map((g) => BOT_GROUPS().find((x) => x[0] === g)?.[1] || g), ...(b.mcp || [])].join(', ') || L('só caderno e outros robôs'))),
       h('div', null, h('span.muted', null, L('Aprovação')), h('b', null, BOT_APPROVE().find((x) => x[0] === (b.approve || 'sensitive'))?.[1])),
       (b.groups || []).includes('image') ? h('div', null, h('span.muted', null, L('Imagens com IA')), h('b', null, imageAiLabel(b.imageAi))) : null),
@@ -576,6 +638,7 @@ function botPane(b) {
         return h('div.bot-result', null, h('div.muted.small', null, fmtStamp(m.t1 || m.ts || c.updatedAt)), body, more);
       }))
         : h('div.muted.small', null, L('Ainda não trabalhou. Clique em Rodar agora para ver como ele se sai.'))),
+    h('div.cv-sec', null, h('div.cv-sec-label', null, L('Histórico')), botHistory(c)),
     h('div.cv-sec', null, h('div.cv-sec-label', null, L('Caderno'), h('span.muted', null, ' · ' + L('o que você ensinou; entra em toda execução'))),
       mem.length ? h('ol.bot-mem', null, ...mem.map((x, i) => h('li', null, h('span', null, x), h('button.icon-btn.sm', { type: 'button', title: L('Esquecer'), onclick: () => { mem.splice(i, 1); saveConvs(); renderBotsPage(); } }, ic('x')))))
         : h('div.muted.small', null, L('Vazio. Quando você corrigir o robô na conversa dele ("newsletter não é importante"), ele anota aqui.')),
@@ -708,6 +771,8 @@ function botEditDialog(b0, tpl) {
   };
   drawRules();
   const perDay = h('input.input', { type: 'number', min: 0, max: 1000, value: b.perDay ?? 24, style: { maxWidth: '100px' } });
+  const tokDay = h('input.input', { type: 'number', min: 0, step: 1000, value: b.tokDay || 0, style: { maxWidth: '130px' } });
+  const onlyNews = h('input', { type: 'checkbox', checked: b.onlyNews === true });
   const ntf = h('input', { type: 'checkbox', checked: b.notify !== false });
   const tgo = h('input', { type: 'checkbox', checked: b.telegram !== false });
   const avisos = h('div.bot-checks', null, h('label.kb-on', null, ntf, h('span', null, L('Notificação do Windows com som'))), h('label.kb-on', null, tgo, h('span', null, L('Mandar no Telegram (se estiver ligado)'))));
@@ -731,7 +796,8 @@ function botEditDialog(b0, tpl) {
       row(L('Regras por ferramenta'), rulesBox, L('Valem mais que o modo de aprovação: "Pode sozinho" nunca pergunta, "Pergunta antes" sempre pergunta.')),
       row(L('Avisos quando terminar'), avisos),
       row(L('Palavra-chave no Telegram'), tgTag, L('Mensagem ou foto com essa palavra (ex.: "almoço 32 reais #despesa") vai direto para este robô, sem escolher no menu. Separe várias com vírgula.')),
-      row(L('Limite por dia'), perDay, L('Execuções por dia (as suas e as do horário). 0 = sem limite.')),
+      row(L('Limite por dia'), h('div.inline', null, perDay, h('span.muted', null, L('execuções')), tokDay, h('span.muted', null, L('tokens'))), L('Execuções (as suas e as automáticas) e tokens de API por dia; ao chegar no limite, ele para até amanhã e avisa. 0 = sem limite.')),
+      row(L('Só avisar com novidade'), h('label.kb-on', null, onlyNews, h('span', null, L('Quando não houver nada novo, ele responde "Nada novo." e não manda notificação nem Telegram')))),
       row(L('Modelo'), model)),
     foot: [
       h('button.btn', { type: 'button', onclick: () => m.close() }, L('Cancelar')),
@@ -751,7 +817,7 @@ function botEditDialog(b0, tpl) {
           if (checks.some((c) => !['site', 'folder'].includes(c.type))) gset.add('monitor');
         }
         for (const g of Object.keys(rules)) if (!gset.has(g)) delete rules[g];
-        Object.assign(b, { name: nm, role: role.value.trim(), task: task.value.trim(), groups: [...gset], mcp: [...mset], approve, rules, observe: obs.checked, perDay: Math.max(0, Number(perDay.value) || 0), modelId: model.value || null, notify: ntf.checked, telegram: tgo.checked, tgTag: tgTag.value.trim().split(/[,\s]+/).filter(Boolean).map((t) => (t.startsWith('#') ? t : '#' + t).toLowerCase()).join(', ') || undefined, imageAi: gset.has('image') ? { ...imgCfg } : undefined });
+        Object.assign(b, { name: nm, role: role.value.trim(), task: task.value.trim(), groups: [...gset], mcp: [...mset], approve, rules, observe: obs.checked, perDay: Math.max(0, Number(perDay.value) || 0), tokDay: Math.max(0, Number(tokDay.value) || 0) || undefined, onlyNews: onlyNews.checked || undefined, modelId: model.value || null, notify: ntf.checked, telegram: tgo.checked, tgTag: tgTag.value.trim().split(/[,\s]+/).filter(Boolean).map((t) => (t.startsWith('#') ? t : '#' + t).toLowerCase()).join(', ') || undefined, imageAi: gset.has('image') ? { ...imgCfg } : undefined });
         b.when = kind === 'manual' ? null : { kind, ...(kind === 'daily' || kind === 'weekly' ? { time: time.value || '08:00' } : {}), ...(kind === 'weekly' ? { days: [...days].sort() } : {}), ...(kind === 'hours' ? { every: Math.max(1, Math.min(720, Number(every.value) || 6)), from: b0?.when?.kind === 'hours' ? b0.when.from : Date.now() } : {}), ...(kind === 'email' ? { account: acct, filter: filter.value.trim(), every: Math.max(1, Math.min(60, Number(mins.value) || 2)) } : {}), ...(kind === 'watch' ? { checks: checks.map((c) => ({ ...c, target: String(c.target || '').trim(), ...(c.type === 'folder' ? { pattern: String(c.pattern || '').trim() } : {}) })) } : {}), ...(kind === 'taskdone' ? { project: tdProj || undefined } : {}), ...(kind === 'boot' ? { daily: bootDaily.checked } : {}) };
         const i = S.bots.findIndex((x) => x.id === b.id);
         if (i >= 0) S.bots[i] = b; else { S.bots.push(b); api("/api/nivel/sinal", { sinal: "robo" }).catch(() => {}); }

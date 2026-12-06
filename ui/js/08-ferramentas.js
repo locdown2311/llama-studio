@@ -137,6 +137,10 @@ function outlineGiven(conv, path, self) {
 
 async function execTool(name, args, info, tctx, tmsg) {
   try {
+    // teste de robô: o que muda algo não executa; devolve uma simulação para ele seguir
+    if (tctx.conv?._dry && (info?.mutating || name === 'bot_send' || name.startsWith('email_') && name !== 'email_list' && name !== 'email_read')) {
+      return { content: L('[TESTE: {0} NÃO foi executado de verdade. Argumentos: {1}. Siga como se tivesse dado certo.]', name, clipText(JSON.stringify(Object.fromEntries(Object.entries(args || {}).filter(([k]) => !k.startsWith('_')))), 600)), isError: false };
+    }
     if (['write_file', 'edit_file', 'create_directory', 'apply_edit'].includes(name) && args?.path && tctx.conv) {
       const why = busyBlock(tctx.conv, tmsg?.tool_call_id, joinPath(tctx.ws, args.path));
       if (why) return { content: why, isError: true };

@@ -203,6 +203,11 @@ fn observe_digest(app: &App, s: &Value) -> Option<String> {
     Some(out)
 }
 
+/// "Pausar todos" na página Robôs (settings.botsPausedUntil, em ms).
+fn bots_paused(app: &App, t: u64) -> bool {
+    crate::uistate::get(app, "settings").and_then(|w| w["v"]["botsPausedUntil"].as_u64()).is_some_and(|u| u > t)
+}
+
 /// Cria a conversa (ou acrescenta o pedido na mesma) e põe na fila do executor.
 pub fn fire(app: &App, s: &Value) -> Result<String, String> {
     let id = s["id"].as_str().ok_or("tarefa sem id")?;
@@ -212,6 +217,10 @@ pub fn fire(app: &App, s: &Value) -> Result<String, String> {
         return Err(L!("A tarefa não tem pedido.", "The task has no request.").into());
     }
     let t = now();
+    // robôs pausados (página Robôs › Pausar todos): os gatilhos automáticos não acordam; pelo Telegram, sim
+    if s["botId"].is_string() && s["via"].as_str() != Some("telegram") && bots_paused(app, t) {
+        return Ok(s["convId"].as_str().unwrap_or("").to_string());
+    }
     let note = if s["via"].as_str() == Some("telegram") {
         // o usuário mandou pelo Telegram: está no celular, lê a resposta lá
         L!(

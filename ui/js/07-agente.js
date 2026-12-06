@@ -470,10 +470,12 @@ async function runAgent(conv) {
     // robô: só as ferramentas e os conectores da função dele, mais o caderno; e o limite do dia
     if (bot) {
       const lm = [...conv.messages].reverse().find((m) => m.role === 'user' && !m.hidden);
-      if (bot.on === false || !botBudget(conv, bot, lm)) {
-        conv.messages.push({ role: 'notice', icon: 'alert', content: bot.on === false ? L('{0} está desligado.', bot.name) : L('{0} chegou ao limite de {1} execuções hoje. Aumente em Robôs › Editar, ou espere amanhã.', bot.name, bot.perDay) });
+      const paused = typeof botsPaused === 'function' && botsPaused() && lm?.sched && lm.via !== 'telegram';
+      if (bot.on === false || paused || !botBudget(conv, bot, lm)) {
+        conv.messages.push({ role: 'notice', icon: 'alert', content: bot.on === false ? L('{0} está desligado.', bot.name) : paused ? L('Os robôs estão pausados; esta execução automática não rodou.') : conv.botStop === 'tok' ? L('{0} chegou ao limite de {1} tokens hoje. Aumente em Robôs › Editar, ou espere amanhã.', bot.name, Number(bot.tokDay).toLocaleString(LOCALE)) : L('{0} chegou ao limite de {1} execuções hoje. Aumente em Robôs › Editar, ou espere amanhã.', bot.name, bot.perDay) });
         saveConvs(); return;
       }
+      conv._dry = !!lm?.dry;
     }
     const groups = bot
       ? [...(bot.groups || []).filter((g) => TOOL_GROUPS.includes(g)), 'bot']

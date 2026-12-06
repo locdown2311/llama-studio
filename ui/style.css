@@ -3427,3 +3427,11 @@ body.frameless .ws-head { padding-right: 124px; }
 .lim-warn.full, .lim-warn.refused { background: color-mix(in srgb, #dc4a3d 12%, var(--card)); color: color-mix(in srgb, #9b2c2c 85%, var(--text)); }
 .lim-warn svg { width: 14px; height: 14px; flex: none; margin-top: 2px; }
 .seg.wrap { flex-wrap: wrap; }
+/* robôs: histórico e pausa */
+.bot-log { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.bot-log th { text-align: left; font-weight: 500; color: var(--muted); padding: 4px 8px 6px 0; border-bottom: 1px solid var(--line); }
+.bot-log td { padding: 5px 8px 5px 0; border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent); font-variant-numeric: tabular-nums; }
+.bot-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; }
+.bot-dot.ok { background: #2f9e44; }
+.bot-dot.err { background: #e03131; }
+.btn.warn { background: color-mix(in srgb, #d69e2e 16%, var(--card)); color: color-mix(in srgb, #975a16 85%, var(--text)); }
