@@ -96,9 +96,11 @@ async function undoChange(c, g) {
   if (wsOf(c) === S.ws.path) refreshTree();
   await refreshChanges(c, true);
 }
-function changeBadge(status) {
-  const labels = { new: L('Novo'), edit: L('Alterado'), removed: L('Removido'), conflict: L('Conflito') };
-  return h('span.change-badge.' + status, null, labels[status]);
+function changeBadge(status, description) {
+  const badges = { new: ['A', L('Novo')], edit: ['M', L('Alterado')], removed: ['D', L('Removido')], conflict: ['!', L('Conflito')] };
+  const [mark, label] = badges[status];
+  const name = description || label;
+  return h('span.change-badge.' + status, { role: 'img', title: name, 'aria-label': name }, mark);
 }
 
 function changesSection(c, groups = chgGroups(c), { preview = false } = {}) {
@@ -115,6 +117,8 @@ function changesSection(c, groups = chgGroups(c), { preview = false } = {}) {
     const key = g.first.id + ':' + g.last.id;
     const open = S.chg.open.has(g.path);
     const d = S.chg.diffs.get(key);
+    const status = d?.exists === false || g.last.missing ? 'removed' : g.first.existed ? 'edit' : 'new';
+    const icon = { new: 'plus', edit: 'filePen', removed: 'trash' }[status];
     let counts = null;
     if (d?.ops) { const add = d.ops.filter((o) => o[0] === '+').length; const del = d.ops.filter((o) => o[0] === '-').length; counts = h('span.chg-cnt', null, h('b.a', null, '+' + add), h('b.d', null, '−' + del)); }
     const rel = relOf(g.path);
@@ -123,9 +127,9 @@ function changesSection(c, groups = chgGroups(c), { preview = false } = {}) {
       if (item.open) { S.chg.open.add(g.path); if (!S.chg.diffs.has(key)) loadDiff(c, g, key); } else S.chg.open.delete(g.path);
     });
     item.append(h('summary', { title: g.path },
-      h('span', { html: svg(g.first.existed ? 'filePen' : 'plus'), class: 'chg-ico' + (g.first.existed ? '' : ' new') }),
+      h('span.chg-ico.' + status, null, ic(icon)),
       h('span.chg-name', null, basename(rel), h('small', null, rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '')),
-      counts, changeBadge(d?.exists === false ? 'removed' : g.first.existed ? 'edit' : 'new')));
+      counts, changeBadge(status)));
     const body = h('div.chg-body');
     if (open) {
       if (!d) { body.append(h('div.chg-note', null, 'Carregando...')); if (!S.chg.diffs.has(key)) loadDiff(c, g, key); }

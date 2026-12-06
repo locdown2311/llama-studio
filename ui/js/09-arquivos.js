@@ -202,7 +202,9 @@ function syncMade() {
 }
 function madeBadge(mk) {
   const t = mk.kind === 'new' ? (mk.dir ? L('Pasta criada nesta conversa') : L('Criado nesta conversa')) + (mk.n > 1 ? L(' e alterado {0}x', mk.n - 1) : '') : L('Alterado nesta conversa{0}', mk.n > 1 ? L(' ({0}x)', mk.n) : '');
-  return h('span.mk.' + (mk.kind === 'new' ? 'mk-new' : 'mk-edit'), { title: t }, mk.kind === 'new' ? 'N' : 'A');
+  const badge = changeBadge(mk.kind, t);
+  badge.classList.add('mk');
+  return badge;
 }
 function applyMadeMarks() {
   const { marks, dirs } = convFileMarks();

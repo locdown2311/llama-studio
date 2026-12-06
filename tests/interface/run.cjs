@@ -15,7 +15,7 @@ function testBackend() {
   return {
     requests: 0,
     gitAvailable: true,
-    gitFiles: [{ code: 'MM', path: 'relatorio.md' }, { code: '??', path: 'novo.txt' }],
+    gitFiles: [{ code: 'MM', path: 'relatorio.md' }, { code: '??', path: 'novo.txt' }, { code: ' D', path: 'apagado.txt' }],
     gitActions: [],
     response(path, query, request) {
       switch (path) {
@@ -38,7 +38,10 @@ function testBackend() {
         case '/api/limit-status': return { limited: true, max: 40, used: 12 };
         case '/api/ws/list': return { items: [{ name: 'relatorio.md', rel: 'relatorio.md', path: 'C:/teste/relatorio.md', size: 12 }] };
         case '/api/ws/read': return { text: reverted ? 'Antes' : 'Depois' };
-        case '/api/checkpoints': return reverted ? {} : { teste: { path: 'C:/teste/relatorio.md', at: 1, existed: true } };
+        case '/api/checkpoints': return reverted ? {} : {
+          teste: { path: 'C:/teste/relatorio.md', at: 1, existed: true },
+          removido: { path: 'C:/teste/apagado.txt', at: 0, existed: true, missing: true },
+        };
         case '/api/checkpoints/diff': return { before: { text: 'Antes' }, after: { text: 'Depois' } };
         case '/api/checkpoints/undo': reverted = true; return { errors: [] };
         case '/api/ws/git': return this.gitAvailable ? { state: 'ready', branch: 'main', files: this.gitFiles, root: true, stagedVersion: this.gitFiles.some((file) => ![' ', '?'].includes(file.code[0])) ? 'indice-teste' : null } : { state: 'no-repo' };
@@ -257,6 +260,11 @@ async function run() {
     await changes.getByText('notas.md', { exact: true }).first().waitFor();
     const fileChange = changes.locator('.chg-file summary').filter({ hasText: 'relatorio.md' });
     await fileChange.waitFor();
+    for (const [label, mark] of [['Novo', 'A'], ['Alterado', 'M'], ['Removido', 'D']]) {
+      const badge = changes.getByRole('img', { name: label, exact: true });
+      assert.equal(await badge.innerText(), mark);
+      assert.equal(await badge.getAttribute('title'), label);
+    }
     assert.equal(await changes.locator('.res-item').filter({ hasText: /relatorio\.md/i }).count(), 0);
     if ((await fileChange.locator('..').getAttribute('open')) == null) await fileChange.tap();
     await changes.locator('.diff').getByText('Depois', { exact: true }).waitFor();
@@ -281,7 +289,8 @@ async function run() {
     await staged.locator('summary').tap();
     await staged.getByText('+preparado', { exact: true }).waitFor();
     const local = git.locator('.git-section').filter({ hasText: 'Alterações locais' });
-    await local.locator('summary').tap();
+    assert.equal(await local.getByRole('img', { name: 'Removido', exact: true }).innerText(), 'D');
+    await local.locator('summary').filter({ hasText: 'relatorio.md' }).tap();
     await local.getByText('+local', { exact: true }).waitFor();
     await git.locator('.res-item').filter({ hasText: 'novo.txt' }).tap();
     await workspace.locator('#ws-preview').getByText('Antes', { exact: true }).waitFor();
