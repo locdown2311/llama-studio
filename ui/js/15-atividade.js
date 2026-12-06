@@ -198,7 +198,7 @@ function drawChatHistory(conv, blocks) {
     const label = L('Mensagem {0}: {1}', i + 1, clipText(text, 140));
     return h('button.chat-history-mark', {
       type: 'button', title: label, 'aria-label': label, dataset: { turn: start }, onclick: () => jumpTo(start),
-    });
+    }, h('span.chat-history-preview', { 'aria-hidden': true }, text));
   }));
 }
 
@@ -221,6 +221,7 @@ function initChatHistory() {
     const technical = h('details.chat-history-details', null, h('summary', null, L('Etapas e alterações')), activity);
     technical.addEventListener('toggle', () => { if (technical.open) drawActivity(); });
     historyDialog = modal({ title, body: h('div.chat-history-body', null, turns, technical), onClose: () => { historyDialog = null; } });
+    historyDialog.el.classList.add('chat-history-dialog');
   });
 }
 
