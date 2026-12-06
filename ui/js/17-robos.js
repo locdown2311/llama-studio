@@ -651,8 +651,8 @@ function renderBotsPage() {
   if (!S.botSel || !S.bots.some((b) => b.id === S.botSel)) S.botSel = S.bots[0]?.id || null;
   page.replaceChildren(
     h('header.page-head', null,
-      h('div', null, h('h1', null, L('Robôs')), h('p.lead', null, L('Cada robô tem um trabalho só e trabalha sozinho, no horário dele ou quando você chama, inclusive com a janela fechada (o studio fica na bandeja). Ele posta o resultado na conversa dele; responda ali para corrigir, e ele anota no caderno.'))),
-      h('div.page-actions', null,
+      h('div', null, h('h1', null, L('Robôs')), h('p.lead.bots-lead', { onclick: (e) => e.currentTarget.classList.toggle('open') }, L('Cada robô tem um trabalho só e trabalha sozinho, no horário dele ou quando você chama, inclusive com a janela fechada (o studio fica na bandeja). Ele posta o resultado na conversa dele; responda ali para corrigir, e ele anota no caderno.'))),
+      h('div.page-actions.bots-actions', null,
         h('button.btn' + (botsPaused() ? '.warn' : ''), { type: 'button', title: L('Pausar os gatilhos automáticos de todos os robôs'), onclick: (e) => botsPauseMenu(e.currentTarget) }, ic(botsPaused() ? 'play' : 'pause' in ICONS ? 'pause' : 'stop'), botsPaused() ? L('Pausados até {0}', new Date(botsPausedUntil()).toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' })) : L('Pausar todos')),
         h('button.btn', { type: 'button', onclick: () => telegramDialog() }, ic('plane'), 'Telegram'),
         h('button.btn', { type: 'button', onclick: () => emailAccountsDialog() }, ic('mail' in ICONS ? 'mail' : 'link'), L('Contas de email')),
@@ -749,7 +749,7 @@ function botPane(b) {
       h('span.bot-state.' + k, null, label)),
     h('div.bot-acts', null,
       h('button.btn.primary.sm', { type: 'button', disabled: busy || b.on === false, onclick: () => botRunNow(b) }, ic('play'), L('Rodar agora')),
-      h('button.btn.sm', { type: 'button', disabled: busy, title: L('Roda a tarefa sem mudar nada: criar, mover, apagar e enviar viram simulação. Você vê o que ele faria.'), onclick: () => botRunNow(b, '', { dry: true }) }, ic('eye'), L('Testar sem mudar nada')),
+      h('button.btn.sm', { type: 'button', disabled: busy, title: L('Roda a tarefa sem mudar nada: criar, mover, apagar e enviar viram simulação. Você vê o que ele faria.'), onclick: () => botRunNow(b, '', { dry: true }) }, ic('eye'), h('span.lbl-full', null, L('Testar sem mudar nada')), h('span.lbl-short', null, L('Testar'))),
       h('button.btn.sm', { type: 'button', onclick: () => { const cc = ensureBotConv(b); selectConv(cc.id); setView('chat'); botMarkSeen(cc); } }, ic('chat'), L('Abrir a conversa')),
       h('button.btn.sm', { type: 'button', onclick: () => botEditDialog(b) }, ic('edit' in ICONS ? 'edit' : 'gear'), L('Editar')),
       h('button.btn.sm', { type: 'button', onclick: () => { b.on = b.on === false; saveBots(); botSyncSchedule(b); renderBotsPage(); } }, ic(b.on === false ? 'play' : 'stop'), b.on === false ? L('Ligar') : L('Desligar')),
