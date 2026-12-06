@@ -135,7 +135,8 @@ function syncWsRoot(force) {
   renderWsPath();
   renderTree();
   updatePickers();
-  drawMade();
+  syncMade();
+  syncGitExplorer();
 }
 
 /* ============================================================ conversas */
@@ -2349,7 +2350,6 @@ function renderChat() {
   if (S._wsForceId !== S.curId) document.body.classList.remove('ws-force');
   document.body.classList.toggle('conv-empty', empty);
   renderHomeExtras();
-  if (S.wsTab === 'results' && typeof drawResults === 'function') drawResults();
   if (typeof applyLayout === 'function') applyLayout();
 
   // painel da direita acompanha a conversa e o projeto atuais

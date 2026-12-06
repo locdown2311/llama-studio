@@ -71,7 +71,6 @@
             <div class="popover down right" id="pop-conv"></div>
           </div>
           <button class="square-btn" id="chat-history-btn" type="button" aria-haspopup="dialog" hidden></button>
-          <button class="square-btn" id="results-btn" title="Resultados e fontes" aria-label="Resultados e fontes"></button>
           <button class="square-btn" id="browser-btn" title="Navegador interno" aria-label="Navegador interno"></button>
           <div class="pick-wrap">
             <button class="square-btn" id="export-btn" title="Exportar a tarefa" aria-label="Exportar a tarefa"></button>
@@ -151,7 +150,6 @@
           <button role="tab" data-tab="files">Arquivos</button>
           <button role="tab" data-tab="notebook">Caderno</button>
           <button role="tab" data-tab="artifact">Artefato</button>
-          <button role="tab" data-tab="results">Resultados</button>
           <button role="tab" data-tab="browser">Navegador</button>
         </div>
         <button class="icon-btn sm" id="ws-close" title="Fechar" aria-label="Fechar o painel"></button>
@@ -164,13 +162,20 @@
           <button class="icon-btn sm" id="ws-open" title="Abrir no Explorer" aria-label="Abrir no Explorer"></button>
         </div>
       </div>
-      <div class="ws-made" id="ws-made" hidden></div>
+      <div class="ws-made" id="ws-made">
+        <div class="seg" role="group">
+          <button type="button" data-explorer="tree" aria-pressed="true">Árvore</button>
+          <button type="button" data-explorer="changes" aria-pressed="false">Mudanças</button>
+          <button type="button" data-explorer="git" aria-pressed="false">Git</button>
+        </div>
+      </div>
       <div class="ws-busy" id="ws-busy" hidden></div>
       <div class="ws-tree" id="ws-tree"></div>
+      <div class="ws-activity ws-changes" id="ws-changes" hidden></div>
+      <div class="ws-activity ws-git" id="ws-git" hidden></div>
       <div class="ws-preview" id="ws-preview"></div>
       <div class="ws-activity" id="ws-notebook" hidden></div>
       <div class="ws-activity ws-artifact" id="ws-artifact" hidden></div>
-      <div class="ws-activity" id="ws-results" hidden></div>
       <div class="ws-browser" id="ws-browser" hidden></div>
     </aside>
   </section>
