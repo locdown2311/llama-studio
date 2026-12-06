@@ -476,6 +476,7 @@ async function runAgent(conv) {
         saveConvs(); return;
       }
       conv._dry = !!lm?.dry;
+      conv._fileNote = await botFileNote(conv).catch(() => '');
     }
     const groups = bot
       ? [...(bot.groups || []).filter((g) => TOOL_GROUPS.includes(g)), 'bot']

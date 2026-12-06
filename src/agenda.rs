@@ -138,8 +138,26 @@ fn collect_prompts(app: &App, since: u64) -> Vec<(String, u64, String)> {
         let Some(msgs) = c["messages"].as_array() else {
             continue;
         };
+        // a resposta que o usuário tinha na tela quando escreveu: sem ela, "não, assim não" não diz nada
+        let mut prev_answer = String::new();
         for m in msgs {
-            if m["role"].as_str() != Some("user") || m["sched"].as_str().is_some() {
+            let role = m["role"].as_str().unwrap_or("");
+            if role == "assistant" {
+                let t = answer_text(m);
+                if !t.is_empty() {
+                    prev_answer = t.clone();
+                }
+                // avaliação 👍/👎 dada depois da última vez
+                let r = m["rating"].as_i64().unwrap_or(0);
+                let rts = m["rateTs"].as_u64().unwrap_or(0);
+                if r != 0 && rts > since && !t.is_empty() {
+                    let short: String = t.chars().take(220).collect();
+                    out.push((title.clone(), rts, if r > 0 { LF!("👍 gostou desta resposta: «{}»", "👍 liked this answer: «{}»", short) } else { LF!("👎 não gostou desta resposta: «{}»", "👎 disliked this answer: «{}»", short) }));
+                }
+                continue;
+            }
+            // pedido de verdade do usuário: não conta tarefa agendada, resultado repassado entre robôs, teste nem texto automático
+            if role != "user" || m["sched"].as_str().is_some() || m.get("botFrom").is_some_and(|x| !x.is_null()) || m["auto"].as_bool() == Some(true) || m["dry"].as_bool() == Some(true) {
                 continue;
             }
             let ts = m["ts"].as_u64().unwrap_or(0);
@@ -155,14 +173,39 @@ fn collect_prompts(app: &App, since: u64) -> Vec<(String, u64, String)> {
             if text.is_empty() {
                 continue;
             }
-            out.push((title.clone(), ts, text.chars().take(300).collect()));
+            let mut line: String = text.chars().take(400).collect();
+            if !prev_answer.is_empty() {
+                let short: String = prev_answer.chars().take(160).collect();
+                line.push_str(&LF!(" (respondendo a: «{}»)", " (replying to: «{}»)", short));
+            }
+            out.push((title.clone(), ts, line));
         }
     }
     out.sort_by_key(|(_, ts, _)| *ts);
-    if out.len() > 30 {
-        out.drain(..out.len() - 30);
+    if out.len() > 40 {
+        out.drain(..out.len() - 40);
     }
     out
+}
+
+/// Texto visível de uma resposta (sem o raciocínio), numa linha.
+fn answer_text(m: &Value) -> String {
+    let raw = m["content"].as_str().unwrap_or("");
+    // tira <think>...</think>
+    let mut s = String::new();
+    let mut rest = raw;
+    while let Some(i) = rest.find("<think>") {
+        s.push_str(&rest[..i]);
+        match rest[i..].find("</think>") {
+            Some(j) => rest = &rest[i + j + 8..],
+            None => {
+                rest = "";
+                break;
+            }
+        }
+    }
+    s.push_str(rest);
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Se a tarefa é de um robô observador, devolve o que o usuário pediu desde a última vez
@@ -174,7 +217,7 @@ fn observe_digest(app: &App, s: &Value) -> Option<String> {
         .and_then(|v| v.as_array().cloned())
         .unwrap_or_default();
     let bot = bots.iter().find(|b| b["id"].as_str() == Some(bot_id))?;
-    if bot["observe"].as_bool() != Some(true) {
+    if bot["observe"].as_bool() != Some(true) || s["noDigest"].as_bool() == Some(true) {
         return None;
     }
     let id = s["id"].as_str().unwrap_or("");
@@ -444,6 +487,12 @@ mod tests {
         let o = json!({"when": {"kind": "once", "at": T + 100}});
         assert_eq!(next_after(&o, T), Some(T + 100));
         assert_eq!(next_after(&o, T + 200), None);
+    }
+
+    #[test]
+    fn resposta_sem_raciocinio() {
+        assert_eq!(answer_text(&json!({"content": "<think>pensando\nmuito</think>Aqui   está\no  resumo"})), "Aqui está o resumo");
+        assert_eq!(answer_text(&json!({"content": "<think>sem fim"})), "");
     }
 
     #[test]

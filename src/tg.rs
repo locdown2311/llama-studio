@@ -608,6 +608,17 @@ async fn handle_cb(app: &Arc<App>, tok: &str, cq: &Value) {
         }
         return;
     }
+    // pergunta de um robô: Sim / Não
+    if let Some(rest) = data.strip_prefix("rq:") {
+        let (key, a) = rest.split_once(':').unwrap_or((rest, "n"));
+        save_ask_answer(app, key, a == "y");
+        let orig = cq["message"]["text"].as_str().unwrap_or("").to_string();
+        let tail = if a == "y" { L!("👍 Sim: vira regra.", "👍 Yes: it becomes a rule.") } else { L!("👎 Não: não vira regra.", "👎 No: it won't be a rule.") };
+        if let Some(m) = mid {
+            let _ = call(app, tok, "editMessageText", json!({ "chat_id": chat, "message_id": m, "text": format!("{orig}\n\n{tail}") }), 10).await;
+        }
+        return;
+    }
     if let Some(id) = data.strip_prefix("run:") {
         let Some(bot) = find(id) else { return };
         set_current(&mut st, &bot);
@@ -656,6 +667,32 @@ pub async fn ask_approval(app: &App, title: &str, tool: &str, what: &str, call_i
     let text = LF!("🔐 {title} pede permissão\n\n{tool}{}", "🔐 {title} asks for permission\n\n{tool}{}", if what.is_empty() { String::new() } else { format!("\n{what}") });
     let kb = json!({ "inline_keyboard": [[{ "text": L!("✅ Aprovar", "✅ Approve"), "callback_data": format!("ap:{key}:allow") }, { "text": L!("⛔ Recusar", "⛔ Refuse"), "callback_data": format!("ap:{key}:deny") }]] });
     let _ = send_kb(app, &tok, &chat, &text, kb, None).await;
+}
+
+/// Pergunta Sim/Não de um robô (bot_ask). A resposta vai para o estado da interface (botAskAns), que aplica.
+pub async fn ask_rule(app: &App, key: &str, text: &str) {
+    if key.is_empty() || key.len() > 40 || !key.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return;
+    }
+    let Some(tok) = token(app) else { return };
+    let st = load(app);
+    let Some(chat) = st.get("chat").filter(|c| !c.is_null()).cloned() else { return };
+    let text: String = text.chars().take(900).collect();
+    let kb = json!({ "inline_keyboard": [[{ "text": L!("👍 Sim", "👍 Yes"), "callback_data": format!("rq:{key}:y") }, { "text": L!("👎 Não", "👎 No"), "callback_data": format!("rq:{key}:n") }]] });
+    let _ = send_kb(app, &tok, &chat, &text, kb, None).await;
+}
+
+/// Grava a resposta de uma pergunta (rq:) para a interface aplicar.
+fn save_ask_answer(app: &App, key: &str, yes: bool) {
+    let old = crate::uistate::get(app, "botAskAns");
+    let t_old = old.as_ref().and_then(|w| w["t"].as_u64()).unwrap_or(0);
+    let mut v = old.and_then(|w| w["v"].as_object().cloned()).unwrap_or_default();
+    v.insert(key.to_string(), json!(if yes { "y" } else { "n" }));
+    while v.len() > 60 {
+        let k = v.keys().next().cloned().unwrap_or_default();
+        v.remove(&k);
+    }
+    let _ = crate::uistate::put(app, "botAskAns", (crate::app::now_ms() as u64).max(t_old + 1), &Value::Object(v));
 }
 
 pub async fn run(app: Arc<App>) {

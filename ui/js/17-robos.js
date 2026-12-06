@@ -26,6 +26,11 @@ function saveBots() { store.set('bots', S.bots); uiFlush(); }
   }
   if (changed && !new URLSearchParams(location.search).has('executor')) saveBots();
 }
+// chefe de gabinete criado antes da 3.3.37 ganha o resumo da manhã e a faxina semanal
+setTimeout(() => {
+  if (new URLSearchParams(location.search).has('executor')) return;
+  for (const b of S.bots || []) if (b.observe && b.on !== false && ((b.brief !== false && !S.schedules.some((x) => x.id === 'bot-' + b.id + '-brief')) || (b.tidy !== false && !S.schedules.some((x) => x.id === 'bot-' + b.id + '-tidy')))) botSyncSchedule(b);
+}, 3000);
 function botOf(conv) { return conv?.botId ? S.bots.find((b) => b.id === conv.botId) || null : null; }
 function botConv(b) { return b?.convId ? S.convs.find((c) => c.id === b.convId) || null : null; }
 
@@ -125,7 +130,22 @@ function botSyncSchedule(b) {
     const c = ensureBotConv(b);
     S.schedules.push({ id, name: b.name, prompt: b.task, on: true, created: b.created || Date.now(), when: { ...b.when, tz: new Date().getTimezoneOffset(), ...(b.when.kind === 'hours' ? { from: b.when.from || Date.now() } : {}) }, projectId: null, modelId: b.modelId || null, reuse: true, convId: c.id, botId: b.id });
   }
+  // chefe de gabinete: resumo da manhã e faxina semanal do caderno (sem o resumo dos pedidos: esse é da tarefa de sempre)
+  S.schedules = S.schedules.filter((x) => x.id !== id + '-brief' && x.id !== id + '-tidy');
+  if (b.observe && b.on !== false) {
+    const c = ensureBotConv(b);
+    const tz = new Date().getTimezoneOffset();
+    const base = { on: true, created: b.created || Date.now(), projectId: null, modelId: b.modelId || null, reuse: true, convId: c.id, botId: b.id, noDigest: true };
+    if (b.brief !== false) S.schedules.push({ ...base, id: id + '-brief', name: L('{0}: resumo da manhã', b.name), prompt: BOT_BRIEF(), when: { kind: 'daily', time: b.briefTime || '08:00', tz } });
+    if (b.tidy !== false) S.schedules.push({ ...base, id: id + '-tidy', name: L('{0}: faxina do caderno', b.name), prompt: BOT_TIDY(), when: { kind: 'weekly', days: [0], time: '20:00', tz } });
+  }
   saveSchedules();
+}
+const BOT_BRIEF = () => L('Resumo da manhã para o usuário, em até 10 linhas e sem detalhe técnico: 1) o que você e os outros robôs aprenderam nas últimas 24 horas (veja os cadernos com bot_memory list e bot_memory list bot: nome; as datas estão ao lado de cada regra); 2) o que cada robô fez, o que deu erro e o que está esperando o usuário (bots_report com hours 24); 3) se houver algo que você não tem certeza de que é preferência dele, pergunte com bot_ask (no máximo 2). Se nada aconteceu, diga isso numa linha.');
+const BOT_TIDY = () => L('Faxina semanal dos cadernos. Veja o seu caderno (bot_memory list) e o de cada robô (bot_memory list bot: nome). Em cada um: junte regras repetidas ou parecidas numa só (add a regra junta, remove as antigas, do maior número para o menor), apague as que uma regra mais nova contradiz, e mova para o caderno do robô certo a regra que só vale para ele. Quando duas regras brigarem e você não souber qual vale, pergunte com bot_ask. Não invente regra nova. No fim, diga em até 4 linhas o que mudou.');
+/** Instruções extras do chefe de gabinete (no prompt de sistema, valem também para chefes criados antes). */
+function botChiefGuide() {
+  return L('## Como você aprende (chefe de gabinete)\n- Cada pedido do usuário vem com o começo da resposta que ele tinha recebido antes (para você entender correções como "não, assim não") e com as avaliações 👍/👎 que ele deu.\n- Regra que vale para todos (jeito de escrever, idioma, horários, quem ele é): no seu caderno, com bot_memory add.\n- Regra que só vale para um robô (categoria de despesa, remetente de email importante, site a vigiar): direto no caderno dele, com bot_memory add bot: nome.\n- Sempre passe from: o título da conversa de onde veio.\n- Viu uma vez só ou é palpite: pergunte com bot_ask. Viu de novo algo que já está no caderno: add de novo, que conta como confirmação.\n- O usuário vê um aviso de cada regra nova e pode desfazer: anote pouco e bem.');
 }
 
 /** Bloco do prompt de sistema: quem ele é, o canal, o caderno e as regras. */
@@ -138,7 +158,10 @@ function botNote(conv, b) {
     b.task?.trim() ? L('Sua tarefa de sempre (quando acordar sem pedido específico): {0}', b.task.trim()) : '',
     L('Quando o usuário corrigir você ou disser como prefere as coisas, guarde com bot_memory (add) para seguir nas próximas vezes.'),
     b.onlyNews ? L('Quando acordar sozinho e não houver nada novo ou importante, responda exatamente "Nada novo." e mais nada (o usuário não é avisado).') : '',
-    mem.length ? L('## Seu caderno (o que o usuário te ensinou)\n{0}', mem.map((x, i) => `${i + 1}. ${x}`).join('\n')) : '',
+    mem.length ? L('## Seu caderno (o que o usuário te ensinou)\n{0}', botMemForPrompt(conv).join('\n')) : '',
+    L('Se você não tem certeza de que algo é preferência do usuário (viu uma vez só, ou é um palpite), pergunte com bot_ask em vez de anotar: ele responde Sim ou Não no chat ou no Telegram, e o Sim já entra no caderno.'),
+    b.observe ? botChiefGuide() : '',
+    conv._fileNote || '',
     botChiefNote(b),
     botOthersNote(b),
   ].filter(Boolean).join('\n');
@@ -163,34 +186,180 @@ function runBotMemory(tctx, args) {
   if (!conv?.botId) return { content: L('bot_memory só existe na conversa de um robô.'), isError: true };
   const act = String(args?.action || 'list');
   // list com bot: lê o caderno de outro robô (só leitura — para guardar lá, use bot_send)
-  let mem = (conv.botMemory ||= []);
-  let whose = null;
+  const me = botOf(conv);
+  let tconv = conv, whose = null, target = me;
   if (args?.bot) {
     const other = botFind(args.bot);
     if (!other) return { content: L('Robô "{0}" não existe.', args.bot), isError: true };
     if (other.id !== conv.botId) {
-      if (act !== 'list') return { content: L('O caderno de {0} é só leitura para você. Para guardar lá, passe com bot_send.', other.name), isError: true };
-      whose = other.name;
-      mem = botConv(other)?.botMemory || [];
+      // o chefe de gabinete cuida dos cadernos de todos; os outros robôs só leem o dos colegas
+      if (act !== 'list' && !me?.observe) return { content: L('O caderno de {0} é só leitura para você. Para guardar lá, passe com bot_send.', other.name), isError: true };
+      whose = other.name; target = other;
+      tconv = ensureBotConv(other);
     }
   }
+  const mem = (tconv.botMemory ||= []);
+  const meta = (tconv.botMemMeta ||= {});
   if (act === 'add') {
     const t = String(args?.text || '').trim().slice(0, 300);
     if (!t) return { content: L('Passe text.'), isError: true };
-    if (!mem.some((x) => x.toLowerCase() === t.toLowerCase())) mem.push(t);
-    if (mem.length > 40) mem.splice(0, mem.length - 40);
+    const from = String(args?.from || '').trim().slice(0, 80) || (me && target && me.id !== target.id ? me.name : L('conversa do robô'));
+    const k = t.toLowerCase();
+    const old = mem.find((x) => x.toLowerCase() === k);
+    if (old) {
+      // a mesma regra de novo = confirmação: fica mais forte
+      const m = (meta[k] ||= { ts: Date.now(), src: from, hits: 1 });
+      m.hits = (m.hits || 1) + 1; m.last = Date.now();
+      saveConvs();
+      return { content: L('Essa regra já estava no caderno{0}; marquei como confirmada ({1}×).', whose ? L(' de {0}', whose) : '', m.hits) };
+    }
+    mem.push(t);
+    meta[k] = { ts: Date.now(), src: from, hits: 1, last: Date.now() };
+    if (mem.length > 40) for (const x of mem.splice(0, mem.length - 40)) delete meta[x.toLowerCase()];
+    botLearnedPush(tconv, target, me, t);
     saveConvs();
-    return { content: L('Guardado no caderno ({0} regras).', mem.length) };
+    return { content: whose ? L('Guardado no caderno de {0} ({1} regras). O usuário vê um aviso e pode desfazer.', whose, mem.length) : L('Guardado no caderno ({0} regras). O usuário vê um aviso e pode desfazer.', mem.length) };
   }
   if (act === 'remove') {
     const n = Number(args?.n);
     if (!(n >= 1 && n <= mem.length)) return { content: L('Número inválido. Use list para ver.'), isError: true };
     const [x] = mem.splice(n - 1, 1);
+    delete meta[x.toLowerCase()];
     saveConvs();
     return { content: L('Removido: {0}', x) };
   }
-  return { content: mem.length ? (whose ? L('Caderno de {0}:\n{1}', whose, mem.map((x, i) => `${i + 1}. ${x}`).join('\n')) : mem.map((x, i) => `${i + 1}. ${x}`).join('\n')) : L('Caderno vazio.') };
+  const lines = botMemLines(tconv);
+  return { content: lines.length ? (whose ? L('Caderno de {0}:\n{1}', whose, lines.join('\n')) : lines.join('\n')) : L('Caderno vazio.') };
 }
+
+/** O caderno com origem, data e força de cada regra: "3. Prefere tópicos (de: Relatório · 2× · 04/12)". */
+function botMemLines(conv, withMeta = true) {
+  const meta = conv.botMemMeta || {};
+  return (conv.botMemory || []).map((x, i) => {
+    const m = meta[x.toLowerCase()];
+    if (!withMeta || !m) return `${i + 1}. ${x}`;
+    const bits = [m.src ? L('de: {0}', m.src) : '', (m.hits || 1) > 1 ? L('{0}× confirmada', m.hits) : '', m.ts ? new Date(m.ts).toLocaleDateString(LOCALE, { day: '2-digit', month: '2-digit' }) : ''].filter(Boolean);
+    return `${i + 1}. ${x}${bits.length ? ' (' + bits.join(' · ') + ')' : ''}`;
+  });
+}
+/** Para o prompt: as regras firmes primeiro; as antigas e nunca confirmadas no fim, marcadas. */
+function botMemForPrompt(conv) {
+  const meta = conv.botMemMeta || {};
+  const now = Date.now();
+  const rows = (conv.botMemory || []).map((x, i) => {
+    const m = meta[x.toLowerCase()] || {};
+    const hits = m.hits || 1, last = m.last || m.ts || 0;
+    const stale = last && now - last > 60 * 86400000 && hits < 2;
+    return { x, i, hits, stale, score: (stale ? -100 : 0) + hits * 10 + i / 100 };
+  }).sort((a, b) => b.score - a.score);
+  return rows.map((r, n) => `${n + 1}. ${r.x}${r.hits >= 3 ? ' ' + L('(firme)') : r.stale ? ' ' + L('(antiga: confirme antes de seguir)') : ''}`);
+}
+
+/* ------------------------------------------------------------ o que os robôs aprendem, à vista
+   Toda regra nova vira um aviso no chat ("O chefe anotou: ..."), com Desfazer. Perguntas Sim/Não (bot_ask)
+   aparecem no mesmo lugar e no Telegram; a resposta pelo Telegram chega em botAskAns (estado da interface). */
+function botLearnedPush(tconv, target, by, text) {
+  (tconv.botLearned ||= []).push({ id: uid(), ts: Date.now(), text, by: by?.name || '', bot: target?.id || tconv.botId });
+  if (tconv.botLearned.length > 30) tconv.botLearned.splice(0, tconv.botLearned.length - 30);
+}
+function botLearnFeed() {
+  const seen = Number(S.settings.learnSeen) || 0;
+  const out = [];
+  for (const b of S.bots || []) {
+    const c = botConv(b);
+    if (!c) continue;
+    for (const x of c.botLearned || []) if (x.ts > seen && !x.undone) out.push({ kind: 'learn', c, b, x });
+    for (const q of c.botAsks || []) if (q.state === 'open') out.push({ kind: 'ask', c, b, x: q });
+  }
+  return out.sort((a, b) => a.x.ts - b.x.ts);
+}
+function botLearnUndo(c, x) {
+  x.undone = true;
+  const tb = S.bots.find((b) => b.id === x.bot);
+  const tc = (tb && botConv(tb)) || c;
+  const i = (tc.botMemory || []).findIndex((r) => r.toLowerCase() === x.text.toLowerCase());
+  if (i >= 0) { tc.botMemory.splice(i, 1); delete tc.botMemMeta?.[x.text.toLowerCase()]; }
+  saveConvs(); drawLearnStrip(); toast(L('Desfeito: a regra saiu do caderno.'));
+}
+function botAskAnswer(c, q, yes, via) {
+  if (q.state !== 'open') return;
+  q.state = yes ? 'yes' : 'no'; q.answered = Date.now(); q.via = via || 'ui';
+  if (yes && q.rule) {
+    const tb = S.bots.find((b) => b.id === q.bot) || botOf(c);
+    const tc = tb ? ensureBotConv(tb) : c;
+    const mem = (tc.botMemory ||= []), meta = (tc.botMemMeta ||= {});
+    const k = q.rule.toLowerCase();
+    if (!mem.some((r) => r.toLowerCase() === k)) mem.push(q.rule);
+    meta[k] = { ts: Date.now(), src: L('você confirmou'), hits: Math.max(3, meta[k]?.hits || 0), last: Date.now() };
+  }
+  saveConvs(); drawLearnStrip();
+}
+/** Respostas dadas pelo Telegram (o studio grava em botAskAns): aplica as que ainda estão abertas. */
+function botAskSync() {
+  const ans = store.get('botAskAns', {}) || {};
+  if (!Object.keys(ans).length) return;
+  for (const b of S.bots || []) {
+    const c = botConv(b);
+    for (const q of c?.botAsks || []) if (q.state === 'open' && ans[q.id]) botAskAnswer(c, q, ans[q.id] === 'y', 'telegram');
+  }
+}
+setInterval(() => { try { botAskSync(); } catch { /* ainda carregando */ } }, 6000);
+
+/** bot_ask: pergunta Sim/Não ao usuário antes de virar regra. */
+async function runBotAsk(tctx, args) {
+  const conv = tctx.conv;
+  if (!conv?.botId) return { content: L('bot_ask só existe na conversa de um robô.'), isError: true };
+  const q = String(args?.question || '').trim().slice(0, 300);
+  const rule = String(args?.rule || '').trim().slice(0, 300);
+  if (!q || !rule) return { content: L('Passe question e rule.'), isError: true };
+  const me = botOf(conv);
+  let target = me;
+  if (args?.bot) { target = botFind(args.bot); if (!target) return { content: L('Robô "{0}" não existe.', args.bot), isError: true }; }
+  const asks = (conv.botAsks ||= []);
+  if (asks.some((x) => x.state === 'open' && x.rule.toLowerCase() === rule.toLowerCase())) return { content: L('Essa pergunta já está esperando o usuário.') };
+  if (asks.filter((x) => x.state === 'open').length >= 5) return { content: L('Já há 5 perguntas esperando o usuário. Espere ele responder antes de perguntar mais.'), isError: true };
+  if ((conv.botMemory || []).some((r) => r.toLowerCase() === rule.toLowerCase())) return { content: L('Essa regra já está no caderno.') };
+  const x = { id: 'q' + uid().slice(0, 8), ts: Date.now(), q, rule, bot: target?.id || conv.botId, by: me?.name || '', state: 'open' };
+  asks.push(x);
+  if (asks.length > 40) asks.splice(0, asks.length - 40);
+  saveConvs();
+  if (!conv._dry && me?.telegram !== false) api('/api/telegram/ask', { key: x.id, text: L('🧠 {0} pergunta:\n{1}\n\nSe sim, anota: "{2}"', me?.name || L('Robô'), q, rule) }).catch(() => {});
+  return { content: L('Perguntei ao usuário (no chat e no Telegram, se estiver ligado). Se ele disser sim, a regra entra no caderno de {0} sozinha; não anote antes da resposta.', target?.name || me?.name || '') };
+}
+
+/** Faixa no chat: o que os robôs aprenderam desde a última vez que você olhou, e as perguntas deles. */
+function drawLearnStrip() {
+  const el = $('#learn-strip');
+  if (!el) return;
+  if (EXECUTOR || S.settings.learnStrip === false) { el.hidden = true; return; }
+  const feed = botLearnFeed();
+  if (!feed.length) { el.hidden = true; el.replaceChildren(); return; }
+  const learns = feed.filter((f) => f.kind === 'learn');
+  const asks = feed.filter((f) => f.kind === 'ask');
+  const rows = [];
+  for (const f of asks.slice(0, 2)) rows.push(h('div.ls-row.ask', null,
+    h('span.ls-ico', { html: svg('help' in ICONS ? 'help' : 'chat') }),
+    h('div.ls-text', null, h('b', null, L('{0} pergunta:', f.b.name)), ' ', f.x.q),
+    h('div.ls-acts', null,
+      h('button.btn.sm.primary', { type: 'button', onclick: () => botAskAnswer(f.c, f.x, true) }, L('Sim')),
+      h('button.btn.sm', { type: 'button', onclick: () => botAskAnswer(f.c, f.x, false) }, L('Não')))));
+  for (const f of learns.slice(-3)) {
+    const tb = S.bots.find((b) => b.id === f.x.bot);
+    const who = f.x.by || f.b.name;
+    rows.push(h('div.ls-row', null,
+      h('span.ls-ico', { html: svg('book' in ICONS ? 'book' : 'check') }),
+      h('div.ls-text', null, h('b', null, tb && tb.name !== who ? L('{0} anotou para {1}:', who, tb.name) : L('{0} anotou:', who)), ' ', f.x.text),
+      h('div.ls-acts', null, h('button.btn.sm', { type: 'button', onclick: () => botLearnUndo(f.c, f.x) }, L('Desfazer')))));
+  }
+  const more = learns.length > 3 ? learns.length - 3 : 0;
+  el.hidden = false;
+  el.replaceChildren(...rows,
+    learns.length ? h('div.ls-foot', null,
+      more ? h('span.muted.small', null, L('e mais {0}', more)) : null,
+      h('button.btn.sm.ghost', { type: 'button', onclick: () => { setView('bots'); } }, L('Ver cadernos')),
+      h('button.btn.sm.ghost', { type: 'button', onclick: () => { S.settings.learnSeen = Math.max(...learns.map((f) => f.x.ts)); store.set('settings', S.settings); drawLearnStrip(); } }, L('Ok, entendi'))) : null);
+}
+setInterval(() => { if (!document.hidden) try { drawLearnStrip(); } catch { /* ainda carregando */ } }, 5000);
 
 /* ============================================================ imagens com IA (configuração explícita)
    Gerar e editar com IA precisam de um serviço escolhido de propósito: no robô (Editar › Imagens com IA) ou, no chat,
@@ -299,7 +468,7 @@ function botChiefNote(b) {
   const chief = S.bots.find((x) => x.observe);
   const mem = chief ? (botConv(chief)?.botMemory || []) : [];
   if (!mem.length) return '';
-  return L('## Identidade de trabalho do usuário (anotada pelo chefe de gabinete)\n{0}\nSiga essas regras como se fossem suas: o chefe as mantém para todos os robôs.', mem.map((x, i) => `${i + 1}. ${x}`).join('\n'));
+  return L('## Identidade de trabalho do usuário (anotada pelo chefe de gabinete)\n{0}\nSiga essas regras como se fossem suas: o chefe as mantém para todos os robôs.', botMemForPrompt(botConv(chief)).join('\n'));
 }
 
 function botOthersNote(b) {
@@ -415,6 +584,14 @@ function botsAfterTask(conv) {
   if (!last || last.role !== 'assistant' || last.tool_calls?.length) return;
   const text = splitThink(String(last.content || '')).text.trim();
   if (!text) return;
+  // o chefe de gabinete aprende logo depois de cada tarefa (no máximo a cada 30 minutos), não só de 6 em 6 horas
+  for (const b of S.bots || []) {
+    if (!b.observe || b.on === false || b.learnAfterTask === false || !b.when) continue;
+    let lastRun = 0; try { lastRun = Number(localStorage.getItem('studio.chiefAfter.' + b.id)) || 0; } catch { /* sem acesso */ }
+    if (Date.now() - lastRun < 30 * 60000) continue;
+    try { localStorage.setItem('studio.chiefAfter.' + b.id, String(Date.now())); } catch { /* sem acesso */ }
+    setTimeout(() => api('/api/schedules/run', { id: 'bot-' + b.id }).catch(() => {}), 20000);
+  }
   for (const b of S.bots || []) {
     if (b.on === false || b.when?.kind !== 'taskdone') continue;
     if (b.when.project && b.when.project !== conv.projectId) continue;
@@ -427,6 +604,7 @@ function botsAfterTask(conv) {
 function botAfterRun(conv) {
   const b = botOf(conv);
   if (!b) return;
+  botSnapFiles(conv).catch(() => {});
   const last = conv.messages.at(-1);
   if (!last || last.notified || !['assistant', 'error'].includes(last.role) || last.tool_calls?.length) return;
   const text = last.role === 'error' ? L('Erro: {0}', String(last.content || '')) : splitThink(String(last.content || '')).text.trim();
@@ -491,6 +669,17 @@ function botsPauseMenu(anchor) {
 }
 
 /** Corrigir um item do caderno no lugar (Enter grava, Esc desiste; vazio apaga). */
+/** Origem, data e força de uma regra, embaixo dela no caderno. */
+function botMemBadge(c, x) {
+  const m = c?.botMemMeta?.[String(x).toLowerCase()];
+  if (!m) return null;
+  const hits = m.hits || 1;
+  const stale = (m.last || m.ts) && Date.now() - (m.last || m.ts) > 60 * 86400000 && hits < 2;
+  return h('span.bot-mem-meta', null,
+    hits >= 3 ? h('span.mem-firm', null, L('firme')) : stale ? h('span.mem-old', null, L('antiga')) : null,
+    [m.src ? L('de: {0}', m.src) : '', hits > 1 ? L('{0}× confirmada', hits) : '', m.ts ? new Date(m.ts).toLocaleDateString(LOCALE, { day: '2-digit', month: '2-digit' }) : ''].filter(Boolean).join(' · '));
+}
+
 function botMemEdit(el, mem, i) {
   const inp = h('input.input.bot-mem-in', { value: mem[i] });
   const done = (save) => {
@@ -604,7 +793,8 @@ async function botRunNow(b, text, opt = {}) {
   if (!prompt) { toast(L('Escreva a tarefa do robô primeiro (Editar).'), 'err'); return; }
   // teste: as ferramentas que mudam algo não executam de verdade (o studio responde como simulação)
   if (opt.dry) prompt += '\n\n' + L('(Execução de TESTE: ferramentas que criam, movem, apagam, enviam ou mudam algo não são executadas de verdade; o studio devolve uma simulação. Siga como se tivessem funcionado e, no fim, liste o que você faria de verdade.)');
-  const msg = { role: 'user', content: prompt, parts: [{ t: 'text', v: prompt }], refs: opt.refs || [], ts: Date.now(), ...(opt.dry ? { dry: true } : {}) };
+  // auto: o texto não foi o usuário que escreveu (tarefa de sempre, arquivos soltos sem pedido): o chefe não aprende com ele
+  const msg = { role: 'user', content: prompt, parts: [{ t: 'text', v: prompt }], refs: opt.refs || [], ts: Date.now(), ...(opt.dry ? { dry: true } : {}), ...(!String(text || '').trim() || opt.auto ? { auto: true } : {}) };
   c.messages.push(msg);
   c.updatedAt = Date.now();
   saveConvs();
@@ -631,7 +821,7 @@ async function botFiles(b, files, text) {
   }
   if (!refs.length) return;
   const ask = String(text || '').trim() || L('Trabalhe nestes arquivos, dentro da sua função: {0}', refs.map((r) => r.name).join(', '));
-  botRunNow(b, ask, { refs });
+  botRunNow(b, ask, { refs, auto: !String(text || '').trim() });
 }
 function botDropZone(el, b) {
   let depth = 0;
@@ -640,6 +830,72 @@ function botDropZone(el, b) {
   el.addEventListener('dragover', (e) => { if (!isFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
   el.addEventListener('dragleave', () => { depth = Math.max(0, depth - 1); if (!depth) el.classList.remove('bot-drop-on'); });
   el.addEventListener('drop', (e) => { if (!isFiles(e)) return; e.preventDefault(); depth = 0; el.classList.remove('bot-drop-on'); botFiles(b, e.dataTransfer.files); });
+}
+
+/* ------------------------------------------------------------ aprender com o que você muda nos arquivos do robô
+   Depois de cada execução, guarda uma cópia dos arquivos que ele criou ou editou (até 6, 40 KB cada). Na próxima vez
+   que ele acorda, o que você mudou neles entra no prompt: uma categoria corrigida na planilha vira lição. */
+const SNAP_MAX = 40 * 1024;
+function botFilesTouched(conv) {
+  const lastU = conv.messages.map((m) => m.role).lastIndexOf('user');
+  const paths = new Set();
+  for (const m of conv.messages.slice(lastU + 1)) for (const tc of m.tool_calls || []) {
+    if (!['write_file', 'edit_file', 'apply_edit'].includes(tc.function?.name)) continue;
+    try { const a = JSON.parse(tc.function.arguments || '{}'); if (a.path) paths.add(String(a.path)); } catch { /* argumentos quebrados */ }
+  }
+  return [...paths];
+}
+async function botReadRaw(conv, path) {
+  const ws = wsOf(conv) || '';
+  try {
+    const r = await api('/api/ws/read?ws=' + encodeURIComponent(ws) + '&path=' + encodeURIComponent(path));
+    return typeof r?.text === 'string' && r.text.length <= SNAP_MAX ? r.text : null;
+  } catch {
+    // fora da pasta de trabalho (o robô gravou num caminho absoluto): lê pela ferramenta, só a pasta do arquivo
+    if (!/^([a-zA-Z]:)?[\\/]/.test(path)) return null;
+    try {
+      const dir = path.replace(/[\\/][^\\/]*$/, '') || '/';
+      const r = await api('/api/tools/call', { name: 'read_file', arguments: { path }, allow: [dir], ws });
+      const t = String(r?.content || '');
+      return !r?.isError && t.length <= SNAP_MAX && !/^\[(linhas|lines) \d/.test(t) ? t : null;
+    } catch { return null; }
+  }
+}
+async function botSnapFiles(conv) {
+  if (conv._dry) return;
+  const paths = botFilesTouched(conv);
+  if (!paths.length) return;
+  const snaps = (conv.botSnaps ||= {});
+  for (const p of paths) { const t = await botReadRaw(conv, p); if (t != null) snaps[p] = { t, at: Date.now() }; }
+  const keys = Object.keys(snaps).sort((a, b) => snaps[b].at - snaps[a].at);
+  for (const k of keys.slice(6)) delete snaps[k];
+  saveConvs();
+}
+/** Linhas que saíram e que entraram (sem a ordem): basta para "trocou alimentação por mercado". */
+function botLineDiff(a, b) {
+  const count = (arr) => { const m = new Map(); for (const l of arr) m.set(l, (m.get(l) || 0) + 1); return m; };
+  const A = a.split('\n').map((l) => l.trimEnd()), B = b.split('\n').map((l) => l.trimEnd());
+  const ca = count(A), cb = count(B);
+  const gone = [], added = [];
+  for (const l of A) { if ((cb.get(l) || 0) > 0) cb.set(l, cb.get(l) - 1); else if (l.trim()) gone.push(l); }
+  const ca2 = count(A);
+  for (const l of B) { if ((ca2.get(l) || 0) > 0) ca2.set(l, ca2.get(l) - 1); else if (l.trim()) added.push(l); }
+  return { gone, added };
+}
+async function botFileNote(conv) {
+  const snaps = conv.botSnaps || {};
+  const parts = [];
+  for (const [p, s] of Object.entries(snaps)) {
+    const now = await botReadRaw(conv, p);
+    if (now == null || now === s.t) continue;
+    const { gone, added } = botLineDiff(s.t, now);
+    if (!gone.length && !added.length) continue;
+    parts.push(L('Arquivo {0}:', p) + (gone.length ? '\n' + gone.slice(0, 12).map((l) => '- ' + clipText(l, 200)).join('\n') : '') + (added.length ? '\n' + added.slice(0, 12).map((l) => '+ ' + clipText(l, 200)).join('\n') : ''));
+    s.t = now; s.at = Date.now();
+  }
+  if (!parts.length) return '';
+  saveConvs();
+  return L('## O usuário mexeu nos seus arquivos desde a última vez\n{0}\nLinhas com - eram suas e ele tirou ou trocou; com + são dele. Se a mudança mostra uma preferência (ex.: trocou a categoria que você deu), guarde com bot_memory add para acertar das próximas vezes, e corrija o resto do mesmo jeito se fizer sentido.', parts.join('\n\n'));
 }
 
 /* ============================================================ tela */
@@ -780,7 +1036,9 @@ function botPane(b) {
     botChiefSection(b),
     h('div.cv-sec', null, h('div.cv-sec-label', null, L('Caderno'), h('span.muted', null, ' · ' + L('o que você ensinou; entra em toda execução'))),
       mem.length ? h('ol.bot-mem', null, ...mem.map((x, i) => h('li', null,
-        h('span.bot-mem-t', { title: L('Clique para corrigir'), tabindex: 0, onclick: (e) => botMemEdit(e.currentTarget, mem, i), onkeydown: (e) => { if (e.key === 'Enter') botMemEdit(e.currentTarget, mem, i); } }, x),
+        h('div.bot-mem-main', null,
+          h('span.bot-mem-t', { title: L('Clique para corrigir'), tabindex: 0, onclick: (e) => botMemEdit(e.currentTarget, mem, i), onkeydown: (e) => { if (e.key === 'Enter') botMemEdit(e.currentTarget, mem, i); } }, x),
+          botMemBadge(c, x)),
         h('button.icon-btn.sm', { type: 'button', title: L('Esquecer'), onclick: () => { mem.splice(i, 1); saveConvs(); renderBotsPage(); } }, ic('x')))))
         : h('div.muted.small', null, L('Vazio. Quando você corrigir o robô na conversa dele ("newsletter não é importante"), ele anota aqui.')),
       h('div.bot-ask', null, (() => { const inp = h('input.input', { placeholder: L('Ensinar uma regra (ex.: Responda sempre em tópicos)') }); const add = () => { const v = inp.value.trim(); if (!v) return; const cc = ensureBotConv(b); (cc.botMemory ||= []).push(v); saveConvs(); renderBotsPage(); }; inp.onkeydown = (e) => { if (e.key === 'Enter') add(); }; return [inp, h('button.btn.sm', { type: 'button', onclick: add }, ic('plus'))]; })())));
@@ -915,7 +1173,16 @@ function botEditDialog(b0, tpl) {
   const mBox = S.mcp.length ? h('div.bot-checks', null, ...S.mcp.map((s) => h('label.kb-on', null, h('input', { type: 'checkbox', checked: mset.has(s.name), onchange: (e) => { e.target.checked ? mset.add(s.name) : mset.delete(s.name); } }), h('span', null, s.name + (s.status === 'connected' ? '' : ' (' + L('desconectado') + ')'))))) : h('small.muted', null, L('Nenhum conector configurado. Conectores (MCP) dão acesso a serviços como email, agenda e Slack.'));
   let approve = b.approve || 'sensitive';
   const apBox = h('div.bot-checks', null, ...BOT_APPROVE().map(([v, l, d]) => h('label.kb-on', { title: d }, h('input', { type: 'radio', name: 'bot-ap', checked: approve === v, onchange: () => { approve = v; } }), h('span', null, l))));
-  const obs = h('input', { type: 'checkbox', checked: b.observe === true });
+  const obs = h('input', { type: 'checkbox', checked: b.observe === true, onchange: () => { chiefBox.hidden = !obs.checked; } });
+  // chefe de gabinete: quando ele aprende e quando ele aparece
+  const lat = h('input', { type: 'checkbox', checked: b.learnAfterTask !== false });
+  const brf = h('input', { type: 'checkbox', checked: b.brief !== false });
+  const brfT = h('input.input', { type: 'time', value: b.briefTime || '08:00', style: { maxWidth: '120px' } });
+  const tdy = h('input', { type: 'checkbox', checked: b.tidy !== false });
+  const chiefBox = h('div.bot-checks.col', { hidden: b.observe !== true },
+    h('label.kb-on', null, lat, h('span', null, L('Aprender logo depois de cada tarefa no chat (no máximo a cada 30 min)'))),
+    h('div.inline', { style: { alignItems: 'center', gap: '8px' } }, h('label.kb-on', null, brf, h('span', null, L('Resumo da manhã às'))), brfT),
+    h('label.kb-on', null, tdy, h('span', null, L('Faxina semanal dos cadernos (domingo, 20h)'))));
   // regras por ferramenta: valem mais que o modo de aprovação (só as que mudam algo)
   const RULE_GROUPS = [['write', L('Criar arquivos')], ['edit', L('Editar arquivos')], ['email', L('Email (enviar)')], ['shell', L('Rodar comandos')], ['browser', L('Navegador')], ['computer', L('Controlar o PC')], ['image', L('Imagens')], ['notebook', L('Caderno de notas')], ['artifact', L('Artefatos')]];
   const rules = { ...(b.rules || {}) };
@@ -956,7 +1223,7 @@ function botEditDialog(b0, tpl) {
       imgRow,
       h('details.bot-adv', null, h('summary', null, L('Mais opções'), h('span.muted', null, ' · ' + L('aprovação, limites, avisos, Telegram, encadear, modelo'))),
       row(L('O que cada ferramenta faz'), toolsHint, L('Os nomes reais, com uma frase do que cada uma faz. Use esses nomes na tarefa do robô.')),
-      row(L('Observador'), h('div.bot-checks', null, h('label.kb-on', null, obs, h('span', null, L('Observar os pedidos do usuário e aprender com eles')))), L('A cada vez que acorda, ele recebe o que o usuário pediu desde a última vez e anota o que vale guardar, repassando aos outros robôs.')),
+      row(L('Observador'), h('div', null, h('div.bot-checks', null, h('label.kb-on', null, obs, h('span', null, L('Observar os pedidos do usuário e aprender com eles')))), chiefBox), L('A cada vez que acorda, ele recebe o que o usuário pediu desde a última vez (com a resposta que estava na tela e as suas avaliações 👍/👎) e anota o que vale guardar, no caderno dele ou no do robô certo.')),
       row(L('Conectores'), mBox),
       row(L('Aprovação'), apBox),
       row(L('Regras por ferramenta'), rulesBox, L('Valem mais que o modo de aprovação: "Pode sozinho" nunca pergunta, "Pergunta antes" sempre pergunta.')),
@@ -984,7 +1251,7 @@ function botEditDialog(b0, tpl) {
           if (checks.some((c) => !['site', 'folder'].includes(c.type))) gset.add('monitor');
         }
         for (const g of Object.keys(rules)) if (!gset.has(g)) delete rules[g];
-        Object.assign(b, { name: nm, role: role.value.trim(), task: task.value.trim(), groups: [...gset], mcp: [...mset], approve, rules, observe: obs.checked, perDay: Math.max(0, Number(perDay.value) || 0), tokDay: Math.max(0, Number(tokDay.value) || 0) || undefined, onlyNews: onlyNews.checked || undefined, next: nextBot.value ? { bot: nextBot.value, when: nextWhen.value } : undefined, modelId: model.value || null, notify: ntf.checked, telegram: tgo.checked, tgTag: tgTag.value.trim().split(/[,\s]+/).filter(Boolean).map((t) => (t.startsWith('#') ? t : '#' + t).toLowerCase()).join(', ') || undefined, imageAi: gset.has('image') ? { ...imgCfg } : undefined });
+        Object.assign(b, { name: nm, role: role.value.trim(), task: task.value.trim(), groups: [...gset], mcp: [...mset], approve, rules, observe: obs.checked, learnAfterTask: obs.checked && !lat.checked ? false : undefined, brief: obs.checked && !brf.checked ? false : undefined, briefTime: obs.checked && brfT.value && brfT.value !== '08:00' ? brfT.value : undefined, tidy: obs.checked && !tdy.checked ? false : undefined, perDay: Math.max(0, Number(perDay.value) || 0), tokDay: Math.max(0, Number(tokDay.value) || 0) || undefined, onlyNews: onlyNews.checked || undefined, next: nextBot.value ? { bot: nextBot.value, when: nextWhen.value } : undefined, modelId: model.value || null, notify: ntf.checked, telegram: tgo.checked, tgTag: tgTag.value.trim().split(/[,\s]+/).filter(Boolean).map((t) => (t.startsWith('#') ? t : '#' + t).toLowerCase()).join(', ') || undefined, imageAi: gset.has('image') ? { ...imgCfg } : undefined });
         b.when = kind === 'manual' ? null : { kind, ...(kind === 'daily' || kind === 'weekly' ? { time: time.value || '08:00' } : {}), ...(kind === 'weekly' ? { days: [...days].sort() } : {}), ...(kind === 'hours' ? { every: Math.max(1, Math.min(720, Number(every.value) || 6)), from: b0?.when?.kind === 'hours' ? b0.when.from : Date.now() } : {}), ...(kind === 'email' ? { account: acct, filter: filter.value.trim(), every: Math.max(1, Math.min(60, Number(mins.value) || 2)) } : {}), ...(kind === 'watch' ? { checks: checks.map((c) => ({ ...c, target: String(c.target || '').trim(), ...(c.type === 'folder' ? { pattern: String(c.pattern || '').trim() } : {}) })) } : {}), ...(kind === 'taskdone' ? { project: tdProj || undefined } : {}), ...(kind === 'boot' ? { daily: bootDaily.checked } : {}) };
         const i = S.bots.findIndex((x) => x.id === b.id);
         if (i >= 0) S.bots[i] = b; else { S.bots.push(b); api("/api/nivel/sinal", { sinal: "robo" }).catch(() => {}); }

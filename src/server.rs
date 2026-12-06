@@ -125,6 +125,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/telegram/token", post(tg_token))
         .route("/api/telegram/remove", post(tg_remove))
         .route("/api/telegram/send", post(tg_send))
+        .route("/api/telegram/ask", post(tg_ask))
         .route("/api/telegram/test", post(tg_test))
         .route("/api/email/accounts", get(email_accounts))
         .route("/api/email/add", post(email_add))
@@ -1388,6 +1389,11 @@ async fn tg_remove(State(app): S) -> Res {
 }
 async fn tg_send(State(app): S, b: Bytes) -> Res {
     ok(crate::tg::send(&app, &body(&b)).await.map_err(bad)?)
+}
+async fn tg_ask(State(app): S, b: Bytes) -> Res {
+    let v = body(&b);
+    crate::tg::ask_rule(&app, v["key"].as_str().unwrap_or(""), v["text"].as_str().unwrap_or("")).await;
+    ok(json!({ "ok": true }))
 }
 async fn tg_test(State(app): S) -> Res {
     ok(crate::tg::test(&app).await.map_err(bad)?)

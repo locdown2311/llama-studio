@@ -1872,7 +1872,7 @@ function speakText(text, msg) {
 
 /** 👍/👎 numa resposta: fica na mensagem e entra no Desempenho dos modelos. */
 function rateMsg(conv, msg, v) {
-  msg.rating = msg.rating === v ? 0 : v;
+  msg.rating = msg.rating === v ? 0 : v; msg.rateTs = Date.now();
   saveConvs(); renderMessages(false);
   if (msg.rating) toast(msg.rating > 0 ? L('Obrigado! Isso entra no desempenho do modelo.') : L('Anotado. Diga na conversa o que faltou, que ele corrige.'));
 }
