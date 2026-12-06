@@ -328,9 +328,32 @@ async fn menu(app: &App, tok: &str, chat: &Value, st: &Map<String, Value>) {
     send_kb(app, tok, chat, &text, bot_buttons(&list, ""), None).await;
 }
 
-/// Qual robô recebe a mensagem (resposta a uma mensagem dele, ou "Nome: pedido"), e o texto sem o "Nome:".
+/// Robô com palavra-chave do Telegram ("#despesa") que aparece no texto ou na legenda da foto: o texto sem ela.
+fn by_tag(list: &[Value], text: &str) -> Option<(Value, String)> {
+    let low = text.to_lowercase();
+    for b in list {
+        for tag in b["tgTag"].as_str().unwrap_or("").split([',', ' ']).map(|t| t.trim().to_lowercase()).filter(|t| t.len() >= 2) {
+            let tag = if tag.starts_with('#') { tag } else { format!("#{tag}") };
+            // a tag inteira (não "#desp" dentro de "#despesas")
+            let hit = low.match_indices(&tag).find(|(i, _)| low[i + tag.len()..].chars().next().is_none_or(|c| !c.is_alphanumeric() && c != '_'));
+            if let Some((i, _)) = hit {
+                // índices do texto em minúsculas: só valem no original se o tamanho não mudou
+                let src: &str = if low.len() == text.len() { text } else { &low };
+                let rest = format!("{}{}", &src[..i], &src[i + tag.len()..]);
+                return Some((b.clone(), rest.split_whitespace().collect::<Vec<_>>().join(" ")));
+            }
+        }
+    }
+    None
+}
+
+/// Qual robô recebe a mensagem (resposta a uma mensagem dele, palavra-chave "#tag", ou "Nome: pedido"), e o
+/// texto sem o "Nome:" ou a tag.
 fn route(st: &Map<String, Value>, list: &[Value], msg: &Value) -> Option<(Value, String)> {
     let text = msg["text"].as_str().unwrap_or("").trim().to_string();
+    if let Some(hit) = by_tag(list, &text) {
+        return Some(hit);
+    }
     if let Some(r) = msg["reply_to_message"]["message_id"].as_i64() {
         let id = st.get("map").and_then(|m| m.as_array()).and_then(|m| m.iter().rev().find(|x| x[0].as_i64() == Some(r))).and_then(|x| x[1].as_str().map(String::from));
         if let Some(b) = id.and_then(|id| list.iter().find(|b| b["id"].as_str() == Some(&id))) {
@@ -513,7 +536,7 @@ async fn handle(app: &Arc<App>, tok: &str, msg: &Value) {
     if let Some((bot, ask)) = route(&st, &list, msg) {
         set_current(&mut st, &bot);
         save(app, &st);
-        if ask.is_empty() && msg["reply_to_message"].is_null() && !has_img {
+        if ask.is_empty() && msg["reply_to_message"].is_null() && !has_img && by_tag(&list, &text).is_none() {
             let _ = send_kb(app, tok, &chat, &LF!("Falando com {}. Mande o pedido.", "Talking to {}. Send your request.", bot_name(&bot)), json!({ "inline_keyboard": [[{ "text": L!("▶ Tarefa de sempre", "▶ Usual task"), "callback_data": format!("run:{}", bot["id"].as_str().unwrap_or("")) }]] }), None).await;
             return;
         }
@@ -566,6 +589,25 @@ async fn handle_cb(app: &Arc<App>, tok: &str, cq: &Value) {
         menu(app, tok, &chat, &st).await;
         return;
     }
+    // aprovação de um robô: Aprovar / Recusar
+    if let Some(rest) = data.strip_prefix("ap:") {
+        let (key, a) = rest.split_once(':').unwrap_or((rest, "deny"));
+        let id = st.get_mut("aps").and_then(|p| p.as_object_mut()).and_then(|p| p.remove(key));
+        save(app, &st);
+        let orig = cq["message"]["text"].as_str().unwrap_or("").to_string();
+        let tail = match (&id, a) {
+            (None, _) => L!("Esse pedido já foi respondido (ou a tarefa parou).", "This request was already answered (or the task stopped).").to_string(),
+            (Some(_), "allow") => L!("✅ Aprovado", "✅ Approved").to_string(),
+            _ => L!("⛔ Recusado", "⛔ Refused").to_string(),
+        };
+        if let Some(id) = id.as_ref().and_then(|v| v.as_str()) {
+            crate::jobs::answer(json!({ "id": id, "a": if a == "allow" { "allow" } else { "deny" } }));
+        }
+        if let Some(m) = mid {
+            let _ = call(app, tok, "editMessageText", json!({ "chat_id": chat, "message_id": m, "text": format!("{orig}\n\n{tail}") }), 10).await;
+        }
+        return;
+    }
     if let Some(id) = data.strip_prefix("run:") {
         let Some(bot) = find(id) else { return };
         set_current(&mut st, &bot);
@@ -590,6 +632,30 @@ async fn handle_cb(app: &Arc<App>, tok: &str, cq: &Value) {
             }
         }
     }
+}
+
+/// Um robô (tarefa em segundo plano) parou pedindo permissão: a pergunta vai para o Telegram com botões.
+pub async fn ask_approval(app: &App, title: &str, tool: &str, what: &str, call_id: &str) {
+    let Some(tok) = token(app) else { return };
+    let mut st = load(app);
+    let Some(chat) = st.get("chat").filter(|c| !c.is_null()).cloned() else { return };
+    // o id da chamada pode passar dos 64 bytes do botão: guarda numa chave curta
+    let key = format!("{:x}", crate::app::now_ms() as u64 % 0xffff_ffff);
+    let mut aps = st.get("aps").and_then(|p| p.as_object().cloned()).unwrap_or_default();
+    if aps.values().any(|v| v.as_str() == Some(call_id)) {
+        return;
+    }
+    aps.insert(key.clone(), json!(call_id));
+    while aps.len() > 50 {
+        let k = aps.keys().next().cloned().unwrap_or_default();
+        aps.remove(&k);
+    }
+    st.insert("aps".into(), Value::Object(aps));
+    save(app, &st);
+    let what: String = what.chars().take(700).collect();
+    let text = LF!("🔐 {title} pede permissão\n\n{tool}{}", "🔐 {title} asks for permission\n\n{tool}{}", if what.is_empty() { String::new() } else { format!("\n{what}") });
+    let kb = json!({ "inline_keyboard": [[{ "text": L!("✅ Aprovar", "✅ Approve"), "callback_data": format!("ap:{key}:allow") }, { "text": L!("⛔ Recusar", "⛔ Refuse"), "callback_data": format!("ap:{key}:deny") }]] });
+    let _ = send_kb(app, &tok, &chat, &text, kb, None).await;
 }
 
 pub async fn run(app: Arc<App>) {
@@ -642,6 +708,17 @@ pub async fn run(app: Arc<App>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn palavra_chave() {
+        let list = vec![json!({"id": "a", "name": "Despesas", "tgTag": "#despesa"}), json!({"id": "b", "name": "Outro", "tgTag": "nota, recibo"})];
+        let (b, rest) = by_tag(&list, "almoço 32 reais #Despesa").unwrap();
+        assert_eq!((b["id"].as_str(), rest.as_str()), (Some("a"), "almoço 32 reais"));
+        assert_eq!(by_tag(&list, "#recibo").unwrap().0["id"], "b");
+        // só a tag inteira
+        assert!(by_tag(&list, "#despesas do mês").is_none());
+        assert!(by_tag(&list, "despesa sem tag").is_none());
+    }
 
     #[test]
     fn pedacos() {

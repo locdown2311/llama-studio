@@ -248,12 +248,13 @@ const WATCH_TYPES = () => [
   ['mem', L('Memória alta'), L('programa (ou vazio)'), 90, L('% do PC, ou MB do programa'), false],
   ['disk', L('Disco quase cheio'), L('disco (ex.: C:)'), 10, L('GB livres'), true],
   ['site', L('Site fora do ar'), 'https://…', null, '', true],
+  ['folder', L('Arquivo novo numa pasta'), L('pasta (ex.: C:\\Users\\você\\Downloads)'), null, '', true],
 ];
 
 function describeWatch(w) {
   const cs = (w.checks || []).map((c) => {
     const t = WATCH_TYPES().find((x) => x[0] === c.type);
-    return t ? (t[1] + (c.target ? ': ' + c.target : '')) : c.type;
+    return t ? (t[1] + (c.target ? ': ' + c.target : '') + (c.type === 'folder' && c.pattern ? ` (${c.pattern})` : '')) : c.type;
   });
   return cs.length ? cs.join(' · ') : L('Quando algo acontecer');
 }
@@ -351,6 +352,22 @@ function quietNow() {
   if (f === t) return false;
   const n = new Date().getHours() * 60 + new Date().getMinutes();
   return f < t ? n >= f && n < t : n >= f || n < t;
+}
+
+/** Robôs "Ao terminar uma tarefa": uma conversa sua (não de robô, não agendada) acabou de responder. */
+function botsAfterTask(conv) {
+  if (EXECUTOR || conv.botId || conv.schedId || conv.coord) return;
+  const last = conv.messages.at(-1);
+  if (!last || last.role !== 'assistant' || last.tool_calls?.length) return;
+  const text = splitThink(String(last.content || '')).text.trim();
+  if (!text) return;
+  for (const b of S.bots || []) {
+    if (b.on === false || b.when?.kind !== 'taskdone') continue;
+    if (b.when.project && b.when.project !== conv.projectId) continue;
+    const ws = wsOf(conv) || '';
+    const extra = L('Uma tarefa do usuário acabou de terminar no chat:\n- Título: {0}\n- Pasta: {1}\n- Fim da resposta:\n{2}', conv.title || '', ws || L('(nenhuma)'), clipText(text, 3000));
+    api('/api/schedules/run', { id: 'bot-' + b.id, extra }).catch(() => {});
+  }
 }
 
 function botAfterRun(conv) {
@@ -498,7 +515,7 @@ function botStatus(b) {
   const c = botConv(b);
   if (b.on === false) return ['off', L('desligado')];
   if (c && (running(c) || c.bg)) return ['run', L('trabalhando')];
-  return ['idle', b.when?.kind === 'email' ? L('vigiando o email') : b.when?.kind === 'watch' ? L('vigiando') : b.when ? L('esperando') : L('manual')];
+  return ['idle', b.when?.kind === 'email' ? L('vigiando o email') : b.when?.kind === 'watch' ? L('vigiando') : b.when?.kind === 'taskdone' ? L('esperando uma tarefa terminar') : b.when?.kind === 'boot' ? L('roda ao ligar o PC') : b.when ? L('esperando') : L('manual')];
 }
 
 function botList() {
@@ -608,12 +625,13 @@ function botEditDialog(b0, tpl) {
       const sel = h('select.input', { style: { maxWidth: '230px' }, onchange: (e) => { c.type = e.target.value; const nt = WATCH_TYPES().find((x) => x[0] === c.type); if (nt[3] != null) c.limit = nt[3]; else delete c.limit; drawWhen(); } }, ...WATCH_TYPES().map(([v, l]) => h('option', { value: v, selected: v === c.type }, l)));
       const tg = t[2] ? h('input.input', { value: c.target || '', placeholder: t[2], oninput: (e) => { c.target = e.target.value; } }) : null;
       const lim = t[3] != null ? h('input.input', { type: 'number', min: 0, value: c.limit ?? t[3], style: { maxWidth: '80px' }, title: t[4], oninput: (e) => { c.limit = Number(e.target.value); } }) : null;
-      return h('div.watch-row', null, sel, tg, lim, lim ? h('span.muted.small', null, t[4]) : null,
+      const pat = c.type === 'folder' ? h('input.input', { value: c.pattern || '', placeholder: L('tipos (ex.: pdf, jpg) ou vazio'), style: { maxWidth: '170px' }, oninput: (e) => { c.pattern = e.target.value; } }) : null;
+      return h('div.watch-row', null, sel, tg, pat, lim, lim ? h('span.muted.small', null, t[4]) : null,
         h('button.icon-btn.sm', { type: 'button', title: L('Remover'), 'aria-label': L('Remover'), onclick: () => { checks.splice(i, 1); drawWhen(); } }, ic('x')));
     });
     return h('div.watch-list', null, ...rows,
       h('button.btn.sm', { type: 'button', onclick: () => { checks.push({ type: 'proc_stop', target: '' }); drawWhen(); } }, ic('plus'), L('Condição')),
-      h('small.muted', null, L('O studio confere isso a cada 15 segundos (sites a cada minuto), sem usar o modelo. O robô só acorda quando uma condição passa a valer, e no máximo uma vez a cada 30 minutos por condição. Programas: use o nome do processo (obs64, chrome, steam).')));
+      h('small.muted', null, L('O studio confere isso a cada 15 segundos (sites a cada minuto), sem usar o modelo. O robô só acorda quando uma condição passa a valer, e no máximo uma vez a cada 30 minutos por condição. Programas: use o nome do processo (obs64, chrome, steam). Pastas: o robô acorda a cada arquivo novo ou alterado (os que chegam juntos vêm num aviso só), com o caminho de cada um.')));
   };
   const drawWhen = () => {
     whenBox.replaceChildren();
@@ -630,11 +648,25 @@ function botEditDialog(b0, tpl) {
         h('small.muted', null, L('Ele só acorda quando chega email novo que passe no filtro (remetente ou assunto contém um dos termos). Sem email novo, não gasta nada.')));
       return;
     }
+    if (kind === 'taskdone') {
+      whenBox.append(h('div.inline', null, h('span', null, L('de')), projSel),
+        h('small.muted', null, L('Quando uma tarefa sua no chat termina (sem erro), o robô acorda com o título, a pasta e o fim da resposta. Não vale para as conversas dos robôs.')));
+      return;
+    }
+    if (kind === 'boot') {
+      whenBox.append(h('label.kb-on', null, bootDaily, h('span', null, L('Só a primeira vez no dia'))),
+        h('small.muted', null, L('Roda um minuto depois de o studio abrir (com o Windows, se ele inicia junto). Bom para o resumo do dia.')));
+      return;
+    }
     if (kind === 'daily') whenBox.append(h('div.inline', null, h('span', null, L('às')), time));
     if (kind === 'weekly') whenBox.append(dayBox, h('div.inline', null, h('span', null, L('às')), time));
     if (kind === 'hours') whenBox.append(h('div.inline', null, h('span', null, L('a cada')), every, h('span', null, L('horas'))));
   };
-  const seg = h('div.seg', null, [['manual', L('Só quando eu chamar')], ['daily', L('Todo dia')], ['weekly', L('Dias da semana')], ['hours', L('A cada N horas')], ['email', L('Quando chegar email')], ['watch', L('Quando algo acontecer')]].map(([v, l]) => h('button', { type: 'button', class: kind === v ? 'on' : '', onclick: (e) => { kind = v; e.currentTarget.parentElement.querySelectorAll('button').forEach((x) => x.classList.remove('on')); e.currentTarget.classList.add('on'); drawWhen(); drawRules(); } }, l)));
+  // ao terminar uma tarefa: de qualquer conversa ou só de um projeto
+  let tdProj = b.when?.kind === 'taskdone' ? b.when.project || '' : '';
+  const projSel = h('select.input', { style: { maxWidth: '260px' }, onchange: (e) => { tdProj = e.target.value; } }, h('option', { value: '' }, L('qualquer conversa')), ...(S.projects || []).map((p) => h('option', { value: p.id, selected: p.id === tdProj }, L('projeto {0}', p.name))));
+  const bootDaily = h('input', { type: 'checkbox', checked: b.when?.kind === 'boot' ? b.when.daily !== false : true });
+  const seg = h('div.seg.wrap', null, [['manual', L('Só quando eu chamar')], ['daily', L('Todo dia')], ['weekly', L('Dias da semana')], ['hours', L('A cada N horas')], ['email', L('Quando chegar email')], ['watch', L('Quando algo acontecer')], ['taskdone', L('Ao terminar uma tarefa')], ['boot', L('Ao ligar o PC')]].map(([v, l]) => h('button', { type: 'button', class: kind === v ? 'on' : '', onclick: (e) => { kind = v; e.currentTarget.parentElement.querySelectorAll('button').forEach((x) => x.classList.remove('on')); e.currentTarget.classList.add('on'); drawWhen(); drawRules(); } }, l)));
   drawWhen();
   if (!S.emailAccounts) loadEmailAccounts().then(() => { if (kind === 'email') drawWhen(); });
   // ferramentas e conectores
@@ -679,6 +711,7 @@ function botEditDialog(b0, tpl) {
   const ntf = h('input', { type: 'checkbox', checked: b.notify !== false });
   const tgo = h('input', { type: 'checkbox', checked: b.telegram !== false });
   const avisos = h('div.bot-checks', null, h('label.kb-on', null, ntf, h('span', null, L('Notificação do Windows com som'))), h('label.kb-on', null, tgo, h('span', null, L('Mandar no Telegram (se estiver ligado)'))));
+  const tgTag = h('input.input', { value: b.tgTag || '', placeholder: L('#despesa'), style: { maxWidth: '220px' } });
   const def = b.modelId || convModel(null)?.id;
   const model = h('select.input', null, ...S.models.models.map((x) => h('option', { value: x.id, selected: x.id === def }, x.name || x.model)));
   const row = (label, el, hint) => h('div.field', null, h('label', null, label), el, hint ? h('small', null, hint) : null);
@@ -697,6 +730,7 @@ function botEditDialog(b0, tpl) {
       row(L('Aprovação'), apBox),
       row(L('Regras por ferramenta'), rulesBox, L('Valem mais que o modo de aprovação: "Pode sozinho" nunca pergunta, "Pergunta antes" sempre pergunta.')),
       row(L('Avisos quando terminar'), avisos),
+      row(L('Palavra-chave no Telegram'), tgTag, L('Mensagem ou foto com essa palavra (ex.: "almoço 32 reais #despesa") vai direto para este robô, sem escolher no menu. Separe várias com vírgula.')),
       row(L('Limite por dia'), perDay, L('Execuções por dia (as suas e as do horário). 0 = sem limite.')),
       row(L('Modelo'), model)),
     foot: [
@@ -711,13 +745,14 @@ function botEditDialog(b0, tpl) {
         }
         if (kind === 'watch') {
           const ok = checks.filter((c) => { const t = WATCH_TYPES().find((x) => x[0] === c.type); return t && (!t[5] || String(c.target || '').trim()); });
+          if (ok.some((c) => c.type === 'folder')) for (const g of ['read']) gset.add(g);
           if (!ok.length) { toast(L('Escreva pelo menos uma condição completa (o programa, o disco ou o site).'), 'err'); return; }
           checks.splice(0, checks.length, ...ok);
-          if (checks.some((c) => c.type !== 'site')) gset.add('monitor');
+          if (checks.some((c) => !['site', 'folder'].includes(c.type))) gset.add('monitor');
         }
         for (const g of Object.keys(rules)) if (!gset.has(g)) delete rules[g];
-        Object.assign(b, { name: nm, role: role.value.trim(), task: task.value.trim(), groups: [...gset], mcp: [...mset], approve, rules, observe: obs.checked, perDay: Math.max(0, Number(perDay.value) || 0), modelId: model.value || null, notify: ntf.checked, telegram: tgo.checked, imageAi: gset.has('image') ? { ...imgCfg } : undefined });
-        b.when = kind === 'manual' ? null : { kind, ...(kind === 'daily' || kind === 'weekly' ? { time: time.value || '08:00' } : {}), ...(kind === 'weekly' ? { days: [...days].sort() } : {}), ...(kind === 'hours' ? { every: Math.max(1, Math.min(720, Number(every.value) || 6)), from: b0?.when?.kind === 'hours' ? b0.when.from : Date.now() } : {}), ...(kind === 'email' ? { account: acct, filter: filter.value.trim(), every: Math.max(1, Math.min(60, Number(mins.value) || 2)) } : {}), ...(kind === 'watch' ? { checks: checks.map((c) => ({ ...c, target: String(c.target || '').trim() })) } : {}) };
+        Object.assign(b, { name: nm, role: role.value.trim(), task: task.value.trim(), groups: [...gset], mcp: [...mset], approve, rules, observe: obs.checked, perDay: Math.max(0, Number(perDay.value) || 0), modelId: model.value || null, notify: ntf.checked, telegram: tgo.checked, tgTag: tgTag.value.trim().split(/[,\s]+/).filter(Boolean).map((t) => (t.startsWith('#') ? t : '#' + t).toLowerCase()).join(', ') || undefined, imageAi: gset.has('image') ? { ...imgCfg } : undefined });
+        b.when = kind === 'manual' ? null : { kind, ...(kind === 'daily' || kind === 'weekly' ? { time: time.value || '08:00' } : {}), ...(kind === 'weekly' ? { days: [...days].sort() } : {}), ...(kind === 'hours' ? { every: Math.max(1, Math.min(720, Number(every.value) || 6)), from: b0?.when?.kind === 'hours' ? b0.when.from : Date.now() } : {}), ...(kind === 'email' ? { account: acct, filter: filter.value.trim(), every: Math.max(1, Math.min(60, Number(mins.value) || 2)) } : {}), ...(kind === 'watch' ? { checks: checks.map((c) => ({ ...c, target: String(c.target || '').trim(), ...(c.type === 'folder' ? { pattern: String(c.pattern || '').trim() } : {}) })) } : {}), ...(kind === 'taskdone' ? { project: tdProj || undefined } : {}), ...(kind === 'boot' ? { daily: bootDaily.checked } : {}) };
         const i = S.bots.findIndex((x) => x.id === b.id);
         if (i >= 0) S.bots[i] = b; else { S.bots.push(b); api("/api/nivel/sinal", { sinal: "robo" }).catch(() => {}); }
         const c = ensureBotConv(b);

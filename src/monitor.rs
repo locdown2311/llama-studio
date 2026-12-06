@@ -13,6 +13,8 @@
 //! - mem: memória do programa `target` acima de `limit` MB, ou do PC acima de `limit` % se vazio, por `mins` min
 //! - disk: espaço livre do disco `target` (C:, /) abaixo de `limit` GB
 //! - site: o site `target` não respondeu (erro ou demora > 20 s) duas vezes seguidas; avisa também quando volta
+//! - folder: arquivo novo ou alterado na pasta `target` (só o primeiro nível; `pattern`: "*.pdf, *.jpg");
+//!   espera o arquivo parar de crescer e junta o que chegou na mesma olhada num aviso só
 
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -236,6 +238,59 @@ fn eval(c: &Value, st: &mut CheckState, snap: &Snap, t: u64, site_ok: Option<(bo
     Some(text)
 }
 
+/// Pasta vigiada: os arquivos já vistos (caminho → (modificado em ms, tamanho)).
+#[derive(Default)]
+struct FolderState {
+    known: HashMap<String, (u64, u64)>,
+    primed: bool,
+}
+
+/// O nome passa no filtro ("*.pdf, *.jpg", "pdf jpg" ou vazio = tudo)? Ignora temporários de download e do Office.
+fn folder_match(name: &str, pattern: &str) -> bool {
+    let low = name.to_lowercase();
+    if low.starts_with('.') || low.starts_with("~$") || [".tmp", ".crdownload", ".part", ".partial", ".download"].iter().any(|x| low.ends_with(x)) {
+        return false;
+    }
+    let pats: Vec<String> = pattern.split([',', ';', ' ']).map(|p| p.trim().trim_start_matches('*').trim_start_matches('.').to_lowercase()).filter(|p| !p.is_empty()).collect();
+    pats.is_empty() || pats.iter().any(|p| low.ends_with(&format!(".{p}")) || low == *p)
+}
+
+/// Olha a pasta: devolve os arquivos novos ou alterados desde a última olhada (já parados há 4 s). A primeira
+/// olhada só aprende o que existe.
+fn scan_folder(dir: &str, pattern: &str, st: &mut FolderState, t: u64) -> Vec<(String, u64)> {
+    let Ok(rd) = std::fs::read_dir(dir) else { return vec![] };
+    let mut out = vec![];
+    let mut seen = HashSet::new();
+    for e in rd.flatten().take(5000) {
+        let Ok(md) = e.metadata() else { continue };
+        if !md.is_file() {
+            continue;
+        }
+        let name = e.file_name().to_string_lossy().to_string();
+        if !folder_match(&name, pattern) {
+            continue;
+        }
+        let path = e.path().to_string_lossy().to_string();
+        let mt = md.modified().ok().and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64).unwrap_or(0);
+        seen.insert(path.clone());
+        let cur = (mt, md.len());
+        if st.known.get(&path) == Some(&cur) {
+            continue;
+        }
+        // ainda sendo gravado (download, cópia): fica para a próxima olhada
+        if st.primed && t < mt + 4000 {
+            continue;
+        }
+        st.known.insert(path.clone(), cur);
+        if st.primed {
+            out.push((path, md.len()));
+        }
+    }
+    st.known.retain(|k, _| seen.contains(k));
+    st.primed = true;
+    out
+}
+
 async fn check_site(app: &App, url: &str) -> (bool, String) {
     let url = if url.starts_with("http") { url.to_string() } else { format!("https://{url}") };
     let t0 = std::time::Instant::now();
@@ -255,6 +310,7 @@ pub async fn run(app: Arc<App>) {
     tokio::time::sleep(Duration::from_secs(20)).await;
     let mut probe = Probe::new();
     let mut states: HashMap<String, CheckState> = HashMap::new();
+    let mut folders: HashMap<String, FolderState> = HashMap::new();
     loop {
         let scheds = watch_schedules(&app);
         if !scheds.is_empty() {
@@ -274,6 +330,26 @@ pub async fn run(app: Arc<App>) {
                     for (i, c) in checks.iter().enumerate() {
                         // a chave muda se a condição mudar: estado novo
                         let key = format!("{sid}|{i}|{}|{}|{}", c["type"], c["target"], c["limit"]);
+                        if c["type"].as_str() == Some("folder") {
+                            let fkey = format!("{key}|{}", c["pattern"]);
+                            let dir = c["target"].as_str().unwrap_or("").trim().to_string();
+                            let pat = c["pattern"].as_str().unwrap_or("").to_string();
+                            let mut fs = folders.remove(&fkey).unwrap_or_default();
+                            let (fs2, new) = tokio::task::spawn_blocking(move || {
+                                let n = scan_folder(&dir, &pat, &mut fs, now());
+                                (fs, n)
+                            })
+                            .await
+                            .unwrap_or_default();
+                            folders.insert(fkey, fs2);
+                            if !new.is_empty() {
+                                let dir = c["target"].as_str().unwrap_or("").trim();
+                                let list = new.iter().take(20).map(|(p, sz)| format!("  - {p} ({})", if *sz >= 1_000_000 { mb(*sz) } else { format!("{} KB", sz / 1000) })).collect::<Vec<_>>().join("\n");
+                                let more = if new.len() > 20 { LF!("\n  (e mais {})", "\n  (and {} more)", new.len() - 20) } else { String::new() };
+                                events.push(LF!("Arquivo(s) novo(s) ou alterado(s) na pasta {dir}:\n{list}{more}", "New or changed file(s) in the folder {dir}:\n{list}{more}"));
+                            }
+                            continue;
+                        }
                         let mut st = states.remove(&key).unwrap_or_default();
                         let site = if c["type"].as_str() == Some("site") {
                             if t >= st.last_site + 60_000 {
@@ -310,9 +386,11 @@ pub async fn run(app: Arc<App>) {
                 // condições de tarefas que sumiram
                 let ids: HashSet<String> = scheds.iter().filter_map(|s| s["id"].as_str().map(|x| format!("{x}|"))).collect();
                 states.retain(|k, _| ids.iter().any(|p| k.starts_with(p.as_str())));
+                folders.retain(|k, _| ids.iter().any(|p| k.starts_with(p.as_str())));
             }
         } else {
             states.clear();
+            folders.clear();
         }
         tokio::time::sleep(Duration::from_secs(15)).await;
     }
@@ -421,5 +499,32 @@ mod tests {
         assert!(eval(&c, &mut st, &snap(&[]), 1, bad()).is_some());
         assert!(eval(&c, &mut st, &snap(&[]), 2, bad()).is_none());
         assert!(eval(&c, &mut st, &snap(&[]), 3, Some((true, String::new()))).unwrap().contains("vol") || true);
+    }
+
+    #[test]
+    fn pasta_vigiada() {
+        let dir = std::env::temp_dir().join(format!("vigia-pasta-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("antiga.pdf"), b"x").unwrap();
+        let d = dir.to_string_lossy().to_string();
+        let mut st = FolderState::default();
+        let t = now() + 10_000;
+        // primeira olhada: só aprende
+        assert!(scan_folder(&d, "*.pdf, jpg", &mut st, t).is_empty());
+        std::fs::write(dir.join("nova.pdf"), b"abc").unwrap();
+        std::fs::write(dir.join("foto.JPG"), b"abc").unwrap();
+        std::fs::write(dir.join("nota.txt"), b"abc").unwrap();
+        std::fs::write(dir.join("baixando.pdf.crdownload"), b"abc").unwrap();
+        let mut got: Vec<String> = scan_folder(&d, "*.pdf, jpg", &mut st, t).into_iter().map(|(p, _)| std::path::Path::new(&p).file_name().unwrap().to_string_lossy().to_string()).collect();
+        got.sort();
+        assert_eq!(got, vec!["foto.JPG", "nova.pdf"]);
+        // nada mudou: nada novo
+        assert!(scan_folder(&d, "*.pdf, jpg", &mut st, t).is_empty());
+        // arquivo ainda sendo gravado (modificado agora, olhada logo depois): espera
+        std::fs::write(dir.join("grande.pdf"), b"abcd").unwrap();
+        assert!(scan_folder(&d, "pdf", &mut st, now()).is_empty());
+        assert_eq!(scan_folder(&d, "pdf", &mut st, now() + 10_000).len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

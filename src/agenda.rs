@@ -60,8 +60,9 @@ pub fn next_after(s: &Value, after: u64) -> Option<u64> {
     let to_local = |utc: u64| (utc as i64 - tz * 60_000).max(0) as u64;
     let to_utc = |local: u64| (local as i64 + tz * 60_000).max(0) as u64;
     match kind {
-        // acorda quando chega email (email.rs), não por horário
-        "email" | "watch" => None,
+        // acordam por evento, não por horário: email (email.rs), vigia e pasta (monitor.rs), tarefa do chat
+        // terminada (a interface chama), ao ligar o PC (tick, abaixo)
+        "email" | "watch" | "taskdone" | "boot" => None,
         "once" => {
             let at = w["at"].as_u64()?;
             (at > after).then_some(at)
@@ -276,9 +277,35 @@ pub fn state(app: &App) -> Value {
     Value::Object(out)
 }
 
-pub fn run_now(app: &App, id: &str) -> Result<Value, String> {
-    let s = schedules(app).into_iter().find(|s| s["id"].as_str() == Some(id)).ok_or(L!("Tarefa não encontrada.", "Task not found."))?;
+/// "Rodar agora" e os gatilhos que vêm da interface (tarefa do chat terminada): `extra` vai no fim do pedido.
+pub fn run_now(app: &App, id: &str, extra: &str) -> Result<Value, String> {
+    let mut s = schedules(app).into_iter().find(|s| s["id"].as_str() == Some(id)).ok_or(L!("Tarefa não encontrada.", "Task not found."))?;
+    if !extra.trim().is_empty() {
+        let p = s["prompt"].as_str().unwrap_or("").trim().to_string();
+        s["prompt"] = json!(format!("{p}\n\n{}", extra.trim()));
+    }
     fire_and_record(app, &s).map(|cid| json!({ "conv": cid }))
+}
+
+/// Quando este processo do studio começou (gatilho "ao ligar o PC": o studio abre com o Windows).
+fn started_at() -> u64 {
+    static T: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *T.get_or_init(now)
+}
+
+/// Gatilho "ao ligar o PC": roda uma vez por abertura do studio; com `daily`, só na primeira do dia (local).
+fn boot_due(s: &Value, e: &Value, t: u64) -> bool {
+    if e["bootAt"].as_u64() == Some(started_at()) {
+        return false;
+    }
+    if s["when"]["daily"].as_bool() == Some(true) {
+        let tz = s["when"]["tz"].as_i64().unwrap_or(0).clamp(-14 * 60, 14 * 60);
+        let day = |ms: u64| (ms as i64 - tz * 60_000).max(0) as u64 / DAY;
+        if e["last"].as_u64().is_some_and(|l| day(l) == day(t)) {
+            return false;
+        }
+    }
+    true
 }
 
 /// Roda e anota a última execução (botão "rodar agora" e o gatilho de email).
@@ -306,8 +333,27 @@ fn tick(app: &App) -> Vec<(String, String)> {
         if s["on"].as_bool() == Some(false) {
             continue;
         }
-        let key = when_key(s);
         let e = st.entry(id.to_string()).or_insert(json!({}));
+        // ao ligar o PC: um minuto depois de o studio abrir (o executor e a rede já subiram)
+        if s["when"]["kind"].as_str() == Some("boot") {
+            if t >= started_at() + 60_000 && boot_due(s, e, t) {
+                e["bootAt"] = json!(started_at());
+                match fire(app, s) {
+                    Ok(cid) => {
+                        e["lastConv"] = json!(cid);
+                        e["lastError"] = Value::Null;
+                    }
+                    Err(err) => {
+                        e["lastError"] = json!(err);
+                        errors.push((s["name"].as_str().unwrap_or("").to_string(), err));
+                    }
+                }
+                e["last"] = json!(t);
+                changed = true;
+            }
+            continue;
+        }
+        let key = when_key(s);
         // nova ou com o horário mudado: só marca a próxima (não roda na hora de salvar)
         if e["key"].as_str() != Some(&key) {
             e["key"] = json!(key);
@@ -389,6 +435,20 @@ mod tests {
         let o = json!({"when": {"kind": "once", "at": T + 100}});
         assert_eq!(next_after(&o, T), Some(T + 100));
         assert_eq!(next_after(&o, T + 200), None);
+    }
+
+    #[test]
+    fn ao_ligar_o_pc() {
+        let s = json!({"when": {"kind": "boot", "tz": 180}});
+        assert_eq!(next_after(&s, T), None);
+        // nunca rodou nesta abertura: roda
+        assert!(boot_due(&s, &json!({}), T));
+        // já rodou nesta abertura: não
+        assert!(!boot_due(&s, &json!({"bootAt": started_at()}), T));
+        // "só a primeira do dia": rodou hoje (outra abertura) não roda; ontem, roda
+        let d = json!({"when": {"kind": "boot", "tz": 180, "daily": true}});
+        assert!(!boot_due(&d, &json!({"bootAt": 1, "last": T - 3_600_000}), T));
+        assert!(boot_due(&d, &json!({"bootAt": 1, "last": T - DAY}), T));
     }
 
     #[test]

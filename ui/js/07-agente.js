@@ -989,6 +989,7 @@ async function runAgent(conv) {
     try { if (!ac.signal.aborted) manualAfterTurn(conv); } catch { /* aprender é extra */ }
     try { specAfterTurn(conv); } catch { /* idem */ }
     try { if (conv.botId && !ac.signal.aborted) botAfterRun(conv); } catch { /* aviso é extra */ }
+    try { if (!ac.signal.aborted) botsAfterTask(conv); } catch { /* gatilho é extra */ }
     // parada forçada: a conversa já foi liberada (e talvez já tenha outra resposta rodando)
     if (!ac.dead) finishRun(conv, ac);
     // meta: nesta tela, a próxima rodada vem daqui; no executor, quem encadeia é o executorRun
@@ -1473,6 +1474,16 @@ const EXEC = { running: new Map(), asked: new Set(), tick: 0 };
 function execJobOf(convId) { return EXEC.running.get(convId)?.job || null; }
 
 /** De qual conversa é este pedido de permissão / pergunta (id da chamada de ferramenta). */
+/** O que o agente quer fazer (para aprovar pelo Telegram): a ferramenta e um resumo dos argumentos. */
+function approvalInfo(cid, id) {
+  const c = S.convs.find((x) => x.id === cid);
+  const tc = c?.messages.flatMap((m) => m.tool_calls || []).find((t) => t.id === id);
+  if (!tc) return { call: id };
+  const a = parseArgs(tc.function.arguments) || {};
+  const what = Object.entries(a).filter(([k]) => !k.startsWith('_')).map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`).join('\n').slice(0, 700);
+  return { call: id, tool: tc.function.name, what };
+}
+
 function execConvOfCall(id) {
   for (const cid of EXEC.running.keys()) {
     const c = S.convs.find((x) => x.id === cid);
@@ -1555,8 +1566,9 @@ function execTick() {
     // o agente parou esperando uma permissão ou uma resposta: avisa o celular
     for (const k of [...S.approvals.keys()].filter((k) => !EXEC.asked.has(k))) {
       EXEC.asked.add(k);
-      const job = execJobOf(execConvOfCall(k));
-      if (job) api('/api/jobs/ask', S.questions.has(k) ? { job: job.id, kind: 'question', text: S.questions.get(k) } : { job: job.id }).catch(() => {});
+      const cid = execConvOfCall(k);
+      const job = execJobOf(cid);
+      if (job) api('/api/jobs/ask', S.questions.has(k) ? { job: job.id, kind: 'question', text: S.questions.get(k) } : { job: job.id, ...approvalInfo(cid, k) }).catch(() => {});
     }
     let r; try { r = await api('/api/jobs/answers'); } catch { return; }
     for (const x of r.answers || []) {

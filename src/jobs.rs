@@ -351,6 +351,12 @@ pub async fn ask(app: Arc<App>, v: &Value) {
         s.jobs.iter().find(|j| j.id == id).map(|j| (j.title.clone(), j.conv.clone()))
     };
     let Some((title, conv)) = found else { return };
+    // pedido de permissão com a chamada: vai para o Telegram com Aprovar / Recusar (cada chamada uma vez)
+    if let Some(call) = v["call"].as_str().filter(|c| !c.is_empty()) {
+        if v["kind"].as_str() != Some("question") && crate::tg::connected(&app) {
+            crate::tg::ask_approval(&app, &title, v["tool"].as_str().unwrap_or(""), v["what"].as_str().unwrap_or(""), call).await;
+        }
+    }
     static LAST: OnceLock<Mutex<std::collections::HashMap<String, Instant>>> = OnceLock::new();
     {
         let mut m = LAST.get_or_init(Default::default).lock().unwrap();

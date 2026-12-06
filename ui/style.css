@@ -3426,3 +3426,4 @@ body.frameless .ws-head { padding-right: 124px; }
 .lim-warn[hidden] { display: none; }
 .lim-warn.full, .lim-warn.refused { background: color-mix(in srgb, #dc4a3d 12%, var(--card)); color: color-mix(in srgb, #9b2c2c 85%, var(--text)); }
 .lim-warn svg { width: 14px; height: 14px; flex: none; margin-top: 2px; }
+.seg.wrap { flex-wrap: wrap; }
