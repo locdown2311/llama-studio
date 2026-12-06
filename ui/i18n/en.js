@@ -4120,4 +4120,6 @@ const I18N_EN = {
   "Resposta enviada para {0}.": "Answer sent to {0}.",
   "Não consegui entregar a resposta a {0}: ele ficou ocupado por 10 minutos.": "Couldn't deliver the answer to {0}: they stayed busy for 10 minutes.",
   "({0} quadros da gravação apagados depois de olhados.)": "({0} recording frames deleted after being looked at.)",
+  "Abrir no painel de arquivos": "Open in the files panel",
+  "Visualizar aqui": "View here",
 };
