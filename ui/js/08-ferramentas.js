@@ -53,7 +53,7 @@ function enableTools(tctx, args) {
   conv.auto = auto;
   // o pedido que precisou disso fica marcado (o chip "Ativado" mostra o que entrou)
   const msg = [...conv.messages].reverse().find((m) => m.role === 'user');
-  if (msg) msg.auto = { ...(msg.auto || {}), ...added, ...(msg.auto?.undone ? {} : {}) };
+  if (msg) msg.auto = { ...(msg.auto && typeof msg.auto === 'object' ? msg.auto : {}), ...added, ...(msg.auto?.undone ? {} : {}) };
   saveConvs();
   const names = [
     ...added.groups.map((g) => TOOL_INFO[g]?.short || TOOL_INFO[g]?.title || g),

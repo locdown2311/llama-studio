@@ -283,7 +283,7 @@ async function autoRoute(conv, msg) {
   msg.auto = added;
 }
 function undoAuto(conv, msg) {
-  const a = msg.auto; if (!a || !conv.auto) return;
+  const a = msg.auto; if (!a || typeof a !== 'object' || !conv.auto) return;
   for (const k of ['groups', 'mcp', 'skills', 'eager', 'block']) conv.auto[k] = (conv.auto[k] || []).filter((x) => !(a[k] || []).includes(x));
   msg.auto = { ...a, undone: true };
   recordRouteMiss('sobra', plainOf(msg), [...(a.groups || []), ...(a.mcp || []), ...(a.skills || [])]);
@@ -291,14 +291,15 @@ function undoAuto(conv, msg) {
   toast(L('Recursos automáticos desta mensagem removidos para as próximas respostas'));
 }
 function autoChip(conv, m) {
-  const a = m.auto; if (!a || a.undone) return null;
+  const a = m.auto; if (!a || typeof a !== 'object' || a.undone) return null;
   const names = [
-    ...a.mcp,
-    ...a.skills.map((id) => S.skills.find((s) => s.id === id)?.name || id),
-    ...a.groups.map((g) => TOOL_INFO[g]?.short || TOOL_INFO[g]?.title || g),
+    ...(a.mcp || []),
+    ...(a.skills || []).map((id) => S.skills.find((s) => s.id === id)?.name || id),
+    ...(a.groups || []).map((g) => TOOL_INFO[g]?.short || TOOL_INFO[g]?.title || g),
   ];
+  if (!names.length && !a.block?.length) return null;
   if (a.block?.includes('computer')) names.push(L('sem controle da tela'));
-  return h('div.auto-chip', { title: L('Ligado automaticamente pelo pedido{0}. Vale para esta conversa.', a.profiles.length ? ` (${a.profiles.join(', ')})` : '') },
+  return h('div.auto-chip', { title: L('Ligado automaticamente pelo pedido{0}. Vale para esta conversa.', a.profiles?.length ? ` (${a.profiles.join(', ')})` : '') },
     ic('sparkles'), h('span', null, L('Ativado: ') + names.join(', ')),
     h('button', { title: L('Faltou ligar algo'), 'aria-label': L('Faltou ligar algo'), html: svg('plus'), onclick: () => pickMissing(conv, m) }),
     h('button', { title: L('Desfazer'), 'aria-label': L('Desfazer'), html: svg('x'), onclick: () => undoAuto(conv, m) }));
