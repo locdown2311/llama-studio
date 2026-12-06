@@ -4,6 +4,7 @@
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::sync::Mutex;
 use tokio_tungstenite::tungstenite::Message;
@@ -84,6 +85,9 @@ pub struct Browser {
     pub cast: Cast,
     rec: Mutex<Option<Rec>>,
     session: Mutex<Option<Session>>,
+    lifecycle: Mutex<()>,
+    /// Geração ímpar durante o fechamento. Uma operação anterior não deve relançar o navegador.
+    generation: AtomicU64,
     /// trava a operação inteira (navegar + esperar + ler): sem ela, dois
     /// web_fetch concorrentes poderiam trocar de aba no meio da leitura.
     op: Mutex<()>,
@@ -162,7 +166,7 @@ impl Browser {
     /// browser_* controlam — o usuário vê no painel da conversa e pode assumir
     /// o mouse (takeover). O web_fetch continua com a instância dele.
     pub fn internal(root: &Path) -> Self {
-        Browser { profile: root.join("navegador-interno"), port: 9335, headless: true, cast: Cast::new(), rec: Mutex::new(None), session: Mutex::new(None), op: Mutex::new(()), takeover: std::sync::Mutex::new(false) }
+        Self::new(root.join("navegador-interno"), 9335)
     }
 
     /// Instância sem janela para o web_fetch: porta própria (9334) e perfil
@@ -170,7 +174,15 @@ impl Browser {
     /// disputar o perfil do navegador visível. Os cookies ficam no perfil:
     /// depois que um site libera uma vez, as próximas visitas passam direto.
     pub fn fetch_headless(root: &Path) -> Self {
-        Browser { profile: root.join("navegador-fetch"), port: 9334, headless: true, cast: Cast::new(), rec: Mutex::new(None), session: Mutex::new(None), op: Mutex::new(()), takeover: std::sync::Mutex::new(false) }
+        Self::new(root.join("navegador-fetch"), 9334)
+    }
+
+    fn new(profile: PathBuf, port: u16) -> Self {
+        Self { profile, port, headless: true, cast: Cast::new(), rec: Mutex::new(None), session: Mutex::new(None), lifecycle: Mutex::new(()), generation: AtomicU64::new(0), op: Mutex::new(()), takeover: std::sync::Mutex::new(false) }
+    }
+
+    fn current_generation(&self, generation: u64) -> bool {
+        generation % 2 == 0 && self.generation.load(Ordering::SeqCst) == generation
     }
 
     fn takeover_on(&self) -> bool {
@@ -187,13 +199,23 @@ impl Browser {
         Ok(t["webSocketDebuggerUrl"].as_str().unwrap_or("").to_string())
     }
 
-    async fn ensure(&self, http: &reqwest::Client) -> Result<(), String> {
+    async fn ensure(&self, http: &reqwest::Client, start: bool, generation: u64) -> Result<(), String> {
         let mut s = self.session.lock().await;
+        if !self.current_generation(generation) {
+            return Err(L!("O navegador está fechando.", "The browser is closing.").into());
+        }
         if s.is_some() {
             return Ok(());
         }
+        let _lifecycle = self.lifecycle.lock().await;
+        if !self.current_generation(generation) {
+            return Err(L!("O navegador está fechando.", "The browser is closing.").into());
+        }
         let alive = http.get(format!("http://127.0.0.1:{}/json/version", self.port)).timeout(Duration::from_secs(2)).send().await.is_ok();
         if !alive {
+            if !start {
+                return Err(L!("O navegador interno está fechado.", "The internal browser is closed.").into());
+            }
             let exe = find_exe().ok_or(L!("Não encontrei o Edge nem o Chrome neste computador.", "Could not find Edge or Chrome on this computer."))?;
             let _ = std::fs::create_dir_all(&self.profile);
             let mut c = std::process::Command::new(&exe);
@@ -232,10 +254,13 @@ impl Browser {
     }
 
     async fn cmd(&self, http: &reqwest::Client, method: &str, params: Value) -> Result<Value, String> {
+        let generation = self.generation.load(Ordering::SeqCst);
         for attempt in 0..2 {
-            self.ensure(http).await?;
+            self.ensure(http, method == "Page.navigate", generation).await?;
             let mut guard = self.session.lock().await;
-            let s = guard.as_mut().unwrap();
+            let Some(s) = guard.as_mut().filter(|_| self.current_generation(generation)) else {
+                return Err(L!("O navegador foi fechado.", "The browser was closed.").into());
+            };
             let id = s.next;
             s.next += 1;
             let msg = json!({"id": id, "method": method, "params": params}).to_string();
@@ -360,10 +385,62 @@ impl Browser {
     /// O navegador já está rodando (sessão aberta ou porta respondendo), sem
     /// abrir um novo: estado e captura não devem ligar o navegador sozinhos.
     async fn started(&self, http: &reqwest::Client) -> bool {
+        if self.generation.load(Ordering::SeqCst) % 2 != 0 {
+            return false;
+        }
         if self.session.lock().await.is_some() {
             return true;
         }
         http.get(format!("http://127.0.0.1:{}/json/version", self.port)).timeout(Duration::from_secs(2)).send().await.is_ok()
+    }
+
+    /// Fecha o processo Chromium dedicado ao painel e suas páginas em segundo plano.
+    pub async fn close(&self, http: &reqwest::Client) -> Result<(), String> {
+        let generation = self.generation.load(Ordering::SeqCst);
+        if generation % 2 != 0 || self.generation.compare_exchange(generation, generation + 1, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+            return Ok(());
+        }
+        struct Closing<'a>(&'a AtomicU64);
+        impl Drop for Closing<'_> {
+            fn drop(&mut self) { self.0.fetch_add(1, Ordering::SeqCst); }
+        }
+        let _closing = Closing(&self.generation);
+        let endpoint = format!("http://127.0.0.1:{}/json/version", self.port);
+        let has_session = self.session.try_lock().map(|session| session.is_some()).unwrap_or(true);
+        {
+            let _lifecycle = self.lifecycle.lock().await;
+            tokio::time::timeout(Duration::from_secs(8), async {
+                let version = match http.get(&endpoint).timeout(Duration::from_secs(2)).send().await {
+                    Ok(response) => response.error_for_status().map_err(|e| e.to_string())?,
+                    Err(error) if error.is_connect() || !has_session => return Ok::<_, String>(()),
+                    Err(error) => return Err(error.to_string()),
+                };
+                let version: Value = serde_json::from_slice(&version.bytes().await.map_err(|e| e.to_string())?)
+                    .map_err(|e| e.to_string())?;
+                let url = version["webSocketDebuggerUrl"].as_str().ok_or_else(|| L!("O navegador não informou como encerrar a sessão.", "The browser did not provide a way to close its session.").to_string())?;
+                let (mut ws, _) = tokio_tungstenite::connect_async(url).await.map_err(|e| e.to_string())?;
+                ws.send(Message::Text(json!({"id": 1, "method": "Browser.close"}).to_string().into())).await.map_err(|e| e.to_string())?;
+                // Chromium encerra o socket de depuração ao concluir Browser.close.
+                while let Some(Ok(message)) = ws.next().await {
+                    if message.is_close() {
+                        break;
+                    }
+                    if let Ok(reply) = serde_json::from_slice::<Value>(&message.into_data()) {
+                        if reply["id"] == 1 && reply.get("error").is_some() {
+                            return Err(reply["error"]["message"].as_str().unwrap_or(L!("O navegador recusou o fechamento.", "The browser rejected the close request.")).to_string());
+                        }
+                    }
+                }
+                Ok(())
+            }).await.map_err(|_| L!("O navegador demorou demais para fechar.", "The browser took too long to close.").to_string())??;
+        }
+        *self.session.lock().await = None;
+        if let Ok(mut takeover) = self.takeover.lock() { *takeover = false; }
+        if let Some(rec) = self.rec.lock().await.as_ref() {
+            rec.stop.store(true, Ordering::SeqCst);
+        }
+        self.cast.frame.send_replace(None);
+        Ok(())
     }
 
     /// Estado para o painel da conversa: URL, título, tamanho da janela e se
@@ -575,6 +652,9 @@ impl Browser {
     /// tecla especial, texto, ou ligar/desligar o takeover.
     pub async fn input(&self, http: &reqwest::Client, a: &Value) -> Result<Value, String> {
         let op = a.get("op").and_then(Value::as_str).unwrap_or("");
+        if self.generation.load(Ordering::SeqCst) % 2 != 0 {
+            return Err(L!("O navegador está fechando.", "The browser is closing.").into());
+        }
         if op == "takeover" {
             if let Ok(mut g) = self.takeover.lock() {
                 *g = a.get("on").and_then(Value::as_bool).unwrap_or(false);
@@ -663,11 +743,11 @@ impl Browser {
                 if !url.contains("://") && !url.starts_with("about:") {
                     url = format!("https://{url}");
                 }
-                let _ = self.cmd(http, "Page.bringToFront", json!({})).await;
                 let r = self.cmd(http, "Page.navigate", json!({"url": url})).await?;
                 if let Some(e) = r.get("errorText").and_then(Value::as_str) {
                     return Err(LF!("Não consegui abrir {url}: {e}", "Could not open {url}: {e}"));
                 }
+                let _ = self.cmd(http, "Page.bringToFront", json!({})).await;
                 self.wait_load(http).await;
                 Ok((self.snapshot(http, 8000).await?, vec![]))
             }

@@ -203,6 +203,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/tools/search", post(tools_search))
         .route("/api/browser/state", get(browser_state))
         .route("/api/browser/shot", get(browser_shot))
+        .route("/api/browser/close", post(browser_close))
         .route("/api/browser/stream", get(browser_stream))
         .route("/api/browser/rec-clean", post(browser_rec_clean))
         .route("/api/browser/input", post(browser_input))
@@ -1920,7 +1921,8 @@ async fn browser_stream(State(app): S, Query(q): Query<HashMap<String, String>>)
                 v.extend_from_slice(b"\r\n");
                 v
             }
-            None => vec![],
+            None if first => vec![],
+            None => return None,
         };
         Some((Ok::<_, std::io::Error>(bytes::Bytes::from(part)), (viewer, rx, false)))
     });
@@ -1944,6 +1946,11 @@ async fn browser_shot(State(app): S) -> Res {
         Ok(d) => ok(json!({"shot": d})),
         Err(e) => Err(ApiErr(StatusCode::BAD_REQUEST, e)),
     }
+}
+
+async fn browser_close(State(app): S) -> Res {
+    app.browser_internal.close(&app.http).await.map_err(bad)?;
+    ok(json!({"ok": true}))
 }
 
 /// Navegador interno da conversa: entrada do usuário no modo takeover

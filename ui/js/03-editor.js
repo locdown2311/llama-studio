@@ -481,9 +481,11 @@ function chooseModel(id) {
 
 function fillModelPop() {
   const pop = $('#pop-model'); pop.innerHTML = '';
+  const top = pop.closest('.bar').getBoundingClientRect().top - (window.visualViewport?.offsetTop || 0);
+  pop.style.maxHeight = `${Math.min(430, Math.max(80, top - 16))}px`;
   const st = { ok: L('Pronto'), loading: L('Carregando o modelo'), offline: L('Desligado ou inacessível') }[S.health.status] || L('Verificando');
   const want = convModel(cur());
-  pop.append(h('div.pop-head', null, h('span', null, L('Modelo desta conversa'))));
+  pop.append(thinkLengthSlider('model'), h('div.pop-head', null, h('span', null, L('Modelo desta conversa'))));
   const effort = THINK_OPTS.find(([value]) => value === thinkOf(cur()))?.[1];
   pop.append(h('button.menu-item', { onclick: () => togglePop('#pop-think', fillThinkPop) },
     ic('brain'), h('span.mi-main', null, L('Raciocínio'), h('span.mi-sub', null, effort)), ic('chev')),

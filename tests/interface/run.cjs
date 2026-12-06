@@ -19,6 +19,8 @@ function testBackend() {
     gitActions: [],
     attachments: [],
     savedSkills: [],
+    browserCloses: 0,
+    browserState: { url: '', has_page: false, takeover: false },
     response(path, query, request) {
       switch (path) {
         case '/api/state': return { workspace: 'C:/teste', conversationWorkspaces: 'C:/teste/cadernos', version: 'teste', lang: 'pt', apis: [] };
@@ -41,6 +43,12 @@ function testBackend() {
         case '/api/limit-status': return { limited: true, max: 40, used: 12 };
         case '/api/ws/list': return { items: [{ name: 'relatorio.md', rel: 'relatorio.md', path: 'C:/teste/relatorio.md', size: 12 }] };
         case '/api/ws/read': return { text: reverted ? 'Antes' : 'Depois' };
+        case '/api/browser/state': return this.browserState;
+        case '/api/browser/close': {
+          this.browserCloses++;
+          this.browserState = { url: '', has_page: false, takeover: false };
+          return { ok: true };
+        }
         case '/api/ws/upload': {
           this.attachments.push({ via: 'browser', name: query.get('name'), ws: query.get('ws') });
           return { path: 'C:/teste/anexos/' + query.get('name') };
@@ -87,6 +95,21 @@ async function run() {
     page.on('pageerror', (error) => errors.push(error.stack || error.message));
     await page.route('http://studio.test/**', async (route) => {
       const { pathname, searchParams } = new URL(route.request().url());
+      if (pathname === '/browser-fixture.html') return route.fulfill({
+        contentType: 'text/html',
+        body: `<button id="play">Reproduzir áudio</button><script>
+          document.querySelector('#play').onclick = async (event) => {
+            const ctx = new AudioContext();
+            const tone = ctx.createOscillator();
+            const gain = ctx.createGain();
+            gain.gain.value = .001;
+            tone.connect(gain).connect(ctx.destination);
+            tone.start();
+            await ctx.resume();
+            event.target.textContent = 'Áudio em execução';
+          };
+        </script>`,
+      });
       if (pathname === '/v1/chat/completions' || pathname === '/remote/v1/chat/completions') {
         backend.requests++;
         if (pendingReply) await pendingReply;
@@ -115,6 +138,28 @@ async function run() {
     await dialog.getByRole('button', { name: 'Configurar depois' }).tap();
     await dialog.waitFor({ state: 'hidden' });
 
+    const homeLength = page.locator('#home-extras').getByRole('slider', { name: 'Tamanho do raciocínio' });
+    const modelLength = page.locator('#pop-model').getByRole('slider', { name: 'Tamanho do raciocínio' });
+    await homeLength.waitFor();
+    assert.equal(await homeLength.getAttribute('aria-valuetext'), 'Médio');
+    await homeLength.press('End');
+    await page.setViewportSize({ width: 320, height: 520 });
+    await page.locator('#pick-model').tap();
+    assert.equal(await modelLength.getAttribute('aria-valuetext'), 'Sem limite');
+    const sliderBox = await modelLength.boundingBox();
+    assert(sliderBox && sliderBox.y >= 0 && sliderBox.x + sliderBox.width <= 320);
+    await modelLength.press('ArrowLeft');
+    assert.equal(await homeLength.getAttribute('aria-valuetext'), 'Longo');
+    await page.evaluate(() => { closePops(); openSettings('model'); });
+    const reasoning = page.getByRole('group', { name: 'Tamanho do raciocínio', exact: true });
+    assert.equal(await reasoning.getByRole('button', { name: 'Longo', exact: true }).getAttribute('aria-pressed'), 'true');
+    await reasoning.getByRole('button', { name: 'Curto', exact: true }).tap();
+    await page.setViewportSize({ width: 320, height: 740 });
+    await page.evaluate(() => setView('chat'));
+    assert.equal(await homeLength.getAttribute('aria-valuetext'), 'Curto');
+    assert.deepEqual(await page.evaluate(() => [store.get('settings', {}).thinkLen, requestExtras({ think: 'on' }).reasoning_budget_tokens, requestExtras({ think: 'on' })._effort]), ['short', 1024, 'low']);
+    console.log('Tamanho do raciocínio sincronizado entre tela inicial, seletor de modelo e Configurações: ok.');
+
     const editor = page.getByRole('textbox', { name: 'Mensagem' });
     await editor.fill('Olá, teste de primeiro envio');
     await page.locator('#send').tap();
@@ -132,6 +177,10 @@ async function run() {
       throw new Error(`Resposta não apareceu: ${JSON.stringify({ chat: await page.locator('#messages').innerText(), requests: backend.requests, errors })}`, { cause: error });
     });
     await page.waitForFunction(() => !running(cur()));
+    assert.equal(await homeLength.isVisible(), false);
+    await page.locator('#pick-model').tap();
+    assert.equal(await modelLength.getAttribute('aria-valuetext'), 'Curto');
+    await page.locator('#pick-model').tap();
     await page.locator('.msg-user summary[aria-label="Ações da mensagem"]').tap();
     await page.locator('.msg-user').getByRole('button', { name: 'Editar', exact: true }).tap();
     assert.equal(await editor.innerText(), 'Olá, teste de primeiro envio');
@@ -479,8 +528,30 @@ async function run() {
       } catch (error) { return error.message; }
     });
     assert.match(summaryError, /mesmo após novas tentativas/);
-    assert.deepEqual(errors, []);
     console.log('Habilidades automáticas: recuperação de resumos cortados, conclusão sem marcador e validação final: ok.');
+
+    await page.setViewportSize({ width: 1366, height: 740 });
+    await page.evaluate(() => { setView('chat'); setWsTab('files'); navMode('page'); });
+    backend.browserState = { url: 'http://studio.test/browser-fixture.html', title: 'Áudio', has_page: true, takeover: false, w: 1280, h: 900 };
+    await page.locator('#browser-btn').click();
+    const browserFrame = page.locator('#ws-browser iframe');
+    const audio = page.frameLocator('#ws-browser iframe');
+    await audio.getByRole('button', { name: 'Reproduzir áudio' }).click().catch(async (error) => {
+      const snapshot = await page.evaluate(() => ({ mode: NAV.mode, open: NAV.open, url: NAV.url, tab: S.wsTab, frame: $('#ws-browser iframe')?.src }));
+      throw new Error(`Não abriu a prévia: ${JSON.stringify(snapshot)}`, { cause: error });
+    });
+    await audio.getByRole('button', { name: 'Áudio em execução' }).waitFor();
+    const closed = page.waitForResponse((response) => response.url().endsWith('/api/browser/close') && response.request().method() === 'POST');
+    await page.locator('[data-tab="browser"] .wt-x').click();
+    assert.equal((await closed).status(), 200);
+    assert.equal(await browserFrame.count(), 0);
+    assert.equal(await page.getByRole('tab', { name: 'Arquivos', exact: true }).getAttribute('aria-selected'), 'true');
+    assert.equal(backend.browserCloses, 1);
+    await page.waitForFunction(() => !navClosing);
+    await page.locator('#browser-btn').click();
+    assert.equal(await browserFrame.getAttribute('src'), null);
+    assert.deepEqual(errors, []);
+    console.log('Navegador interno: fechar destrói a prévia com áudio, encerra a sessão e reabre em branco: ok.');
   } finally { await browser.close(); }
 }
 
