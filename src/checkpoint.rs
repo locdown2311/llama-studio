@@ -63,6 +63,7 @@ fn chrono_now() -> u64 {
 /// Quais ações da conversa têm ponto de restauração.
 pub fn list(app: &App, conv: &str) -> Value {
     let mut out = serde_json::Map::new();
+    let mut missing = std::collections::HashMap::new();
     if let Ok(rd) = std::fs::read_dir(dir(app, conv)) {
         for e in rd.flatten() {
             let p = e.path();
@@ -71,7 +72,12 @@ pub fn list(app: &App, conv: &str) -> Value {
             }
             if let Some(v) = std::fs::read(&p).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) {
                 let id = p.file_stem().and_then(|x| x.to_str()).unwrap_or("").to_string();
-                out.insert(id, json!({"path": v["path"], "existed": v["existed"], "tooBig": v["tooBig"], "at": v["at"]}));
+                let absent = v["path"].as_str().is_some_and(|path| {
+                    *missing.entry(path.to_owned()).or_insert_with(|| {
+                        std::fs::symlink_metadata(path).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+                    })
+                });
+                out.insert(id, json!({"path": v["path"], "existed": v["existed"], "missing": absent, "tooBig": v["tooBig"], "at": v["at"]}));
             }
         }
     }

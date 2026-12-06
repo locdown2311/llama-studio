@@ -104,7 +104,7 @@ function drawExplorerChanges(force = false) {
   const results = res.filter((it) => !it.change || !savedPaths.has(explorerPathKey(it.path, c)));
   const loading = c && S.chg.loading?.key === chgKey(c);
   const error = c && S.chg.key === chgKey(c) ? S.chg.error : '';
-  const stamp = JSON.stringify([c?.id, S.ws.path, groups.map((g) => [g.first.id, g.last.id]), results, src, loading, error]);
+  const stamp = JSON.stringify([c?.id, S.ws.path, groups.map((g) => [g.first.id, g.last.id, g.last.missing]), results, src, loading, error]);
   if (!force && stamp === explorerStamp) return;
   explorerStamp = stamp;
   const focused = document.activeElement.closest('.chg-file > summary');

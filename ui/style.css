@@ -638,12 +638,8 @@ svg { display: block; flex: none; width: 16px; height: 16px; }
 .node.dir .fi { color: #d29a2a; }
 .node .nm { overflow: hidden; text-overflow: ellipsis; }
 .node .sz { margin-left: auto; padding-left: 8px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
-/* criados (N) e alterados (A) nesta conversa; pasta com algo assim dentro ganha um ponto */
-.node .mk { flex: none; margin-left: 6px; font: 600 10px/1 var(--mono); padding: 2px 4px; border-radius: 4px; }
-.mk-new { color: var(--ok, #2f9e44); }
-.mk-edit { color: var(--warn, #d9822b); }
-.node .mk.mk-new { background: color-mix(in srgb, var(--ok, #2f9e44) 14%, transparent); }
-.node .mk.mk-edit { background: color-mix(in srgb, var(--warn, #d9822b) 14%, transparent); }
+/* Arquivos com alterações da conversa ganham uma letra; a pasta pai ganha um ponto. */
+.node .mk { margin-left: 6px; }
 .node.made .nm { color: var(--text); font-weight: 500; }
 .node.made-in > .nm::after { content: ''; display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: var(--muted); margin-left: 6px; vertical-align: middle; opacity: .8; }
 .ws-made { flex: none; }
@@ -1374,9 +1370,8 @@ body.tree-dragging, body.tree-dragging * { cursor: grabbing !important; user-sel
 .chg-file > summary { display: flex; align-items: center; gap: 8px; padding: 7px 10px; cursor: pointer; list-style: none; font-size: 12.5px; }
 .chg-file > summary::-webkit-details-marker { display: none; }
 .chg-file > summary:hover { background: var(--hover); }
-.chg-ico { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 5px; background: var(--accent-soft); color: var(--accent); flex: none; }
+.chg-ico { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 5px; flex: none; }
 .chg-ico svg { width: 12px; height: 12px; }
-.chg-ico.new { background: var(--ok-soft); color: var(--ok); }
 .chg-name { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; font-family: var(--mono); white-space: nowrap; overflow: hidden; }
 .chg-name small { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
 .chg-cnt { display: flex; gap: 6px; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -3256,10 +3251,10 @@ body.conv-empty .composer { box-shadow: 0 2px 14px rgba(0, 0, 0, .05); border-ra
 .res-ico { flex: none; display: grid; color: var(--text-2); margin-top: 2px; }
 .res-ico svg { width: 15px; height: 15px; }
 .res-empty { font-size: 12.5px; color: var(--muted); padding: 6px 8px 2px; }
-.change-badge { flex: none; align-self: center; border-radius: 4px; padding: 2px 5px; white-space: nowrap; font-size: 11px; color: var(--accent-ink); background: var(--accent-soft); }
-.change-badge.new { color: var(--ok); background: var(--ok-soft); }
-.change-badge.removed { color: var(--err); background: var(--err-soft); }
-.change-badge.conflict { color: var(--warn); background: var(--warn-soft); }
+.change-badge { display: inline-grid; place-items: center; flex: none; align-self: center; width: 18px; height: 18px; border-radius: 4px; font: 700 11px/1 var(--mono); }
+.change-badge.new, .chg-ico.new { color: color-mix(in srgb, var(--ok) 65%, var(--text)); background: var(--ok-soft); }
+.change-badge.edit, .change-badge.conflict, .chg-ico.edit { color: color-mix(in srgb, var(--warn) 65%, var(--text)); background: var(--warn-soft); }
+.change-badge.removed, .chg-ico.removed { color: color-mix(in srgb, var(--err) 65%, var(--text)); background: var(--err-soft); }
 .git-branch, .git-section h3 { display: flex; align-items: center; gap: 8px; }
 .git-branch { padding: 8px 4px; font-size: 13px; }
 .git-branch strong { overflow-wrap: anywhere; min-width: 0; }
@@ -3368,7 +3363,7 @@ body.frameless .ws-head { padding-right: 124px; }
 #ws-tree .node.dir .fi { color: color-mix(in srgb, #d29a2a 85%, var(--muted)); }
 #ws-tree .node .sz { font-size: 10.5px; opacity: .75; }
 #ws-tree .node:not(:hover):not(.sel) .sz { opacity: .5; }
-#ws-tree .node .mk { font-size: 9.5px; padding: 2px 3px; }
+#ws-tree .node .mk { width: 15px; height: 15px; font-size: 10px; }
 #ws { container-type: inline-size; container-name: ws; }
 @container ws (max-width: 360px) { body.frameless .ws-tabs button[data-tab].on .wt-l { display: none; } }
 .imgai-models { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
@@ -3562,10 +3557,36 @@ body.frameless .ws-head { padding-right: 124px; }
 .bot-item[draggable="true"] { cursor: grab; }
 .bot-item.dragging { opacity: .45; }
 .bot-drop-on { outline: 2px dashed var(--accent); outline-offset: 3px; }
-.bot-pane.bot-drop-on { background: color-mix(in srgb, var(--accent) 6%, var(--card)); }
-.bot-drop-hint { display: flex; align-items: center; gap: 6px; margin: -4px 0 6px; }
-.bot-drop-hint svg { width: 13px; height: 13px; }
-@media (hover: none), (max-width: 640px) { .bot-drop-hint { display: none; } }
+.bot-item[data-bot-drop] { position: relative; }
+.bot-card-drop {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 8px;
+  padding: 6px 10px; border: 2px dashed var(--accent); border-radius: inherit; background: var(--accent-soft);
+  color: var(--accent-ink); pointer-events: none; opacity: 0; transform: scale(.98);
+  transition: opacity .16s ease, transform .16s ease; font-size: 12px;
+}
+.bot-card-drop svg, .bot-drop-box svg { flex: none; width: 16px; height: 16px; }
+.bot-item.bot-file-over .bot-card-drop { opacity: 1; transform: none; }
+.bot-pane.bot-file-over { border-color: var(--accent); }
+.bot-drop-box {
+  display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 8px;
+  border: 1px dashed var(--line-2); border-radius: 9px; background: transparent; color: var(--text-2);
+  font: inherit; font-size: 13px; overflow-wrap: anywhere;
+  transition: background-color .16s ease, color .16s ease, border-color .16s ease;
+}
+.bot-drop-box:hover, .bot-pane.bot-file-over .bot-drop-box { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-ink); }
+.bot-drop-touch, .bot-drop-active { display: none; }
+.bot-pane.bot-file-over .bot-drop-idle, .bot-pane.bot-file-over .bot-drop-touch { display: none; }
+.bot-pane.bot-file-over .bot-drop-active { display: inline; }
+.bot-request-status { display: flex; align-items: flex-start; gap: 7px; font-size: 12.5px; overflow-wrap: anywhere; }
+.bot-request-status:empty { margin-top: -14px; }
+.bot-request-status:not(:empty) { color: var(--accent-ink); background: var(--accent-soft); border-radius: 8px; padding: 8px; }
+.bot-request-status[data-kind="done"] { color: var(--text); background: var(--ok-soft); }
+.bot-request-status[data-kind="error"] { color: var(--text); background: var(--err-soft); }
+.bot-request-status svg { flex: none; width: 15px; height: 15px; margin-top: 1px; }
+@media (hover: none), (max-width: 640px) {
+  .bot-drop-idle { display: none; }
+  .bot-drop-touch { display: inline; }
+}
 /* celular: tudo em uma coluna, alvos de toque grandes, ações roláveis */
 @media (max-width: 640px) {
   .bots-page .page-actions { display: flex; flex-wrap: nowrap; overflow-x: auto; gap: 8px; scrollbar-width: none; }

@@ -202,7 +202,9 @@ function syncMade() {
 }
 function madeBadge(mk) {
   const t = mk.kind === 'new' ? (mk.dir ? L('Pasta criada nesta conversa') : L('Criado nesta conversa')) + (mk.n > 1 ? L(' e alterado {0}x', mk.n - 1) : '') : L('Alterado nesta conversa{0}', mk.n > 1 ? L(' ({0}x)', mk.n) : '');
-  return h('span.mk.' + (mk.kind === 'new' ? 'mk-new' : 'mk-edit'), { title: t }, mk.kind === 'new' ? 'N' : 'A');
+  const badge = changeBadge(mk.kind, t);
+  badge.classList.add('mk');
+  return badge;
 }
 function applyMadeMarks() {
   const { marks, dirs } = convFileMarks();
@@ -306,17 +308,25 @@ function startTreeDrag(e, it) {
 }
 
 /* arquivos soltos na janela própria: o caminho real vem do sistema */
-window.studioNativeDrag = (on) => {
-  if (S.view === 'skills') $('#skill-drop').classList.toggle('over', on);
-  else $('#composer').classList.toggle('dragging', on && S.view === 'chat');
+function nativeDropPoint(x, y) {
+  const scale = window.devicePixelRatio || 1;
+  return [x / scale, y / scale];
+}
+
+window.studioNativeDrag = (on, x, y) => {
+  const target = on && S.view === 'bots' && Number.isFinite(x) && Number.isFinite(y)
+    ? document.elementFromPoint(...nativeDropPoint(x, y))?.closest('[data-bot-drop]') : null;
+  setBotFileTarget(target);
+  $('#skill-drop')?.classList.toggle('over', on && S.view === 'skills');
+  $('#composer').classList.toggle('dragging', on && S.view === 'chat');
 };
 window.studioNativeDrop = async (paths, x, y) => {
+  const [cx, cy] = nativeDropPoint(x, y);
+  const target = S.view === 'bots' ? document.elementFromPoint(cx, cy)?.closest('[data-bot-drop]') : null;
   window.studioNativeDrag(false);
+  if (S.view === 'bots') { await target?.botDropFiles(paths); return; }
   if (S.view === 'skills') { for (const p of paths) await importSkillPath(p); return; }
   if (S.view !== 'chat') setView('chat');
-  const dpr = window.devicePixelRatio || 1;
-  const cx = x / dpr; const cy = y / dpr;
-  const el = document.elementFromPoint(cx, cy);
   const r = rangeAtPoint(cx, cy);
   if (r) savedRange = r;
   for (const p of paths) statRef(p);

@@ -109,7 +109,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/ws/git", get(ws_git))
         .route("/api/ws/git/diff", get(ws_git_diff))
         .route("/api/ws/git/action", post(ws_git_action))
-        .route("/api/ws/upload", post(ws_upload).layer(DefaultBodyLimit::max(200 * 1024 * 1024)))
+        .route("/api/ws/upload", post(ws_upload).layer(DefaultBodyLimit::max(ATTACHMENT_LIMIT as usize)))
+        .route("/api/ws/import-file", post(ws_import_file))
         .route("/api/reveal", post(reveal))
         .route("/api/export", post(export_conv))
         .route("/api/browse", get(browse))
@@ -1218,20 +1219,59 @@ async fn ws_git_action(State(app): S, b: Bytes) -> Res {
     ok(crate::git_workspace::action(&ws, &request).await.map_err(bad)?)
 }
 
-async fn ws_upload(State(app): S, Query(qs): Q, b: Bytes) -> Res {
-    let name = file_name(Path::new(q(&qs, "name")));
+const ATTACHMENT_LIMIT: u64 = 200 * 1024 * 1024;
+
+fn save_attachment(ws: &Path, name: &Path, reader: impl std::io::Read) -> Result<PathBuf, ApiErr> {
+    let name = file_name(name);
     let name = if name.is_empty() { "arquivo".into() } else { name };
-    let dir = ws_of(&app, q(&qs, "ws"))?.join("anexos");
+    let dir = ws.join("anexos");
     std::fs::create_dir_all(&dir).map_err(|e| bad(e.to_string()))?;
     let p = Path::new(&name);
     let (stem, ext) = (p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(), p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default());
-    let mut target = dir.join(&name);
-    let mut i = 2;
-    while target.exists() {
-        target = dir.join(format!("{stem} ({i}){ext}"));
-        i += 1;
+    let mut reader = reader.take(ATTACHMENT_LIMIT + 1);
+    for i in 1.. {
+        let target = dir.join(if i == 1 { name.clone() } else { format!("{stem} ({i}){ext}") });
+        let mut file = match std::fs::File::create_new(&target) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(bad(e.to_string())),
+        };
+        let result = std::io::copy(&mut reader, &mut file);
+        drop(file);
+        match result {
+            Ok(size) if size <= ATTACHMENT_LIMIT => return Ok(target),
+            other => {
+                let _ = std::fs::remove_file(&target);
+                return Err(other.err().map(|e| bad(e.to_string())).unwrap_or_else(attachment_too_big));
+            }
+        }
     }
-    std::fs::write(&target, &b).map_err(|e| bad(e.to_string()))?;
+    unreachable!()
+}
+
+fn attachment_too_big() -> ApiErr {
+    ApiErr(StatusCode::PAYLOAD_TOO_LARGE, L!("O arquivo passa de 200 MB.", "The file exceeds 200 MB.").into())
+}
+
+async fn ws_upload(State(app): S, Query(qs): Q, b: Bytes) -> Res {
+    let ws = ws_of(&app, q(&qs, "ws"))?;
+    let name = PathBuf::from(q(&qs, "name"));
+    let target = tokio::task::spawn_blocking(move || save_attachment(&ws, &name, &b[..])).await.map_err(|e| bad(e.to_string()))??;
+    ok(json!({"path": target}))
+}
+
+async fn ws_import_file(State(app): S, b: Bytes) -> Res {
+    let v = body(&b);
+    let ws = ws_of(&app, st(&v, "ws"))?;
+    let source = PathBuf::from(st(&v, "path"));
+    let target = tokio::task::spawn_blocking(move || {
+        if !source.is_absolute() { return Err(bad(L!("Escolha um arquivo local.", "Choose a local file."))); }
+        let meta = std::fs::metadata(&source).map_err(|e| bad(e.to_string()))?;
+        if !meta.is_file() { return Err(bad(L!("Escolha um arquivo, em vez de uma pasta.", "Choose a file instead of a folder."))); }
+        if meta.len() > ATTACHMENT_LIMIT { return Err(attachment_too_big()); }
+        let file = std::fs::File::open(&source).map_err(|e| bad(e.to_string()))?;
+        save_attachment(&ws, &source, file)
+    }).await.map_err(|e| bad(e.to_string()))??;
     ok(json!({"path": target}))
 }
 

@@ -1458,6 +1458,7 @@ async function reconcileBg() {
       }
     }
     for (const c of S.convs) if (c.bg && c.bg.state === 'queued' && BG.jobs.get(c.id)?.state === 'running') c.bg.state = 'running';
+    if (S.view === 'bots') updateBotRequest();
     drawBgBar();
   } finally { reconciling = false; }
 }

@@ -113,6 +113,19 @@ async function init() {
     if (text) document.execCommand('insertText', false, text);
   });
   ed.addEventListener('drop', (e) => e.preventDefault());
+  const botsView = $('#view-bots');
+  botsView.addEventListener('dragover', (e) => {
+    if (isBotFileDrag(e) && !e.target.closest('[data-bot-drop]')) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'none';
+      setBotFileTarget(null);
+    }
+  });
+  botsView.addEventListener('drop', (e) => {
+    if (!isBotFileDrag(e)) return;
+    e.preventDefault();
+    setBotFileTarget(null);
+  });
 
   $('#send').addEventListener('click', send);
   initDictation();
