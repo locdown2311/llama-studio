@@ -19,13 +19,12 @@ function prevLang(text, lang) {
   return '';
 }
 
-/** Já abre mostrando a página? Páginas completas, com estilo/script ou maiores; trechos curtos ficam no código. */
+/** Já abre mostrando a página? No chat, HTML e SVG ficam no código: a página só roda quando a pessoa clica em
+ *  Visualizar (ou abre em tela cheia, numa aba, no painel de arquivos). Diagramas Mermaid continuam desenhados. */
 function prevShows(key, text, lang) {
   if (PREV.code.has(key)) return false;
   if (PREV.view.has(key)) return true;
-  if (lang === 'svg') return /<svg[\s>]/i.test(text);
-  if (lang === 'mermaid') return true;
-  return /<(!doctype|html|body|head)[\s>]/i.test(text) || /<(style|script|canvas)[\s>]/i.test(text) || text.split('\n').length >= 15;
+  return lang === 'mermaid';
 }
 
 /** Botões e caixa da prévia que entram no bloco de código (o HTML passa pelo DOMPurify: só data-* conhecidos). */
@@ -275,23 +274,25 @@ function prevIsLastTouch(conv, toolCallId, path) {
   return false;
 }
 
-/** O cartão de prévia embaixo da ferramenta que escreveu a página. */
+/** O cartão embaixo da ferramenta que escreveu a página. No chat a página não roda sozinha: o cartão leva ao
+ *  painel de arquivos, à tela cheia ou a uma aba; "Visualizar aqui" mostra no chat só quando a pessoa pede. */
 function prevToolCard(tc, path, conv) {
   const ws = wsOf(conv);
   const key = 'ws:' + tc.id;
-  const view = !PREV.code.has(key);
+  const view = PREV.view.has(key);
   const card = h('div.prev-card' + (view ? '' : '.closed'), null,
     h('div.prev-card-head', null,
       h('span.prev-card-ico', { html: svg('eye') }),
       h('span.prev-card-name', { title: path }, basename(path)),
       h('span.spacer'),
+      h('button.prev-tool', { type: 'button', title: L('Abrir no painel de arquivos'), 'aria-label': L('Abrir no painel de arquivos'), html: svg('folder'), onclick: () => { if (!$('#ws').offsetWidth) toggleWs(); setWsTab('files'); openOutput({ path }, conv); } }),
       view ? h('button.prev-tool.prev-pick', { type: 'button', title: L('Comentar um elemento'), 'aria-label': L('Comentar um elemento'), html: svg('chat'), onclick: (e) => prevPick(e.currentTarget.closest('.prev-card').querySelector('.html-prev')) }) : null,
-      h('button.prev-tool', { type: 'button', title: L('Atualizar'), 'aria-label': L('Atualizar'), html: svg('refresh'), onclick: (e) => { const b = e.currentTarget.closest('.prev-card').querySelector('.html-prev'); if (b) { delete b.dataset.mounted; b.innerHTML = ''; mountPreviews(); } } }),
+      !view ? null : h('button.prev-tool', { type: 'button', title: L('Atualizar'), 'aria-label': L('Atualizar'), html: svg('refresh'), onclick: (e) => { const b = e.currentTarget.closest('.prev-card').querySelector('.html-prev'); if (b) { delete b.dataset.mounted; b.innerHTML = ''; mountPreviews(); } } }),
       h('button.prev-tool', { type: 'button', title: L('Tela cheia'), 'aria-label': L('Tela cheia'), html: svg('expand'), onclick: async () => { try { prevFull(await prevFromWorkspace(path, ws), basename(path)); } catch (x) { toast(x.message, 'err'); } } }),
       h('button.prev-tool', { type: 'button', title: L('Abrir numa aba'), 'aria-label': L('Abrir numa aba'), html: svg('external'), onclick: async () => { try { prevTab(await prevFromWorkspace(path, ws), basename(path)); } catch (x) { toast(x.message, 'err'); } } }),
       h('button.prev-tool', {
-        type: 'button', title: view ? L('Esconder a prévia') : L('Mostrar a prévia'), 'aria-label': L('Prévia'), html: svg(view ? 'up' : 'down'),
-        onclick: () => { if (PREV.code.has(key)) PREV.code.delete(key); else PREV.code.add(key); scheduleRender(); },
+        type: 'button', title: view ? L('Esconder a prévia') : L('Visualizar aqui'), 'aria-label': L('Prévia'), html: svg(view ? 'up' : 'eye'),
+        onclick: () => { if (PREV.view.has(key)) PREV.view.delete(key); else PREV.view.add(key); scheduleRender(); },
       })),
     view ? h('div.html-prev', { dataset: { keep: key, ws: ws, path } }) : '');
   return card;
