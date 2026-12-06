@@ -226,7 +226,7 @@ function renderSettings() {
     sw(L('Usar a placa de vídeo para desenhar a janela'), L('Desligado, a janela não ocupa VRAM do modelo. Vale na próxima vez que a janela abrir.'), S.info.windowGpu, async (v) => { await api('/api/config', { windowGpu: v }); S.info.windowGpu = v; saved(); }),
     sw(L('Fechar a janela deixa o studio na bandeja'), L('A janela é destruída e a memória dela volta para o sistema.'), S.info.closeToTray !== false, async (v) => { await api('/api/config', { closeToTray: v }); S.info.closeToTray = v; saved(); }));
 
-  section('api', L('API externa'), 'globe', L('Provedores de IA na internet para tirar trabalho do modelo local, cada função no que você escolher. Auditor e exploradores pela API não ocupam slot do llama-server, então a conversa nunca perde o cache por causa deles. Se a API falhar (sem internet, limite do plano grátis), volta para o modelo local.'), h('div.api-stats-row', null, h('button.btn.sm', { type: 'button', onclick: () => showModelStats() }, ic('scale'), L('Desempenho dos modelos')), h('small.muted', null, L('Erros nas ferramentas, respostas vazias, repetições e tempo de cada modelo, pelas suas conversas.'))), apiSection(put, field, saved));
+  section('api', L('API externa'), 'globe', S.info.cloud ? L('Escolha um provedor, informe a chave e selecione um modelo para conversar na nuvem.') : L('Provedores de IA na internet para tirar trabalho do modelo local, cada função no que você escolher. Auditor e exploradores pela API não ocupam slot do llama-server, então a conversa nunca perde o cache por causa deles. Se a API falhar (sem internet, limite do plano grátis), volta para o modelo local.'), h('div.api-stats-row', null, h('button.btn.sm', { type: 'button', onclick: () => showModelStats() }, ic('scale'), L('Desempenho dos modelos')), h('small.muted', null, L('Erros nas ferramentas, respostas vazias, repetições e tempo de cada modelo, pelas suas conversas.'))), apiSection(put, field, saved));
 
   const sb = h('div.backup-box', null, h('div.muted', null, L('Carregando...')));
   drawSandbox(sb);
@@ -340,16 +340,23 @@ function runSetSearch(q0) {
   f.append(h('section.set-sec', null, h('h2.set-title', null, L('Busca')), h('p.set-desc', null, hits.length ? L('{0} resultado(s) para "{1}"', hits.length, q0.trim()) : L('Nada encontrado para "{0}". Tente outra palavra.', q0.trim())), list));
   $('#set-pane').scrollTop = 0;
   $$('button', $('#set-nav')).forEach((b) => b.classList.remove('on'));
+  $('.set-nav-select').value = '';
 }
 function drawSetNav(active) {
-  const nav = $('#set-nav'); nav.innerHTML = '';
+  const nav = $('#set-nav');
+  const keepSelectFocus = document.activeElement?.classList.contains('set-nav-select');
+  const keepSearchFocus = document.activeElement === setSearchBox;
+  nav.innerHTML = '';
   if (!setSearchBox) {
-    setSearchBox = h('input.input.set-search', { type: 'search', placeholder: L('Buscar nas configurações'), autocomplete: 'off', spellcheck: false });
+    setSearchBox = h('input.input.set-search', { type: 'search', 'aria-label': L('Buscar nas configurações'), placeholder: L('Buscar nas configurações'), autocomplete: 'off', spellcheck: false });
     let t = 0;
     setSearchBox.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => runSetSearch(setSearchBox.value), 120); });
     setSearchBox.addEventListener('keydown', (e) => { if (e.key === 'Escape' && setSearchBox.value) { e.stopPropagation(); setSearchBox.value = ''; runSetSearch(''); } if (e.key === 'Enter') { e.preventDefault(); $('#settings-form .set-hit')?.click(); } });
   }
   nav.append(h('div.set-search-wrap', null, setSearchBox));
+  const sections = new Map();
+  const select = h('select.select.set-nav-select', { 'aria-label': L('Categoria das configurações') },
+    h('option', { value: '', disabled: true }, L('Resultados da busca')));
   for (const [title, keys0] of SET_GROUPS) {
     const keys = S.info.cloud ? keys0.filter((k) => !CLOUD_HIDE.includes(k)) : keys0;
     const items = keys.map((key) => {
@@ -359,11 +366,21 @@ function drawSetNav(active) {
       return p && { key, t: p.title, icon: p.icon, go: () => { if (S.view !== 'settings') openSettings(id); else showSetPage(id); } };
     }).filter(Boolean);
     if (!items.length) continue;
+    const group = h('optgroup', { label: title });
+    select.append(group);
     nav.append(h('div.set-nav-group', null, title));
-    for (const it of items) nav.append(h('button', { type: 'button', class: it.key === active ? 'on' : '', dataset: { id: it.key }, onclick: it.go }, ic(it.icon), h('span', null, it.t)));
+    for (const it of items) {
+      sections.set(it.key, it.go);
+      group.append(h('option', { value: it.key }, it.t));
+      nav.append(h('button', { type: 'button', class: it.key === active ? 'on' : '', dataset: { id: it.key }, onclick: it.go }, ic(it.icon), h('span', null, it.t)));
+    }
   }
-  // no celular a faixa rola de lado e a busca fica grudada à esquerda: centraliza a página aberta
-  $('button.on', nav)?.scrollIntoView({ block: 'nearest', inline: matchMedia('(max-width: 760px)').matches ? 'center' : 'nearest' });
+  select.value = active;
+  select.onchange = () => { setSearchBox.value = ''; sections.get(select.value)?.(); };
+  nav.append(select);
+  if (keepSelectFocus) select.focus();
+  if (keepSearchFocus) setSearchBox.focus();
+  $('button.on', nav)?.scrollIntoView({ block: 'nearest' });
 }
 
 /* ------------------------------------------------------------ API externa */

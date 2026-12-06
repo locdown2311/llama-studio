@@ -232,6 +232,30 @@ function updateSendBtn() {
   send.classList.toggle('stopping', stopping);
   send.title = queueMode ? L('Pôr na fila (Enter) · Esc para parar a resposta') : stopping ? L('Parando... clique de novo para forçar a parada') : busy ? L('Parar (Esc)') : L('Enviar (Enter)');
   send.setAttribute('aria-label', send.title);
+  drawChatReadiness();
+}
+
+function chatReadiness(c = cur()) {
+  if (mainApiForChat(c)) return '';
+  if (S.info.cloud) return 'cloud';
+  if (S.health.status === 'ok') return '';
+  if (S.health.status === 'loading') return 'loading';
+  if (S.health.status === 'unknown') return 'checking';
+  return 'local';
+}
+
+function drawChatReadiness() {
+  const box = $('#chat-readiness');
+  const state = chatReadiness();
+  box.hidden = !state;
+  if (box.dataset.state === state) return;
+  box.dataset.state = state;
+  if (!state) { box.replaceChildren(); return; }
+  const title = state === 'checking' ? L('Verificando o modelo…') : state === 'loading' ? L('Carregando o modelo…') : L('Nenhum modelo disponível');
+  const canConfigure = state === 'cloud' || state === 'local';
+  box.replaceChildren(h('p', { role: 'status' }, h('strong', null, title),
+    h('small', null, state === 'cloud' ? L('Vincule um provedor para conversar.') : L('Você pode continuar escrevendo.'))),
+    ...(canConfigure ? [h('button.btn.sm', { type: 'button', onclick: () => state === 'cloud' ? openSettings('api') : openOnboarding() }, L('Configurar modelo'))] : []));
 }
 
 function activeSel(conv) {
@@ -296,8 +320,10 @@ function updatePickers() {
   iconBtn($('#pick-skills'), ic('sparkles'), nSk ? L('Habilidades: {0}', skNames.join(', ') || nSk) : L('Habilidades: nenhuma'), nSk > 0, nSk, 'var(--skill)', L('Habilidades'));
   iconBtn($('#pick-mcp'), ic('plug'), nMcp ? L('Conectores: {0}', act.mcp.join(', ') || nMcp) : L('Conectores: nenhum'), nMcp > 0, nMcp, 'var(--mcp)', L('Conectores'));
   const proj = projectOf(c);
-  iconBtn($('#pick-ws'), ic('folder'), proj ? L('Projeto: {0}\n{1}', proj.name, S.ws.path) : L('Espaço de trabalho: {0}', S.ws.path || '...'), !!proj, 0, '#b07a14', proj ? proj.name : L('Espaço de trabalho'));
+  const wsLabel = usesConversationWorkspace(c) ? L('Pasta da conversa') : L('Espaço de trabalho');
+  iconBtn($('#pick-ws'), ic('folder'), proj ? L('Projeto: {0}\n{1}', proj.name, S.ws.path) : L('Espaço de trabalho: {0}', S.ws.path || '...'), !!proj, 0, '#b07a14', proj ? proj.name : wsLabel);
   drawMoreBtn();
+  drawChatReadiness();
 }
 
 /** Ajustes da conversa ficam no menu, com um indicador das opções ativas. */
@@ -479,8 +505,10 @@ function fillModelPop() {
 
 function fillWsPop(target = '#pop-ws') {
   const pop = $(target); pop.innerHTML = '';
-  const proj = projectOf(cur());
-  pop.append(h('div.pop-head', null, h('span', null, proj ? L('Pasta do projeto {0}', proj.name) : L('Espaço de trabalho'))), h('div.pop-path', null, S.ws.path));
+  const c = cur();
+  const proj = projectOf(c);
+  const label = usesConversationWorkspace(c) ? L('Pasta da conversa') : L('Espaço de trabalho');
+  pop.append(h('div.pop-head', null, h('span', null, proj ? L('Pasta do projeto {0}', proj.name) : label)), h('div.pop-path', null, S.ws.path));
   if (proj) pop.append(h('button.menu-item', { onclick: () => { closePops(); editProject(proj); } }, ic('gear'), L('Configurar o projeto')));
   for (const p of proj ? [] : (S.info.recentWorkspaces || []).filter((x) => x !== S.ws.path).slice(0, 5)) {
     pop.append(h('button.menu-item', { onclick: () => { closePops(); setWorkspace(p); } }, ic('folder'), h('span.mi-main', null, basename(p), h('span.mi-sub', null, p))));
@@ -489,6 +517,9 @@ function fillWsPop(target = '#pop-ws') {
     h('button.menu-item', { onclick: () => { closePops(); chooseWorkspace(); } }, ic('folderOpen'), L('Escolher outra pasta...')),
     h('button.menu-item', { onclick: () => { closePops(); api('/api/reveal', { path: '.', ws: S.ws.path }); } }, ic('external'), L('Abrir no Explorer')),
     h('button.menu-item', { onclick: () => { closePops(); toggleWs(); } }, ic('panel'), $('#ws').classList.contains('hidden') ? L('Mostrar painel de arquivos') : L('Ocultar painel de arquivos')));
+  if (S.info.conversationWorkspaces && c && !proj && !c.forkWs && !usesConversationWorkspace(c)) {
+    pop.append(h('button.menu-item', { onclick: () => { closePops(); useConversationWorkspace(c); } }, ic('folder'), L('Usar a pasta da conversa')));
+  }
 }
 
 /** Envia arquivos deste aparelho para a pasta "anexos" do espaço de trabalho (do PC ou da nuvem) e põe a

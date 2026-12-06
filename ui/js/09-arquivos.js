@@ -23,7 +23,8 @@ function markFresh(p) {
 function renderWsPath() {
   const b = $('#ws-path');
   b.innerHTML = '';
-  b.append(ic('folderOpen'), h('div.ws-path-main', null, h('div.ws-path-name', null, basename(S.ws.path) || S.ws.path), h('div.ws-path-full', null, S.ws.path)), h('span.swap', { html: svg('chev') }));
+  const name = usesConversationWorkspace(cur()) ? L('Pasta da conversa') : basename(S.ws.path) || S.ws.path;
+  b.append(ic('folderOpen'), h('div.ws-path-main', null, h('div.ws-path-name', null, name), h('div.ws-path-full', null, S.ws.path)), h('span.swap', { html: svg('chev') }));
 }
 
 async function loadDir(rel) {
@@ -395,30 +396,50 @@ async function previewFile(it) {
 }
 
 async function chooseWorkspace() {
-  const proj = projectOf(cur());
-  const p = await pickPath({ title: proj ? L('Pasta do projeto {0}', proj.name) : L('Escolher o espaço de trabalho'), mode: 'dir', start: S.ws.path });
+  const c = cur() || (S.info.conversationWorkspaces ? newConv() : null);
+  const proj = projectOf(c);
+  const start = usesConversationWorkspace(c) ? S.info.home || S.ws.path : S.ws.path;
+  const p = await pickPath({ title: proj ? L('Pasta do projeto {0}', proj.name) : L('Escolher o espaço de trabalho'), mode: 'dir', start });
   if (!p) return;
   if (proj) {
     const st = await api('/api/stat', { path: p }).catch(() => ({}));
     if (!st.exists || !st.dir) { toast(L('Essa pasta não existe.'), 'err'); return; }
-    proj.dir = st.path; saveProjects(); syncWsRoot(true); renderChatTitle();
+    proj.dir = st.path; saveProjects();
+    if (projectOf(cur()) === proj) { syncWsRoot(true); renderChatTitle(); renderHomeExtras(); }
     toast(L('Pasta do projeto: {0}', basename(st.path)));
     return;
   }
-  setWorkspace(p);
+  await setWorkspace(p, c);
 }
 
-async function setWorkspace(p) {
+function refreshWorkspace(c) {
+  if (c && cur() !== c) return;
+  syncWsRoot(true);
+  if (!cur()?.messages.length) renderMessages(false);
+  renderChatTitle(); renderHomeExtras();
+}
+
+function useConversationWorkspace(c) {
+  delete c.workspace;
+  c.privateWorkspace = true;
+  saveConvs();
+  refreshWorkspace(c);
+}
+
+async function setWorkspace(p, c = cur()) {
+  const forConversation = !!S.info.conversationWorkspaces;
+  if (forConversation && !c) c = newConv();
   try {
-    const r = await api('/api/workspace', { path: p });
-    S.info.workspace = r.workspace; store.set("wsChosen", true);
-    S.ws.path = r.workspace; S.ws.expanded.clear(); S.ws.fresh.clear(); S.ws.cache.clear();
-    store.set('wsExp:' + S.ws.path, []);
+    const r = await api('/api/workspace', { path: p, forConversation });
+    if (forConversation) {
+      c = S.convs.find((conv) => conv.id === c.id);
+      if (!c) return;
+      c.workspace = r.workspace;
+      saveConvs();
+    } else S.info.workspace = r.workspace;
+    store.set('wsChosen', true);
     S.info.recentWorkspaces = [r.workspace, ...(S.info.recentWorkspaces || []).filter((x) => x !== r.workspace)];
-    renderWsPath(); renderTree();
-    $('#ws-preview').classList.remove('open');
-    if (!cur()?.messages.length) renderMessages(false);
-    updatePickers(); renderChatTitle(); renderHomeExtras();
+    refreshWorkspace(forConversation ? c : null);
     toast(L('Espaço de trabalho: ') + basename(r.workspace));
   } catch (e) { toast(e.message, 'err'); }
 }

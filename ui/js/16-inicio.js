@@ -16,7 +16,11 @@ async function init() {
     b.innerHTML = svg(navIcons[b.dataset.view]) + `<span>${navLabels[b.dataset.view]}</span>`;
     b.title = navLabels[b.dataset.view]; b.setAttribute('aria-label', navLabels[b.dataset.view]);
     b.addEventListener('click', () => {
-      if (b.dataset.view === 'chat') { const c = cur(); if (!c || c.messages.length) newConv(); setView('chat'); }
+      if (b.dataset.view === 'chat') {
+        const c = cur();
+        if (!c || c.messages.length || (S.info.conversationWorkspaces && !usesConversationWorkspace(c))) newConv();
+        setView('chat');
+      }
       else setView(b.dataset.view);
     });
   });
@@ -28,7 +32,7 @@ async function init() {
   setMore(store.get('navMore', false));
   applyVideosNav();
   $('.search-ico').innerHTML = svg('search');
-  $('#search').addEventListener('input', () => { if (S.view !== 'chat') setView('chat'); renderConvList(); });
+  $('#search').addEventListener('input', () => renderConvList());
   $('#bins-check').append(ic('refresh'), L('Procurar versões novas'));
   $('#bins-check').addEventListener('click', () => loadBins(true, true));
   $('#persona-new').append(ic('plus'), L('Nova personalidade'));
@@ -60,18 +64,25 @@ async function init() {
   $('#scrim').addEventListener('click', closeDrawers);
   $('#side-btn').innerHTML = svg('menu');
   $('#side-btn').addEventListener('click', () => (MQ_SIDE.matches ? toggleSide() : setSideCollapsed(false)));
-  $('#side-collapse').innerHTML = svg('panel');
-  $('#side-collapse').addEventListener('click', () => setSideCollapsed(true));
+  $('#side-collapse').addEventListener('click', () => (MQ_SIDE.matches ? toggleSide(false) : setSideCollapsed(true)));
   initSideResize();
   $('#ws-close').innerHTML = svg('x');
   $('#ws-close').addEventListener('click', closeDrawers);
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && (S.sideDrawer || S.wsDrawer) && !$('.modal-back')) closeDrawers(); });
+  document.addEventListener('keydown', (e) => {
+    if (!activeDrawer || $('#app').inert) return;
+    if (e.key === 'Escape') { e.preventDefault(); closeDrawers(); }
+    if (e.key === 'Tab') {
+      if (activeDrawer === 'side') keepTabInside(e, $('#side'));
+      else keepTabInside(e, $('.composer-wrap'), $('#ws'));
+    }
+  });
   $('#toggle-ws').addEventListener('click', toggleWs);
   $('#ws-refresh').addEventListener('click', () => { S.ws.fresh.clear(); refreshTree(); });
   $('#ws-open').addEventListener('click', () => api('/api/reveal', { path: '.', ws: S.ws.path }));
   $('#ws-path').addEventListener('click', chooseWorkspace);
 
   const ed = editor();
+  ed.setAttribute('aria-label', L('Mensagem'));
   ed.addEventListener('keydown', (e) => {
     if (mention && $('#pop-mention').classList.contains('open') && mention.items.length) {
       if (e.key === 'ArrowDown') { e.preventDefault(); mention.index = (mention.index + 1) % mention.items.length; drawMention(); return; }
@@ -114,8 +125,12 @@ async function init() {
   $('#pick-plan').addEventListener('click', togglePlan);
   $('#more-btn').addEventListener('click', () => togglePop('#bar-more', updatePickers));
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && running(cur()) && S.view === 'chat' && !$('#modal-root').childElementCount && !mention) stop();
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); $('#search').focus(); $('#search').select(); }
+    if (e.defaultPrevented || $('#app').inert) return;
+    if (e.key === 'Escape' && running(cur()) && S.view === 'chat' && !mention) stop();
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault(); if (MQ_SIDE.matches && !S.sideDrawer) toggleSide(true);
+      $('#search').focus(); $('#search').select();
+    }
   });
 
   setupDrop();
