@@ -209,6 +209,7 @@ async function execTool(name, args, info, tctx, tmsg) {
     // a conversa é dona dos comandos (o Parar encerra os dela); o pedido cai junto se a resposta for cancelada
     if (tctx.conv) body.run = tctx.conv.id;
     // Ao vivo: o cursor da IA vai até o elemento antes de clicar ou digitar
+    const navRevision = name.startsWith('browser_') && typeof NAV !== 'undefined' ? NAV.revision : null;
     if (/^browser_(click|type)$/.test(name) && typeof navBeforeTool === 'function') await navBeforeTool(name, args || {});
     let r = await api('/api/tools/call', body, { signal: tctx.signal });
     // caminho fora da pasta de trabalho: pergunta se libera e repete (até 3 caminhos na mesma chamada)
@@ -227,7 +228,7 @@ async function execTool(name, args, info, tctx, tmsg) {
     }
     if (r?.isError && typeof r.content === 'string') r.content = r.content.replace(OUTSIDE_RE, '');
     // o painel do navegador interno acompanha o que o agente fez
-    if (name.startsWith('browser_') && typeof navAfterTool === 'function') navAfterTool(name);
+    if (navRevision !== null && !r?.isError && typeof navAfterTool === 'function') navAfterTool(name, navRevision);
     return r;
   } catch (e) {
     if (e.name === 'AbortError' || tctx.signal?.aborted) return { content: L('Cancelado pelo usuário.'), isError: true };

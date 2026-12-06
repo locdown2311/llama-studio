@@ -76,9 +76,57 @@ function thinkNow(conv) {
 /* Tamanho do raciocínio: quantos tokens o modelo local pode pensar antes de ser obrigado a responder
    (o llama-server fecha o bloco de pensamento e insere a mensagem abaixo). Nas APIs vira o esforço. */
 const THINK_LEN = { short: 1024, med: 3072, long: 8192, max: 0 };
+const THINK_LEN_OPTIONS = [['short', L('Curto')], ['med', L('Médio')], ['long', L('Longo')], ['max', L('Sem limite')]];
 const THINK_EFFORT = { short: 'low', med: 'medium', long: 'high', max: 'high' };
 const THINK_STOP_MSG = '\n\nOkay, I have thought about this enough. Now I will write the complete answer for the user.\n';
-function thinkLen() { return THINK_LEN[S.settings.thinkLen] != null ? S.settings.thinkLen : 'med'; }
+function thinkLen() { return Object.hasOwn(THINK_LEN, S.settings.thinkLen) ? S.settings.thinkLen : 'med'; }
+
+function paintThinkLengthSlider(slider, index) {
+  const input = $('input', slider);
+  const label = THINK_LEN_OPTIONS[index][1];
+  input.value = String(index);
+  input.setAttribute('aria-valuetext', label);
+  input.style.setProperty('--think-length-progress', `${index / (THINK_LEN_OPTIONS.length - 1) * 100}%`);
+  $('.think-length-value', slider).textContent = label;
+}
+
+function syncThinkLengthControls() {
+  const value = thinkLen();
+  const index = THINK_LEN_OPTIONS.findIndex(([key]) => key === value);
+  for (const slider of $$('.think-length')) paintThinkLengthSlider(slider, index);
+  for (const button of $$('[data-think-length-option]')) {
+    const selected = button.dataset.thinkLengthOption === value;
+    button.classList.toggle('on', selected);
+    button.setAttribute('aria-pressed', String(selected));
+  }
+}
+
+function setThinkLen(value) {
+  if (!Object.hasOwn(THINK_LEN, value) || thinkLen() === value) return false;
+  S.settings.thinkLen = value;
+  store.set('settings', S.settings);
+  syncThinkLengthControls();
+  return true;
+}
+
+function thinkLengthSlider(place) {
+  const id = 'think-length-' + place;
+  const input = h('input', { id, type: 'range', min: 0, max: THINK_LEN_OPTIONS.length - 1, step: 1 });
+  const slider = h('div.think-length', { title: L('Vale para todas as conversas.') },
+    h('div.think-length-caption', null, h('label', { for: id }, L('Tamanho do raciocínio')),
+      h('span.think-length-value', { 'aria-hidden': true })),
+    input);
+  paintThinkLengthSlider(slider, THINK_LEN_OPTIONS.findIndex(([key]) => key === thinkLen()));
+  input.addEventListener('input', () => setThinkLen(THINK_LEN_OPTIONS[Number(input.value)][0]));
+  return slider;
+}
+
+function thinkLengthButtons(onSave) {
+  return h('div.seg', { role: 'group', 'aria-label': L('Tamanho do raciocínio') },
+    THINK_LEN_OPTIONS.map(([value, label]) => h('button', {
+      type: 'button', dataset: { thinkLengthOption: value }, onclick: () => { if (setThinkLen(value)) onSave(); },
+    }, label)));
+}
 function requestExtras(conv) {
   const x = {};
   const t = thinkNow(conv);

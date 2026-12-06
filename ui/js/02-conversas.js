@@ -2742,7 +2742,8 @@ function renderHomeExtras() {
     h('div.pick-wrap', null,
       h('button.home-chip', { type: 'button', title: S.ws.path || '', onclick: () => togglePop('#pop-ws-home', () => fillWsPop('#pop-ws-home')) }, ic('folder'), h('span', null, folder)),
       h('div.popover.down', { id: 'pop-ws-home' })),
-    h('span.home-chip.static', { title: S.info?.cloud ? L('Rodando na nuvem') : L('Rodando no seu computador') }, ic(S.info?.cloud ? 'cloud' : 'monitor'), h('span', null, S.info?.cloud ? L('Nuvem') : L('Local'))));
+    h('span.home-chip.static', { title: S.info?.cloud ? L('Rodando na nuvem') : L('Rodando no seu computador') }, ic(S.info?.cloud ? 'cloud' : 'monitor'), h('span', null, S.info?.cloud ? L('Nuvem') : L('Local'))),
+    thinkLengthSlider('home'));
   const cats = HOME_CATS();
   const strip = h('div.home-cats', null, ...cats.map(([icon, name, ex]) => h('button.home-cat' + (HOME_CAT === name ? '.on' : ''), { type: 'button', onclick: () => {
     if (!ex) { setView('bots'); botNewDialog(); return; }

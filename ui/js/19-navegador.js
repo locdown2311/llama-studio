@@ -6,7 +6,7 @@
    teclado do usuário vão direto para a página e o agente fica bloqueado até
    devolver. */
 
-const NAV = { open: false, mode: 'page', takeover: false, url: '', vw: 0, vh: 0, shotAt: 0, stream: '', streaming: false, streamFail: 0 };
+const NAV = { open: false, mode: 'page', takeover: false, url: '', vw: 0, vh: 0, shotAt: 0, stream: '', streaming: false, streamFail: 0, revision: 0 };
 
 /** Ao vivo de verdade: o <img> recebe a transmissão MJPEG do navegador do agente (um quadro a cada mudança
  *  da página). Só fica ligada com a aba visível; se falhar, volta para a captura a cada 2,5 s por 1 minuto. */
@@ -112,30 +112,42 @@ function navPlace() {
 }
 
 let navPrevTab = 'files';
+let navClosing = false;
 /** Mostra o painel da direita (também na tela inicial, onde ele fica escondido por padrão). */
 function navRevealWs() {
   if (document.body.classList.contains('conv-empty') && !MQ_WS.matches) { document.body.classList.add('ws-force'); S._wsForceId = S.curId; applyLayout(); }
   if (!$('#ws').offsetWidth) toggleWs();
 }
-function navToggle(open) {
+async function navToggle(open) {
+  if (navClosing) return;
   NAV.open = open === undefined ? !(NAV.open && S.wsTab === 'browser' && $('#ws').offsetWidth > 0) : !!open;
-  navPlace();
   $('#browser-btn')?.classList.toggle('on', NAV.open);
   if (NAV.open) {
+    navPlace();
     if (S.wsTab !== 'browser') navPrevTab = S.wsTab || 'files';
     navRevealWs();
     setWsTab('browser');
   } else {
+    navClosing = true;
+    NAV.revision++;
     clearInterval(navTimer);
+    clearTimeout(navCursorHide);
     navStreamSync();
+    navEl?.remove();
+    navEl = null;
+    Object.assign(NAV, { url: '', typed: '', title: '', takeover: false, vw: 0, vh: 0, stream: '', streaming: false, shotAt: 0, streamFail: 0 });
     if (S.wsTab === 'browser') setWsTab(navPrevTab === 'browser' ? 'files' : navPrevTab);
     else $('#ws').classList.remove('has-browser');
+    try { await api('/api/browser/close', {}); }
+    catch (error) { toast(L('Não foi possível fechar o navegador: {0}', error.message), 'err'); }
+    finally { navClosing = false; }
   }
 }
 
 /** A aba ficou visível: atualiza e liga a atualização do modo Ao vivo. */
 let navTimer = 0;
 function navOnShow() {
+  if (navClosing) return;
   navPlace();
   if (!NAV.open) { NAV.open = true; $('#browser-btn')?.classList.add('on'); }
   navShow();
@@ -156,8 +168,10 @@ function navMode(mode) {
 }
 
 function navTakeover(on) {
+  const dock = navEl;
   if (on && NAV.mode !== 'live') navMode('live');
   api('/api/browser/input', { op: 'takeover', on }).then((r) => {
+    if (dock !== navEl || !NAV.open) return;
     NAV.takeover = !!r.takeover;
     navShow();
     if (NAV.takeover) navEl?._shot.focus(); else navRefresh(true);
@@ -168,6 +182,7 @@ async function navRefresh(forceShot) {
   const dock = navEl; if (!dock || !NAV.open) return;
   try {
     const st = await api('/api/browser/state');
+    if (dock !== navEl || !NAV.open) return;
     const changed = (st.url || '') !== NAV.url;
     NAV.url = st.url || ''; NAV.title = st.title || ''; NAV.vw = st.w || 0; NAV.vh = st.h || 0;
     NAV.takeover = !!st.takeover; NAV.stream = st.stream || '';
@@ -178,11 +193,12 @@ async function navRefresh(forceShot) {
 }
 
 async function navRefreshShot() {
-  const dock = navEl; if (!dock || NAV.mode !== 'live') return;
+  const dock = navEl; if (!dock || !NAV.open || NAV.mode !== 'live') return;
   navStreamSync();
   if (NAV.streaming) return;
   try {
     const r = await api('/api/browser/shot');
+    if (dock !== navEl || !NAV.open || NAV.mode !== 'live') return;
     if (r.shot) { dock._shot.src = r.shot; NAV.shotAt = Date.now(); }
   } catch (e) { /* sem página aberta */ }
 }
@@ -201,6 +217,10 @@ function navShow() {
   dock._shot.classList.toggle('takeover', NAV.takeover);
   dock._back.disabled = dock._fwd.disabled = !has;
   if (has && NAV.mode === 'page' && dock._frame.dataset.url !== NAV.url) { dock._frame.dataset.url = NAV.url; dock._frame.src = NAV.url; }
+  else if ((!has || NAV.mode !== 'page') && dock._frame.dataset.url) {
+    delete dock._frame.dataset.url;
+    dock._frame.src = 'about:blank';
+  }
   // a aba mostra o site aberto
   const tab = $('.ws-tabs button[data-tab="browser"]');
   if (tab) {
@@ -303,7 +323,8 @@ async function navBeforeTool(name, args) {
 }
 
 /** Chamado depois de uma ferramenta browser_* do agente: abre o painel na primeira navegação e acompanha. */
-function navAfterTool(name) {
+function navAfterTool(name, revision = NAV.revision) {
+  if (navClosing || revision !== NAV.revision) return;
   // o modelo clicou, digitou ou rodou script: só o Ao vivo mostra o estado da página dele (a Página é outra sessão)
   if (NAV.mode === 'page' && /^browser_(click|type|press|eval)$/.test(name)) { NAV.mode = 'live'; navShow(); }
   if (name === 'browser_navigate' && !(NAV.open && S.wsTab === 'browser')) navToggle(true);

@@ -2541,6 +2541,8 @@ const I18N_EN = {
   "API offline": "API offline",
   "{0} h {1} min": "{0} h {1} min",
   "Tamanho do raciocínio": "Reasoning length",
+  "Vale para todas as conversas.": "Applies to all chats.",
+  "Não foi possível fechar o navegador: {0}": "Could not close the browser: {0}",
   "Curto": "Short",
   "Médio": "Medium",
   "Longo": "Long",
