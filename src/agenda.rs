@@ -157,7 +157,7 @@ fn collect_prompts(app: &App, since: u64) -> Vec<(String, u64, String)> {
                 continue;
             }
             // pedido de verdade do usuário: não conta tarefa agendada, resultado repassado entre robôs, teste nem texto automático
-            if role != "user" || m["sched"].as_str().is_some() || m.get("botFrom").is_some_and(|x| !x.is_null()) || m["auto"].as_bool() == Some(true) || m["dry"].as_bool() == Some(true) {
+            if role != "user" || m["sched"].as_str().is_some() || m.get("botFrom").is_some_and(|x| !x.is_null()) || (m["autoText"].as_bool() == Some(true) || m["auto"].as_bool() == Some(true)) || m["dry"].as_bool() == Some(true) {
                 continue;
             }
             let ts = m["ts"].as_u64().unwrap_or(0);

@@ -821,7 +821,7 @@ async function botRunNow(b, text, opt = {}) {
   // teste: as ferramentas que mudam algo não executam de verdade (o studio responde como simulação)
   if (opt.dry) prompt += '\n\n' + L('(Execução de TESTE: ferramentas que criam, movem, apagam, enviam ou mudam algo não são executadas de verdade; o studio devolve uma simulação. Siga como se tivessem funcionado e, no fim, liste o que você faria de verdade.)');
   // auto: o texto não foi o usuário que escreveu (tarefa de sempre, arquivos soltos sem pedido): o chefe não aprende com ele
-  const msg = { role: 'user', content: prompt, parts: [{ t: 'text', v: prompt }], refs: opt.refs || [], ts: Date.now(), ...(opt.dry ? { dry: true } : {}), ...(!String(text || '').trim() || opt.auto ? { auto: true } : {}) };
+  const msg = { role: 'user', content: prompt, parts: [{ t: 'text', v: prompt }], refs: opt.refs || [], ts: Date.now(), ...(opt.dry ? { dry: true } : {}), ...(!String(text || '').trim() || opt.auto ? { autoText: true } : {}) };
   c.messages.push(msg);
   c.updatedAt = Date.now();
   saveConvs();
