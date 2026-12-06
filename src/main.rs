@@ -38,6 +38,7 @@ mod engines;
 mod hf;
 mod agenda;
 mod artefatos;
+mod git_workspace;
 mod jobs;
 mod kb;
 mod kbfontes;

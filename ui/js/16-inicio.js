@@ -42,13 +42,11 @@ async function init() {
   $('#conv-menu-btn').addEventListener('click', () => togglePop('#pop-conv', fillConvMenu));
   $('#toggle-ws').innerHTML = svg('panel');
   initChatHistory();
-  $('#results-btn').innerHTML = svg('layers');
-  $('#results-btn').addEventListener('click', () => { if ($('#ws').classList.contains('hidden')) toggleWs(); setWsTab('results'); });
   $('#export-btn').innerHTML = svg('download');
   $('#export-btn').addEventListener('click', () => togglePop('#pop-export', fillExportPop));
   $('#ws-refresh').innerHTML = svg('refresh');
   // abas do painel: ícone sempre, nome só na aba aberta (cabe num painel estreito)
-  const WS_TAB_IC = { files: 'folder', notebook: 'book', artifact: 'eye', results: 'sparkles', browser: 'globe' };
+  const WS_TAB_IC = { files: 'folder', notebook: 'book', artifact: 'eye', browser: 'globe' };
   $$('.ws-tabs button[data-tab]').forEach((b) => {
     const ico = WS_TAB_IC[b.dataset.tab]; if (!ico) return;
     const t = b.textContent.trim();
@@ -78,7 +76,12 @@ async function init() {
     }
   });
   $('#toggle-ws').addEventListener('click', toggleWs);
-  $('#ws-refresh').addEventListener('click', () => { S.ws.fresh.clear(); refreshTree(); });
+  $('#ws-refresh').addEventListener('click', () => {
+    S.ws.fresh.clear();
+    refreshTree();
+    if (S.ws.explorer === 'changes' && cur()?.messages.length) refreshChanges(cur(), true);
+    syncGitExplorer(true);
+  });
   $('#ws-open').addEventListener('click', () => api('/api/reveal', { path: '.', ws: S.ws.path }));
   $('#ws-path').addEventListener('click', chooseWorkspace);
 

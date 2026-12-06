@@ -4,15 +4,18 @@
 /* ============================================================ início */
 /* ------------------------------------------------------------ abas do espaço de trabalho */
 function setWsTab(tab) {
-  if (tab === 'activity') tab = 'files';
+  const fromResults = tab === 'results';
+  if (tab === 'activity' || fromResults) tab = 'files';
   S.wsTab = tab; store.set('wsTab', tab);
   const ws = $('#ws');
   ws.classList.toggle('tab-activity', tab !== 'files');
-  $$('.ws-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
+  $$('.ws-tabs button').forEach((b) => {
+    const selected = b.dataset.tab === tab;
+    b.classList.toggle('on', selected);
+    b.setAttribute('aria-selected', String(selected));
+  });
   $('#ws-notebook').hidden = tab !== 'notebook';
   if ($('#ws-artifact')) $('#ws-artifact').hidden = tab !== 'artifact';
-  if ($('#ws-results')) $('#ws-results').hidden = tab !== 'results';
-  if (tab === 'results') drawResults();
   if ($('#ws-browser')) $('#ws-browser').hidden = tab !== 'browser';
   ws.classList.toggle('tab-browser', tab === 'browser');
   ws.classList.toggle('has-browser', tab === 'browser' || (typeof NAV !== 'undefined' && NAV.open));
@@ -23,11 +26,10 @@ function setWsTab(tab) {
   ws.classList.toggle('has-art', tab === 'artifact' || !!S.art?.data);
   if (tab === 'artifact') drawArtifactTab();
   if (tab === 'notebook') drawNotebook();
+  if (tab === 'files') setExplorerMode(fromResults ? 'changes' : S.ws.explorer || 'tree');
 }
 
-/* ------------------------------------------------------------ Resultados e Fontes (aba do painel)
-   O que a tarefa produziu (artefatos, imagens, arquivos que ela criou ou mudou) e o que ela usou (anexos, páginas
-   lidas, buscas). O "+" de cada lado: pedir um conteúdo novo, ou anexar uma fonte. */
+/* ------------------------------------------------------------ resultados e fontes no explorador */
 function convOutputs(c) {
   const res = new Map(), src = new Map();
   if (!c) return { res: [], src: [] };
@@ -35,14 +37,22 @@ function convOutputs(c) {
   for (const m of c.messages) {
     for (const tc of m.tool_calls || []) calls.set(tc.id, tc);
     if (m.role === 'user') for (const r of m.refs || []) if (r.path) src.set('f:' + r.path, { kind: 'file', icon: isImgRef(r) ? 'image' : 'paperclip' in ICONS ? 'paperclip' : 'file', t: r.name || basename(r.path), sub: r.path, path: r.path });
-    if (m.role !== 'tool' || m.isError || m.status === 'error') continue;
+    if (m.role !== 'tool' || m.undone || m.isError || (m.status && m.status !== 'ok')) continue;
     const tc = calls.get(m.tool_call_id);
     const name = m.name || tc?.function?.name || '';
     const a = parseArgs(tc?.function?.arguments) || {};
     const d = m.data || {};
     if (d.artifact?.id) res.set('a:' + d.artifact.id, { kind: 'art', icon: 'layers', t: d.artifact.title || L('Artefato'), sub: L('Artefato · v{0}', d.artifact.v), id: d.artifact.id, v: d.artifact.v });
     if (d.image) res.set('i:' + d.image, { kind: 'img', icon: 'image', t: basename(d.image), sub: d.image, path: d.image });
-    if (FILE_MUT.has(name) && a.path && name !== 'create_directory') res.set('f:' + a.path, { kind: 'file', icon: 'file', t: basename(a.path), sub: name === 'write_file' ? L('criado ou reescrito') : L('alterado'), path: a.path });
+    if (FILE_MUT.has(name) && a.path) {
+      const dir = name === 'create_directory';
+      const created = dir || (name === 'write_file' && /^(Criado|Created)/.test(String(m.content)));
+      const key = 'f:' + explorerPathKey(a.path, c);
+      res.set(key, {
+        kind: dir ? 'dir' : 'file', icon: dir ? 'folder' : 'file', t: basename(a.path), path: a.path,
+        change: res.get(key)?.change === 'new' || created ? 'new' : 'edit',
+      });
+    }
     if (name === 'web_fetch' && (a.url || d.url)) src.set('u:' + (d.url || a.url), { kind: 'url', icon: 'globe', t: d.title || a.url, sub: d.url || a.url, url: d.url || a.url });
     if (name === 'web_search' && a.query) src.set('q:' + a.query, { kind: 'q', icon: 'search', t: a.query, sub: L('busca na web') });
     if (name.includes('__')) { const srv = name.split('__')[0]; src.set('m:' + srv, { kind: 'mcp', icon: 'plug', t: srv, sub: L('conector') }); }
@@ -50,31 +60,80 @@ function convOutputs(c) {
   return { res: [...res.values()].reverse(), src: [...src.values()].reverse() };
 }
 
+function explorerPath(path, c) {
+  if (/^(?:[a-z]:)?[\\/]/i.test(path)) return path;
+  return (wsOf(c) || S.ws.path || '').replace(/[\\/]+$/, '') + '/' + path.replace(/^\.[\\/]/, '');
+}
+
+function explorerPathKey(path, c) {
+  const absolute = explorerPath(path, c).replace(/\\/g, '/');
+  return /^[a-z]:|^\/\//i.test(absolute) ? absolute.toLowerCase() : absolute;
+}
+
 function openOutput(it, c) {
   if (it.kind === 'art') { openArtifact(it.id, it.v); return; }
   if (it.kind === 'url') { window.open(it.url, '_blank', 'noopener'); return; }
   if (it.kind === 'img') { loadImg(it.path, wsOf(c)).then((src) => src && imgGallery([{ src, path: it.path, title: it.t }], 0)); return; }
   if (it.path) {
-    const ws = wsOf(c) || S.ws.path || '';
-    const abs = /^([a-z]:[\\/]|\/)/i.test(it.path) ? it.path : (ws.replace(/[\\/]+$/, '') + '/' + it.path);
-    const rel = abs.startsWith(ws) ? abs.slice(ws.length).replace(/^[\\/]+/, '') : abs;
-    setWsTab('files');
-    previewFile({ name: basename(abs), path: abs, rel });
+    const abs = explorerPath(it.path, c);
+    if (it.kind === 'dir') { revealInTree(abs); return; }
+    previewFile({ name: basename(abs), path: abs, rel: relOf(abs) });
   }
 }
 
-function drawResults() {
-  const box = $('#ws-results');
-  if (!box) return;
+function setExplorerMode(mode) {
+  if (mode !== 'git') gitWorkspace = '';
+  S.ws.explorer = mode;
+  $('#ws-tree').hidden = mode !== 'tree';
+  $('#ws-changes').hidden = mode !== 'changes';
+  $('#ws-git').hidden = mode !== 'git';
+  for (const button of $$('#ws-made [data-explorer]')) button.setAttribute('aria-pressed', String(button.dataset.explorer === mode));
+  drawExplorerChanges();
+  syncGitExplorer();
+}
+
+let explorerStamp = '';
+function drawExplorerChanges(force = false) {
+  if (S.wsTab !== 'files' || S.ws.explorer !== 'changes' || $('#ws').inert) return;
+  const box = $('#ws-changes');
   const c = cur();
+  if (c?.messages.length) refreshChanges(c);
   const { res, src } = convOutputs(c);
-  const row = (it) => h('button.res-item', { type: 'button', title: it.sub || '', onclick: () => openOutput(it, c) }, h('span.res-ico', { html: svg(it.icon in ICONS ? it.icon : 'file') }), h('span.conv-text', null, h('span.conv-name', null, it.t), h('span.conv-prev', null, it.sub || '')));
-  const sec = (title, items, empty, plus) => h('section.res-sec', null,
-    h('div.res-head', null, h('b', null, title), items.length ? h('span.muted.small', null, String(items.length)) : null, h('span.spacer'), h('button.icon-btn.sm', { type: 'button', title: plus[0], 'aria-label': plus[0], html: svg('plus'), onclick: plus[1] })),
-    items.length ? h('div.res-list', null, ...items.map(row)) : h('div.res-empty', null, empty));
-  box.replaceChildren(
-    sec(L('Resultados'), res, L('Criar um conteúdo: peça uma página, um documento, uma imagem…'), [L('Pedir um conteúdo'), () => { setEditorText(L('Crie ')); focusEditor(true); }]),
-    sec(L('Fontes'), src, L('Anexe arquivos ou conecte aplicativos para a tarefa usar.'), [L('Anexar uma fonte'), () => { $('#plus-btn')?.click(); }]));
+  const groups = c ? chgGroups(c) : [];
+  const savedPaths = new Set(groups.map(({ path }) => explorerPathKey(path, c)));
+  const results = res.filter((it) => !it.change || !savedPaths.has(explorerPathKey(it.path, c)));
+  const loading = c && S.chg.loading?.key === chgKey(c);
+  const error = c && S.chg.key === chgKey(c) ? S.chg.error : '';
+  const stamp = JSON.stringify([c?.id, S.ws.path, groups.map((g) => [g.first.id, g.last.id]), results, src, loading, error]);
+  if (!force && stamp === explorerStamp) return;
+  explorerStamp = stamp;
+  const focused = document.activeElement.closest('.chg-file > summary');
+  const activePath = box.contains(focused) ? focused.title : null;
+  const row = (it) => h('button.res-item', { type: 'button', title: it.path || it.sub || '', onclick: () => openOutput(it, c) },
+    h('span.res-ico', { html: svg(it.icon in ICONS ? it.icon : 'file') }),
+    h('span.conv-text', null, h('span.conv-name', null, it.t), h('span.conv-prev', null, it.path || it.sub || '')),
+    it.change ? changeBadge(it.change) : null);
+  const section = (title, items, action) => h('details.res-sec', { open: !!items.length },
+    h('summary.res-head', null, h('b', null, title), h('span.muted.small', null, String(items.length))),
+    h('div.res-list', null, items.map(row), action));
+  const files = results.filter((it) => it.change);
+  const outputs = results.filter((it) => !it.change);
+  box.replaceChildren(...[
+    loading ? h('p.res-empty', { role: 'status' }, L('Carregando alterações…')) : null,
+    error ? h('p.res-empty', { role: 'status' }, L('Não foi possível carregar as alterações.')) : null,
+    c && groups.length ? changesSection(c, groups, { preview: true }) : null,
+    files.length ? section(L('Outros arquivos da conversa'), files) : null,
+    !loading && !error && !groups.length && !files.length ? h('p.res-empty', null, L('Nenhum arquivo alterado nesta conversa.')) : null,
+    section(L('Resultados'), outputs, h('button.btn.sm', { type: 'button', onclick: () => {
+      closeDrawers();
+      if (!readEditor().length) setEditorText(L('Crie '));
+      focusEditor(true);
+    } }, ic('plus'), L('Pedir um conteúdo'))),
+    section(L('Fontes'), src, h('button.btn.sm', { type: 'button', onclick: () => {
+      closeDrawers();
+      $('#plus-btn')?.click();
+    } }, ic('plus'), L('Anexar uma fonte')))].filter(Boolean));
+  if (activePath) $$('.chg-file > summary', box).find((el) => el.title === activePath)?.focus({ preventScroll: true });
 }
 
 let actTimer = 0;
