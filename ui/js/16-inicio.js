@@ -108,11 +108,11 @@ async function init() {
   $('#pick-ws').addEventListener('click', () => togglePop('#pop-ws', fillWsPop));
   $('#ctx-meter').addEventListener('click', () => togglePop('#pop-ctx', fillCtxPop));
   $('#nim-meter').addEventListener('click', () => togglePop('#pop-limits', fillLimitsPop));
-  $('#pick-think').addEventListener('click', () => togglePop('#pop-think', fillThinkPop));
   $('#pick-approve').addEventListener('click', () => togglePop('#pop-approve', fillApprovePop));
+  $('#approval-shortcut').addEventListener('click', () => togglePop('#pop-approve', fillApprovePop));
   $('#pick-auto').addEventListener('click', () => togglePop('#pop-auto', fillAutoPop));
   $('#pick-plan').addEventListener('click', togglePlan);
-  $('#more-btn').addEventListener('click', () => { store.set('barMore', !store.get('barMore', false)); drawMoreBtn(); });
+  $('#more-btn').addEventListener('click', () => togglePop('#bar-more', updatePickers));
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && running(cur()) && S.view === 'chat' && !$('#modal-root').childElementCount && !mention) stop();
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); $('#search').focus(); $('#search').select(); }
@@ -125,7 +125,6 @@ async function init() {
   try {
     S.info = await api('/api/state');
     if (S.info.cloud) $$('.nav-item[data-view="server"]').forEach((b) => b.remove());
-    // nuvem: no celular a barra fica só com o essencial (o resto vai para o menu +)
     document.documentElement.classList.toggle('cloud', !!S.info.cloud);
     applySimple();
     // idioma: o programa guarda o escolhido (instalador ou menu); a interface segue, e o programa aprende o da interface
@@ -168,10 +167,7 @@ async function init() {
     setInterval(() => checkUpdates(), 6 * 3600 * 1000);
   }
   if (EXECUTOR) { executorLoop(); return; }
-  // no celular, um texto de exemplo curto (o longo ocupava três linhas da caixa)
-  const narrow = matchMedia('(max-width: 640px)');
-  const ph = () => { const ed = $('#input'); if (ed) ed.dataset.placeholder = narrow.matches ? L('Pergunte algo ou peça uma tarefa') : L('Pergunte ou peça uma tarefa. / para comandos, @ para habilidades e arquivos'); };
-  ph(); narrow.addEventListener('change', ph);
+  $('#input').dataset.placeholder = L('Pergunte algo ou peça uma tarefa');
   focusEditor(true);
   drawBgBar();
   setInterval(reconcileBg, 15000);

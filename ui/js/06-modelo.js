@@ -219,8 +219,9 @@ function drawCtxMeter() {
   const R = 7, C = 2 * Math.PI * R;
   el.className = 'ctx-meter ' + lvl;
   el.hidden = !nCtx;
-  el.innerHTML = `<svg viewBox="0 0 18 18" width="18" height="18"><circle cx="9" cy="9" r="${R}" class="trk"/><circle cx="9" cy="9" r="${R}" class="val" stroke-dasharray="${(pct / 100 * C).toFixed(2)} ${C.toFixed(2)}" transform="rotate(-90 9 9)"/></svg><span>${used ? (exact ? '' : '~') + Math.round(pct) + '%' : '0%'}</span>`;
+  el.innerHTML = `<svg viewBox="0 0 18 18" width="18" height="18" aria-hidden="true"><circle cx="9" cy="9" r="${R}" class="trk"/><circle cx="9" cy="9" r="${R}" class="val" stroke-dasharray="${(pct / 100 * C).toFixed(2)} ${C.toFixed(2)}" transform="rotate(-90 9 9)"/></svg><span>${esc(L('Contexto'))} · ${used ? (exact ? '' : '~') + Math.round(pct) + '%' : '0%'}</span>`;
   el.title = L('Contexto: {0} de {1} tokens ({2}%){3}. Clique para detalhes.', used.toLocaleString(LOCALE), nCtx.toLocaleString(LOCALE), pct.toFixed(0), exact ? '' : L(', estimado'));
+  el.setAttribute('aria-label', el.title);
 }
 
 function fillCtxPop() {

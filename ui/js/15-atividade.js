@@ -261,6 +261,13 @@ function drawActivity() {
 const MQ_WS = matchMedia('(max-width: 1100px)');
 const MQ_SIDE = matchMedia('(max-width: 860px)');
 S.wsDrawer = false; S.sideDrawer = false;
+
+function fitWsDrawer() {
+  if (!S.wsDrawer || !MQ_WS.matches) return;
+  const top = $('#composer').getBoundingClientRect().top;
+  document.body.style.setProperty('--ws-drawer-height', `${Math.max(0, top - 4)}px`);
+}
+
 function applyLayout() {
   const narrow = MQ_WS.matches;
   const hid = narrow ? !S.wsDrawer : store.get('wsHidden', false);
@@ -273,6 +280,7 @@ function applyLayout() {
   document.body.classList.toggle('side-open', S.sideDrawer);
   document.body.classList.toggle('ws-drawer', narrow && S.wsDrawer);
   $('#scrim').hidden = !((narrow && S.wsDrawer) || S.sideDrawer);
+  fitWsDrawer();
 }
 function toggleWs() {
   // na tela inicial o painel fica escondido; o botão mostra só nesta conversa, sem mudar a preferência
@@ -310,6 +318,9 @@ function initSideResize() {
 /** Largura do painel da direita: arraste a borda esquerda (duplo clique volta ao padrão). */
 function initWsResize() {
   const handle = $('#ws-resize');
+  const drawerResize = new ResizeObserver(fitWsDrawer);
+  drawerResize.observe($('#chat'));
+  drawerResize.observe($('.composer-wrap'));
   const w0 = store.get('wsW', 0);
   if (w0) document.documentElement.style.setProperty('--ws-w', w0 + 'px');
   handle?.addEventListener('pointerdown', (e) => {
@@ -317,8 +328,10 @@ function initWsResize() {
     e.preventDefault();
     handle.setPointerCapture(e.pointerId);
     document.body.classList.add('side-resizing');
+    const chatMin = parseFloat(getComputedStyle($('#ws')).getPropertyValue('--ws-chat-min'));
+    const max = Math.min(Math.round(innerWidth * 0.5), $('#view-chat').clientWidth - chatMin);
     const move = (ev) => {
-      const w = Math.max(260, Math.min(Math.round(innerWidth * 0.5), Math.round(innerWidth - ev.clientX)));
+      const w = Math.max(260, Math.min(max, Math.round(innerWidth - ev.clientX)));
       document.documentElement.style.setProperty('--ws-w', w + 'px');
       store.set('wsW', w);
     };

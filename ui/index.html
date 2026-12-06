@@ -90,59 +90,42 @@
         <div class="lim-warn" id="lim-warn" hidden></div>
         <div class="composer" id="composer">
           <div id="input" class="editor" contenteditable="true" role="textbox" aria-multiline="true" spellcheck="true"
-               data-placeholder="Pergunte ou peça uma tarefa. / para comandos, @ para habilidades e arquivos"></div>
+               data-placeholder="Pergunte algo ou peça uma tarefa"></div>
           <div class="bar">
-            <div class="pick-wrap">
+            <div class="bar-inputs pick-wrap">
               <button class="bar-btn round" id="plus-btn" title="Inserir" aria-label="Inserir"></button>
               <div class="popover" id="pop-plus"></div>
-            </div>
-            <div class="pick-wrap">
-              <button class="bar-btn chip-btn" id="pick-approve"></button>
-              <div class="popover" id="pop-approve"></div>
-            </div>
-            <div class="pick-wrap">
               <button class="bar-btn" id="pick-model"></button>
               <div class="popover" id="pop-model"></div>
-            </div>
-            <div class="pick-wrap">
-              <button class="bar-btn chip-btn" id="pick-think"></button>
               <div class="popover" id="pop-think"></div>
-            </div>
-            <button class="bar-btn more-btn" id="more-btn" type="button" aria-expanded="false"></button>
-            <div class="bar-more" id="bar-more">
-            <div class="pick-wrap">
-              <button class="bar-btn" id="pick-persona"></button>
+              <button class="bar-btn" id="approval-shortcut" type="button" hidden></button>
+              <div class="popover" id="pop-approve"></div>
+              <button class="bar-btn more-btn" id="more-btn" type="button" aria-expanded="false" aria-controls="bar-more"></button>
+              <div class="popover bar-more" id="bar-more">
+                <button class="bar-btn" id="pick-approve"></button>
+                <button class="bar-btn" id="pick-persona"></button>
+                <button class="bar-btn" id="pick-plan"></button>
+                <button class="bar-btn" id="pick-auto"></button>
+                <button class="bar-btn" id="pick-skills"></button>
+                <button class="bar-btn" id="pick-mcp"></button>
+                <button class="bar-btn" id="pick-ws"></button>
+                <div class="composer-meters">
+                  <button class="lim-chip" id="nim-meter" type="button" hidden></button>
+                  <button class="ctx-meter" id="ctx-meter" type="button" hidden></button>
+                </div>
+              </div>
               <div class="popover" id="pop-persona"></div>
-            </div>
-            <button class="bar-btn" id="pick-plan"></button>
-            <div class="pick-wrap">
-              <button class="bar-btn" id="pick-auto"></button>
               <div class="popover" id="pop-auto"></div>
-            </div>
-            <div class="pick-wrap">
-              <button class="bar-btn" id="pick-skills"></button>
               <div class="popover" id="pop-skills"></div>
-            </div>
-            <div class="pick-wrap">
-              <button class="bar-btn" id="pick-mcp"></button>
               <div class="popover" id="pop-mcp"></div>
-            </div>
-            <div class="pick-wrap">
-              <button class="bar-btn" id="pick-ws"></button>
               <div class="popover" id="pop-ws"></div>
+              <div class="popover lim-pop" id="pop-limits"></div>
+              <div class="popover" id="pop-ctx"></div>
             </div>
+            <div class="bar-actions">
+              <button class="mic-btn" id="mic" type="button"></button>
+              <button class="send" id="send" aria-label="Enviar"></button>
             </div>
-            <span class="spacer"></span>
-            <div class="pick-wrap">
-              <button class="lim-chip" id="nim-meter" type="button" hidden></button>
-              <div class="popover right lim-pop" id="pop-limits"></div>
-            </div>
-            <div class="pick-wrap">
-              <button class="ctx-meter" id="ctx-meter" hidden></button>
-              <div class="popover right" id="pop-ctx"></div>
-            </div>
-            <button class="mic-btn" id="mic" type="button"></button>
-            <button class="send" id="send" aria-label="Enviar"></button>
           </div>
           <div class="popover mention" id="pop-mention"></div>
           <div class="drop-overlay" aria-hidden="true">

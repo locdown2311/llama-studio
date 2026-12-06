@@ -190,14 +190,20 @@ function chooseMention(i) {
 }
 
 /* ------------------------------------------------------------ barra inferior */
-function closePops() { $$('.popover').forEach((p) => p.classList.remove('open')); }
+function closePops() {
+  $$('.popover').forEach((p) => p.classList.remove('open'));
+  $('#more-btn').setAttribute('aria-expanded', 'false');
+}
 function togglePop(id, fill) {
   const pop = $(id);
   const wasOpen = pop.classList.contains('open');
+  const fromComposerMenu = document.activeElement?.closest('.bar .popover');
   closePops();
   if (wasOpen) return;
   fill();
   pop.classList.add('open');
+  if (id === '#bar-more') $('#more-btn').setAttribute('aria-expanded', 'true');
+  if (fromComposerMenu && pop.closest('.bar')) pop.querySelector('button:not([disabled])')?.focus();
 }
 document.addEventListener('mousedown', (e) => {
   if (!e.target.closest('.pick-wrap') && !e.target.closest('#pop-mention')) closePops();
@@ -260,8 +266,6 @@ function updatePickers() {
   pm.title = pending ? L('{0}: será carregado no lugar de {1} quando você enviar', want.name, modelById(S.models.active)?.name || L('o atual')) : (want?.model || S.model || S.info.llamaUrl || '');
   pm.querySelector('.caret').style.transform = 'rotate(90deg)';
 
-  // só ícone na barra; o nome aparece na dica e no menu ao clicar. O rótulo
-  // (label) só aparece quando o grupo de ajustes está aberto (CSS .bar-label).
   const iconBtn = (el, icon, title, on, badge, color, label) => {
     el.innerHTML = ''; el.classList.add('icon-only'); el.classList.toggle('on', !!on);
     el.style.setProperty('--on', color || '');
@@ -273,20 +277,17 @@ function updatePickers() {
   const pers = personaOf(c);
   iconBtn($('#pick-persona'), pers ? h('span.p-ava', { style: { background: pers.color } }, (pers.name[0] || '?').toUpperCase()) : ic('user'),
     pers ? L('Personalidade: {0}', pers.name) : L('Personalidade: nenhuma'), !!pers, 0, pers?.color, pers ? pers.name : L('Personalidade'));
-  // esforço ao lado do modelo, só o ícone (o nível vai na dica e no menu)
-  const tk = thinkOf(c);
-  const tb = $('#pick-think');
-  tb.classList.add('icon-only'); tb.classList.remove('chip-btn'); tb.classList.toggle('on', tk !== thinkDefault());
-  tb.replaceChildren(ic('brain'));
-  tb.title = L('Raciocínio: {0}', THINK_OPTS.find((o) => o[0] === tk)[1]); tb.setAttribute('aria-label', tb.title);
-  // aprovação sempre à vista, só o ícone (o modo atual vai na dica)
   const ap = approvalOf(c);
+  const canChangeApproval = !(c && typeof botOf === 'function' && botOf(c));
   const ab = $('#pick-approve');
-  ab.parentElement.hidden = !!(c && typeof botOf === 'function' && botOf(c));
-  ab.classList.add('icon-only'); ab.classList.remove('chip-btn'); ab.classList.toggle('on', ap !== 'writes');
+  const shortcut = $('#approval-shortcut');
   const apLabel = APPROVE_OPTS().find((o) => o[0] === ap)?.[1] || ap;
-  ab.replaceChildren(ic(ap === 'never' ? 'zap' in ICONS ? 'zap' : 'check' : ap === 'all' ? 'unlock' : 'shield'));
-  ab.title = L('Aprovação: {0}\nQuando o studio pede sua permissão nesta tarefa', apLabel); ab.setAttribute('aria-label', ab.title);
+  const apIcon = ap === 'never' ? 'zap' : ap === 'all' ? 'unlock' : 'shield';
+  const apTitle = L('Aprovação: {0}\nQuando o studio pede sua permissão nesta tarefa', apLabel);
+  ab.hidden = !canChangeApproval;
+  shortcut.hidden = !canChangeApproval || (ap === 'writes' && !simpleMode());
+  iconBtn(ab, ic(apIcon), apTitle, ap !== 'writes', 0, null, L('Aprovação: {0}', apLabel));
+  iconBtn(shortcut, ic(apIcon), apTitle, ap !== 'writes', 0, ap === 'never' ? 'var(--warn)' : null);
   const al = autoLevelOf(c);
   iconBtn($('#pick-auto'), ic(al === 'desligado' ? 'ban' : 'signpost'), L('Recursos automáticos: {0}', AUTO_LEVELS.find((o) => o[0] === al)[1]), al !== 'equilibrado', 0, al === 'desligado' ? 'var(--muted)' : al === 'liberal' ? '#d99a1e' : 'var(--accent)', L('Automático'));
   const pl = planOf(c);
@@ -299,18 +300,13 @@ function updatePickers() {
   drawMoreBtn();
 }
 
-/** "Ajustes": personalidade, plano, automático, habilidades, conectores e pasta ficam recolhidos num botão só.
-    Recolhidos, só os que estão ligados aparecem (para você ver que estão valendo). */
+/** Ajustes da conversa ficam no menu, com um indicador das opções ativas. */
 function drawMoreBtn() {
   const b = $('#more-btn'), tray = $('#bar-more');
-  if (!b || !tray) return;
-  const open = store.get('barMore', false);
-  tray.classList.toggle('open', open);
-  b.setAttribute('aria-expanded', String(open));
-  const n = tray.querySelectorAll('.bar-btn.on').length;
-  b.innerHTML = '';
-  b.append(ic('sliders'), n && !open ? h('span.more-n', null, String(n)) : '', h('span.more-chev', { html: svg('down') }));
-  b.title = open ? L('Recolher os ajustes da conversa') : L('Personalidade, modo plano, recursos automáticos, habilidades, conectores e pasta');
+  const n = tray.querySelectorAll('.bar-btn.on:not([hidden])').length;
+  b.replaceChildren(ic('sliders'), ...(n ? [h('span.more-n', { 'aria-hidden': 'true' }, String(n))] : []));
+  b.title = L('Opções da conversa');
+  b.setAttribute('aria-label', b.title);
 }
 
 function checkRow({ checked, title, desc, extra, disabled, onchange }) {
@@ -459,6 +455,10 @@ function fillModelPop() {
   const st = { ok: L('Pronto'), loading: L('Carregando o modelo'), offline: L('Desligado ou inacessível') }[S.health.status] || L('Verificando');
   const want = convModel(cur());
   pop.append(h('div.pop-head', null, h('span', null, L('Modelo desta conversa'))));
+  const effort = THINK_OPTS.find(([value]) => value === thinkOf(cur()))?.[1];
+  pop.append(h('button.menu-item', { onclick: () => togglePop('#pop-think', fillThinkPop) },
+    ic('brain'), h('span.mi-main', null, L('Raciocínio'), h('span.mi-sub', null, effort)), ic('chev')),
+    h('div.menu-sep'));
   if (!S.models.models.length) pop.append(h('div.pop-path', null, S.model || L('Nenhum modelo cadastrado')));
   for (const m of S.models.models) {
     const loaded = m.id === S.models.active;
@@ -515,25 +515,8 @@ function pickUpload(accept) {
   input.click();
 }
 
-/** Barra enxuta (nuvem no celular): os botões escondidos da barra viram itens do menu +. */
+/** Na nuvem móvel, o menu de arquivos prioriza anexos do aparelho. */
 function compactBar() { return !!S.info?.cloud && matchMedia('(max-width: 640px)').matches; }
-function compactOpts() {
-  if (!compactBar()) return [];
-  const c = cur();
-  // abre o menu do botão escondido (no celular os menus da barra são uma folha embaixo, não dependem do botão)
-  const open = (id) => () => { closePops(); setTimeout(() => $(id).click(), 0); };
-  const sk = S.sel.skills.length, mc = S.sel.mcp.length;
-  return [
-    h('div.menu-sep'),
-    h('div.pop-head', null, h('span', null, L('Opções da conversa'))),
-    h('button.menu-item', { onclick: () => { closePops(); togglePlan(); } }, ic('list'), h('span.mi-main', null, L('Modo plano'), h('span.mi-sub', null, planOf(c) ? L('Ligado: o modelo só investiga e propõe') : L('Desligado')))),
-    h('button.menu-item', { onclick: open('#pick-think') }, ic('brain'), h('span.mi-main', null, L('Raciocínio'), h('span.mi-sub', null, (THINK_OPTS.find((o) => o[0] === thinkOf(c)) || [, String(thinkOf(c))])[1]))),
-    h('button.menu-item', { onclick: open('#pick-auto') }, ic('sliders'), h('span.mi-main', null, L('Automático'), h('span.mi-sub', null, L('O que o studio escolhe sozinho')))),
-    h('button.menu-item', { onclick: open('#pick-skills') }, ic('sparkles'), h('span.mi-main', null, L('Habilidades'), h('span.mi-sub', null, sk ? L('{0} ativa(s)', sk) : L('Nenhuma ativa')))),
-    h('button.menu-item', { onclick: open('#pick-mcp') }, ic('plug'), h('span.mi-main', null, L('Conectores'), h('span.mi-sub', null, mc ? L('{0} ativo(s)', mc) : L('Nenhum ativo')))),
-    h('button.menu-item', { onclick: open('#pick-ws') }, ic('folder'), h('span.mi-main', null, L('Pasta e projeto'), h('span.mi-sub', null, L('Pasta de trabalho desta conversa')))),
-  ];
-}
 
 function fillPlusPop() {
   const pop = $('#pop-plus'); pop.innerHTML = '';
@@ -547,7 +530,6 @@ function fillPlusPop() {
     } }, ic('pin'), h('span.mi-main', null, L('Arquivo ou pasta do computador'), h('span.mi-sub', null, L('Entra o caminho completo, sem enviar o arquivo')))),
     h('button.menu-item', { onclick: () => { closePops(); focusEditor(); document.execCommand('insertText', false, '@'); checkMention(); } }, ic('sparkles'), h('span.mi-main', null, L('Habilidade ou conector'), h('span.mi-sub', null, L('O mesmo que digitar @')))),
     h('button.menu-item', { onclick: () => { closePops(); if (editor().textContent.trim()) { managePrompts(); return; } focusEditor(); document.execCommand('insertText', false, '/'); checkMention(); } }, ic('bookmark'), h('span.mi-main', null, L('Prompt salvo'), h('span.mi-sub', null, L('O mesmo que digitar / no começo da mensagem')))),
-    ...compactOpts(),
     ...(compactBar() ? [] : [
       h('div.menu-sep'),
       h('button.menu-item', { onclick: () => { closePops(); setView('skills'); } }, ic('download'), L('Importar habilidades')),
