@@ -279,7 +279,7 @@ function botLearnUndo(c, x) {
   const tc = (tb && botConv(tb)) || c;
   const i = (tc.botMemory || []).findIndex((r) => r.toLowerCase() === x.text.toLowerCase());
   if (i >= 0) { tc.botMemory.splice(i, 1); delete tc.botMemMeta?.[x.text.toLowerCase()]; }
-  saveConvs(); drawLearnStrip(); toast(L('Desfeito: a regra saiu do caderno.'));
+  saveConvs(); toast(L('Desfeito: a regra saiu do caderno.'));
 }
 function botAskAnswer(c, q, yes, via) {
   if (q.state !== 'open') return;
@@ -292,7 +292,8 @@ function botAskAnswer(c, q, yes, via) {
     if (!mem.some((r) => r.toLowerCase() === k)) mem.push(q.rule);
     meta[k] = { ts: Date.now(), src: L('você confirmou'), hits: Math.max(3, meta[k]?.hits || 0), last: Date.now() };
   }
-  saveConvs(); drawLearnStrip();
+  saveConvs();
+  if (S.view === 'bots' && !EXECUTOR) renderBotsPage();
 }
 /** Respostas dadas pelo Telegram (o studio grava em botAskAns): aplica as que ainda estão abertas. */
 function botAskSync() {
@@ -327,39 +328,65 @@ async function runBotAsk(tctx, args) {
   return { content: L('Perguntei ao usuário (no chat e no Telegram, se estiver ligado). Se ele disser sim, a regra entra no caderno de {0} sozinha; não anote antes da resposta.', target?.name || me?.name || '') };
 }
 
-/** Faixa no chat: o que os robôs aprenderam desde a última vez que você olhou, e as perguntas deles. */
+/** Notificações que somem sozinhas: o que os robôs aprenderam (8 s, com Desfazer) e as perguntas deles (20 s, com Sim/Não).
+ *  Cada uma aparece uma vez. Pergunta sem resposta continua na página dos robôs e no Telegram. */
+const NOTE_SHOWN = new Set();
+function botNotesBox() {
+  let box = $('#bot-notes');
+  if (!box) { box = h('div#bot-notes', { 'aria-live': 'polite' }); document.body.append(box); }
+  return box;
+}
+function botNote1({ icon, title, text, acts, ms }) {
+  const close = () => { card.classList.add('out'); setTimeout(() => card.remove(), 250); };
+  let timer = setTimeout(close, ms);
+  const bar = h('span.bn-bar', { style: { animationDuration: ms + 'ms' } });
+  const card = h('div.bot-note', { role: 'status' },
+    h('span.bn-ico', { html: svg(icon) }),
+    h('div.bn-main', null, h('b', null, title), h('div.bn-text', null, text),
+      acts?.length ? h('div.bn-acts', null, ...acts.map(([label, fn, primary]) => h('button.btn.sm' + (primary ? '.primary' : ''), { type: 'button', onclick: () => { fn(); close(); } }, label))) : null),
+    h('button.icon-btn.sm.bn-x', { type: 'button', 'aria-label': L('Fechar'), html: svg('x'), onclick: close }),
+    bar);
+  // com o mouse em cima, não some
+  card.addEventListener('mouseenter', () => { clearTimeout(timer); card.classList.add('hold'); });
+  card.addEventListener('mouseleave', () => { card.classList.remove('hold'); timer = setTimeout(close, 3000); });
+  const box = botNotesBox();
+  box.append(card);
+  while (box.children.length > 3) box.firstElementChild.remove();
+}
 function drawLearnStrip() {
-  const el = $('#learn-strip');
-  if (!el) return;
-  if (EXECUTOR || S.settings.learnStrip === false) { el.hidden = true; return; }
+  if (EXECUTOR || S.settings.learnStrip === false || !S.bots?.length) return;
   const feed = botLearnFeed();
-  if (!feed.length) { el.hidden = true; el.replaceChildren(); return; }
-  const learns = feed.filter((f) => f.kind === 'learn');
-  const asks = feed.filter((f) => f.kind === 'ask');
-  const rows = [];
-  for (const f of asks.slice(0, 2)) rows.push(h('div.ls-row.ask', null,
-    h('span.ls-ico', { html: svg('help' in ICONS ? 'help' : 'chat') }),
-    h('div.ls-text', null, h('b', null, L('{0} pergunta:', f.b.name)), ' ', f.x.q),
-    h('div.ls-acts', null,
-      h('button.btn.sm.primary', { type: 'button', onclick: () => botAskAnswer(f.c, f.x, true) }, L('Sim')),
-      h('button.btn.sm', { type: 'button', onclick: () => botAskAnswer(f.c, f.x, false) }, L('Não')))));
-  for (const f of learns.slice(-3)) {
-    const tb = S.bots.find((b) => b.id === f.x.bot);
-    const who = f.x.by || f.b.name;
-    rows.push(h('div.ls-row', null,
-      h('span.ls-ico', { html: svg('book' in ICONS ? 'book' : 'check') }),
-      h('div.ls-text', null, h('b', null, tb && tb.name !== who ? L('{0} anotou para {1}:', who, tb.name) : L('{0} anotou:', who)), ' ', f.x.text),
-      h('div.ls-acts', null, h('button.btn.sm', { type: 'button', onclick: () => botLearnUndo(f.c, f.x) }, L('Desfazer')))));
+  let seen = Number(S.settings.learnSeen) || 0;
+  for (const f of feed) {
+    if (NOTE_SHOWN.has(f.x.id)) continue;
+    NOTE_SHOWN.add(f.x.id);
+    if (f.kind === 'ask') {
+      botNote1({ icon: 'help' in ICONS ? 'help' : 'chat', title: L('{0} pergunta', f.b.name), text: f.x.q, ms: 20000,
+        acts: [[L('Sim'), () => botAskAnswer(f.c, f.x, true), true], [L('Não'), () => botAskAnswer(f.c, f.x, false)]] });
+    } else {
+      seen = Math.max(seen, f.x.ts);
+      if (Date.now() - f.x.ts > 30 * 60000) continue; // antiga (studio estava fechado): só no caderno, sem notificação
+      const tb = S.bots.find((b) => b.id === f.x.bot);
+      const who = f.x.by || f.b.name;
+      botNote1({ icon: 'book' in ICONS ? 'book' : 'check', title: tb && tb.name !== who ? L('{0} anotou para {1}', who, tb.name) : L('{0} anotou', who), text: f.x.text, ms: 8000,
+        acts: [[L('Desfazer'), () => botLearnUndo(f.c, f.x)]] });
+    }
   }
-  const more = learns.length > 3 ? learns.length - 3 : 0;
-  el.hidden = false;
-  el.replaceChildren(...rows,
-    learns.length ? h('div.ls-foot', null,
-      more ? h('span.muted.small', null, L('e mais {0}', more)) : null,
-      h('button.btn.sm.ghost', { type: 'button', onclick: () => { setView('bots'); } }, L('Ver cadernos')),
-      h('button.btn.sm.ghost', { type: 'button', onclick: () => { S.settings.learnSeen = Math.max(...learns.map((f) => f.x.ts)); store.set('settings', S.settings); drawLearnStrip(); } }, L('Ok, entendi'))) : null);
+  if (seen !== (Number(S.settings.learnSeen) || 0)) { S.settings.learnSeen = seen; store.set('settings', S.settings); }
 }
 setInterval(() => { if (!document.hidden) try { drawLearnStrip(); } catch { /* ainda carregando */ } }, 5000);
+
+/** Na página dos robôs: as perguntas que ainda esperam resposta (a notificação já sumiu). */
+function botAsksPanel() {
+  const open = botLearnFeed().filter((f) => f.kind === 'ask');
+  if (!open.length) return null;
+  return h('div.bot-asks', null, h('b', null, L('Perguntas esperando você')),
+    ...open.map((f) => h('div.bot-ask-row', null,
+      h('div.ls-text', null, h('span.muted', null, f.b.name + ': '), f.x.q),
+      h('div.ls-acts', null,
+        h('button.btn.sm.primary', { type: 'button', onclick: () => { botAskAnswer(f.c, f.x, true); renderBotsPage(); } }, L('Sim')),
+        h('button.btn.sm', { type: 'button', onclick: () => { botAskAnswer(f.c, f.x, false); renderBotsPage(); } }, L('Não'))))));
+}
 
 /* ============================================================ imagens com IA (configuração explícita)
    Gerar e editar com IA precisam de um serviço escolhido de propósito: no robô (Editar › Imagens com IA) ou, no chat,
@@ -918,6 +945,7 @@ function renderBotsPage() {
       h('span', null, L('às')),
       h('input.input', { type: 'time', value: S.settings.quietTo || '07:30', style: { maxWidth: '110px' }, onchange: (e) => { S.settings.quietTo = e.target.value || '07:30'; S.settings.quietTz = new Date().getTimezoneOffset(); store.set('settings', S.settings); } }),
       h('span.muted.small', null, L('De madrugada os robôs trabalham, mas não tocam notificação. O resultado fica na conversa deles.'))),
+    botAsksPanel(),
     S.bots.length ? h('div.bots-body', null, botList(), botPane(S.bots.find((b) => b.id === S.botSel))) : botEmpty());
 }
 

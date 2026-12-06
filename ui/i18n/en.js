@@ -3971,4 +3971,8 @@ const I18N_EN = {
   "Resumo da manhã às": "Morning summary at",
   "Faxina semanal dos cadernos (domingo, 20h)": "Weekly notebook cleanup (Sunday, 8 PM)",
   "A cada vez que acorda, ele recebe o que o usuário pediu desde a última vez (com a resposta que estava na tela e as suas avaliações 👍/👎) e anota o que vale guardar, no caderno dele ou no do robô certo.": "Each time it wakes up, it gets what the user asked since last time (with the answer that was on screen and your 👍/👎 ratings) and notes what is worth keeping, in its notebook or the right bot's.",
+  "{0} pergunta": "{0} asks",
+  "{0} anotou para {1}": "{0} noted for {1}",
+  "{0} anotou": "{0} noted",
+  "Perguntas esperando você": "Questions waiting for you",
 };
