@@ -2357,7 +2357,6 @@ function renderChat() {
   if (S.wsTab === "notebook" && S.nbShown !== (cur() ? nbKey(cur()) : null))
     drawNotebook();
 
-  if (S.wsTab === "activity") drawActivity();
 
   // iniciar polling do status NIM
 
@@ -2547,12 +2546,14 @@ function renderMessages(onlyLast) {
   if (!conv || !conv.messages.length) {
     box.innerHTML = "";
     box.append(renderEmpty());
+    drawChatHistory(conv, []);
     coordTick();
     drawActivitySoon();
     return;
   }
 
   const all = blocksOf(conv);
+  drawChatHistory(conv, all);
   // conversa longa: só os últimos blocos ficam no documento (os de cima entram pelo botão "anteriores")
   const shown = Math.min(all.length, MSG_WINDOW.get(conv.id) || MSG_PAGE);
   const blocks = all.slice(all.length - shown);
@@ -2674,6 +2675,7 @@ function renderMessages(onlyLast) {
   else { restoreAnchor(anchor); scrollAnchor = captureAnchor(); drawToEnd(); }
   watchSizes();
   coordTick();
+  markVisibleHistory();
 
   drawActivitySoon();
 }

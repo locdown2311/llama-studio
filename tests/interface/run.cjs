@@ -34,6 +34,8 @@ function testBackend() {
         case '/api/videos': return { projects: [], jobs: [], skills: true };
         case '/api/limit-status': return { limited: true, max: 40, used: 12 };
         case '/api/ws/list': return { items: [] };
+        case '/api/checkpoints': return { teste: { path: 'C:/teste/relatorio.md', at: 1, existed: true } };
+        case '/api/checkpoints/diff': return { before: { text: 'Antes' }, after: { text: 'Depois' } };
         default: return {};
       }
     },
@@ -152,8 +154,43 @@ async function run() {
     await page.locator('#set-api').waitFor();
     await page.emulateMedia({ reducedMotion: 'reduce' });
     assert.equal(await page.evaluate(() => scrollMotion()), 'auto');
-    assert.deepEqual(errors, []);
     console.log('Foco, Robôs, Vídeos, Configurações e movimento reduzido: ok.');
+
+    await page.setViewportSize({ width: 1366, height: 740 });
+    await page.evaluate(() => {
+      setView('chat');
+      setWsTab('activity');
+      const messages = cur().messages;
+      messages.splice(0, messages.length);
+      for (let i = 1; i <= 20; i++) {
+        messages.push({ role: 'user', content: `Pergunta ${i} do histórico`, ts: Date.now() });
+        messages.push({ role: 'assistant', content: `Resposta ${i}\n\n${'Texto da resposta. '.repeat(30)}`, ts: Date.now() });
+      }
+      renderChat();
+    });
+    assert.equal(await page.locator('.ws-tabs button.on').getAttribute('data-tab'), 'files');
+    assert.equal(await page.getByRole('tab', { name: 'Atividade', exact: true }).count(), 0);
+    const rail = page.getByRole('navigation', { name: 'Histórico da conversa' });
+    const firstTurn = rail.getByRole('button', { name: 'Mensagem 1: Pergunta 1 do histórico', exact: true });
+    const firstMessage = page.locator('#messages > [data-start="0"]');
+    assert.equal(await firstMessage.count(), 0);
+    await firstTurn.focus();
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => $('#chat-history-rail [aria-current]')?.dataset.turn === '0');
+    await firstMessage.waitFor();
+    assert(await firstMessage.evaluate((el) => Math.abs(el.getBoundingClientRect().top - $('#messages').getBoundingClientRect().top) < 50));
+
+    await page.setViewportSize({ width: 320, height: 740 });
+    assert.equal(await rail.isVisible(), false);
+    await page.getByRole('button', { name: 'Histórico da conversa', exact: true }).tap();
+    await dialog.getByText('Etapas e alterações', { exact: true }).tap();
+    await dialog.locator('.chg-file summary').filter({ hasText: 'relatorio.md' }).tap();
+    await dialog.getByText('Depois', { exact: true }).waitFor();
+    await dialog.locator('.chat-history-turn').filter({ hasText: 'Pergunta 2 do histórico' }).tap();
+    await dialog.waitFor({ state: 'hidden' });
+    await page.waitForFunction(() => Math.abs(historyOffset($('#messages > [data-start="2"]'), $('#messages'))) < 50);
+    assert.deepEqual(errors, []);
+    console.log('Histórico na conversa, carregamento de mensagens antigas e alterações no celular: ok.');
   } finally { await browser.close(); }
 }
 

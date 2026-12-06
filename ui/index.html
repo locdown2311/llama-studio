@@ -70,6 +70,7 @@
             <button class="square-btn" id="conv-menu-btn" title="Mais opções" aria-label="Mais opções"></button>
             <div class="popover down right" id="pop-conv"></div>
           </div>
+          <button class="square-btn" id="chat-history-btn" type="button" aria-haspopup="dialog" hidden></button>
           <button class="square-btn" id="results-btn" title="Resultados e fontes" aria-label="Resultados e fontes"></button>
           <button class="square-btn" id="browser-btn" title="Navegador interno" aria-label="Navegador interno"></button>
           <div class="pick-wrap">
@@ -79,7 +80,10 @@
           <button class="square-btn" id="toggle-ws" title="Mostrar ou ocultar o espaço de trabalho" aria-label="Espaço de trabalho" aria-controls="ws" aria-expanded="false"></button>
         </div>
       </header>
-      <div id="messages" class="messages" role="log" aria-live="polite"></div>
+      <div class="chat-transcript" id="chat-transcript">
+        <nav class="chat-history-rail" id="chat-history-rail" hidden></nav>
+        <div id="messages" class="messages" role="log" aria-live="polite"></div>
+      </div>
       <div id="coord-view" class="coord-view" hidden></div>
       
       <!-- O ESPAÇO VAZIO ONDE DEVERIAM ESTAR AS MENSAGENS -->
@@ -145,7 +149,6 @@
       <div class="ws-head">
         <div class="ws-tabs" role="tablist">
           <button role="tab" data-tab="files">Arquivos</button>
-          <button role="tab" data-tab="activity">Atividade</button>
           <button role="tab" data-tab="notebook">Caderno</button>
           <button role="tab" data-tab="artifact">Artefato</button>
           <button role="tab" data-tab="results">Resultados</button>
@@ -165,7 +168,6 @@
       <div class="ws-busy" id="ws-busy" hidden></div>
       <div class="ws-tree" id="ws-tree"></div>
       <div class="ws-preview" id="ws-preview"></div>
-      <div class="ws-activity" id="ws-activity" hidden></div>
       <div class="ws-activity" id="ws-notebook" hidden></div>
       <div class="ws-activity ws-artifact" id="ws-artifact" hidden></div>
       <div class="ws-activity" id="ws-results" hidden></div>

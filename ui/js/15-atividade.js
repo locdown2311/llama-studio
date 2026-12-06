@@ -1,7 +1,7 @@
-/* llama studio - alterações, telas estreitas e aba Atividade */
+/* llama studio - histórico da conversa, alterações e telas estreitas */
 'use strict';
 
-/* ------------------------------------------------------------ alterações (aba Atividade) */
+/* ------------------------------------------------------------ alterações da conversa */
 // Arquivos que a conversa alterou, a partir dos pontos de restauração: diff do estado
 // original até agora, desfazer por arquivo ou tudo, abrir e ir para a ferramenta.
 S.chg = { conv: '', key: '', list: {}, loading: false, open: new Set(), diffs: new Map(), section: store.get('chgOpen', true) };
@@ -153,14 +153,84 @@ function plainOf(m) {
   return m.parts.map((p) => (p.t === 'text' ? p.v : p.t === 'br' ? ' ' : p.name ? `[${p.name}]` : '')).join('');
 }
 
+let historyDialog;
+let historyTurns = [];
+let historySignature = '';
+let historyActive;
+
+function historyOffset(el, box) {
+  return el.getBoundingClientRect().top - box.getBoundingClientRect().top;
+}
+
+function markVisibleHistory() {
+  const rail = $('#chat-history-rail');
+  const box = $('#messages');
+  if (!rail.offsetWidth || box.hidden) return;
+  const visibleTurns = box.querySelectorAll(':scope > .msg-user[data-start]');
+  const bottom = box.scrollHeight > box.clientHeight && box.scrollHeight - box.scrollTop - box.clientHeight < 8;
+  const nearest = [...visibleTurns].findLast((el) => historyOffset(el, box) <= 40) || visibleTurns[0];
+  const start = bottom ? historyTurns.at(-1)?.start : Number(nearest?.dataset.start);
+  const current = rail.querySelector(`[data-turn="${start}"]`);
+  if (!current || current === historyActive) return;
+  historyActive?.removeAttribute('aria-current');
+  historyActive = current;
+  current.setAttribute('aria-current', 'location');
+  const top = historyOffset(current, rail);
+  if (top < 0) rail.scrollTop += top;
+  else if (top + current.offsetHeight > rail.clientHeight) rail.scrollTop += top + current.offsetHeight - rail.clientHeight;
+}
+
+function drawChatHistory(conv, blocks) {
+  const button = $('#chat-history-btn');
+  button.hidden = !blocks.length;
+  const turns = blocks.filter((block) => block.type === 'user').map(({ start, msgs: [msg] }) => {
+    const text = plainOf(msg).replace(/\s+/g, ' ').trim() || L('Mensagem');
+    return { start, text: clipText(text, 180), time: msg.ts };
+  });
+  const signature = JSON.stringify([conv?.id, turns]);
+  if (signature === historySignature) return;
+  historySignature = signature;
+  historyTurns = turns;
+  historyActive = null;
+  const rail = $('#chat-history-rail');
+  rail.hidden = turns.length < 2;
+  rail.replaceChildren(...turns.map(({ start, text }, i) => {
+    const label = L('Mensagem {0}: {1}', i + 1, clipText(text, 140));
+    return h('button.chat-history-mark', {
+      type: 'button', title: label, 'aria-label': label, dataset: { turn: start }, onclick: () => jumpTo(start),
+    });
+  }));
+}
+
+function initChatHistory() {
+  const title = L('Histórico da conversa');
+  const button = $('#chat-history-btn');
+  button.title = title;
+  button.setAttribute('aria-label', title);
+  button.append(ic('history'));
+  $('#chat-history-rail').setAttribute('aria-label', title);
+  const transcript = $('#messages');
+  transcript.addEventListener('scroll', markVisibleHistory, { passive: true });
+  new ResizeObserver(markVisibleHistory).observe(transcript);
+  button.addEventListener('click', () => {
+    if (historyDialog || !cur()?.messages.length) return;
+    const turns = h('div.chat-history-turns', null, historyTurns.map(({ start, text, time }) =>
+      h('button.chat-history-turn', { type: 'button', onclick: () => jumpTo(start) },
+        h('span', null, text), time ? h('small', null, fmtStamp(time)) : null)));
+    const activity = h('div#chat-history-activity');
+    const technical = h('details.chat-history-details', null, h('summary', null, L('Etapas e alterações')), activity);
+    technical.addEventListener('toggle', () => { if (technical.open) drawActivity(); });
+    historyDialog = modal({ title, body: h('div.chat-history-body', null, turns, technical), onClose: () => { historyDialog = null; } });
+  });
+}
+
 const ACT_FILTERS = [['all', L('Tudo')], ['tools', L('Ferramentas')], ['err', L('Erros')], ['reread', L('Releituras')]];
 function drawActivity() {
-  const box = $('#ws-activity'); if (!box || box.hidden) return;
+  const box = historyDialog?.el.querySelector('#chat-history-activity');
+  if (!box?.parentElement.open) return;
   const c = cur();
-  const keep = box.scrollTop; const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
   box.innerHTML = '';
   if (!c || !c.messages.length) { box.append(h('div.act-empty', null, ic('list'), L('Os passos do modelo (raciocínio, ferramentas, respostas) desta conversa aparecem aqui conforme ele trabalha.'))); return; }
-  box.append(h('div.ws-scope', null, ic('list'), L('Atividade de "{0}"', clipText(c.title, 40))));
   const filt = S.actFilter || 'all';
   const show = (kind) => filt === 'all' || filt === kind;
   const blocks = blocksOf(c);
@@ -252,7 +322,6 @@ function drawActivity() {
   if (chg) box.append(chg);
   box.append(list.children.length ? list : h('div.act-empty.small', null, filt === 'err' ? L('Nenhum erro nesta conversa.') : filt === 'reread' ? L('Nenhuma releitura grande nesta conversa.') : L('Nada aqui ainda.')));
   if (chgKey(c) !== S.chg.key) refreshChanges(c);
-  box.scrollTop = atEnd ? box.scrollHeight : keep;
 }
 
 /* ------------------------------------------------------------ telas estreitas */
