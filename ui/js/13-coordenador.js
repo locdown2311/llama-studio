@@ -327,6 +327,7 @@ function coordTick() {
   const has = !!conv?.coord;
   seg.hidden = !has;
   const show = has && coordShown(conv);
+  $('#chat-transcript').hidden = show;
   $('#messages').hidden = show;
   $('#coord-view').hidden = !show;
   // na Equipe, a faixa do coordenador já diz tudo: some com as barras e a lista de etapas de baixo

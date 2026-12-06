@@ -2,13 +2,13 @@
 'use strict';
 
 /* ============================================================ início */
-/* ------------------------------------------------------------ aba Atividade (linha do tempo da conversa) */
+/* ------------------------------------------------------------ abas do espaço de trabalho */
 function setWsTab(tab) {
+  if (tab === 'activity') tab = 'files';
   S.wsTab = tab; store.set('wsTab', tab);
   const ws = $('#ws');
   ws.classList.toggle('tab-activity', tab !== 'files');
   $$('.ws-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
-  $('#ws-activity').hidden = tab !== 'activity';
   $('#ws-notebook').hidden = tab !== 'notebook';
   if ($('#ws-artifact')) $('#ws-artifact').hidden = tab !== 'artifact';
   if ($('#ws-results')) $('#ws-results').hidden = tab !== 'results';
@@ -22,7 +22,6 @@ function setWsTab(tab) {
   // a aba Artefato só aparece quando há um artefato aberto (no painel estreito não cabem as quatro)
   ws.classList.toggle('has-art', tab === 'artifact' || !!S.art?.data);
   if (tab === 'artifact') drawArtifactTab();
-  if (tab === 'activity') drawActivity();
   if (tab === 'notebook') drawNotebook();
 }
 
@@ -80,11 +79,13 @@ function drawResults() {
 
 let actTimer = 0;
 function drawActivitySoon() {
-  if (S.wsTab !== 'activity' || actTimer) return;
+  if (!historyDialog || actTimer) return;
   actTimer = setTimeout(() => { actTimer = 0; drawActivity(); }, 300);
 }
 
 function jumpTo(start, toolId) {
+  historyDialog?.close();
+  followBottom = false;
   if (toolId) S.openTools.add(toolId);
   if (toolId && $$('.tl-more').length) S.openTools.add('tl-all-' + start);
   revealBlock(cur(), start);
@@ -92,7 +93,9 @@ function jumpTo(start, toolId) {
   const el = $(`#messages [data-start="${start}"]`);
   if (!el) return;
   const target = toolId ? $$('.tool', el).find((t) => t.dataset.id === toolId) || el : el;
-  target.scrollIntoView({ behavior: scrollMotion(), block: 'center' });
+  const box = $('#messages');
+  box.scrollTo({ top: box.scrollTop + historyOffset(target, box) - 24, behavior: scrollMotion() });
+  scrollAnchor = captureAnchor();
   target.classList.add('flash'); setTimeout(() => target.classList.remove('flash'), 1400);
 }
 
