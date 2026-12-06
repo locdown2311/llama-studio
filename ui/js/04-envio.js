@@ -572,7 +572,7 @@ function apiMessages(conv, system) {
       continue;
     }
     if (m.role === 'user') {
-      const text = userContent(m) + (m.use?.length && !m.auto?.undone ? L('\n\n(Use {0} para isso.)', m.use.join(' e ')) : '') + (m.plan ? PLAN_NOTE : '') + (m.skillNote ? '\n\n' + m.skillNote : '') + (m.hookNote ? '\n\n' + m.hookNote : '') + (m.catalogNote ? '\n\n' + m.catalogNote : '') + (m.specNote ? '\n\n' + m.specNote : '') + (m.inteligenciaNote ? '\n\n' + m.inteligenciaNote : '') + (m.pesquisaNote ? '\n\n' + m.pesquisaNote : '');
+      const text = userContent(m) + (m.use?.length && !m.auto?.undone ? L('\n\n(Use {0} para isso.)', m.use.join(' e ')) : '') + (m.plan ? PLAN_NOTE : '') + (m.skillNote ? '\n\n' + m.skillNote : '') + (m.hookNote ? '\n\n' + m.hookNote : '') + (m.catalogNote ? '\n\n' + m.catalogNote : '') + (m.specNote ? '\n\n' + m.specNote : '') + (m.inteligenciaNote && m.intelV === 2 ? '\n\n' + m.inteligenciaNote : '') + (m.pesquisaNote ? '\n\n' + m.pesquisaNote : '');
       const imgs = m.__i === lastUserIdx && visionOn(conv) ? (m.refs || []).filter(isImgRef).map((r) => S.imgData.get(r.path)).filter(Boolean) : [];
       // modelo sem visão: as imagens vão como a descrição que outra API fez
       const desc = !imgs.length && m.imgDesc ? Object.entries(m.imgDesc).filter(([, d]) => d.text).map(([path, d]) => L('[Imagem {0}, descrita por {1} porque este modelo não enxerga imagens]\n{2}', path, d.by, d.text)).join('\n\n') : '';

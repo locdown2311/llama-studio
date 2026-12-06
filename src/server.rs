@@ -1975,13 +1975,11 @@ async fn context(State(app): S, b: Bytes) -> Res {
     ok(json!({ "text": text }))
 }
 
-/// Inteligência v1: entende o pedido e traz a memória relevante.
-/// POST /api/inteligencia {texto, projeto, lang} -> {bloco, resumo, confianca,
-/// perguntas, suposicoes, memoria}. O bloco vai como nota na mensagem do
-/// usuário (não no prompt de sistema, que precisa ficar estável para o cache).
-/// O bloco só vem não-vazio quando agrega valor (ver `Analise::vale_bloco`):
-/// saudação e pedido claro devolvem "" e o JS não grava nota nenhuma.
-/// `lang` é "pt" ou "en" (padrão pt): os textos fixos do bloco saem nesse idioma.
+/// Contexto do studio para o pedido: a memória relacionada e a dica do nível do usuário. POST /api/inteligencia {texto, projeto, lang} -> {bloco, memoria, nivel}. O bloco vai como nota
+/// na mensagem do usuário (não no prompt de sistema, que precisa ficar estável para o cache); vazio quando não
+/// há nada disso. Só fatos: as perguntas, suposições e a confiança da análise por regras ficaram de fora — ela lê
+/// a mensagem sozinha, sem a conversa, e não conhece a maioria dos verbos ("anote", "resume", "traduz"), então
+/// perguntava "o que você quer que eu faça?" em quase todo pedido e levava o modelo a perguntar em vez de agir.
 async fn inteligencia(State(app): S, b: Bytes) -> Res {
     let v = body(&b);
     let texto = st(&v, "texto");
@@ -2005,27 +2003,23 @@ async fn inteligencia(State(app): S, b: Bytes) -> Res {
         crate::nivel::salvar(&app, &estado_nivel);
     }
     let nivel_mudou = estado_nivel.manual.is_none() && inferido_mudou;
-    let mut resumo = analise.resumo();
-    let dica = crate::nivel::dica_nivel(estado_nivel.efetivo(), lang);
-    if !dica.is_empty() {
-        resumo.push_str(&dica);
+    let en = lang == "en";
+    // o "não use X" o modelo já lê na própria mensagem; aqui só o que ele não teria: o nível do usuário
+    let fiada = crate::entender::eh_conversa_fiada(&analise.normalizada);
+    let linhas = if fiada { String::new() } else { crate::nivel::dica_nivel(estado_nivel.efetivo(), lang) };
+    let mut bloco = String::new();
+    if !linhas.is_empty() {
+        bloco.push_str(if en { "Studio context for this request:\n" } else { "Contexto do studio para este pedido:\n" });
+        bloco.push_str(&linhas);
     }
-    let bloco = if analise.vale_bloco(tem_memoria) {
-        let mut b = resumo.clone();
-        if tem_memoria {
-            b.push('\n');
-            b.push_str(&mem);
+    if tem_memoria && !fiada {
+        if !bloco.is_empty() {
+            bloco.push('\n');
         }
-        b
-    } else {
-        String::new()
-    };
+        bloco.push_str(&mem);
+    }
     ok(json!({
         "bloco": bloco,
-        "resumo": resumo,
-        "confianca": analise.confianca,
-        "perguntas": analise.perguntas,
-        "suposicoes": analise.suposicoes,
         "memoria": mem,
         "nivel": nivel_json(&estado_nivel, nivel_mudou),
     }))
