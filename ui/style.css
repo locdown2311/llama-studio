@@ -3535,6 +3535,7 @@ body.frameless .ws-head { padding-right: 124px; }
 
 /* ================================================================ o que os robôs aprendem (faixa no chat) */
 .learn-strip { display: flex; flex-direction: column; gap: 6px; margin: 0 0 8px; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line)); border-radius: 12px; background: color-mix(in srgb, var(--accent) 6%, var(--card)); font-size: 13px; animation: ls-in .25s ease; }
+.learn-strip[hidden] { display: none; }
 @keyframes ls-in { from { opacity: 0; transform: translateY(4px); } }
 .ls-row { display: flex; align-items: center; gap: 9px; min-width: 0; }
 .ls-ico { display: grid; flex: none; color: var(--accent-ink, var(--accent)); }
