@@ -4117,4 +4117,5 @@ const I18N_EN = {
   "{0} terminou sem responder ao seu pedido. Peça de novo, com outras palavras, ou diga ao usuário.": "{0} finished without answering your request. Ask again, in other words, or tell the user.",
   "Resposta enviada para {0}.": "Answer sent to {0}.",
   "Não consegui entregar a resposta a {0}: ele ficou ocupado por 10 minutos.": "Couldn't deliver the answer to {0}: they stayed busy for 10 minutes.",
+  "({0} quadros da gravação apagados depois de olhados.)": "({0} recording frames deleted after being looked at.)",
 };

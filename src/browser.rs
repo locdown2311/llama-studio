@@ -65,11 +65,24 @@ fn gpu_args() -> Vec<&'static str> {
     }
 }
 
+/// Gravação da tela do navegador (browser_record): guarda os quadros da transmissão ao vivo, com o tempo de
+/// cada um, numa pasta; ao parar, escolhe os momentos em que a tela mudou e monta um .mp4 (com o FFmpeg).
+struct Rec {
+    dir: PathBuf,
+    mp4: PathBuf,
+    video: bool,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    task: tokio::task::JoinHandle<(Vec<(PathBuf, f64)>, f64)>,
+}
+
+const REC_MAX_SECS: u64 = 120;
+
 pub struct Browser {
     profile: PathBuf,
     port: u16,
     headless: bool,
     pub cast: Cast,
+    rec: Mutex<Option<Rec>>,
     session: Mutex<Option<Session>>,
     /// trava a operação inteira (navegar + esperar + ler): sem ela, dois
     /// web_fetch concorrentes poderiam trocar de aba no meio da leitura.
@@ -149,7 +162,7 @@ impl Browser {
     /// browser_* controlam — o usuário vê no painel da conversa e pode assumir
     /// o mouse (takeover). O web_fetch continua com a instância dele.
     pub fn internal(root: &Path) -> Self {
-        Browser { profile: root.join("navegador-interno"), port: 9335, headless: true, cast: Cast::new(), session: Mutex::new(None), op: Mutex::new(()), takeover: std::sync::Mutex::new(false) }
+        Browser { profile: root.join("navegador-interno"), port: 9335, headless: true, cast: Cast::new(), rec: Mutex::new(None), session: Mutex::new(None), op: Mutex::new(()), takeover: std::sync::Mutex::new(false) }
     }
 
     /// Instância sem janela para o web_fetch: porta própria (9334) e perfil
@@ -157,7 +170,7 @@ impl Browser {
     /// disputar o perfil do navegador visível. Os cookies ficam no perfil:
     /// depois que um site libera uma vez, as próximas visitas passam direto.
     pub fn fetch_headless(root: &Path) -> Self {
-        Browser { profile: root.join("navegador-fetch"), port: 9334, headless: true, cast: Cast::new(), session: Mutex::new(None), op: Mutex::new(()), takeover: std::sync::Mutex::new(false) }
+        Browser { profile: root.join("navegador-fetch"), port: 9334, headless: true, cast: Cast::new(), rec: Mutex::new(None), session: Mutex::new(None), op: Mutex::new(()), takeover: std::sync::Mutex::new(false) }
     }
 
     fn takeover_on(&self) -> bool {
@@ -421,6 +434,106 @@ impl Browser {
         Ok(out)
     }
 
+    /// Liga a gravação: um quadro agora (a tela parada não manda quadro) e depois cada quadro novo da
+    /// transmissão, no máximo ~15 por segundo, até stop ou 2 minutos.
+    async fn rec_start(&self, http: &reqwest::Client, ws_dir: &Path, video: bool) -> Result<String, String> {
+        use base64::Engine;
+        use std::sync::atomic::Ordering;
+        let mut g = self.rec.lock().await;
+        if g.is_some() {
+            return Err(L!("Já está gravando. Use browser_record com action \"stop\" antes de gravar de novo.", "Already recording. Use browser_record with action \"stop\" before recording again.").into());
+        }
+        rec_cleanup_old(&ws_dir.join("capturas"));
+        let stamp = crate::app::now_ms();
+        let dir = ws_dir.join("capturas").join(format!("gravacao-{stamp}"));
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let first = self.cmd(http, "Page.captureScreenshot", json!({"format": "jpeg", "quality": 70})).await?;
+        let first = base64::engine::general_purpose::STANDARD.decode(first["data"].as_str().unwrap_or("")).map_err(|e| e.to_string())?;
+        let (viewer, mut rx) = self.watch(http).await?;
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (d, st) = (dir.clone(), stop.clone());
+        let task = tokio::spawn(async move {
+            let _viewer = viewer;
+            let t0 = std::time::Instant::now();
+            let mut frames: Vec<(PathBuf, f64)> = vec![];
+            let write = |frames: &mut Vec<(PathBuf, f64)>, b: &[u8], t: f64| {
+                let p = d.join(format!("quadro-{:05}.jpg", frames.len() + 1));
+                if std::fs::write(&p, b).is_ok() {
+                    frames.push((p, t));
+                }
+            };
+            write(&mut frames, &first, 0.0);
+            let mut last_w = 0.0f64;
+            let mut pending: Option<(std::sync::Arc<Vec<u8>>, f64)> = None;
+            loop {
+                if st.load(Ordering::SeqCst) || t0.elapsed() > Duration::from_secs(REC_MAX_SECS) || frames.len() >= 2500 {
+                    break;
+                }
+                match tokio::time::timeout(Duration::from_millis(400), rx.changed()).await {
+                    Ok(Ok(())) => {
+                        let Some(b) = rx.borrow_and_update().clone() else { continue };
+                        let t = t0.elapsed().as_secs_f64();
+                        if t - last_w >= 0.066 {
+                            write(&mut frames, &b, t);
+                            last_w = t;
+                            pending = None;
+                        } else {
+                            pending = Some((b, t));
+                        }
+                    }
+                    Ok(Err(_)) => break,
+                    // tela parada: o último quadro que ficou para trás entra agora
+                    Err(_) => {
+                        if let Some((b, t)) = pending.take() {
+                            write(&mut frames, &b, t);
+                            last_w = t;
+                        }
+                    }
+                }
+            }
+            if let Some((b, t)) = pending.take() {
+                write(&mut frames, &b, t);
+            }
+            (frames, t0.elapsed().as_secs_f64())
+        });
+        let mp4 = ws_dir.join("capturas").join(format!("gravacao-{stamp}.mp4"));
+        *g = Some(Rec { dir, mp4, video, stop, task });
+        Ok(LF!("Gravando a tela do navegador (até {} s). Use as outras ferramentas do navegador normalmente; no fim, browser_record com action \"stop\".", "Recording the browser screen (up to {} s). Use the other browser tools normally; at the end, browser_record with action \"stop\".", REC_MAX_SECS))
+    }
+
+    /// Para a gravação: lista os momentos em que a tela mudou (sem analisar nenhum) e monta o .mp4 se houver FFmpeg.
+    async fn rec_stop(&self) -> Result<String, String> {
+        use std::sync::atomic::Ordering;
+        let Some(rec) = self.rec.lock().await.take() else {
+            return Err(L!("Não há gravação em andamento. Comece com browser_record action \"start\".", "No recording in progress. Start with browser_record action \"start\".").into());
+        };
+        rec.stop.store(true, Ordering::SeqCst);
+        let (frames, dur) = rec.task.await.map_err(|e| e.to_string())?;
+        let moments = key_moments(&frames, 24);
+        // o vídeo só quando pedido (para o usuário assistir); sem ele, nem o FFmpeg roda
+        let video = if rec.video {
+            match make_mp4(&frames, &rec.dir, &rec.mp4, dur).await {
+                Ok(p) => LF!(" Vídeo: {}", " Video: {}", p.display()),
+                Err(e) => LF!(" Sem .mp4 ({}).", " No .mp4 ({}).", e),
+            }
+        } else {
+            String::new()
+        };
+        // poupa espaço: dos quadros, só ficam os dos momentos (e eles somem depois de analisados, ou em 1 hora)
+        for (p, _) in &frames {
+            if !moments.iter().any(|(m, _)| m == p) {
+                let _ = std::fs::remove_file(p);
+            }
+        }
+        let _ = std::fs::remove_file(rec.dir.join("quadros.txt"));
+        let list = moments.iter().map(|(p, t)| format!("- {:.1} s: {}", t, p.display())).collect::<Vec<_>>().join("\n");
+        Ok(LF!(
+            "Gravação de {:.1} s, {} quadros.{}\n\nMomentos em que a tela mudou ({}), nenhum analisado ainda:\n{}\n\nPara ver o que aconteceu, use analyze_image com paths (todos numa pergunta só, ou só os que interessarem). Os quadros são apagados depois de analisados (e os esquecidos, em 1 hora).",
+            "Recording of {:.1} s, {} frames.{}\n\nMoments when the screen changed ({}), none analyzed yet:\n{}\n\nTo see what happened, use analyze_image with paths (all in one question, or just the ones that matter). The frames are deleted after being analyzed (and forgotten ones, in 1 hour).",
+            dur, frames.len(), video, moments.len(), list
+        ))
+    }
+
     /// Começa a assistir a transmissão ao vivo: liga o screencast se ainda não estiver rodando.
     /// Devolve o contador (solte para parar de assistir) e o receptor dos quadros.
     pub async fn watch(&self, http: &reqwest::Client) -> Result<(Viewer, tokio::sync::watch::Receiver<Option<std::sync::Arc<Vec<u8>>>>), String> {
@@ -614,6 +727,21 @@ impl Browser {
                 let path = save_capture(ws_dir, "navegador", &bytes)?;
                 Ok((LF!("Captura salva em {}", "Screenshot saved to {}", path.display()), vec![format!("data:image/jpeg;base64,{b64}")]))
             }
+            "browser_record" => {
+                let action = s("action");
+                let secs = a.get("seconds").and_then(Value::as_f64).unwrap_or(0.0);
+                match action.as_str() {
+                    "start" => Ok((self.rec_start(http, ws_dir, a.get("video").and_then(Value::as_bool).unwrap_or(false)).await?, vec![])),
+                    "stop" => Ok((self.rec_stop().await?, vec![])),
+                    _ if secs > 0.0 => {
+                        // gravação parada: só observa a página por N segundos (animação, carregamento, carrossel que passa sozinho)
+                        self.rec_start(http, ws_dir, a.get("video").and_then(Value::as_bool).unwrap_or(false)).await?;
+                        tokio::time::sleep(Duration::from_secs_f64(secs.min(REC_MAX_SECS as f64))).await;
+                        Ok((self.rec_stop().await?, vec![]))
+                    }
+                    _ => Err(L!("Passe action: \"start\" (grava enquanto você usa as outras ferramentas do navegador) e depois \"stop\"; ou seconds para só observar a página por um tempo.", "Pass action: \"start\" (records while you use the other browser tools) and then \"stop\"; or seconds to just watch the page for a while.").into()),
+                }
+            }
             "browser_eval" => {
                 let v = self.eval(http, &s("code")).await?;
                 Ok((if v.is_string() { v.as_str().unwrap().to_string() } else { serde_json::to_string_pretty(&v).unwrap_or_default() }, vec![]))
@@ -684,4 +812,133 @@ async fn screencast(port: u16, http: &reqwest::Client, cast: &Cast) -> Result<()
     let _ = ws.send(Message::Text(stop.to_string().into())).await;
     let _ = ws.close(None).await;
     Ok(())
+}
+
+/// Os quadros em que a tela mudou de verdade: compara miniaturas em cinza (160x112) com o último escolhido e
+/// conta os pontos que mudaram bastante; uns poucos já bastam (um aviso curto num canto também conta).
+/// Sempre entram o primeiro e o último; passando de `max`, ficam as maiores mudanças (na ordem do tempo).
+fn key_moments(frames: &[(PathBuf, f64)], max: usize) -> Vec<(PathBuf, f64)> {
+    let thumb = |p: &Path| -> Option<Vec<u8>> {
+        let img = image::open(p).ok()?;
+        Some(img.resize_exact(160, 112, image::imageops::FilterType::Triangle).to_luma8().into_raw())
+    };
+    let mut picked: Vec<(usize, f64)> = vec![];
+    let mut last: Option<Vec<u8>> = None;
+    for (i, (p, _)) in frames.iter().enumerate() {
+        let Some(t) = thumb(p) else { continue };
+        let diff = match &last {
+            None => f64::MAX,
+            Some(l) => l.iter().zip(&t).filter(|(a, b)| (**a as i32 - **b as i32).abs() > 24).count() as f64,
+        };
+        if diff >= 6.0 {
+            picked.push((i, diff));
+            last = Some(t);
+        }
+    }
+    if let Some(li) = frames.len().checked_sub(1) {
+        if !picked.iter().any(|(i, _)| *i == li) {
+            picked.push((li, 0.0));
+        }
+    }
+    if picked.len() > max {
+        let (first, lastp) = (picked[0], *picked.last().unwrap());
+        let mut mid: Vec<(usize, f64)> = picked[1..picked.len() - 1].to_vec();
+        mid.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        mid.truncate(max.saturating_sub(2));
+        picked = std::iter::once(first).chain(mid).chain(std::iter::once(lastp)).collect();
+        picked.sort_by_key(|x| x.0);
+    }
+    picked.into_iter().map(|(i, _)| frames[i].clone()).collect()
+}
+
+/// Monta o .mp4 com o tempo real de cada quadro (concat do FFmpeg com duração por quadro).
+async fn make_mp4(frames: &[(PathBuf, f64)], dir: &Path, out: &Path, dur: f64) -> Result<PathBuf, String> {
+    let ff = crate::bins::which("ffmpeg").ok_or(L!("sem FFmpeg; instale em Utilitários", "no FFmpeg; install it in Utilities"))?;
+    if frames.is_empty() {
+        return Err(L!("nenhum quadro", "no frames").into());
+    }
+    let mut list = String::new();
+    for (i, (p, t)) in frames.iter().enumerate() {
+        let next = frames.get(i + 1).map(|f| f.1).unwrap_or(dur.max(t + 0.5));
+        let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        list.push_str(&format!("file '{name}'\nduration {:.3}\n", (next - t).max(0.034)));
+    }
+    // o último quadro de novo (o concat ignora a duração do último)
+    if let Some((p, _)) = frames.last() {
+        list.push_str(&format!("file '{}'\n", p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()));
+    }
+    let lp = dir.join("quadros.txt");
+    std::fs::write(&lp, list).map_err(|e| e.to_string())?;
+    let mut c = tokio::process::Command::new(ff);
+    c.current_dir(dir)
+        .args(["-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", "quadros.txt", "-fps_mode", "cfr", "-r", "15", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "26"])
+        .arg(out)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped());
+    #[cfg(windows)]
+    {
+        c.creation_flags(0x0800_0000);
+    }
+    let r = tokio::time::timeout(Duration::from_secs(180), c.output()).await.map_err(|_| L!("o FFmpeg passou de 3 minutos", "FFmpeg took over 3 minutes").to_string())?.map_err(|e| e.to_string())?;
+    if !r.status.success() || !out.is_file() {
+        return Err(String::from_utf8_lossy(&r.stderr).lines().last().unwrap_or("FFmpeg").chars().take(200).collect());
+    }
+    Ok(out.to_path_buf())
+}
+
+/// Gravações que ficaram para trás (nunca analisadas): pastas gravacao-* com mais de 1 hora, apagadas na próxima
+/// gravação. Os .mp4 pedidos pelo usuário ficam.
+fn rec_cleanup_old(capturas: &Path) {
+    let Ok(rd) = std::fs::read_dir(capturas) else { return };
+    for e in rd.flatten() {
+        let p = e.path();
+        let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|d| d > Duration::from_secs(3600));
+        if old && p.is_dir() && p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("gravacao-")) {
+            let _ = std::fs::remove_dir_all(&p);
+        }
+    }
+}
+
+/// Apaga quadros de gravação já analisados: só arquivos quadro-*.jpg dentro de capturas/gravacao-*; a pasta vai
+/// junto quando fica vazia. Devolve quantos apagou.
+pub fn rec_clean(paths: &[String]) -> usize {
+    let mut n = 0;
+    for p in paths {
+        let p = Path::new(p);
+        let (Some(name), Some(dir)) = (p.file_name().map(|x| x.to_string_lossy().to_string()), p.parent()) else { continue };
+        let in_rec = dir.file_name().is_some_and(|d| d.to_string_lossy().starts_with("gravacao-")) && dir.parent().and_then(|c| c.file_name()).is_some_and(|c| c == "capturas");
+        if !in_rec || !name.starts_with("quadro-") || !name.ends_with(".jpg") || name.contains("..") {
+            continue;
+        }
+        if std::fs::remove_file(p).is_ok() {
+            n += 1;
+        }
+        if std::fs::read_dir(dir).map(|mut r| r.next().is_none()).unwrap_or(false) {
+            let _ = std::fs::remove_dir(dir);
+        }
+    }
+    n
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn so_apaga_quadros_de_gravacao() {
+        let base = std::env::temp_dir().join(format!("rec-clean-{}", std::process::id()));
+        let rec = base.join("capturas").join("gravacao-1");
+        std::fs::create_dir_all(&rec).unwrap();
+        let q = rec.join("quadro-00001.jpg");
+        let avulsa = base.join("capturas").join("navegador-1.jpg");
+        let fora = base.join("quadro-00009.jpg");
+        std::fs::write(&q, b"x").unwrap();
+        std::fs::write(&avulsa, b"x").unwrap();
+        std::fs::write(&fora, b"x").unwrap();
+        let n = rec_clean(&[q.to_string_lossy().into(), avulsa.to_string_lossy().into(), fora.to_string_lossy().into()]);
+        assert_eq!(n, 1);
+        assert!(!rec.exists(), "a pasta vazia vai junto");
+        assert!(avulsa.exists() && fora.exists(), "o resto fica");
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

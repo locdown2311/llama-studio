@@ -1072,7 +1072,11 @@ async function runAnalyzeImages(args, tctx, tmsg) {
   try {
     const ask = (q ? L('Olhe as imagens e responda com precisão, transcrevendo exatamente qualquer texto relevante: {0}', q) : L('Descreva estas imagens, na ordem, para um assistente que não consegue vê-las e vai trabalhar a partir da sua descrição. Para cada uma, diga o número dela, transcreva exatamente o texto visível que importar (erros, números, nomes) e o que mostra. Se forem telas seguidas da mesma página ou momentos de uma sequência, diga também o que muda de uma para a outra. Sem opinião e sem introdução.')) + '\n\n' + L('São {0} imagens; cada uma vem depois do rótulo com o número e o arquivo.', imgs.length);
     const r = await askVision(imgs, ask, tctx?.signal, mainApiForChat(conv)?.id);
-    return { content: L('Resposta de {0} sobre {1} imagens:', r.by, imgs.length) + more + '\n\n' + r.text, isError: false };
+    // quadros de gravação do navegador já olhados: apagados para poupar espaço (o servidor só aceita esses)
+    const recs = use.filter((p) => /[\\/]capturas[\\/]gravacao-[^\\/]+[\\/]quadro-\d+\.jpg$/i.test(p));
+    let gone = 0;
+    if (recs.length) { try { gone = (await api('/api/browser/rec-clean', { paths: recs, ws: wsOf(conv) || '' })).deleted || 0; } catch { /* fica para a limpeza de 1 hora */ } }
+    return { content: L('Resposta de {0} sobre {1} imagens:', r.by, imgs.length) + more + (gone ? ' ' + L('({0} quadros da gravação apagados depois de olhados.)', gone) : '') + '\n\n' + r.text, isError: false };
   } catch (e) {
     return { content: String(e.message || e), isError: true };
   } finally { if (tmsg) tmsg.phase = ''; }
