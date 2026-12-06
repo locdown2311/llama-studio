@@ -131,13 +131,20 @@ function requestExtras(conv) {
   const x = {};
   const t = thinkNow(conv);
   x._think = t;
-  // eco (sanduíche no meio): API recebe esforço baixo; no modelo local é o mesmo que direto
-  if (t !== 'auto') x.chat_template_kwargs = { enable_thinking: t === 'on' };
-  if (t === 'off' || (t === 'eco' && !mainApiForChat(conv))) { x.reasoning_budget = 0; x.reasoning_budget_tokens = 0; }
-  else if (t === 'on' || t === 'auto') {
+  const localLight = t === 'eco' && !mainApiForChat(conv);
+  if (t !== 'auto') x.chat_template_kwargs = { enable_thinking: t === 'on' || localLight };
+  if (t === 'off') { x.reasoning_budget = 0; x.reasoning_budget_tokens = 0; }
+  else if (localLight || t === 'on' || t === 'auto') {
     const len = thinkLen(), n = THINK_LEN[len];
-    // depois de um erro no meio da tarefa, metade do limite basta para corrigir o rumo
-    if (n) { x.reasoning_budget_tokens = conv._step ? Math.max(512, Math.round(n / 2)) : n; x.reasoning_budget_message = THINK_STOP_MSG; }
+    if (localLight) {
+      // Sanduíche mantém um teto curto na execução, mesmo com o slider em Sem limite.
+      x.reasoning_budget_tokens = Math.min(THINK_LEN.short, Math.floor((n || THINK_LEN.med) / 3));
+      x.reasoning_budget_message = '\n\nI have thought enough for this step. I will use a tool if needed, or answer the user.\n';
+    } else if (n) {
+      // depois de um erro no meio da tarefa, metade do limite basta para corrigir o rumo
+      x.reasoning_budget_tokens = conv._step ? Math.max(512, Math.round(n / 2)) : n;
+      x.reasoning_budget_message = THINK_STOP_MSG;
+    }
     if (t === 'on') x._effort = THINK_EFFORT[len];
   }
   if (conv._slot != null) x.id_slot = conv._slot;

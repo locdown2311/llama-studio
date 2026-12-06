@@ -160,6 +160,22 @@ async function run() {
     assert.deepEqual(await page.evaluate(() => [store.get('settings', {}).thinkLen, requestExtras({ think: 'on' }).reasoning_budget_tokens, requestExtras({ think: 'on' })._effort]), ['short', 1024, 'low']);
     console.log('Tamanho do raciocínio sincronizado entre tela inicial, seletor de modelo e Configurações: ok.');
 
+    const localThinking = await page.evaluate(() => {
+      const phases = [{ _step: 0 }, { _step: 1 }, { _step: 2, _thinkNext: true }];
+      return Object.fromEntries(['eco', 'sand', 'auto', 'on', 'off'].map((think) => [think, phases.map((phase) => {
+        const extra = requestExtras({ think, ...phase });
+        return [extra.chat_template_kwargs?.enable_thinking ?? null, extra.reasoning_budget_tokens];
+      })]));
+    });
+    assert.deepEqual(localThinking, {
+      eco: [[true, 1024], [false, 0], [true, 512]],
+      sand: [[true, 1024], [true, 341], [true, 512]],
+      auto: [[null, 1024], [null, 512], [null, 512]],
+      on: [[true, 1024], [true, 512], [true, 512]],
+      off: [[false, 0], [false, 0], [false, 0]],
+    });
+    console.log('Modos de raciocínio local no início, na execução e na retomada: ok.');
+
     const editor = page.getByRole('textbox', { name: 'Mensagem' });
     await editor.fill('Olá, teste de primeiro envio');
     await page.locator('#send').tap();
@@ -203,6 +219,10 @@ async function run() {
       cur().modelId = 'remoto';
       renderComposer();
     });
+    assert.deepEqual(await page.evaluate(() => {
+      const extra = requestExtras({ modelId: 'remoto', think: 'sand', _step: 1 });
+      return [extra._think, extra.reasoning_budget_tokens];
+    }), ['eco', undefined]);
     await page.locator('#nim-meter').waitFor();
     for (const width of [320, 390, 720, 1366]) {
       await page.setViewportSize({ width, height: 740 });
