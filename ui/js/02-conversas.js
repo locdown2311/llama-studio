@@ -3013,7 +3013,7 @@ function renderBlock(b, conv, isLast) {
       const draft = conv.skillDraft;
       return h("div.notice-line", { dataset: { start: b.start } }, ic(nm.icon || "sparkles"), h("span", null, nm.content),
         h("button.btn.sm", { type: "button", onclick: () => { if (draft) editSkill(null, draft); } }, L("Revisar")),
-        h("button.btn.sm.primary", { type: "button", onclick: async (e) => {
+        draft?.verified ? h("button.btn.sm.primary", { type: "button", onclick: async (e) => {
           if (!draft) return;
           e.currentTarget.disabled = true;
           try {
@@ -3022,7 +3022,7 @@ function renderBlock(b, conv, isLast) {
             conv.skillDraft = null; nm.skill = false; nm.content = L('Habilidade criada: {0}', draft.name);
             saveConvs(); scheduleRender(); renderSkillsPage?.();
           } catch (er) { toast(er.message, 'err'); e.currentTarget.disabled = false; }
-        } }, L("Ativar")),
+        } }, L("Ativar")) : h("small.muted", null, L("Revise este rascunho antes de ativar.")),
         h("button.btn.sm", { type: "button", onclick: () => { conv.skillDraft = null; nm.skill = false; nm.content = L('Sugestão de habilidade descartada.'); saveConvs(); scheduleRender(); } }, L("Descartar")));
     }
     return h(
