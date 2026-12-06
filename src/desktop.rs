@@ -126,6 +126,7 @@ pub fn run(app: Arc<App>, url: String, start_hidden: bool) {
         let p_ipc = proxy.clone();
         let origin = url.trim_end_matches('/').to_string();
         let origin2 = origin.clone();
+        let drag_at = std::cell::Cell::new(None::<std::time::Instant>);
         let mut b = WebViewBuilder::new_with_web_context(ctx)
             .with_url(url.as_str())
             .with_background_color((248, 248, 250, 255))
@@ -139,13 +140,27 @@ pub fn run(app: Arc<App>, url: String, start_hidden: bool) {
             })
             .with_drag_drop_handler(move |e| {
                 let js = match e {
-                    DragDropEvent::Enter { paths, .. } if !paths.is_empty() => "window.studioNativeDrag&&studioNativeDrag(true)".to_string(),
-                    DragDropEvent::Leave => "window.studioNativeDrag&&studioNativeDrag(false)".to_string(),
+                    DragDropEvent::Enter { paths, position } if !paths.is_empty() => {
+                        drag_at.set(Some(std::time::Instant::now()));
+                        format!("window.studioNativeDrag&&studioNativeDrag(true,{},{})", position.0, position.1)
+                    }
+                    DragDropEvent::Over { position } if drag_at.get().is_some_and(|at| at.elapsed().as_millis() >= 24) => {
+                        drag_at.set(Some(std::time::Instant::now()));
+                        format!("window.studioNativeDrag&&studioNativeDrag(true,{},{})", position.0, position.1)
+                    }
+                    DragDropEvent::Leave => {
+                        drag_at.set(None);
+                        "window.studioNativeDrag&&studioNativeDrag(false)".to_string()
+                    }
                     DragDropEvent::Drop { paths, position } if !paths.is_empty() => {
+                        drag_at.set(None);
                         let list: Vec<String> = paths.iter().map(|p| p.to_string_lossy().into_owned()).collect();
                         format!("window.studioNativeDrop&&studioNativeDrop({},{},{})", serde_json::to_string(&list).unwrap(), position.0, position.1)
                     }
-                    DragDropEvent::Drop { .. } => "window.studioNativeDrag&&studioNativeDrag(false)".to_string(),
+                    DragDropEvent::Drop { .. } => {
+                        drag_at.set(None);
+                        "window.studioNativeDrag&&studioNativeDrag(false)".to_string()
+                    }
                     _ => return true,
                 };
                 let _ = p_drop.send_event(UiMsg::Js(js));

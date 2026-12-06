@@ -813,50 +813,151 @@ function drawBotBadge() {
 }
 
 /* ---- rodar agora ---- */
+const botDrafts = new Map();
+const botSendingFiles = new Set();
+const botRequestErrors = new Map();
+
+function paintBotRequest(box, b) {
+  const c = botConv(b);
+  let kind = '', text = '';
+  if (botSendingFiles.has(b.id)) { kind = 'run'; text = L('Enviando arquivos ao robô…'); }
+  else if (running(c) || c?.bg) { kind = 'run'; text = c?.bg?.state === 'queued' ? L('Pedido enviado. Aguardando execução…') : L('Pedido enviado. Robô trabalhando…'); }
+  else if (botRequestErrors.has(b.id)) { kind = 'error'; text = botRequestErrors.get(b.id); }
+  else {
+    const messages = c?.messages || [];
+    const sent = messages.findLastIndex((m) => m.botManual);
+    if (sent !== -1) {
+      const next = messages.findIndex((m, i) => i > sent && m.role === 'user');
+      const last = messages.slice(sent + 1, next === -1 ? undefined : next).findLast((m) =>
+        m.role === 'error' || (m.role === 'notice' && m.icon === 'alert') || (m.role === 'assistant' && !m.tool_calls?.length && String(m.content || '').trim()));
+      const job = BG.jobs.get(c.id);
+      if (last?.role === 'assistant') { kind = 'done'; text = L('Pedido concluído. Veja o resultado abaixo.'); }
+      else if (last || (job?.state === 'error' && job.finished >= messages[sent].ts)) {
+        kind = 'error';
+        text = last?.content || job?.note || L('O robô não conseguiu concluir o pedido.');
+      } else { kind = 'sent'; text = L('Pedido registrado na conversa.'); }
+    }
+  }
+  if (box.dataset.kind === kind && box.textContent === text) return;
+  box.dataset.kind = kind;
+  box.replaceChildren(...(kind ? [ic(({ run: 'loader', error: 'alert', done: 'check', sent: 'check' })[kind], kind === 'run' ? 'spin' : ''), h('span', null, text)] : []));
+}
+
+function updateBotRequest() {
+  const box = $('#view-bots .bot-request-status');
+  const b = S.bots.find((item) => item.id === S.botSel);
+  if (box && b) paintBotRequest(box, b);
+}
+
+function botRequestError(b, message) {
+  botRequestErrors.set(b.id, message);
+  updateBotRequest();
+  toast(message, 'err');
+}
+
+function clearBotDraft(b, text) {
+  if (botDrafts.get(b.id) !== text) return;
+  botDrafts.delete(b.id);
+  const input = $('#view-bots .bot-request-input');
+  if (input && S.botSel === b.id && input.value === text) input.value = '';
+}
+
 async function botRunNow(b, text, opt = {}) {
+  if (b.on === false) { botRequestError(b, L('{0} está desligado.', b.name)); return false; }
   const c = ensureBotConv(b);
-  if (running(c) || c.bg) { toast(L('{0} já está trabalhando.', b.name)); return; }
+  if (running(c) || c.bg || (botSendingFiles.has(b.id) && !opt.refs?.length)) { toast(L('{0} já está trabalhando.', b.name)); return false; }
   let prompt = String(text || b.task || '').trim();
-  if (!prompt) { toast(L('Escreva a tarefa do robô primeiro (Editar).'), 'err'); return; }
+  if (!prompt) { botRequestError(b, L('Escreva a tarefa do robô primeiro (Editar).')); return false; }
   // teste: as ferramentas que mudam algo não executam de verdade (o studio responde como simulação)
   if (opt.dry) prompt += '\n\n' + L('(Execução de TESTE: ferramentas que criam, movem, apagam, enviam ou mudam algo não são executadas de verdade; o studio devolve uma simulação. Siga como se tivessem funcionado e, no fim, liste o que você faria de verdade.)');
   // auto: o texto não foi o usuário que escreveu (tarefa de sempre, arquivos soltos sem pedido): o chefe não aprende com ele
-  const msg = { role: 'user', content: prompt, parts: [{ t: 'text', v: prompt }], refs: opt.refs || [], ts: Date.now(), ...(opt.dry ? { dry: true } : {}), ...(!String(text || '').trim() || opt.auto ? { autoText: true } : {}) };
+  const refs = opt.refs || [];
+  const parts = [{ t: 'text', v: prompt }, ...refs.flatMap(({ name, path }) => [{ t: 'text', v: ' ' }, { t: 'pill', kind: 'file', name, path }])];
+  const msg = { role: 'user', content: prompt, parts, refs, botManual: true, ts: Date.now(), ...(opt.dry ? { dry: true } : {}), ...(!String(text || '').trim() || opt.auto ? { autoText: true } : {}) };
+  botRequestErrors.delete(b.id);
   c.messages.push(msg);
   c.updatedAt = Date.now();
   saveConvs();
   // pelo celular (central): em segundo plano, pode fechar o app; no PC roda aqui na hora (o horário usa o executor)
   // (o teste roda sempre aqui, para você ver)
-  if (bgMode() && !opt.dry) await startBg(c);
-  else { runAgent(c).finally(() => { if (S.view === 'bots') renderBotsPage(); drawBotBadge(); }); }
-  renderBotsPage();
+  const task = bgMode() && !opt.dry ? startBg(c) : runAgent(c);
+  task.catch((error) => botRequestError(b, error.message)).finally(() => {
+    if (S.view === 'bots') renderBotsPage();
+    drawBotBadge();
+  });
+  if (S.view === 'bots') renderBotsPage();
+  return true;
 }
 
 /** Arquivos soltos no robô (ou escolhidos no celular): vão para a pasta de trabalho e ele roda com eles. */
 async function botFiles(b, files, text) {
-  files = [...files].filter((f) => f && f.size != null);
-  if (!files.length) return;
+  files = [...files].filter((f) => typeof f === 'string' ? !!f : f?.size != null);
+  if (!files.length) { botRequestError(b, L('Nenhum arquivo foi recebido. Selecione arquivos e tente de novo.')); return false; }
+  if (b.on === false) { botRequestError(b, L('{0} está desligado.', b.name)); return false; }
   const c = ensureBotConv(b);
+  if (running(c) || c.bg || botSendingFiles.has(b.id)) { toast(L('{0} já está trabalhando.', b.name)); return false; }
   const ws = wsOf(c) || S.ws.path || '';
   const refs = [];
-  for (const f of files.slice(0, 10)) {
-    try {
-      if (f.size > 200 * 1024 * 1024) throw new Error(L('maior que 200 MB'));
-      const up = await api('/api/ws/upload?name=' + encodeURIComponent(f.name || 'arquivo') + '&ws=' + encodeURIComponent(ws), f);
-      refs.push({ id: uid(), name: basename(up.path), path: up.path, status: 'ok' });
-    } catch (e) { toast(L('Não consegui enviar {0}: {1}', f.name, e.message), 'err'); }
+  botRequestErrors.delete(b.id);
+  botSendingFiles.add(b.id);
+  updateBotRequest();
+  if (files.length > 10) toast(L('Só os primeiros 10 arquivos serão enviados.'));
+  try {
+    for (const f of files.slice(0, 10)) {
+      const native = typeof f === 'string';
+      const name = (native ? basename(f) : f.name) || 'arquivo';
+      try {
+        if (!native && f.size > 200 * 1024 * 1024) throw new Error(L('maior que 200 MB'));
+        const up = native ? await api('/api/ws/import-file', { ws, path: f })
+          : await api('/api/ws/upload?' + new URLSearchParams({ name, ws }), f);
+        refs.push({ id: uid(), name: basename(up.path), path: up.path, status: 'ok' });
+      } catch (e) { toast(L('Não consegui enviar {0}: {1}', name, e.message), 'err'); }
+    }
+  } finally {
+    botSendingFiles.delete(b.id);
+    updateBotRequest();
   }
-  if (!refs.length) return;
+  if (!refs.length) { botRequestError(b, L('Nenhum arquivo foi enviado.')); return false; }
   const ask = String(text || '').trim() || L('Trabalhe nestes arquivos, dentro da sua função: {0}', refs.map((r) => r.name).join(', '));
-  botRunNow(b, ask, { refs, auto: !String(text || '').trim() });
+  const sent = await botRunNow(b, ask, { refs, auto: !String(text || '').trim() });
+  toast(sent ? L('Arquivos enviados para {0}.', b.name) : L('Os arquivos foram copiados para Anexos, mas o robô não iniciou o pedido.'));
+  return sent;
 }
-function botDropZone(el, b) {
-  let depth = 0;
-  const isFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
-  el.addEventListener('dragenter', (e) => { if (!isFiles(e)) return; e.preventDefault(); depth++; el.classList.add('bot-drop-on'); });
-  el.addEventListener('dragover', (e) => { if (!isFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
-  el.addEventListener('dragleave', () => { depth = Math.max(0, depth - 1); if (!depth) el.classList.remove('bot-drop-on'); });
-  el.addEventListener('drop', (e) => { if (!isFiles(e)) return; e.preventDefault(); depth = 0; el.classList.remove('bot-drop-on'); botFiles(b, e.dataTransfer.files); });
+
+let botFileTarget = null;
+function setBotFileTarget(el) {
+  if (botFileTarget === el) return;
+  botFileTarget?.classList.remove('bot-file-over');
+  botFileTarget = el;
+  el?.classList.add('bot-file-over');
+}
+
+function isBotFileDrag(e) { return [...(e.dataTransfer?.types || [])].includes('Files'); }
+
+function botDropZone(el, b, readText = () => '') {
+  el.dataset.botDrop = b.id;
+  el.botDropFiles = async (files) => {
+    const text = readText();
+    if (await botFiles(b, files, text)) clearBotDraft(b, text);
+  };
+  const hover = (e) => {
+    if (!isBotFileDrag(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    setBotFileTarget(el);
+  };
+  el.addEventListener('dragenter', hover);
+  el.addEventListener('dragover', hover);
+  el.addEventListener('dragleave', (e) => { if (botFileTarget === el && !el.contains(e.relatedTarget)) setBotFileTarget(null); });
+  el.addEventListener('drop', (e) => {
+    if (!isBotFileDrag(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setBotFileTarget(null);
+    const items = [...e.dataTransfer.items].filter((item) => item.kind === 'file');
+    const files = items.length ? items.filter((item) => !item.webkitGetAsEntry?.()?.isDirectory).map((item) => item.getAsFile()) : e.dataTransfer.files;
+    el.botDropFiles(files);
+  });
 }
 
 /* ------------------------------------------------------------ aprender com o que você muda nos arquivos do robô
@@ -928,7 +1029,7 @@ async function botFileNote(conv) {
 /* ============================================================ tela */
 function renderBotsPage() {
   const page = $('#view-bots .bots-page');
-  if (!page) return;
+  if (!page || botFileTarget?.isConnected) return;
   drawBotBadge();
   if (!S.emailAccounts) loadEmailAccounts();
   if (!S.botSel || !S.bots.some((b) => b.id === S.botSel)) S.botSel = S.bots[0]?.id || null;
@@ -993,7 +1094,8 @@ function botList() {
       h('div.bot-item-main', null,
         h('div.bot-item-top', null, h('b', null, b.name), h('span.bot-state.' + k, null, label)),
         h('div.bot-item-sub', null, last ? clipText(splitThink(String(last.content)).text.replace(/\s+/g, ' '), 90) : b.role || L('ainda não trabalhou'))),
-      un ? h('span.bot-unread', null, String(un)) : null);
+      un ? h('span.bot-unread', null, String(un)) : null,
+      h('span.bot-card-drop', { 'aria-hidden': true }, ic('download'), L('Solte os arquivos para {0}', b.name)));
     // arrastar um robô sobre outro muda a ordem da lista; arquivos soltos nele viram trabalho para ele
     el.addEventListener('dragstart', (e) => { e.dataTransfer.setData('application/x-studio-bot', b.id); e.dataTransfer.effectAllowed = 'move'; el.classList.add('dragging'); });
     el.addEventListener('dragend', () => el.classList.remove('dragging'));
@@ -1008,7 +1110,7 @@ function botList() {
       const [x] = S.bots.splice(from, 1); S.bots.splice(to, 0, x);
       saveBots(); renderBotsPage();
     });
-    botDropZone(el, b);
+    botDropZone(el, b, () => botDrafts.get(b.id) || '');
     return el;
   }));
 }
@@ -1022,10 +1124,27 @@ function botPane(b) {
   const runs = c?.botRuns?.day === new Date().toDateString() ? c.botRuns.n : 0;
   const msgs = (c?.messages || []).filter((m) => m.role === 'assistant' && String(m.content || '').trim());
   const mem = c?.botMemory || [];
-  const busy = c && (running(c) || c.bg);
+  const busy = running(c) || c?.bg || botSendingFiles.has(b.id);
   // os resultados estão na tela: contam como vistos
   if (c && botUnread(b)) { c.botSeen = Date.now(); saveConvs(); setTimeout(drawBotBadge, 0); }
-  const ask = h('input.input', { placeholder: L('Pedir algo a {0} agora (ou deixe vazio para a tarefa de sempre)', b.name), onkeydown: (e) => { if (e.key === 'Enter') { botRunNow(b, ask.value); ask.value = ''; } } });
+  const send = async () => {
+    const text = ask.value;
+    if (await botRunNow(b, text)) clearBotDraft(b, text);
+  };
+  const ask = h('input.input.bot-request-input', {
+    value: botDrafts.get(b.id) || '', 'aria-label': L('Pedido para {0}', b.name),
+    placeholder: L('Pedir algo a {0} agora (ou deixe vazio para a tarefa de sempre)', b.name),
+    oninput: () => botDrafts.set(b.id, ask.value),
+    onkeydown: (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); send(); } },
+  });
+  const fileInput = h('input', { type: 'file', multiple: true, hidden: true, onchange: () => {
+    const files = [...fileInput.files];
+    const text = ask.value;
+    fileInput.value = '';
+    if (files.length) botFiles(b, files, text).then((sent) => { if (sent) clearBotDraft(b, text); });
+  } });
+  const feedback = h('div.bot-request-status', { role: 'status' });
+  paintBotRequest(feedback, b);
   const pane = h('div.bot-pane', null,
     h('div.bot-head', null, botAvatar(b, 44),
       h('div', null, h('h2', null, b.name), h('div.muted', null, b.role || '')),
@@ -1045,9 +1164,12 @@ function botPane(b) {
       h('div', null, h('span.muted', null, L('Aprovação')), h('b', null, BOT_APPROVE().find((x) => x[0] === (b.approve || 'sensitive'))?.[1])),
       (b.groups || []).includes('image') ? h('div', null, h('span.muted', null, L('Imagens com IA')), h('b', null, imageAiLabel(b.imageAi))) : null),
     h('div.bot-ask', null, ask,
-      h('button.icon-btn.sm', { type: 'button', disabled: busy, title: L('Mandar arquivos para ele (ou arraste e solte aqui)'), 'aria-label': L('Mandar arquivos'), onclick: () => { const inp = h('input', { type: 'file', multiple: true, hidden: true, onchange: () => { botFiles(b, inp.files, ask.value); ask.value = ''; inp.remove(); } }); document.body.append(inp); inp.click(); } }, ic('paperclip' in ICONS ? 'paperclip' : 'plus')),
-      h('button.btn.sm', { type: 'button', disabled: busy, onclick: () => { botRunNow(b, ask.value); ask.value = ''; } }, ic('send' in ICONS ? 'send' : 'play'))),
-    h('div.bot-drop-hint.muted.small', null, ic('download'), L('Arraste arquivos para cá e ele trabalha neles')),
+      h('button.btn.sm', { type: 'button', disabled: busy || b.on === false, 'aria-label': L('Enviar pedido ao robô'), onclick: send }, ic('send'))),
+    feedback,
+    h('button.bot-drop-box', { type: 'button', disabled: busy || b.on === false, 'aria-label': L('Mandar arquivos'), onclick: () => fileInput.click() },
+      ic('download'), h('span.bot-drop-idle', null, L('Arraste arquivos para cá ou clique para escolher')),
+      h('span.bot-drop-touch', null, L('Escolher arquivos')), h('span.bot-drop-active', null, L('Solte os arquivos para {0}', b.name))),
+    fileInput,
     h('div.cv-sec', null, h('div.cv-sec-label', null, L('Últimos resultados')),
       msgs.length ? h('div.bot-results', null, ...msgs.slice(-4).reverse().map((m) => {
         // resultado longo: aparece inteiro (sem cortar o markdown no meio), recolhido até você abrir
@@ -1070,13 +1192,15 @@ function botPane(b) {
         h('button.icon-btn.sm', { type: 'button', title: L('Esquecer'), onclick: () => { mem.splice(i, 1); saveConvs(); renderBotsPage(); } }, ic('x')))))
         : h('div.muted.small', null, L('Vazio. Quando você corrigir o robô na conversa dele ("newsletter não é importante"), ele anota aqui.')),
       h('div.bot-ask', null, (() => { const inp = h('input.input', { placeholder: L('Ensinar uma regra (ex.: Responda sempre em tópicos)') }); const add = () => { const v = inp.value.trim(); if (!v) return; const cc = ensureBotConv(b); (cc.botMemory ||= []).push(v); saveConvs(); renderBotsPage(); }; inp.onkeydown = (e) => { if (e.key === 'Enter') add(); }; return [inp, h('button.btn.sm', { type: 'button', onclick: add }, ic('plus'))]; })())));
-  botDropZone(pane, b);
+  botDropZone(pane, b, () => ask.value);
   return pane;
 }
 
 function botDelete(b) {
   if (!confirm(L('Apagar o robô "{0}"? A conversa dele continua nas conversas.', b.name))) return;
   S.bots = S.bots.filter((x) => x !== b);
+  botDrafts.delete(b.id);
+  botRequestErrors.delete(b.id);
   S.schedules = S.schedules.filter((x) => x.id !== 'bot-' + b.id);
   saveSchedules(); saveBots();
   const c = botConv(b); if (c) { delete c.botId; saveConvs(); }
@@ -1420,4 +1544,11 @@ function emailAccountsDialog(onChange) {
 }
 
 // atualiza a tela e o contador quando algo muda (o executor grava as conversas dos robôs)
-setInterval(() => { if (document.hidden) return; drawBotBadge(); if (S.view === 'bots' && !document.querySelector('.modal-back')) { const a = document.activeElement; if (!a || !a.closest('.bots-page') || a.tagName === 'BUTTON') renderBotsPage(); } }, 4000);
+setInterval(() => {
+  if (document.hidden) return;
+  drawBotBadge();
+  if (S.view !== 'bots' || document.querySelector('.modal-back')) return;
+  updateBotRequest();
+  const a = document.activeElement;
+  if (!botSendingFiles.size && (!a || !a.closest('.bots-page') || a.tagName === 'BUTTON')) renderBotsPage();
+}, 4000);

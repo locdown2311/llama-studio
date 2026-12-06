@@ -671,6 +671,7 @@ function narrowScrollTo(sel) {
 }
 
 function setView(v) {
+  if (S.view === 'bots' && v !== 'bots') setBotFileTarget(null);
   S.view = v;
   if (S.sideDrawer) toggleSide(false);
   if (v !== 'chat' && S.wsDrawer) closeDrawers();

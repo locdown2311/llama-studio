@@ -17,6 +17,7 @@ function testBackend() {
     gitAvailable: true,
     gitFiles: [{ code: 'MM', path: 'relatorio.md' }, { code: '??', path: 'novo.txt' }, { code: ' D', path: 'apagado.txt' }],
     gitActions: [],
+    attachments: [],
     response(path, query, request) {
       switch (path) {
         case '/api/state': return { workspace: 'C:/teste', conversationWorkspaces: 'C:/teste/cadernos', version: 'teste', lang: 'pt', apis: [] };
@@ -38,6 +39,15 @@ function testBackend() {
         case '/api/limit-status': return { limited: true, max: 40, used: 12 };
         case '/api/ws/list': return { items: [{ name: 'relatorio.md', rel: 'relatorio.md', path: 'C:/teste/relatorio.md', size: 12 }] };
         case '/api/ws/read': return { text: reverted ? 'Antes' : 'Depois' };
+        case '/api/ws/upload': {
+          this.attachments.push({ via: 'browser', name: query.get('name'), ws: query.get('ws') });
+          return { path: 'C:/teste/anexos/' + query.get('name') };
+        }
+        case '/api/ws/import-file': {
+          const name = request.path.split(/[\\/]/).pop();
+          this.attachments.push({ via: 'native', name, ws: request.ws });
+          return { path: 'C:/teste/anexos/' + name };
+        }
         case '/api/checkpoints': return reverted ? {} : {
           teste: { path: 'C:/teste/relatorio.md', at: 1, existed: true },
           removido: { path: 'C:/teste/apagado.txt', at: 0, existed: true, missing: true },
@@ -70,17 +80,20 @@ async function run() {
     const backend = testBackend();
     const errors = [];
     const setupTrace = [];
+    let pendingReply;
     page.on('pageerror', (error) => errors.push(error.stack || error.message));
     await page.route('http://studio.test/**', async (route) => {
       const { pathname, searchParams } = new URL(route.request().url());
       if (pathname === '/v1/chat/completions' || pathname === '/remote/v1/chat/completions') {
         backend.requests++;
+        if (pendingReply) await pendingReply;
         const chunk = { choices: [{ delta: { content: 'Resposta de teste.' }, finish_reason: 'stop' }] };
         return route.fulfill({ contentType: 'text/event-stream', body: `data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n` });
       }
       if (pathname === '/props') return route.fulfill({ json: { model_alias: 'Modelo de teste', n_ctx: 32768 } });
       if (pathname.startsWith('/api/')) {
-        const response = backend.response(pathname, searchParams, pathname === '/api/ws/git/action' ? route.request().postDataJSON() : undefined);
+        const hasJson = ['/api/ws/git/action', '/api/ws/import-file'].includes(pathname);
+        const response = backend.response(pathname, searchParams, hasJson ? route.request().postDataJSON() : undefined);
         if (/\/(llama|engines|models|hf)/.test(pathname)) setupTrace.push([pathname, response]);
         return route.fulfill({ json: response });
       }
@@ -312,8 +325,69 @@ async function run() {
     backend.gitAvailable = false;
     await workspace.locator('#ws-refresh').tap();
     await git.getByText('Esta pasta não está em um repositório Git.').waitFor();
-    assert.deepEqual(errors, []);
     console.log('Git nativo no explorador, diffs, preparar arquivos, retirar da seleção e criar commit: ok.');
+
+    await page.setViewportSize({ width: 1366, height: 740 });
+    await page.evaluate(async () => {
+      closeDrawers();
+      await loadModels();
+      S.bots = [
+        { id: 'bot-web', name: 'Robô Web', on: true, task: 'Revisar documentos.', modelId: 'local', groups: [] },
+        { id: 'bot-native', name: 'Robô Nativo', on: true, task: 'Revisar documentos.', modelId: 'local', groups: [] },
+      ];
+      S.botSel = 'bot-web';
+      setView('bots');
+    });
+    const pane = page.locator('#view-bots .bot-pane');
+    const feedback = pane.locator('.bot-request-status');
+    const command = pane.getByRole('textbox', { name: 'Pedido para Robô Web' });
+    await command.fill('Revise o arquivo que estou entregando.');
+    const transfer = await page.evaluateHandle(() => {
+      const data = new DataTransfer();
+      data.items.add(new File(['Olá'], 'navegador.txt', { type: 'text/plain' }));
+      return data;
+    });
+    const box = pane.getByRole('button', { name: 'Mandar arquivos' });
+    let releaseReply;
+    pendingReply = new Promise((resolve) => { releaseReply = resolve; });
+    await box.dispatchEvent('dragenter', { dataTransfer: transfer });
+    await box.getByText('Solte os arquivos para Robô Web').waitFor();
+    await box.dispatchEvent('drop', { dataTransfer: transfer });
+    await feedback.getByText('Pedido enviado. Robô trabalhando…').waitFor();
+    assert.equal(await command.inputValue(), '');
+    assert.equal(await page.evaluate(() => botConv(S.bots[0]).messages[0].refs[0].name), 'navegador.txt');
+    assert.equal(await page.evaluate(() => botConv(S.bots[0]).messages[0].content), 'Revise o arquivo que estou entregando.');
+    releaseReply();
+    pendingReply = null;
+    await feedback.getByText('Pedido concluído. Veja o resultado abaixo.').waitFor();
+
+    const card = page.locator('.bot-item[data-bot-drop="bot-native"]');
+    await card.scrollIntoViewIfNeeded();
+    const position = await card.evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      return [(rect.left + rect.width / 2) * devicePixelRatio, (rect.top + rect.height / 2) * devicePixelRatio];
+    });
+    await page.evaluate(([x, y]) => studioNativeDrag(true, x, y), position);
+    assert(await card.evaluate((el) => el.classList.contains('bot-file-over')));
+    await page.evaluate(([x, y]) => studioNativeDrop(['C:/tmp/desktop.txt'], x, y), position);
+    await page.waitForFunction(() => botConv(S.bots[1])?.messages.some((m) => m.refs?.some((r) => r.name === 'desktop.txt')));
+    assert.equal(await page.evaluate(() => S.view), 'bots');
+    assert.deepEqual(backend.attachments.map(({ via, name }) => [via, name]), [['browser', 'navegador.txt'], ['native', 'desktop.txt']]);
+
+    pendingReply = new Promise((resolve) => { releaseReply = resolve; });
+    await command.fill('Pedido sem anexo');
+    await pane.getByRole('button', { name: 'Enviar pedido ao robô' }).click();
+    await feedback.getByText('Pedido enviado. Robô trabalhando…').waitFor();
+    releaseReply();
+    pendingReply = null;
+    await feedback.getByText('Pedido concluído. Veja o resultado abaixo.').waitFor();
+    await page.setViewportSize({ width: 320, height: 740 });
+    await pane.getByRole('button', { name: 'Mandar arquivos' }).getByText('Escolher arquivos').waitFor();
+    await pane.locator('input[type=file]').setInputFiles({ name: 'celular.txt', mimeType: 'text/plain', buffer: Buffer.from('Arquivo no celular') });
+    await page.waitForFunction(() => botConv(S.bots[0])?.messages.some((m) => m.refs?.some((r) => r.name === 'celular.txt')));
+    await feedback.getByText('Pedido concluído. Veja o resultado abaixo.').waitFor();
+    assert.deepEqual(errors, []);
+    console.log('Robôs: arraste no navegador, entrega nativa ao cartão certo, seletor móvel e estados dos pedidos: ok.');
   } finally { await browser.close(); }
 }
 
