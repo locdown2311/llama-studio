@@ -604,7 +604,7 @@ async function botRunNow(b, text, opt = {}) {
   if (!prompt) { toast(L('Escreva a tarefa do robô primeiro (Editar).'), 'err'); return; }
   // teste: as ferramentas que mudam algo não executam de verdade (o studio responde como simulação)
   if (opt.dry) prompt += '\n\n' + L('(Execução de TESTE: ferramentas que criam, movem, apagam, enviam ou mudam algo não são executadas de verdade; o studio devolve uma simulação. Siga como se tivessem funcionado e, no fim, liste o que você faria de verdade.)');
-  const msg = { role: 'user', content: prompt, parts: [{ t: 'text', v: prompt }], refs: [], ts: Date.now(), ...(opt.dry ? { dry: true } : {}) };
+  const msg = { role: 'user', content: prompt, parts: [{ t: 'text', v: prompt }], refs: opt.refs || [], ts: Date.now(), ...(opt.dry ? { dry: true } : {}) };
   c.messages.push(msg);
   c.updatedAt = Date.now();
   saveConvs();
@@ -613,6 +613,33 @@ async function botRunNow(b, text, opt = {}) {
   if (bgMode() && !opt.dry) await startBg(c);
   else { runAgent(c).finally(() => { if (S.view === 'bots') renderBotsPage(); drawBotBadge(); }); }
   renderBotsPage();
+}
+
+/** Arquivos soltos no robô (ou escolhidos no celular): vão para a pasta de trabalho e ele roda com eles. */
+async function botFiles(b, files, text) {
+  files = [...files].filter((f) => f && f.size != null);
+  if (!files.length) return;
+  const c = ensureBotConv(b);
+  const ws = wsOf(c) || S.ws.path || '';
+  const refs = [];
+  for (const f of files.slice(0, 10)) {
+    try {
+      if (f.size > 200 * 1024 * 1024) throw new Error(L('maior que 200 MB'));
+      const up = await api('/api/ws/upload?name=' + encodeURIComponent(f.name || 'arquivo') + '&ws=' + encodeURIComponent(ws), f);
+      refs.push({ id: uid(), name: basename(up.path), path: up.path, status: 'ok' });
+    } catch (e) { toast(L('Não consegui enviar {0}: {1}', f.name, e.message), 'err'); }
+  }
+  if (!refs.length) return;
+  const ask = String(text || '').trim() || L('Trabalhe nestes arquivos, dentro da sua função: {0}', refs.map((r) => r.name).join(', '));
+  botRunNow(b, ask, { refs });
+}
+function botDropZone(el, b) {
+  let depth = 0;
+  const isFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+  el.addEventListener('dragenter', (e) => { if (!isFiles(e)) return; e.preventDefault(); depth++; el.classList.add('bot-drop-on'); });
+  el.addEventListener('dragover', (e) => { if (!isFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
+  el.addEventListener('dragleave', () => { depth = Math.max(0, depth - 1); if (!depth) el.classList.remove('bot-drop-on'); });
+  el.addEventListener('drop', (e) => { if (!isFiles(e)) return; e.preventDefault(); depth = 0; el.classList.remove('bot-drop-on'); botFiles(b, e.dataTransfer.files); });
 }
 
 /* ============================================================ tela */
@@ -630,7 +657,7 @@ function renderBotsPage() {
         h('button.btn', { type: 'button', onclick: () => telegramDialog() }, ic('plane'), 'Telegram'),
         h('button.btn', { type: 'button', onclick: () => emailAccountsDialog() }, ic('mail' in ICONS ? 'mail' : 'link'), L('Contas de email')),
         h('button.btn.primary', { type: 'button', onclick: () => botNewDialog() }, ic('plus'), L('Novo robô')))),
-    h('div.inline', { style: { alignItems: 'center', marginBottom: '14px' } }, h('span', null, L('Silêncio das')),
+    h('div.inline.bot-quiet', { style: { alignItems: 'center', marginBottom: '14px' } }, h('span', null, L('Silêncio das')),
       h('input.input', { type: 'time', value: S.settings.quietFrom || '23:00', style: { maxWidth: '110px' }, onchange: (e) => { S.settings.quietFrom = e.target.value || '23:00'; S.settings.quietTz = new Date().getTimezoneOffset(); store.set('settings', S.settings); } }),
       h('span', null, L('às')),
       h('input.input', { type: 'time', value: S.settings.quietTo || '07:30', style: { maxWidth: '110px' }, onchange: (e) => { S.settings.quietTo = e.target.value || '07:30'; S.settings.quietTz = new Date().getTimezoneOffset(); store.set('settings', S.settings); } }),
@@ -638,12 +665,26 @@ function renderBotsPage() {
     S.bots.length ? h('div.bots-body', null, botList(), botPane(S.bots.find((b) => b.id === S.botSel))) : botEmpty());
 }
 
+/** Etiquetas dos modelos, para achar mais rápido. */
+const TPL_TAGS = { email: ['work'], news: ['news'], downloads: ['pc', 'home'], pc: ['pc'], site: ['dev'], chief: ['work'], imgedit: ['home'], expenses: ['home', 'work'], review: ['dev'], price: ['home'], weekly: ['work'], backup: ['pc'], models: ['dev', 'news'], cloud: ['dev'], reader: ['news'], blank: [] };
+const TPL_TAG_NAMES = () => [['', L('Todos')], ['home', L('Casa')], ['work', L('Trabalho')], ['pc', L('PC')], ['dev', L('Programação')], ['news', L('Notícias')]];
+let TPL_FILTER = '';
+/** Galeria de modelos com filtro por etiqueta. */
+function botTplGallery(onPick) {
+  const grid = h('div.bot-tpls');
+  const draw = () => grid.replaceChildren(...BOT_TEMPLATES().filter((t) => !TPL_FILTER || t.key === 'blank' || (TPL_TAGS[t.key] || []).includes(TPL_FILTER)).map((t) => h('button.bot-tpl', { type: 'button', onclick: () => onPick(t) },
+    botAvatar(t, 28), h('b', null, t.name), h('span.muted', null, t.role || L('Você define a função e a tarefa.')),
+    (TPL_TAGS[t.key] || []).length ? h('span.tpl-tags', null, ...(TPL_TAGS[t.key] || []).map((g) => h('span.tpl-tag', null, TPL_TAG_NAMES().find((x) => x[0] === g)?.[1] || g))) : null)));
+  const chips = h('div.tpl-filter', { role: 'tablist' }, ...TPL_TAG_NAMES().map(([v, l]) => h('button.chip' + (TPL_FILTER === v ? '.on' : ''), { type: 'button', role: 'tab', 'aria-selected': String(TPL_FILTER === v), onclick: (e) => { TPL_FILTER = v; chips.querySelectorAll('.chip').forEach((x) => { x.classList.remove('on'); x.setAttribute('aria-selected', 'false'); }); e.currentTarget.classList.add('on'); e.currentTarget.setAttribute('aria-selected', 'true'); draw(); } }, l)));
+  draw();
+  return h('div.tpl-gallery', null, chips, grid);
+}
+
 function botEmpty() {
   return h('div.bots-empty', null,
     h('span.cv-ico', { html: svg('bot' in ICONS ? 'bot' : 'users') }),
     h('p', null, L('Nenhum robô ainda. Comece por um modelo:')),
-    h('div.bot-tpls', null, ...BOT_TEMPLATES().map((t) => h('button.bot-tpl', { type: 'button', onclick: () => botEditDialog(null, t) },
-      botAvatar(t, 28), h('b', null, t.name), h('span.muted', null, t.role || L('Você define a função e a tarefa.'))))));
+    botTplGallery((t) => botEditDialog(null, t)));
 }
 
 function botAvatar(b, size = 32) {
@@ -663,12 +704,28 @@ function botList() {
     const last = c?.messages.filter((m) => m.role === 'assistant' && String(m.content || '').trim()).at(-1);
     const [k, label] = botStatus(b);
     const un = botUnread(b);
-    return h('button.bot-item' + (b.id === S.botSel ? '.on' : ''), { type: 'button', onclick: () => { S.botSel = b.id; renderBotsPage(); narrowScrollTo('#view-bots .bot-pane'); } },
+    const el = h('button.bot-item' + (b.id === S.botSel ? '.on' : ''), { type: 'button', draggable: 'true', onclick: () => { S.botSel = b.id; renderBotsPage(); narrowScrollTo('#view-bots .bot-pane'); } },
       botAvatar(b),
       h('div.bot-item-main', null,
         h('div.bot-item-top', null, h('b', null, b.name), h('span.bot-state.' + k, null, label)),
         h('div.bot-item-sub', null, last ? clipText(splitThink(String(last.content)).text.replace(/\s+/g, ' '), 90) : b.role || L('ainda não trabalhou'))),
       un ? h('span.bot-unread', null, String(un)) : null);
+    // arrastar um robô sobre outro muda a ordem da lista; arquivos soltos nele viram trabalho para ele
+    el.addEventListener('dragstart', (e) => { e.dataTransfer.setData('application/x-studio-bot', b.id); e.dataTransfer.effectAllowed = 'move'; el.classList.add('dragging'); });
+    el.addEventListener('dragend', () => el.classList.remove('dragging'));
+    el.addEventListener('dragover', (e) => { if ([...e.dataTransfer.types].includes('application/x-studio-bot')) { e.preventDefault(); el.classList.add('bot-drop-on'); } });
+    el.addEventListener('dragleave', () => el.classList.remove('bot-drop-on'));
+    el.addEventListener('drop', (e) => {
+      const id = e.dataTransfer.getData('application/x-studio-bot');
+      if (!id) return;
+      e.preventDefault(); el.classList.remove('bot-drop-on');
+      const from = S.bots.findIndex((x) => x.id === id), to = S.bots.findIndex((x) => x.id === b.id);
+      if (from < 0 || to < 0 || from === to) return;
+      const [x] = S.bots.splice(from, 1); S.bots.splice(to, 0, x);
+      saveBots(); renderBotsPage();
+    });
+    botDropZone(el, b);
+    return el;
   }));
 }
 
@@ -685,7 +742,7 @@ function botPane(b) {
   // os resultados estão na tela: contam como vistos
   if (c && botUnread(b)) { c.botSeen = Date.now(); saveConvs(); setTimeout(drawBotBadge, 0); }
   const ask = h('input.input', { placeholder: L('Pedir algo a {0} agora (ou deixe vazio para a tarefa de sempre)', b.name), onkeydown: (e) => { if (e.key === 'Enter') { botRunNow(b, ask.value); ask.value = ''; } } });
-  return h('div.bot-pane', null,
+  const pane = h('div.bot-pane', null,
     h('div.bot-head', null, botAvatar(b, 44),
       h('div', null, h('h2', null, b.name), h('div.muted', null, b.role || '')),
       h('span.spacer'),
@@ -703,7 +760,10 @@ function botPane(b) {
       h('div', null, h('span.muted', null, L('Ferramentas')), h('b', null, [...(b.groups || []).map((g) => BOT_GROUPS().find((x) => x[0] === g)?.[1] || g), ...(b.mcp || [])].join(', ') || L('só caderno e outros robôs'))),
       h('div', null, h('span.muted', null, L('Aprovação')), h('b', null, BOT_APPROVE().find((x) => x[0] === (b.approve || 'sensitive'))?.[1])),
       (b.groups || []).includes('image') ? h('div', null, h('span.muted', null, L('Imagens com IA')), h('b', null, imageAiLabel(b.imageAi))) : null),
-    h('div.bot-ask', null, ask, h('button.btn.sm', { type: 'button', disabled: busy, onclick: () => { botRunNow(b, ask.value); ask.value = ''; } }, ic('send' in ICONS ? 'send' : 'play'))),
+    h('div.bot-ask', null, ask,
+      h('button.icon-btn.sm', { type: 'button', disabled: busy, title: L('Mandar arquivos para ele (ou arraste e solte aqui)'), 'aria-label': L('Mandar arquivos'), onclick: () => { const inp = h('input', { type: 'file', multiple: true, hidden: true, onchange: () => { botFiles(b, inp.files, ask.value); ask.value = ''; inp.remove(); } }); document.body.append(inp); inp.click(); } }, ic('paperclip' in ICONS ? 'paperclip' : 'plus')),
+      h('button.btn.sm', { type: 'button', disabled: busy, onclick: () => { botRunNow(b, ask.value); ask.value = ''; } }, ic('send' in ICONS ? 'send' : 'play'))),
+    h('div.bot-drop-hint.muted.small', null, ic('download'), L('Arraste arquivos para cá e ele trabalha neles')),
     h('div.cv-sec', null, h('div.cv-sec-label', null, L('Últimos resultados')),
       msgs.length ? h('div.bot-results', null, ...msgs.slice(-4).reverse().map((m) => {
         // resultado longo: aparece inteiro (sem cortar o markdown no meio), recolhido até você abrir
@@ -724,6 +784,8 @@ function botPane(b) {
         h('button.icon-btn.sm', { type: 'button', title: L('Esquecer'), onclick: () => { mem.splice(i, 1); saveConvs(); renderBotsPage(); } }, ic('x')))))
         : h('div.muted.small', null, L('Vazio. Quando você corrigir o robô na conversa dele ("newsletter não é importante"), ele anota aqui.')),
       h('div.bot-ask', null, (() => { const inp = h('input.input', { placeholder: L('Ensinar uma regra (ex.: Responda sempre em tópicos)') }); const add = () => { const v = inp.value.trim(); if (!v) return; const cc = ensureBotConv(b); (cc.botMemory ||= []).push(v); saveConvs(); renderBotsPage(); }; inp.onkeydown = (e) => { if (e.key === 'Enter') add(); }; return [inp, h('button.btn.sm', { type: 'button', onclick: add }, ic('plus'))]; })())));
+  botDropZone(pane, b);
+  return pane;
 }
 
 function botDelete(b) {
@@ -736,8 +798,7 @@ function botDelete(b) {
 }
 
 function botNewDialog() {
-  const m = modal({ title: L('Novo robô'), body: h('div.bot-tpls', null, ...BOT_TEMPLATES().map((t) => h('button.bot-tpl', { type: 'button', onclick: () => { m.close(); botEditDialog(null, t); } },
-    botAvatar(t, 28), h('b', null, t.name), h('span.muted', null, t.role || L('Você define a função e a tarefa.'))))) });
+  const m = modal({ title: L('Novo robô'), wide: true, body: botTplGallery((t) => { m.close(); botEditDialog(null, t); }) });
 }
 
 /** Criar ou editar: nome, função, tarefa, quando, ferramentas, conectores, aprovação, limite e modelo. */
@@ -810,14 +871,32 @@ function botEditDialog(b0, tpl) {
   let tdProj = b.when?.kind === 'taskdone' ? b.when.project || '' : '';
   const projSel = h('select.input', { style: { maxWidth: '260px' }, onchange: (e) => { tdProj = e.target.value; } }, h('option', { value: '' }, L('qualquer conversa')), ...(S.projects || []).map((p) => h('option', { value: p.id, selected: p.id === tdProj }, L('projeto {0}', p.name))));
   const bootDaily = h('input', { type: 'checkbox', checked: b.when?.kind === 'boot' ? b.when.daily !== false : true });
-  const seg = h('div.seg.wrap', null, [['manual', L('Só quando eu chamar')], ['daily', L('Todo dia')], ['weekly', L('Dias da semana')], ['hours', L('A cada N horas')], ['email', L('Quando chegar email')], ['watch', L('Quando algo acontecer')], ['taskdone', L('Ao terminar uma tarefa')], ['boot', L('Ao ligar o PC')]].map(([v, l]) => h('button', { type: 'button', class: kind === v ? 'on' : '', onclick: (e) => { kind = v; e.currentTarget.parentElement.querySelectorAll('button').forEach((x) => x.classList.remove('on')); e.currentTarget.classList.add('on'); drawWhen(); drawRules(); } }, l)));
+  // cartões selecionáveis: ícone, nome e uma linha do que é (mais fácil que uma fileira de botões)
+  const WHEN_CARDS = [
+    ['manual', 'hand' in ICONS ? 'hand' : 'play', L('Só quando eu chamar'), L('Você aperta Rodar ou pede pelo Telegram')],
+    ['daily', 'clock' in ICONS ? 'clock' : 'calendar', L('Todo dia'), L('Num horário fixo')],
+    ['weekly', 'calendar', L('Dias da semana'), L('Ex.: segunda a sexta às 8h')],
+    ['hours', 'refresh', L('A cada N horas'), L('Ex.: de 6 em 6 horas')],
+    ['email', 'mail' in ICONS ? 'mail' : 'link', L('Quando chegar email'), L('Só com email novo')],
+    ['watch', 'eye', L('Quando algo acontecer'), L('Arquivo numa pasta, programa, disco, site')],
+    ['taskdone', 'check', L('Ao terminar uma tarefa'), L('Depois que você usa o chat')],
+    ['boot', 'zap' in ICONS ? 'zap' : 'play', L('Ao ligar o PC'), L('Quando o studio abre')],
+  ];
+  const seg = h('div.when-cards', { role: 'radiogroup' }, WHEN_CARDS.map(([v, icon, l, d]) => h('button.when-card', { type: 'button', role: 'radio', 'aria-checked': String(kind === v), class: kind === v ? 'on' : '', onclick: (e) => { kind = v; e.currentTarget.parentElement.querySelectorAll('.when-card').forEach((x) => { x.classList.remove('on'); x.setAttribute('aria-checked', 'false'); }); e.currentTarget.classList.add('on'); e.currentTarget.setAttribute('aria-checked', 'true'); drawWhen(); drawRules(); } },
+    h('span.wc-ico', { html: svg(icon) }), h('b', null, l), h('span.wc-sub', null, d))));
   drawWhen();
   if (!S.emailAccounts) loadEmailAccounts().then(() => { if (kind === 'email') drawWhen(); });
   // ferramentas e conectores
   const gset = new Set(b.groups || []);
   const imgCfg = { provider: 'none', ...(b.imageAi || {}) };
   const imgRow = h('div.field', { hidden: !gset.has('image') }, h('label', null, L('Imagens com IA')), imageAiBox(imgCfg), h('small', null, L('Para trocar fundo, apagar ou acrescentar coisas, mudar estilo e criar imagens do zero.')));
-  const gBox = h('div.bot-checks', null, ...BOT_GROUPS().map(([g, l]) => h('label.kb-on', null, h('input', { type: 'checkbox', checked: gset.has(g), onchange: (e) => { e.target.checked ? gset.add(g) : gset.delete(g); imgRow.hidden = !gset.has('image'); drawRules(); drawToolsHint(); } }), h('span', null, l))));
+  const G_ICON = { web: 'globe', read: 'file', write: 'plus', edit: 'edit' in ICONS ? 'edit' : 'file', email: 'mail' in ICONS ? 'mail' : 'link', monitor: 'cpu' in ICONS ? 'cpu' : 'eye', image: 'image', shell: 'terminal' in ICONS ? 'terminal' : 'play', browser: 'globe', computer: 'cursor' in ICONS ? 'cursor' : 'eye', notebook: 'book', artifact: 'layers' };
+  // etiquetas que liga e desliga com um toque
+  const gBox = h('div.tool-tags', null, ...BOT_GROUPS().map(([g, l]) => h('button.tool-tag' + (gset.has(g) ? '.on' : ''), { type: 'button', 'aria-pressed': String(gset.has(g)), onclick: (e) => {
+    gset.has(g) ? gset.delete(g) : gset.add(g);
+    e.currentTarget.classList.toggle('on', gset.has(g)); e.currentTarget.setAttribute('aria-pressed', String(gset.has(g)));
+    imgRow.hidden = !gset.has('image'); drawRules(); drawToolsHint();
+  } }, h('span.tt-ico', { html: svg(G_ICON[g] || 'check') }), l, h('span.tt-on', { html: svg('check') }))));
   // sugestões: o que cada ferramenta marcada faz (nomes reais, do servidor)
   const toolsHint = h('div.bot-tools-hint', null, h('div.muted.small', null, L('Carregando…')));
   const drawToolsHint = async () => {
@@ -865,15 +944,19 @@ function botEditDialog(b0, tpl) {
   const row = (label, el, hint) => h('div.field', null, h('label', null, label), el, hint ? h('small', null, hint) : null);
   const m = modal({
     title: b0 ? L('Editar {0}', b0.name) : L('Novo robô'), wide: true,
-    body: h('div.form', null,
+    body: h('div.form.bot-form', null,
+      h('div.bot-step', null, h('span.bs-n', null, '1'), h('b', null, L('O que ele faz'))),
       row(L('Nome'), name),
       row(L('Função'), role, L('Um trabalho só. Quanto mais focado, melhor ele faz.')),
       row(L('Tarefa de quando acorda'), task),
-      row(L('Quando'), h('div', null, seg, whenBox), L('Com horário, ele roda em segundo plano mesmo com a janela fechada (o studio precisa estar aberto na bandeja).')),
-      row(L('Observador'), h('div.bot-checks', null, h('label.kb-on', null, obs, h('span', null, L('Observar os pedidos do usuário e aprender com eles')))), L('A cada vez que acorda, ele recebe o que o usuário pediu desde a última vez e anota o que vale guardar, repassando aos outros robôs.')),
-      row(L('Ferramentas'), gBox, L('Só o que a função pede. Um robô de notícias não precisa rodar comandos.')),
-      row(L('O que cada ferramenta faz'), toolsHint, L('Os nomes reais, com uma frase do que cada uma faz. Use esses nomes na tarefa do robô.')),
+      h('div.bot-step', null, h('span.bs-n', null, '2'), h('b', null, L('Quando ele acorda'))),
+      h('div.field', null, seg, whenBox, h('small', null, L('Com horário, ele roda em segundo plano mesmo com a janela fechada (o studio precisa estar aberto na bandeja).'))),
+      h('div.bot-step', null, h('span.bs-n', null, '3'), h('b', null, L('O que ele pode usar'))),
+      h('div.field', null, gBox, h('small', null, L('Toque para ligar ou desligar. Só o que a função pede: um robô de notícias não precisa rodar comandos.'))),
       imgRow,
+      h('details.bot-adv', null, h('summary', null, L('Mais opções'), h('span.muted', null, ' · ' + L('aprovação, limites, avisos, Telegram, encadear, modelo'))),
+      row(L('O que cada ferramenta faz'), toolsHint, L('Os nomes reais, com uma frase do que cada uma faz. Use esses nomes na tarefa do robô.')),
+      row(L('Observador'), h('div.bot-checks', null, h('label.kb-on', null, obs, h('span', null, L('Observar os pedidos do usuário e aprender com eles')))), L('A cada vez que acorda, ele recebe o que o usuário pediu desde a última vez e anota o que vale guardar, repassando aos outros robôs.')),
       row(L('Conectores'), mBox),
       row(L('Aprovação'), apBox),
       row(L('Regras por ferramenta'), rulesBox, L('Valem mais que o modo de aprovação: "Pode sozinho" nunca pergunta, "Pergunta antes" sempre pergunta.')),
@@ -882,7 +965,7 @@ function botEditDialog(b0, tpl) {
       row(L('Limite por dia'), h('div.inline', null, perDay, h('span.muted', null, L('execuções')), tokDay, h('span.muted', null, L('tokens'))), L('Execuções (as suas e as automáticas) e tokens de API por dia; ao chegar no limite, ele para até amanhã e avisa. 0 = sem limite.')),
       row(L('Depois, passar para'), h('div.inline', null, nextBot, nextWhen), L('O resultado de cada execução vai para outro robô, que acorda com ele (ex.: o Leitor de email passa as notas fiscais para o robô de Despesas). No máximo 3 robôs em cadeia.')),
       row(L('Só avisar com novidade'), h('label.kb-on', null, onlyNews, h('span', null, L('Quando não houver nada novo, ele responde "Nada novo." e não manda notificação nem Telegram')))),
-      row(L('Modelo'), model)),
+      row(L('Modelo'), model))),
     foot: [
       h('button.btn', { type: 'button', onclick: () => m.close() }, L('Cancelar')),
       h('button.btn.primary', { type: 'button', onclick: () => {
