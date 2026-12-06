@@ -532,19 +532,14 @@ async function runAgent(conv) {
     // A rota só devolve bloco não-vazio quando ele agrega valor (saudação e
     // pedido claro devolvem ""); sem bloco, nada é guardado — nem a nota
     // para o modelo nem o objeto para a interface.
-    if (!bot && lastUserMsg && !lastUserMsg.inteligencia && !lastUserMsg.goal && !/^\s*\/(meta|goal|spec|coordenar)\b/i.test(userContent(lastUserMsg))) {
+    if (!bot && lastUserMsg && !lastUserMsg.intelV && !lastUserMsg.inteligencia && !lastUserMsg.goal && !/^\s*\/(meta|goal|spec|coordenar)\b/i.test(userContent(lastUserMsg))) {
       try {
         const proj = projectOf(conv);
         const r = await api('/api/inteligencia', { texto: userContent(lastUserMsg), projeto: proj?.id || 'global', lang: LANG });
-        if (r?.bloco) {
-          lastUserMsg.inteligenciaNote = r.bloco;
-          // "Entendi assim" (parte 2 item 4): guarda também o objeto estruturado
-          // para a interface mostrar. A nota já foi para o modelo; o bloco
-          // aparece no próximo redesenho (a assinatura do bloco mudou).
-          lastUserMsg.inteligencia = { resumo: r.resumo, confianca: r.confianca,
-            perguntas: r.perguntas || [], suposicoes: r.suposicoes || [] };
-          scheduleRender();
-        }
+        // só fatos (memória relacionada, "não use X", nível do usuário); intelV marca a nota nova e evita
+        // chamar de novo a cada passo do agente
+        lastUserMsg.intelV = 2;
+        if (r?.bloco) lastUserMsg.inteligenciaNote = r.bloco;
         if (r?.nivel) nivelAplicado(r.nivel);
       } catch { /* sem o bloco, a mensagem segue normal */ }
     }
