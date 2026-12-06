@@ -174,11 +174,36 @@ async function run() {
     const firstTurn = rail.getByRole('button', { name: 'Mensagem 1: Pergunta 1 do histórico', exact: true });
     const firstMessage = page.locator('#messages > [data-start="0"]');
     assert.equal(await firstMessage.count(), 0);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    const compact = await rail.evaluate((el) => el.offsetWidth);
     await firstTurn.focus();
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Tab');
+    await page.waitForFunction(() => {
+      const preview = $('.chat-history-mark:focus-visible .chat-history-preview');
+      return preview && getComputedStyle(preview).opacity === '1';
+    });
+    assert(await rail.evaluate((el) => el.offsetWidth) > compact);
+    assert(await rail.evaluate((el) => parseFloat(getComputedStyle(el).transitionDuration)) > 0.1);
     await page.keyboard.press('Enter');
     await page.waitForFunction(() => $('#chat-history-rail [aria-current]')?.dataset.turn === '0');
     await firstMessage.waitFor();
-    assert(await firstMessage.evaluate((el) => Math.abs(el.getBoundingClientRect().top - $('#messages').getBoundingClientRect().top) < 50));
+    await page.waitForFunction(() => Math.abs(historyOffset($('#messages > [data-start="0"]'), $('#messages'))) < 50);
+    await page.evaluate(() => $('#chat-history-btn').focus());
+    await page.waitForFunction((width) => $('#chat-history-rail').offsetWidth === width, compact);
+    const inputMode = await page.context().newCDPSession(page);
+    await inputMode.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+    await firstTurn.hover();
+    await page.waitForFunction(() => {
+      const preview = $('.chat-history-mark:hover .chat-history-preview');
+      return preview && getComputedStyle(preview).opacity === '1';
+    });
+    await page.mouse.move(10, 10);
+    await page.waitForFunction((width) => $('#chat-history-rail').offsetWidth === width, compact);
+    await inputMode.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
+    await inputMode.detach();
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    assert(await rail.evaluate((el) => parseFloat(getComputedStyle(el).transitionDuration)) <= 0.001);
 
     await page.setViewportSize({ width: 320, height: 740 });
     assert.equal(await rail.isVisible(), false);
@@ -190,7 +215,7 @@ async function run() {
     await dialog.waitFor({ state: 'hidden' });
     await page.waitForFunction(() => Math.abs(historyOffset($('#messages > [data-start="2"]'), $('#messages'))) < 50);
     assert.deepEqual(errors, []);
-    console.log('Histórico na conversa, carregamento de mensagens antigas e alterações no celular: ok.');
+    console.log('Histórico animado por mouse e teclado, mensagens antigas e alterações no celular: ok.');
   } finally { await browser.close(); }
 }
 
