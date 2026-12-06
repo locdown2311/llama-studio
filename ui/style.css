@@ -458,11 +458,13 @@ svg { display: block; flex: none; width: 16px; height: 16px; }
 .pill-file.choose::after { content: '?'; font-weight: 700; margin-left: 2px; }
 .bubble .pill { font-size: 13.5px; }
 
-.bar { display: flex; align-items: center; gap: 7px; padding: 6px 10px 10px 12px; flex-wrap: nowrap; min-width: 0; }
-.bar .pick-wrap { min-width: 0; flex-shrink: 1; }
-.bar .pick-wrap:first-child { flex-shrink: 0; }
-.bar .bar-btn { max-width: 100%; }
-.bar .spacer { flex: 1; }
+.bar { position: relative; display: flex; align-items: center; gap: 6px; padding: 6px 10px 10px; flex-wrap: wrap; min-width: 0; }
+.bar-inputs, .bar-actions { display: flex; align-items: center; gap: inherit; }
+.bar .bar-inputs { position: static; flex: 1 1 160px; min-width: 0; }
+.bar-inputs > .bar-btn, .bar-actions { flex: none; }
+.bar-actions { margin-inline-start: auto; }
+.bar-inputs > .popover { left: 8px; max-width: calc(100% - 16px); }
+.bar-btn[hidden] { display: none; }
 .pick-wrap { position: relative; }
 .bar-btn {
   display: inline-flex; align-items: center; gap: 6px; height: 31px; padding: 0 10px; border-radius: 8px;
@@ -729,6 +731,8 @@ code { font-size: .9em; }
 #scrim[hidden] { display: none; }
 @media (max-width: 1100px) {
   #ws { position: fixed; right: 0; top: 0; bottom: 0; z-index: 60; width: min(360px, 92vw); box-shadow: var(--sh-3); }
+  body.ws-drawer #ws, body.ws-drawer:not(.side-open) #scrim { bottom: auto; height: var(--ws-drawer-height, 100%); }
+  body.ws-drawer:not(.side-open) #composer { z-index: 61; }
   #ws-close { display: grid; }
   .starters { grid-template-columns: 1fr; }
 }
@@ -1904,22 +1908,14 @@ details.verify.warn summary svg { color: var(--warn); }
 
 /* ------------------------------------------------------------ celular */
 @media (max-width: 640px) {
-  /* a barra do compositor quebra em duas linhas em vez de espremer os ícones */
-  .bar { flex-wrap: wrap; row-gap: 6px; column-gap: 2px; padding: 6px 6px 8px; }
-  .bar .pick-wrap, .bar > .bar-btn, .bar > .mic-btn, .bar > .send { flex-shrink: 0; }
+  .bar { gap: 4px; padding: 6px 8px 8px; }
   .bar-btn { height: 36px; }
   .bar-btn.icon-only, .bar-btn.round { width: 32px; }
-  /* medidores compactos e microfone + enviar sempre no fim da linha */
-  .bar .spacer { display: none; }
   .nim-meter { margin-left: auto; margin-right: 0; padding: 0 6px; font-size: 11px; }
   .nim-meter .nm-long { display: none; }
   .nim-meter .nm-short { display: inline; }
   .modal { max-height: calc(100dvh - 40px); }
   .ctx-meter { margin-right: 0; padding: 0 4px; }
-  .ctx-meter span { display: none; }
-  .nim-meter:not([hidden]) ~ .pick-wrap .ctx-meter { margin-left: 0; }
-  .bar > .pick-wrap:has(> .ctx-meter) { margin-left: auto; }
-  .nim-meter:not([hidden]) ~ .pick-wrap:has(> .ctx-meter) { margin-left: 0; }
   .bar-btn.icon-only > svg { width: 18px; height: 18px; }
   #pick-model b { max-width: 104px; }
   .mic-btn { width: 34px; height: 36px; margin: 0; }
@@ -1927,7 +1923,7 @@ details.verify.warn summary svg { color: var(--warn); }
   .editor { font-size: 16px; min-height: 26px; } /* menos que 16 px faz o iPhone dar zoom ao tocar */
   .composer-wrap { padding-bottom: max(10px, env(safe-area-inset-bottom)); }
   /* menus da barra viram uma folha embaixo, na largura da tela */
-  .composer .popover, .popover.mention {
+  .composer .popover, .popover.mention, #pop-ctx {
     position: fixed; left: 8px !important; right: 8px !important; bottom: max(8px, env(safe-area-inset-bottom)); top: auto;
     width: auto; max-width: none; max-height: 62vh; border-radius: 14px; z-index: 80;
   }
@@ -1979,12 +1975,9 @@ details.verify.warn summary svg { color: var(--warn); }
   .srv.plug .srv-name .tag { white-space: nowrap; }
 }
 
-/* nuvem no celular: só o essencial na tela (opções da conversa vão para o menu +, sem o painel de arquivos) */
+/* Na nuvem móvel, arquivos entram como anexos. */
 @media (max-width: 640px) {
-  .cloud #toggle-ws, .cloud #ws,
-  .cloud #pick-plan, .cloud #pick-auto, .cloud #pick-think, .cloud #pick-skills, .cloud #pick-mcp, .cloud #pick-ws { display: none !important; }
-  .cloud .bar { flex-wrap: nowrap; }
-  .cloud #pick-model b { max-width: 150px; }
+  .cloud #toggle-ws, .cloud #ws { display: none !important; }
 }
 
 /* pergunta com sugestões (ask_user) */
@@ -2108,8 +2101,7 @@ details.verify.warn summary svg { color: var(--warn); }
 .mem-when { font-size: 11.5px; white-space: nowrap; }
 
 /* ---------------- modo simples: só a pergunta e a resposta ---------------- */
-.simple #pick-model, .simple #pick-persona, .simple #pick-plan, .simple #pick-auto, .simple #pick-think,
-.simple #pick-skills, .simple #pick-mcp, .simple #pick-ws, .simple #ctx-meter, .simple #nim-meter,
+.simple #pick-model, .simple #more-btn, .simple #bar-more,
 .simple #toggle-ws, .simple #ws, .simple #server-status, .simple .search kbd,
 .simple .nav-item:not(#nav-new):not([data-view="settings"]),
 .simple .tl:not(.live) .tl-item.k-think,
@@ -2330,25 +2322,17 @@ details.verify.warn summary svg { color: var(--warn); }
 #pick-model { background: var(--hover); }
 .send, .send.stop { box-shadow: none; }
 
-/* caixa de mensagem: ajustes recolhidos num botão só */
-.bar-more { display: contents; }
-.bar-more:not(.open) .pick-wrap:not(:has(.bar-btn.on)), .bar-more:not(.open) > #pick-plan:not(.on) { display: none; }
-/* aberto, o grupo de ajustes flutua acima da barra em qualquer largura (antes
-   só até 640px) e mostra os rótulos: na barra, só ícones */
-.bar { position: relative; }
-.bar-more.open { display: flex; gap: 2px; position: absolute; left: 10px; bottom: calc(100% + 6px); z-index: 5; padding: 4px; border-radius: 10px; background: var(--side); border: 1px solid var(--line); }
-.bar-more.open .pick-wrap, .bar-more.open > #pick-plan { display: block; }
-.bar-more .bar-label { display: none; }
-.bar-more.open .bar-btn.icon-only { width: auto; padding: 0 9px; }
-.bar-more.open .bar-label { display: inline; max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Opções da conversa em linhas, com os medidores no rodapé. */
+.bar-more.open { display: grid; gap: 2px; }
+.bar-more .bar-btn.icon-only { width: 100%; padding: 0 9px; justify-content: flex-start; }
+.bar-more .bar-label { order: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.bar-more .bar-btn.icon-only .badge { position: static; order: 2; margin-inline-start: auto; box-shadow: none; }
+.composer-meters { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px; border-top: 1px solid var(--line); }
+.composer-meters:not(:has(button:not([hidden]))) { display: none; }
 .more-btn { display: inline-flex; align-items: center; gap: 6px; padding: 0 9px; color: var(--text-2); }
 .more-btn svg { width: 15px; height: 15px; }
 .more-btn .more-n { min-width: 17px; height: 17px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: #fff; font-size: 10.5px; font-weight: 600; display: inline-grid; place-items: center; }
-.more-btn .more-chev svg { width: 12px; height: 12px; transition: transform .15s; }
 .more-btn[aria-expanded="true"] { background: var(--hover); }
-.more-btn[aria-expanded="true"] .more-chev svg { transform: rotate(180deg); }
-.simple #more-btn { display: none !important; }
-@media (max-width: 640px) { .more-btn .more-label { display: none; } .cloud #more-btn { display: none !important; } }
 
 /* ================================================================ páginas no visual flat (2.114.2)
    cartões viram blocos de tom (sem borda nem sombra); campos com fundo próprio; as Configurações saem da caixa */
@@ -2419,30 +2403,9 @@ details.verify.warn summary svg { color: var(--warn); }
 /* 6. descrições das opções em 2 linhas */
 .tcard .tc-desc, .tcard.wrap .tc-desc, .set-sec .tcard .tc-desc { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: normal; }
 
-/* ================================================================ barra estreita (2.114.4)
-   chat espremido (janela menor + artefato aberto): só o modelo encolhe (com reticências); os ícones não se sobrepõem */
-.bar .pick-wrap { flex-shrink: 0; }
-.bar .pick-wrap:has(#pick-model) { flex-shrink: 1; min-width: 84px; }
-#pick-model { overflow: hidden; max-width: 100%; }
+/* O seletor encolhe antes dos botões. Enviar e microfone podem descer juntos em janelas muito estreitas. */
+#pick-model { flex: 0 1 auto; min-width: 0; overflow: hidden; }
 #pick-model b { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.more-btn, .bar .mic-btn, .bar .send, .bar .ctx-meter { flex-shrink: 0; }
-.composer { container-type: inline-size; }
-@container (max-width: 640px) {
-  /* recolhido e estreito: os ajustes ligados não aparecem soltos na barra (o número no botão Ajustes mostra quantos);
-     antes eles empurravam o microfone e o botão de parar para fora da caixa, por cima do painel do lado.
-     O grupo aberto flutua acima da barra (regra global, fora daqui). */
-  .bar-more:not(.open) .pick-wrap, .bar-more:not(.open) > #pick-plan { display: none !important; }
-}
-@container (max-width: 560px) {
-  .more-btn .more-label { display: none; }
-  .bar { gap: 4px; padding-left: 8px; padding-right: 8px; }
-  .bar .bar-btn.icon-only { padding: 0 6px; }
-}
-@container (max-width: 480px) {
-  .more-btn .more-chev { display: none; }
-  .bar .ctx-meter span, .bar .nim-meter { display: none; }
-  #pick-model b { max-width: 90px; }
-}
 
 /* o artefato ocupa no máximo o que deixa a conversa com ~560 px */
 #ws.tab-artifact { width: clamp(320px, calc(100vw - 318px - 560px), 760px); }
@@ -2680,9 +2643,6 @@ details.verify.warn summary svg { color: var(--warn); }
 .clean .conv-ico svg { width: 14px; height: 14px; }
 .clean .proj svg:first-child, .clean .proj > svg { color: #c9a54a; }
 .proj-more { margin: 2px 0 6px 10px; }
-/* caixa de texto: ajustes ligados ficam dentro de "Ajustes" */
-.clean .bar-more:not(.open) .pick-wrap, .clean .bar-more:not(.open) > #pick-plan { display: none !important; }
-
 /* prévia do Remotion subindo / com erro */
 .vid-start { max-width: 640px; text-align: left; align-items: flex-start; }
 .vid-start .row { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -2794,10 +2754,6 @@ details.verify.v-clean .verify-acts { margin: 4px 0 0 22px; gap: 14px; font-size
   .clean .composer-wrap { padding: 6px 10px calc(8px + env(safe-area-inset-bottom)); }
   .clean .composer { border-radius: 18px; }
   .clean .composer .bar { gap: 2px; }
-  .clean #ctx-meter { display: none !important; }
-  .lim-chip span { display: none; }
-  .lim-chip.hi span, .lim-chip.full span, .lim-chip.refused span { display: inline; }
-  .clean #pick-think { background: none !important; }
   .clean #pick-model { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .clean #pick-model svg:not(:last-child) { display: none; }
   .clean .bgbar, .clean .goalbar { font-size: 12.5px; }
@@ -3190,14 +3146,6 @@ body.conv-empty .composer { box-shadow: 0 2px 14px rgba(0, 0, 0, .05); border-ra
 .gs-hide { align-self: flex-end; border: 0; background: none; color: var(--muted); font: inherit; font-size: 11.5px; cursor: pointer; padding: 4px 6px; }
 .gs-hide:hover { color: var(--text); }
 
-/* chips de aprovação e esforço na caixa */
-.bar-btn.chip-btn { display: inline-flex; align-items: center; gap: 5px; padding: 0 9px; font-size: 12.5px; color: var(--text-2); }
-.bar-btn.chip-btn svg { width: 14px; height: 14px; }
-.bar-btn.chip-btn.on { color: var(--text); }
-#pick-think { color: var(--muted); padding-left: 4px; }
-#pick-think.on { color: var(--accent-ink); }
-@media (max-width: 640px) { #pick-approve span { display: none; } }
-
 /* barra recolhível e com largura ajustável (computador) */
 #side-collapse { margin-left: 6px; color: var(--muted); }
 #side-collapse svg { transform: scaleX(-1); }
@@ -3266,7 +3214,7 @@ body.just-left-home #chat .messages { animation: vt-home-in .4s cubic-bezier(.2,
 
 /* ================================================================ 3.3: painel da direita (arquivos) */
 @media (min-width: 1101px) {
-  #ws { position: relative; }
+  #ws { --ws-chat-min: 520px; position: relative; max-width: max(260px, calc(100% - var(--ws-chat-min))); }
   #ws:not(.tab-artifact) { width: var(--ws-w, 300px); }
   #ws-resize { position: absolute; top: 0; bottom: 0; left: -3px; width: 6px; cursor: col-resize; z-index: 5; }
   #ws-resize:hover, body.side-resizing #ws-resize { background: color-mix(in srgb, var(--accent) 35%, transparent); }
