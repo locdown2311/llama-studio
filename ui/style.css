@@ -3435,3 +3435,9 @@ body.frameless .ws-head { padding-right: 124px; }
 .bot-dot.ok { background: #2f9e44; }
 .bot-dot.err { background: #e03131; }
 .btn.warn { background: color-mix(in srgb, #d69e2e 16%, var(--card)); color: color-mix(in srgb, #975a16 85%, var(--text)); }
+.bot-mem-t { cursor: text; border-radius: 4px; }
+.bot-mem-t:hover { background: var(--hover); }
+.bot-mem-in { height: 30px; font-size: 13px; }
+.bot-chief summary { cursor: pointer; list-style: revert; }
+.bot-tpls { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
+.bot-tpl .muted { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }

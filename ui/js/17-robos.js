@@ -70,6 +70,38 @@ const BOT_TEMPLATES = () => [
   { key: 'site', name: L('Vigia de site'), color: '#c2410c', role: L('Você confere se um site está no ar e respondendo normalmente.'), task: L('O site saiu do ar ou voltou (está no fim do pedido). Abra o site, confirme o que está acontecendo e diga em 2 linhas: está fora ou voltou, desde quando e o erro que aparece.'), groups: ['web'], when: { kind: 'watch', checks: [{ type: 'site', target: 'https://exemplo.com' }] } },
   { key: 'chief', name: L('Chefe de gabinete'), color: '#334155', role: L('Você é o chefe de gabinete do usuário: observa o que ele pede no programa, aprende como ele trabalha e repassa aos outros robôs. Você mantém a identidade de trabalho dele.'), task: L('Leia o que o usuário pediu desde a última vez (está no fim do pedido). Para cada coisa que vale guardar — um gosto, uma correção, um jeito de trabalhar dele — anote no seu caderno com bot_memory, curto e duradouro, marcando o que é identidade dele. O que você anota no caderno aparece no prompt de todos os robôs, então não precisa repassar identidade com bot_send; use bot_send só para pedir uma ação a outro robô — e antes, confira o caderno dele com bot_memory (list, bot: nome) para não mandar o que já está lá. Use bots_report para ver quem faz o quê. Não repita o que já está no caderno e não anote resultado de execução. Se não aprendeu nada novo, responda só "Nada novo.".'), groups: ['read', 'web'], observe: true, when: { kind: 'hours', every: 6 } },
   { key: 'imgedit', name: L('Editor de imagem'), color: '#9333ea', role: L('Você edita e cria imagens para o usuário. Para cortar, redimensionar, girar, ajustar cores, escrever texto, converter ou comprimir use image_edit (exato e sem custo). Para trocar fundo, apagar ou acrescentar coisas, mudar estilo use image_ai_edit; para criar do zero, image_generate (prompts em inglês). A imagem que o usuário mandou aparece em [Caminhos referenciados]. Entregue o arquivo pronto e diga em uma linha o que fez.'), task: '', groups: ['image'], imageAi: { provider: 'none' }, when: null },
+  { key: 'expenses', name: L('Despesas e notas fiscais'), color: '#047857', tgTag: '#despesa',
+    role: L('Você registra as despesas do usuário: lê notas fiscais, recibos e cupons (foto ou PDF) e lança cada uma numa planilha do mês. Nunca apaga nada.'),
+    task: L('Para cada nota, recibo ou mensagem de gasto que chegou (está no fim do pedido: arquivos numa pasta, foto ou texto do Telegram), descubra a data, o valor total, o estabelecimento e uma categoria (alimentação, transporte, casa, saúde, lazer, trabalho, outros). Acrescente uma linha por despesa em despesas-AAAA-MM.csv na pasta de trabalho (cabeçalho: data;valor;estabelecimento;categoria;arquivo), sem apagar as linhas que já estão lá. Se algo não estiver legível, lance o que der e marque "conferir". No fim, diga em 2 linhas o que lançou e o total do mês até agora.'),
+    groups: ['read', 'write', 'edit'], when: { kind: 'watch', checks: [{ type: 'folder', target: '', pattern: 'pdf, jpg, jpeg, png, heic' }] } },
+  { key: 'review', name: L('Revisor de projeto'), color: '#1d4ed8',
+    role: L('Você revisa o projeto do usuário depois que ele trabalha: roda os testes, confere o que mudou e aponta o que ficou quebrado ou sem teste. Não muda o código.'),
+    task: L('Na pasta de trabalho: veja o que mudou (git status e git diff, ou os arquivos alterados há pouco), rode os testes e o lint que o projeto tiver (package.json, Cargo.toml, pyproject, Makefile). Responda em até 8 linhas: o que mudou, o que passou, o que falhou (com o comando e a primeira linha do erro) e o que ficou sem teste. Se tudo passou e nada importante mudou, responda "Nada novo.".'),
+    groups: ['read', 'shell'], onlyNews: true, when: { kind: 'taskdone' } },
+  { key: 'price', name: L('Vigia de preço'), color: '#be123c',
+    role: L('Você acompanha o preço de produtos para o usuário e avisa quando cai.'),
+    task: L('Abra a página do produto (endereço e preço desejado abaixo; troque pelos seus) no navegador, ache o preço atual e compare com o que está no seu caderno. Anote o preço de hoje no caderno (bot_memory). Se caiu abaixo do desejado, ou caiu mais de 10% desde a última vez, avise com o preço, a diferença e o link. Se não, responda "Nada novo.".\n\nProduto: https://exemplo.com/produto\nAvisar abaixo de: R$ 0,00'),
+    groups: ['web', 'browser'], onlyNews: true, when: { kind: 'hours', every: 6 } },
+  { key: 'weekly', name: L('Resumo da semana'), color: '#7c3aed',
+    role: L('Você fecha a semana do usuário: junta o que ele e os robôs fizeram e diz o que ficou pendente.'),
+    task: L('Use bots_report para ver o que cada robô fez nos últimos 7 dias. Em até 10 linhas: o que foi feito (agrupado por assunto), o que deu erro ou ficou pendente, e 1 a 3 sugestões para a próxima semana. Nada de detalhe técnico.'),
+    groups: [], when: { kind: 'weekly', days: [5], time: '18:00' } },
+  { key: 'backup', name: L('Backup inteligente'), color: '#0f766e',
+    role: L('Você faz cópias de segurança das pastas do usuário e confere se elas abrem. Nunca apaga originais.'),
+    task: L('Compacte a pasta de origem num .zip datado (backup-AAAA-MM-DD.zip) dentro da pasta de destino (troque abaixo), confira que o .zip abre e lista os arquivos, e veja quanto espaço sobra no disco de destino. Mantenha só os 7 backups mais recentes (apague os mais antigos SÓ dentro da pasta de destino). Responda em 3 linhas: o que copiou, o tamanho e o espaço livre; avise se o disco estiver com menos de 10 GB.\n\nOrigem: C:\\Users\\você\\Documentos\nDestino: D:\\Backups'),
+    groups: ['read', 'shell', 'monitor'], approve: 'sensitive', when: { kind: 'daily', time: '22:00' } },
+  { key: 'models', name: L('Atualizador de modelos'), color: '#a21caf',
+    role: L('Você acompanha os modelos locais do usuário e avisa quando sai versão nova ou um quant melhor.'),
+    task: L('Veja a lista de modelos do usuário (pasta de modelos do studio) e, para cada família, procure no Hugging Face (unsloth, bartowski, lmstudio-community e o autor original) se saiu versão nova nos últimos 7 dias, ou um quant que caiba melhor numa GPU de 12 GB. Responda só o que vale a pena trocar, com o link e o motivo (mais novo, menor, melhor nos testes). Se não houver nada, responda "Nada novo.".'),
+    groups: ['web', 'read'], onlyNews: true, when: { kind: 'weekly', days: [1], time: '09:00' } },
+  { key: 'cloud', name: L('Monitor do servidor'), color: '#0369a1',
+    role: L('Você vigia o servidor da nuvem do usuário (o hub e os studios) e diz como resolver quando algo cai.'),
+    task: L('O site do servidor caiu ou voltou (está no fim do pedido). Confirme abrindo o endereço. Se caiu, diga em até 4 linhas o erro que aparece, a causa provável e os comandos para conferir no servidor (docker compose ps, docker compose logs --tail 50 hub, docker ps --filter label=studio-hub=1). Se o erro for de rede de contêiner ("network ... not found"), o comando que resolve é docker rm -f studio-u1.'),
+    groups: ['web'], when: { kind: 'watch', checks: [{ type: 'site', target: 'https://seu-dominio' }] } },
+  { key: 'reader', name: L('Leitor de canais'), color: '#c2410c',
+    role: L('Você lê os sites, blogs e fóruns que o usuário acompanha e entrega só o que importa.'),
+    task: L('Leia as fontes abaixo (troque pelas suas) e traga o que saiu nas últimas 24 horas sobre os temas do usuário. No máximo 8 itens, cada um com uma frase e o link. Pule repetidos, rumores sem fonte e o que já estiver no seu caderno; anote no caderno os links que mandou. Sem nada novo, responda "Nada novo.".\n\nFontes: https://www.reddit.com/r/LocalLLaMA/top/?t=day, https://huggingface.co/blog\nTemas: modelos locais que cabem numa GPU de 12 GB, llama.cpp, ferramentas de agente'),
+    groups: ['web'], onlyNews: true, when: { kind: 'daily', time: '08:30' } },
   { key: 'blank', name: L('Robô em branco'), color: '#5b5bd6', role: '', task: '', groups: ['web'], when: null },
 ];
 
@@ -297,9 +329,15 @@ async function runBotSend(tctx, args) {
   if (hop > BOT_MAX_HOPS) return { content: L('Este pedido já passou por {0} robôs; não repasse mais. Resolva ou diga ao usuário.', BOT_MAX_HOPS), isError: true };
   tctx.sent = (tctx.sent || 0) + 1;
   if (tctx.sent > 5) return { content: L('Já passou 5 pedidos nesta execução. Pare e resuma.'), isError: true };
+  const err = await botDeliver(from, to, L('Pedido do robô {0}: {1}', from.name, text), hop);
+  if (err) return { content: err, isError: true };
+  return { content: L('Pedido entregue a {0}. Ele vai postar o resultado na conversa dele; não precisa esperar.', to.name) };
+}
+
+/** Põe um pedido na conversa de outro robô e acorda ele em segundo plano. Devolve o erro, ou ''. */
+async function botDeliver(from, to, content, hop) {
   const c = ensureBotConv(to);
-  if (running(c) || c.bg) return { content: L('{0} está trabalhando agora. Tente de novo mais tarde ou diga ao usuário.', to.name), isError: true };
-  const content = L('Pedido do robô {0}: {1}', from.name, text);
+  if (running(c) || c.bg) return L('{0} está trabalhando agora. Tente de novo mais tarde ou diga ao usuário.', to.name);
   c.messages.push({ role: 'user', content, parts: [{ t: 'text', v: content }], refs: [], ts: Date.now(), botFrom: from.id, botHop: hop });
   c.updatedAt = Date.now();
   c.bg = { state: 'queued', at: Date.now() };
@@ -309,9 +347,23 @@ async function runBotSend(tctx, args) {
     await api('/api/jobs/start', { conv: c.id, title: to.name, origin: typeof DEV_ID !== 'undefined' ? DEV_ID : '' });
   } catch (e) {
     c.bg = null; saveConvsNow(true);
-    return { content: L('Não consegui acordar {0}: {1}', to.name, e.message), isError: true };
+    return L('Não consegui acordar {0}: {1}', to.name, e.message);
   }
-  return { content: L('Pedido entregue a {0}. Ele vai postar o resultado na conversa dele; não precisa esperar.', to.name) };
+  return '';
+}
+
+/** "Depois, passar para": o resultado desta execução vai para o próximo robô (sempre, ou só com novidade). */
+async function botChain(conv, b, trig, text) {
+  const n = b.next;
+  if (!n?.bot || trig?.dry) return;
+  const to = S.bots.find((x) => x.id === n.bot);
+  if (!to || to.id === b.id || to.on === false) return;
+  if (n.when !== 'always' && botNoNews(text)) return;
+  const hop = (trig?.botHop || 0) + 1;
+  if (hop > BOT_MAX_HOPS) return;
+  const err = await botDeliver(b, to, L('Resultado do robô {0} (encadeado):\n\n{1}', b.name, clipText(text, 6000)), hop);
+  conv.messages.push({ role: 'notice', icon: err ? 'alert' : 'arrowRight' in ICONS ? 'arrowRight' : 'send', content: err || L('Resultado passado para {0}.', to.name) });
+  saveConvs();
 }
 
 function runBotsReport(tctx, args) {
@@ -393,6 +445,7 @@ function botAfterRun(conv) {
   saveConvs();
   // teste: nada vai para fora; "só com novidade": "Nada novo." fica só na conversa
   if (trig?.dry) return;
+  if (last.role !== 'error') botChain(conv, b, trig, text).catch(() => {});
   if (b.onlyNews && botNoNews(text)) return;
   const looking = !EXECUTOR && document.hasFocus() && ((S.view === 'bots' && S.botSel === b.id) || (S.view === 'chat' && S.curId === conv.id));
   if (b.notify !== false && !looking && trig?.via !== 'telegram' && !quietNow()) api('/api/os-notify', { title: b.name, body: botPlain(text) }).catch(() => {});
@@ -435,6 +488,31 @@ function botsPauseMenu(anchor) {
     item(L('Pausar até amanhã às 7h'), () => botsPause(tomorrow())));
   document.body.append(menu);
   setTimeout(() => document.addEventListener('mousedown', function off(e) { if (!menu.contains(e.target)) { menu.remove(); document.removeEventListener('mousedown', off); } }), 0);
+}
+
+/** Corrigir um item do caderno no lugar (Enter grava, Esc desiste; vazio apaga). */
+function botMemEdit(el, mem, i) {
+  const inp = h('input.input.bot-mem-in', { value: mem[i] });
+  const done = (save) => {
+    if (save) { const v = inp.value.trim(); if (v) mem[i] = v; else mem.splice(i, 1); saveConvs(); }
+    renderBotsPage();
+  };
+  inp.onkeydown = (e) => { if (e.key === 'Enter') done(true); if (e.key === 'Escape') done(false); };
+  inp.onblur = () => done(true);
+  el.replaceWith(inp); inp.focus(); inp.select();
+}
+
+/** Nos outros robôs: a identidade de trabalho que o chefe de gabinete repassa (só leitura, com atalho). */
+function botChiefSection(b) {
+  if (b.observe) return h('div.cv-sec', null, h('div.cv-sec-label', null, L('Para todos os robôs')),
+    h('div.muted.small', null, L('O que está no caderno abaixo entra no prompt de todos os outros robôs como a sua identidade de trabalho. Clique num item para corrigir; o x apaga.')));
+  const chief = S.bots.find((x) => x.observe);
+  const mem = chief ? botConv(chief)?.botMemory || [] : [];
+  if (!chief || !mem.length) return null;
+  return h('details.cv-sec.bot-chief', null,
+    h('summary.cv-sec-label', null, L('Identidade de trabalho'), h('span.muted', null, ' · ' + L('{0} regra(s) do {1}', mem.length, chief.name))),
+    h('ol.bot-mem', null, ...mem.map((x) => h('li', null, h('span', null, x)))),
+    h('button.btn.sm', { type: 'button', onclick: () => { S.botSel = chief.id; renderBotsPage(); } }, L('Corrigir no {0}', chief.name)));
 }
 
 /** Histórico do robô: as últimas execuções. */
@@ -639,8 +717,11 @@ function botPane(b) {
       }))
         : h('div.muted.small', null, L('Ainda não trabalhou. Clique em Rodar agora para ver como ele se sai.'))),
     h('div.cv-sec', null, h('div.cv-sec-label', null, L('Histórico')), botHistory(c)),
+    botChiefSection(b),
     h('div.cv-sec', null, h('div.cv-sec-label', null, L('Caderno'), h('span.muted', null, ' · ' + L('o que você ensinou; entra em toda execução'))),
-      mem.length ? h('ol.bot-mem', null, ...mem.map((x, i) => h('li', null, h('span', null, x), h('button.icon-btn.sm', { type: 'button', title: L('Esquecer'), onclick: () => { mem.splice(i, 1); saveConvs(); renderBotsPage(); } }, ic('x')))))
+      mem.length ? h('ol.bot-mem', null, ...mem.map((x, i) => h('li', null,
+        h('span.bot-mem-t', { title: L('Clique para corrigir'), tabindex: 0, onclick: (e) => botMemEdit(e.currentTarget, mem, i), onkeydown: (e) => { if (e.key === 'Enter') botMemEdit(e.currentTarget, mem, i); } }, x),
+        h('button.icon-btn.sm', { type: 'button', title: L('Esquecer'), onclick: () => { mem.splice(i, 1); saveConvs(); renderBotsPage(); } }, ic('x')))))
         : h('div.muted.small', null, L('Vazio. Quando você corrigir o robô na conversa dele ("newsletter não é importante"), ele anota aqui.')),
       h('div.bot-ask', null, (() => { const inp = h('input.input', { placeholder: L('Ensinar uma regra (ex.: Responda sempre em tópicos)') }); const add = () => { const v = inp.value.trim(); if (!v) return; const cc = ensureBotConv(b); (cc.botMemory ||= []).push(v); saveConvs(); renderBotsPage(); }; inp.onkeydown = (e) => { if (e.key === 'Enter') add(); }; return [inp, h('button.btn.sm', { type: 'button', onclick: add }, ic('plus'))]; })())));
 }
@@ -773,6 +854,8 @@ function botEditDialog(b0, tpl) {
   const perDay = h('input.input', { type: 'number', min: 0, max: 1000, value: b.perDay ?? 24, style: { maxWidth: '100px' } });
   const tokDay = h('input.input', { type: 'number', min: 0, step: 1000, value: b.tokDay || 0, style: { maxWidth: '130px' } });
   const onlyNews = h('input', { type: 'checkbox', checked: b.onlyNews === true });
+  const nextBot = h('select.input', { style: { maxWidth: '260px' } }, h('option', { value: '' }, L('ninguém')), ...S.bots.filter((x) => x.id !== b.id).map((x) => h('option', { value: x.id, selected: b.next?.bot === x.id }, x.name)));
+  const nextWhen = h('select.input', { style: { maxWidth: '220px' } }, h('option', { value: 'news', selected: b.next?.when !== 'always' }, L('só quando houver novidade')), h('option', { value: 'always', selected: b.next?.when === 'always' }, L('sempre')));
   const ntf = h('input', { type: 'checkbox', checked: b.notify !== false });
   const tgo = h('input', { type: 'checkbox', checked: b.telegram !== false });
   const avisos = h('div.bot-checks', null, h('label.kb-on', null, ntf, h('span', null, L('Notificação do Windows com som'))), h('label.kb-on', null, tgo, h('span', null, L('Mandar no Telegram (se estiver ligado)'))));
@@ -797,6 +880,7 @@ function botEditDialog(b0, tpl) {
       row(L('Avisos quando terminar'), avisos),
       row(L('Palavra-chave no Telegram'), tgTag, L('Mensagem ou foto com essa palavra (ex.: "almoço 32 reais #despesa") vai direto para este robô, sem escolher no menu. Separe várias com vírgula.')),
       row(L('Limite por dia'), h('div.inline', null, perDay, h('span.muted', null, L('execuções')), tokDay, h('span.muted', null, L('tokens'))), L('Execuções (as suas e as automáticas) e tokens de API por dia; ao chegar no limite, ele para até amanhã e avisa. 0 = sem limite.')),
+      row(L('Depois, passar para'), h('div.inline', null, nextBot, nextWhen), L('O resultado de cada execução vai para outro robô, que acorda com ele (ex.: o Leitor de email passa as notas fiscais para o robô de Despesas). No máximo 3 robôs em cadeia.')),
       row(L('Só avisar com novidade'), h('label.kb-on', null, onlyNews, h('span', null, L('Quando não houver nada novo, ele responde "Nada novo." e não manda notificação nem Telegram')))),
       row(L('Modelo'), model)),
     foot: [
@@ -817,7 +901,7 @@ function botEditDialog(b0, tpl) {
           if (checks.some((c) => !['site', 'folder'].includes(c.type))) gset.add('monitor');
         }
         for (const g of Object.keys(rules)) if (!gset.has(g)) delete rules[g];
-        Object.assign(b, { name: nm, role: role.value.trim(), task: task.value.trim(), groups: [...gset], mcp: [...mset], approve, rules, observe: obs.checked, perDay: Math.max(0, Number(perDay.value) || 0), tokDay: Math.max(0, Number(tokDay.value) || 0) || undefined, onlyNews: onlyNews.checked || undefined, modelId: model.value || null, notify: ntf.checked, telegram: tgo.checked, tgTag: tgTag.value.trim().split(/[,\s]+/).filter(Boolean).map((t) => (t.startsWith('#') ? t : '#' + t).toLowerCase()).join(', ') || undefined, imageAi: gset.has('image') ? { ...imgCfg } : undefined });
+        Object.assign(b, { name: nm, role: role.value.trim(), task: task.value.trim(), groups: [...gset], mcp: [...mset], approve, rules, observe: obs.checked, perDay: Math.max(0, Number(perDay.value) || 0), tokDay: Math.max(0, Number(tokDay.value) || 0) || undefined, onlyNews: onlyNews.checked || undefined, next: nextBot.value ? { bot: nextBot.value, when: nextWhen.value } : undefined, modelId: model.value || null, notify: ntf.checked, telegram: tgo.checked, tgTag: tgTag.value.trim().split(/[,\s]+/).filter(Boolean).map((t) => (t.startsWith('#') ? t : '#' + t).toLowerCase()).join(', ') || undefined, imageAi: gset.has('image') ? { ...imgCfg } : undefined });
         b.when = kind === 'manual' ? null : { kind, ...(kind === 'daily' || kind === 'weekly' ? { time: time.value || '08:00' } : {}), ...(kind === 'weekly' ? { days: [...days].sort() } : {}), ...(kind === 'hours' ? { every: Math.max(1, Math.min(720, Number(every.value) || 6)), from: b0?.when?.kind === 'hours' ? b0.when.from : Date.now() } : {}), ...(kind === 'email' ? { account: acct, filter: filter.value.trim(), every: Math.max(1, Math.min(60, Number(mins.value) || 2)) } : {}), ...(kind === 'watch' ? { checks: checks.map((c) => ({ ...c, target: String(c.target || '').trim(), ...(c.type === 'folder' ? { pattern: String(c.pattern || '').trim() } : {}) })) } : {}), ...(kind === 'taskdone' ? { project: tdProj || undefined } : {}), ...(kind === 'boot' ? { daily: bootDaily.checked } : {}) };
         const i = S.bots.findIndex((x) => x.id === b.id);
         if (i >= 0) S.bots[i] = b; else { S.bots.push(b); api("/api/nivel/sinal", { sinal: "robo" }).catch(() => {}); }
