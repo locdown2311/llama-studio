@@ -863,13 +863,58 @@ fn fit_args(schema: &Value, args: &mut Value) -> Result<(), String> {
 /// Busca por conteúdo com o ripgrep (respeita .gitignore e é bem mais rápida). None = usar a busca própria.
 
 /// Lê um arquivo de texto do jeito econômico: sumário se for grande e sem trecho; trechos com limite de linhas e bytes.
+/// PDF e .docx viram texto (o mesmo extrator da base de conhecimento). PDF digitalizado (só imagem) não tem texto.
+fn doc_text(file: &Path) -> Option<Result<String, String>> {
+    let ext = file.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+    if ext != "pdf" && ext != "docx" {
+        return None;
+    }
+    Some(match crate::kb::extract(file) {
+        Ok(t) => {
+            // pdf-extract deixa muitas linhas em branco seguidas: junta para não gastar contexto
+            let mut out = String::new();
+            let mut blank = 0;
+            for l in t.lines() {
+                let l = l.trim_end();
+                if l.trim().is_empty() {
+                    blank += 1;
+                    if blank > 1 {
+                        continue;
+                    }
+                } else {
+                    blank = 0;
+                }
+                out.push_str(l);
+                out.push('\n');
+            }
+            let out = out.trim().to_string();
+            if out.chars().filter(|c| c.is_alphanumeric()).count() < 10 {
+                Err(LF!("{} não tem texto: é um PDF digitalizado (só imagem). Peça ao usuário uma foto ou print da página e leia com analyze_image, ou siga com o que der e marque \"conferir\".", "{} has no text: it is a scanned PDF (image only). Ask the user for a photo or screenshot of the page and read it with analyze_image, or carry on with what you have and mark it \"check\".", file.display()))
+            } else {
+                Ok(out)
+            }
+        }
+        Err(x) => Err(LF!("Não consegui tirar o texto de {}: {}. Se for uma nota digitalizada, peça uma foto e use analyze_image.", "Could not extract the text of {}: {}. If it is a scanned receipt, ask for a photo and use analyze_image.", file.display(), x)),
+    })
+}
+
 fn read_text(file: &Path, size: u64, a: &Value) -> Result<String, String> {
+    if let Some(t) = doc_text(file) {
+        return read_lines(file, size, &t?, a);
+    }
     let buf = std::fs::read(file).map_err(|x| x.to_string())?;
     if looks_binary(&buf) {
+        let ext = file.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+        if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp") {
+            return Ok(LF!("{} é uma imagem ({}): leia com analyze_image (path = este arquivo), que transcreve o texto dela.", "{} is an image ({}): read it with analyze_image (path = this file), which transcribes its text.", file.display(), fmt_size(size)));
+        }
         return Ok(LF!("Arquivo binário ({}): {}. Não dá para ler como texto.", "Binary file ({}): {}. It cannot be read as text.", fmt_size(size), file.display()));
     }
     let text = String::from_utf8_lossy(&buf);
-    let text = text.trim_start_matches('\u{feff}');
+    read_lines(file, size, text.trim_start_matches('\u{feff}'), a)
+}
+
+fn read_lines(file: &Path, size: u64, text: &str, a: &Value) -> Result<String, String> {
     let lines: Vec<&str> = text.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l)).collect();
     let total = lines.len();
     let ranged = a.get("offset").and_then(Value::as_u64).is_some() || a.get("limit").and_then(Value::as_u64).is_some();
@@ -882,7 +927,7 @@ fn read_text(file: &Path, size: u64, a: &Value) -> Result<String, String> {
             return Ok(LF!("[{} linhas, {}. Sumário com o número da linha; leia os trechos com offset/limit ou procure com search_files (path = este arquivo)]\n{}", "[{} lines, {}. Outline with line numbers; read the parts with offset/limit or search with search_files (path = this file)]\n{}", total, fmt_size(size), body.join("\n")));
         }
         let a2 = json!({"offset": 1, "limit": BIG_LINES});
-        return read_text(file, size, &a2);
+        return read_lines(file, size, text, &a2);
     }
     let off = a.get("offset").and_then(Value::as_u64).unwrap_or(1).max(1) as usize;
     // trecho enorme é o mesmo que ler tudo: corta e diz como continuar

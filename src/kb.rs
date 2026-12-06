@@ -294,7 +294,7 @@ fn pdf_text(p: &Path) -> Result<String, String> {
     }
 }
 
-fn extract(p: &Path) -> Result<String, String> {
+pub(crate) fn extract(p: &Path) -> Result<String, String> {
     match ext_of(p).as_str() {
         "pdf" => pdf_text(p),
         "docx" => docx_text(p),
