@@ -204,6 +204,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/browser/state", get(browser_state))
         .route("/api/browser/shot", get(browser_shot))
         .route("/api/browser/stream", get(browser_stream))
+        .route("/api/browser/rec-clean", post(browser_rec_clean))
         .route("/api/browser/input", post(browser_input))
         .route("/api/update", get(update_check))
         .route("/api/update/ui", post(update_ui))
@@ -1927,6 +1928,15 @@ async fn browser_stream(State(app): S, Query(q): Query<HashMap<String, String>>)
     r.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("multipart/x-mixed-replace; boundary=quadro"));
     r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     r
+}
+
+/// Apaga os quadros de gravação que o analyze_image já olhou (só capturas/gravacao-*/quadro-*.jpg).
+async fn browser_rec_clean(b: Bytes) -> Res {
+    let v = body(&b);
+    let ws = std::path::PathBuf::from(st(&v, "ws"));
+    // caminho relativo: dentro da pasta de trabalho da conversa
+    let paths: Vec<String> = v["paths"].as_array().map(|a| a.iter().filter_map(Value::as_str).map(|p| if std::path::Path::new(p).is_absolute() { p.to_string() } else { ws.join(p).to_string_lossy().to_string() }).collect()).unwrap_or_default();
+    ok(json!({ "deleted": crate::browser::rec_clean(&paths) }))
 }
 
 async fn browser_shot(State(app): S) -> Res {
