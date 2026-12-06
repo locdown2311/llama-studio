@@ -149,8 +149,9 @@ function applyBusyMarks() {
 }
 function revealInTree(abs) {
   if (S.wsTab !== 'files') setWsTab('files');
+  setExplorerMode('tree');
   const rel = relOf(abs);
-  if (isAbs(rel)) { api('/api/reveal', { path: abs, ws: S.ws.path }).catch(() => {}); return; }
+  if (isAbs(rel) || rel.startsWith('/')) { api('/api/reveal', { path: abs, ws: S.ws.path }).catch(() => {}); return; }
   const parts = rel.split('/'); let acc = '';
   for (const part of parts.slice(0, -1)) { acc = acc ? acc + '/' + part : part; S.ws.expanded.add(acc); }
   renderTree().then(() => $(`#ws-tree .node[data-rel="${CSS.escape(rel)}"]`)?.scrollIntoView({ block: 'center' }));
@@ -167,20 +168,20 @@ function busyBlock(conv, tcId, target) {
 let madeMemo = { key: '', marks: new Map(), dirs: new Set() };
 function convFileMarks() {
   const conv = cur();
-  const key = conv && wsOf(conv) === S.ws.path ? `${conv.id}:${conv.messages.length}:${S.ws.path}` : '';
+  const tools = conv?.messages.filter((m) => m.role === 'tool' && m.status === 'ok' && !m.undone) || [];
+  const key = conv && wsOf(conv) === S.ws.path ? JSON.stringify([conv.id, S.ws.path, tools.map((m) => m.tool_call_id)]) : '';
   if (key === madeMemo.key) return madeMemo;
   const marks = new Map(); const dirs = new Set();
   if (key) {
     const calls = new Map();
     for (const m of conv.messages) if (m.role === 'assistant') for (const tc of m.tool_calls || []) calls.set(tc.id, tc);
-    for (const m of conv.messages) {
-      if (m.role !== 'tool' || m.status !== 'ok') continue;
+    for (const m of tools) {
       const tc = calls.get(m.tool_call_id); const name = tc?.function?.name;
-      if (!['write_file', 'edit_file', 'create_directory'].includes(name)) continue;
+      if (!FILE_MUT.has(name)) continue;
       const a = parseArgs(tc.function.arguments) || {};
       if (!a.path) continue;
-      const rel = relOf(joinPath(S.ws.path, a.path)).replace(/^\.\//, '');
-      if (isAbs(rel)) continue; // fora da pasta de trabalho
+      const rel = relOf(explorerPath(a.path, conv));
+      if (isAbs(rel) || rel.startsWith('/')) continue;
       const prev = marks.get(rel);
       const created = name === 'create_directory' || (name === 'write_file' && /^(Criado|Created)/.test(String(m.content)));
       marks.set(rel, { kind: prev?.kind === 'new' || created ? 'new' : 'edit', n: (prev?.n || 0) + 1, dir: name === 'create_directory' });
@@ -193,25 +194,11 @@ function convFileMarks() {
 let madeDrawn = null;
 /** Chamado a cada atualização: só mexe na tela quando o conjunto muda. */
 function syncMade() {
+  drawExplorerChanges();
   const m = convFileMarks();
   if (m === madeDrawn) return;
   madeDrawn = m;
-  drawMade();
-  if (S.ws.onlyMade) renderTree(); else applyMadeMarks();
-}
-function drawMade() {
-  const box = $('#ws-made'); const { marks } = convFileMarks();
-  box.innerHTML = '';
-  if (!marks.size) { box.hidden = true; if (S.ws.onlyMade) { S.ws.onlyMade = false; renderTree(); } return; }
-  box.hidden = false;
-  const vals = [...marks.values()];
-  const nNew = vals.filter((v) => v.kind === 'new').length; const nEdit = vals.length - nNew;
-  const pick = (v) => { if (S.ws.onlyMade === v) return; S.ws.onlyMade = v; drawMade(); renderTree(); };
-  box.append(h('div.seg', { role: 'tablist' },
-    h('button' + (!S.ws.onlyMade ? '.on' : ''), { type: 'button', title: L('Voltar para a árvore inteira'), onclick: () => pick(false) }, L('Todos')),
-    h('button' + (S.ws.onlyMade ? '.on' : ''), { type: 'button', title: L('Mostrar só o que esta conversa criou ou alterou'), onclick: () => pick(true) }, L('Desta tarefa'),
-      nNew ? h('b.mk-new', { title: L('Criados nesta conversa') }, '+' + nNew) : null,
-      nEdit ? h('b.mk-edit', { title: L('Alterados nesta conversa') }, '~' + nEdit) : null)));
+  applyMadeMarks();
 }
 function madeBadge(mk) {
   const t = mk.kind === 'new' ? (mk.dir ? L('Pasta criada nesta conversa') : L('Criado nesta conversa')) + (mk.n > 1 ? L(' e alterado {0}x', mk.n - 1) : '') : L('Alterado nesta conversa{0}', mk.n > 1 ? L(' ({0}x)', mk.n) : '');
@@ -225,27 +212,6 @@ function applyMadeMarks() {
     n.querySelector('.mk')?.remove();
     const mk = marks.get(r);
     if (mk) { n.classList.add('made'); n.querySelector('.nm').after(madeBadge(mk)); } else if (dirs.has(r)) n.classList.add('made-in');
-  }
-}
-/** Lista plana do que a conversa criou ou alterou (botão "Só estes"). */
-function buildMadeList(parent) {
-  const { marks } = convFileMarks();
-  for (const [rel, mk] of [...marks.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
-    const name = rel.split('/').pop(); const dir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
-    const abs = joinPath(S.ws.path, rel);
-    const ft = ftype(name, mk.dir);
-    const node = h('div.node.flat' + (S.ws.selected === rel ? '.sel' : ''), { style: { paddingLeft: '8px' }, title: abs, dataset: { rel, abs } },
-      h('span', { html: svg(mk.dir ? 'folder' : ft.icon, 'fi'), style: { display: 'contents' } }),
-      h('span.nm', null, name), dir ? h('span.made-dir', null, dir) : null);
-    node.style.setProperty('--c', ft.color);
-    const it = { name, path: abs, rel, dir: !!mk.dir };
-    node.addEventListener('click', () => {
-      if (it.dir) { S.ws.onlyMade = false; drawMade(); revealInTree(abs); return; }
-      S.ws.selected = rel; $$('.node.sel').forEach((x) => x.classList.remove('sel')); node.classList.add('sel'); previewFile(it);
-    });
-    node.addEventListener('pointerdown', (e) => startTreeDrag(e, it));
-    node.addEventListener('dblclick', () => { if (!it.dir) addRef({ name, path: abs, dir: false }); });
-    parent.append(node);
   }
 }
 
@@ -263,7 +229,7 @@ async function renderTree() {
   const box = $('#ws-tree');
   try {
     const frag = document.createDocumentFragment();
-    if (S.ws.onlyMade && convFileMarks().marks.size) buildMadeList(frag); else await buildLevel(frag, '', 0, seq);
+    await buildLevel(frag, '', 0, seq);
     if (seq !== treeSeq) return;
     box.innerHTML = '';
     box.append(frag);
@@ -393,6 +359,136 @@ async function previewFile(it) {
       body.append(h('pre', null, h('code.hljs', { html: hl.html })));
     }
   } catch (e) { body.innerHTML = ''; body.append(h('div.wp-note', null, e.message)); }
+}
+
+/* ------------------------------------------------------------ Git na pasta de trabalho */
+let gitWorkspace = '';
+let gitStatusRequest = 0;
+let gitWriting = false;
+
+async function writeGit(ws, action, params) {
+  if (gitWriting) throw new Error(L('Aguarde a operação atual do Git.'));
+  gitWriting = true;
+  try { return await api('/api/ws/git/action', { ws, action, ...params }); }
+  finally {
+    gitWriting = false;
+    if (ws === S.ws.path) syncGitExplorer(true);
+  }
+}
+
+function gitItems(files) {
+  const groups = { conflicts: [], staged: [], local: [], untracked: [] };
+  for (const file of files) {
+    const [index, worktree] = file.code;
+    if (file.code === '??') groups.untracked.push({ ...file, status: 'new' });
+    else if (['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU'].includes(file.code)) groups.conflicts.push({ ...file, status: 'conflict' });
+    else {
+      const status = (mark) => mark === 'A' ? 'new' : mark === 'D' ? 'removed' : 'edit';
+      if (index !== ' ') groups.staged.push({ ...file, status: status(index) });
+      if (worktree !== ' ') groups.local.push({ ...file, status: status(worktree) });
+    }
+  }
+  return groups;
+}
+
+function gitFileRow(ws, file, staged) {
+  const name = file.path.split('/').pop();
+  const label = h('span.conv-text', null, h('span.conv-name', null, name),
+    name !== file.path ? h('span.conv-prev', null, file.path) : null);
+  const actionLabel = staged ? L('Retirar {0} do commit', file.path) : L('Preparar {0} para commit', file.path);
+  const indexButton = h('button.icon-btn.git-index-action', {
+    type: 'button', title: actionLabel, 'aria-label': actionLabel, onclick: async () => {
+      if (gitWriting) return;
+      indexButton.disabled = true;
+      try {
+        await writeGit(ws, staged ? 'unstage' : 'stage', { path: file.path });
+        toast(staged ? L('Arquivo retirado da seleção.') : L('Arquivo preparado para commit.'));
+      } catch (error) { toast(error.message, 'err'); }
+      finally { indexButton.disabled = false; }
+    },
+  }, staged ? h('span', { 'aria-hidden': true }, '−') : ic('plus'));
+  if (file.code === '??') {
+    return h('div.git-file', null, h('button.res-item', { type: 'button', title: file.path, onclick: () => previewFile({ name, path: ws.replace(/[\\/]+$/, '') + '/' + file.path, rel: file.path }) },
+      ic('file'), label, changeBadge('new')), indexButton);
+  }
+  const body = h('div.chg-body');
+  const row = h('details.chg-file', null, h('summary', { title: file.path }, ic('filePen'), label, changeBadge(file.status)), body);
+  row.addEventListener('toggle', async () => {
+    if (!row.open || body.hasChildNodes()) return;
+    body.append(h('p.chg-note', { role: 'status' }, L('Carregando alterações…')));
+    try {
+      const query = new URLSearchParams({ ws, path: file.path, staged: staged ? '1' : '0' });
+      const patch = await api('/api/ws/git/diff?' + query);
+      if (!patch.text) { body.replaceChildren(h('p.chg-note', null, L('Sem diferença para exibir.'))); return; }
+      const lines = patch.text.trimEnd().split('\n');
+      body.replaceChildren(h('pre.git-patch', null, lines.slice(0, 1500).map((line) =>
+        h('span' + (line.startsWith('+') ? '.add' : line.startsWith('-') ? '.del' : line.startsWith('@@') ? '.hunk' : ''), null, line || ' '))));
+      if (patch.truncated || lines.length > 1500) body.append(h('p.chg-note', null, L('Mostrando apenas o início da comparação.')));
+    } catch (error) {
+      body.replaceChildren(h('p.chg-note', { role: 'status' }, error.message));
+    }
+  });
+  return h('div.git-file', null, row, indexButton);
+}
+
+function openGitCommit(ws, repo, count) {
+  if (gitWriting) return;
+  const message = h('textarea.textarea#git-commit-message', { rows: 4 });
+  const error = h('p.err', { role: 'status', hidden: true });
+  const commit = h('button.btn.primary', { type: 'button', disabled: true }, L('Criar commit'));
+  const submit = async (event) => {
+    event.preventDefault();
+    if (commit.disabled || gitWriting) return;
+    commit.disabled = true;
+    error.hidden = true;
+    try {
+      const result = await writeGit(ws, 'commit', { message: message.value, stagedVersion: repo.stagedVersion });
+      dialog.close();
+      toast(result.commit ? L('Commit {0} criado.', result.commit) : L('Commit criado.'));
+    } catch (failure) {
+      error.textContent = failure.message;
+      error.hidden = false;
+    } finally { commit.disabled = !message.value.trim(); }
+  };
+  message.addEventListener('input', () => { if (!gitWriting) commit.disabled = !message.value.trim(); });
+  commit.addEventListener('click', submit);
+  const dialog = modal({
+    title: L('Criar commit'),
+    body: h('div.git-commit-form', null, h('p', null, L('Branch {0} · arquivos preparados: {1}', repo.branch, count)),
+      h('label', { for: message.id }, L('Mensagem do commit')), message, error),
+    foot: [h('button.btn', { type: 'button', onclick: () => dialog.close() }, L('Cancelar')), commit],
+  });
+}
+
+async function syncGitExplorer(force = false) {
+  const ws = S.ws.path;
+  if (!ws || S.wsTab !== 'files' || S.ws.explorer !== 'git' || $('#ws').inert || (!force && gitWorkspace === ws)) return;
+  gitWorkspace = ws;
+  const request = ++gitStatusRequest;
+  const box = $('#ws-git');
+  const note = (text) => h('p.res-empty', { role: 'status' }, text);
+  box.replaceChildren(note(L('Consultando o Git…')));
+  try {
+    const repo = await api('/api/ws/git?' + new URLSearchParams({ ws }));
+    if (request !== gitStatusRequest || ws !== S.ws.path) return;
+    if (repo.state !== 'ready') {
+      box.replaceChildren(note(repo.state === 'missing' ? L('Git não está instalado neste sistema.') : L('Esta pasta não está em um repositório Git.')));
+      return;
+    }
+    const items = gitItems(repo.files);
+    const sections = [['conflicts', L('Conflitos')], ['staged', L('Preparados para commit')], ['local', L('Alterações locais')], ['untracked', L('Arquivos não rastreados')]];
+    box.replaceChildren(...[
+      h('div.git-branch', null, ic('git'), h('strong', null, repo.branch),
+        repo.stagedVersion && !items.conflicts.length ? h('button.btn.sm', { type: 'button', onclick: () => openGitCommit(ws, repo, items.staged.length) }, L('Criar commit')) : null),
+      repo.root === false ? note(L('Abra a raiz do repositório para criar um commit.')) : null,
+      repo.files.length ? sections.filter(([key]) => items[key].length).map(([key, title]) =>
+        h('section.git-section', null,
+          h('h3', null, title, h('span.muted', null, String(items[key].length))),
+          items[key].map((file) => gitFileRow(ws, file, key === 'staged')))) : note(L('Nenhuma mudança no Git nesta pasta.')),
+      repo.truncated ? note(L('Mostrando apenas parte dos arquivos.')) : null].flat().filter(Boolean));
+  } catch (error) {
+    if (request === gitStatusRequest && ws === S.ws.path) box.replaceChildren(note(error.message));
+  }
 }
 
 async function chooseWorkspace() {

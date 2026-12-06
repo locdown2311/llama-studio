@@ -106,6 +106,9 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/workspace", post(set_workspace))
         .route("/api/ws/list", get(ws_list))
         .route("/api/ws/read", get(ws_read))
+        .route("/api/ws/git", get(ws_git))
+        .route("/api/ws/git/diff", get(ws_git_diff))
+        .route("/api/ws/git/action", post(ws_git_action))
         .route("/api/ws/upload", post(ws_upload).layer(DefaultBodyLimit::max(200 * 1024 * 1024)))
         .route("/api/reveal", post(reveal))
         .route("/api/export", post(export_conv))
@@ -1197,6 +1200,22 @@ async fn ws_read(State(app): S, Query(qs): Q) -> Res {
         return ok(json!({"path": file, "binary": true, "size": md.len()}));
     }
     ok(json!({"path": file, "text": String::from_utf8_lossy(&buf), "size": md.len()}))
+}
+
+async fn ws_git(State(app): S, Query(qs): Q) -> Res {
+    let ws = ws_of(&app, q(&qs, "ws"))?;
+    ok(crate::git_workspace::status(&ws).await.map_err(bad)?)
+}
+
+async fn ws_git_diff(State(app): S, Query(qs): Q) -> Res {
+    let ws = ws_of(&app, q(&qs, "ws"))?;
+    ok(crate::git_workspace::diff(&ws, q(&qs, "path"), q(&qs, "staged") == "1").await.map_err(bad)?)
+}
+
+async fn ws_git_action(State(app): S, b: Bytes) -> Res {
+    let request = body(&b);
+    let ws = ws_of(&app, st(&request, "ws"))?;
+    ok(crate::git_workspace::action(&ws, &request).await.map_err(bad)?)
 }
 
 async fn ws_upload(State(app): S, Query(qs): Q, b: Bytes) -> Res {

@@ -11,10 +11,13 @@ function testBackend() {
   const engine = { id: 'cpu-teste', path: 'C:/teste/llama-server.exe' };
   const engineJob = { id: 'motor', variant: 'cpu', tag: 'teste', status: 'done' };
   const modelJob = { id: 'modelo', status: 'done', profile: model.id };
-  let installed = false, engineActive = false, downloaded = false, ready = false;
+  let installed = false, engineActive = false, downloaded = false, ready = false, reverted = false;
   return {
     requests: 0,
-    response(path, query) {
+    gitAvailable: true,
+    gitFiles: [{ code: 'MM', path: 'relatorio.md' }, { code: '??', path: 'novo.txt' }],
+    gitActions: [],
+    response(path, query, request) {
       switch (path) {
         case '/api/state': return { workspace: 'C:/teste', conversationWorkspaces: 'C:/teste/cadernos', version: 'teste', lang: 'pt', apis: [] };
         case '/api/llama': return { state: ready ? 'ready' : 'stopped', config: {} };
@@ -33,9 +36,23 @@ function testBackend() {
         case '/api/backup': return { settings: { folder: '', everyHours: 0, keep: 10 }, detected: [], backups: [] };
         case '/api/videos': return { projects: [], jobs: [], skills: true };
         case '/api/limit-status': return { limited: true, max: 40, used: 12 };
-        case '/api/ws/list': return { items: [] };
-        case '/api/checkpoints': return { teste: { path: 'C:/teste/relatorio.md', at: 1, existed: true } };
+        case '/api/ws/list': return { items: [{ name: 'relatorio.md', rel: 'relatorio.md', path: 'C:/teste/relatorio.md', size: 12 }] };
+        case '/api/ws/read': return { text: reverted ? 'Antes' : 'Depois' };
+        case '/api/checkpoints': return reverted ? {} : { teste: { path: 'C:/teste/relatorio.md', at: 1, existed: true } };
         case '/api/checkpoints/diff': return { before: { text: 'Antes' }, after: { text: 'Depois' } };
+        case '/api/checkpoints/undo': reverted = true; return { errors: [] };
+        case '/api/ws/git': return this.gitAvailable ? { state: 'ready', branch: 'main', files: this.gitFiles, root: true, stagedVersion: this.gitFiles.some((file) => ![' ', '?'].includes(file.code[0])) ? 'indice-teste' : null } : { state: 'no-repo' };
+        case '/api/ws/git/diff': return { text: query.get('staged') === '1' ? '@@\n-base\n+preparado\n' : '@@\n-preparado\n+local\n' };
+        case '/api/ws/git/action': {
+          this.gitActions.push(request);
+          if (request.action === 'stage') this.gitFiles.find((file) => file.path === request.path).code = 'A ';
+          if (request.action === 'unstage') this.gitFiles.find((file) => file.path === request.path).code = ' M';
+          if (request.action === 'commit') {
+            this.gitFiles = this.gitFiles.filter((file) => file.code !== 'A ');
+            return { commit: 'abc1234' };
+          }
+          return { ok: true };
+        }
         default: return {};
       }
     },
@@ -60,7 +77,7 @@ async function run() {
       }
       if (pathname === '/props') return route.fulfill({ json: { model_alias: 'Modelo de teste', n_ctx: 32768 } });
       if (pathname.startsWith('/api/')) {
-        const response = backend.response(pathname, searchParams);
+        const response = backend.response(pathname, searchParams, pathname === '/api/ws/git/action' ? route.request().postDataJSON() : undefined);
         if (/\/(llama|engines|models|hf)/.test(pathname)) setupTrace.push([pathname, response]);
         return route.fulfill({ json: response });
       }
@@ -214,8 +231,80 @@ async function run() {
     await dialog.locator('.chat-history-turn').filter({ hasText: 'Pergunta 2 do histórico' }).tap();
     await dialog.waitFor({ state: 'hidden' });
     await page.waitForFunction(() => Math.abs(historyOffset($('#messages > [data-start="2"]'), $('#messages'))) < 50);
-    assert.deepEqual(errors, []);
     console.log('Histórico animado por mouse e teclado, mensagens antigas e alterações no celular: ok.');
+
+    await page.evaluate(() => {
+      const c = cur();
+      c.workspace = 'C:/teste';
+      c.messages[0].refs = [{ name: 'fonte.txt', path: 'fonte.txt' }];
+      const tool = (id, name, args) => ({ id, type: 'function', function: { name, arguments: JSON.stringify(args) } });
+      c.messages.push(
+        { role: 'assistant', content: '', tool_calls: [tool('edit', 'edit_file', { path: 'RELATORIO.md' }), tool('write', 'write_file', { path: 'notas.md' }), tool('artifact', 'create_artifact', {})] },
+        { role: 'tool', name: 'edit_file', tool_call_id: 'edit', status: 'ok', content: 'Editado', cps: ['teste'] },
+        { role: 'tool', name: 'write_file', tool_call_id: 'write', status: 'ok', content: 'Criado' },
+        { role: 'tool', name: 'create_artifact', tool_call_id: 'artifact', status: 'ok', content: 'Criado', data: { artifact: { id: 'a', title: 'Página gerada', v: 1 } } });
+      renderChat();
+    });
+    await page.locator('#toggle-ws').tap();
+    const workspace = page.locator('#ws');
+    await workspace.locator('#ws-tree').getByText('relatorio.md', { exact: true }).waitFor();
+    await workspace.getByRole('button', { name: 'Mudanças', exact: true }).tap();
+    assert.equal(await workspace.getByRole('tab', { name: 'Resultados', exact: true }).count(), 0);
+    assert.equal(await workspace.getByRole('tab', { name: 'Arquivos', exact: true }).getAttribute('aria-selected'), 'true');
+    const changes = workspace.locator('#ws-changes');
+    await changes.getByText('Página gerada', { exact: true }).waitFor();
+    await changes.getByText('fonte.txt', { exact: true }).first().waitFor();
+    await changes.getByText('notas.md', { exact: true }).first().waitFor();
+    const fileChange = changes.locator('.chg-file summary').filter({ hasText: 'relatorio.md' });
+    await fileChange.waitFor();
+    assert.equal(await changes.locator('.res-item').filter({ hasText: /relatorio\.md/i }).count(), 0);
+    if ((await fileChange.locator('..').getAttribute('open')) == null) await fileChange.tap();
+    await changes.locator('.diff').getByText('Depois', { exact: true }).waitFor();
+    await changes.getByRole('button', { name: 'Abrir arquivo', exact: true }).tap();
+    await workspace.locator('#ws-preview').getByText('Depois', { exact: true }).waitFor();
+    await workspace.locator('#ws-preview').getByRole('button', { name: 'Fechar', exact: true }).tap();
+    await changes.getByRole('button', { name: 'Desfazer', exact: true }).tap();
+    await fileChange.waitFor({ state: 'hidden' });
+    await workspace.getByRole('button', { name: 'Árvore', exact: true }).tap();
+    await workspace.locator('#ws-tree').getByText('relatorio.md', { exact: true }).waitFor();
+    assert.equal(await workspace.locator('#ws-tree .mk').count(), 0);
+    assert(await page.locator('#send').evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+    }));
+    console.log('Explorador unificado, diff, prévia, desfazer e Enviar a 320 px: ok.');
+
+    await workspace.getByRole('button', { name: 'Git', exact: true }).tap();
+    const git = workspace.locator('#ws-git');
+    await git.getByText('main', { exact: true }).waitFor();
+    const staged = git.locator('.git-section').filter({ hasText: 'Preparados para commit' });
+    await staged.locator('summary').tap();
+    await staged.getByText('+preparado', { exact: true }).waitFor();
+    const local = git.locator('.git-section').filter({ hasText: 'Alterações locais' });
+    await local.locator('summary').tap();
+    await local.getByText('+local', { exact: true }).waitFor();
+    await git.locator('.res-item').filter({ hasText: 'novo.txt' }).tap();
+    await workspace.locator('#ws-preview').getByText('Antes', { exact: true }).waitFor();
+    await workspace.locator('#ws-preview').getByRole('button', { name: 'Fechar', exact: true }).tap();
+    await staged.getByRole('button', { name: 'Retirar relatorio.md do commit', exact: true }).tap();
+    await staged.waitFor({ state: 'hidden' });
+    await git.getByRole('button', { name: 'Preparar novo.txt para commit', exact: true }).tap();
+    await staged.getByRole('button', { name: 'Retirar novo.txt do commit', exact: true }).waitFor();
+    await git.getByRole('button', { name: 'Criar commit', exact: true }).tap();
+    const commit = dialog.getByRole('button', { name: 'Criar commit', exact: true });
+    assert.equal(await commit.isEnabled(), false);
+    await dialog.getByRole('textbox', { name: 'Mensagem do commit' }).fill('Adiciona novo arquivo');
+    await commit.tap();
+    await dialog.waitFor({ state: 'hidden' });
+    await staged.waitFor({ state: 'hidden' });
+    assert.deepEqual(backend.gitActions.map(({ action, path, message, stagedVersion }) => [action, path || message, stagedVersion]), [
+      ['unstage', 'relatorio.md', undefined], ['stage', 'novo.txt', undefined], ['commit', 'Adiciona novo arquivo', 'indice-teste'],
+    ]);
+    backend.gitAvailable = false;
+    await workspace.locator('#ws-refresh').tap();
+    await git.getByText('Esta pasta não está em um repositório Git.').waitFor();
+    assert.deepEqual(errors, []);
+    console.log('Git nativo no explorador, diffs, preparar arquivos, retirar da seleção e criar commit: ok.');
   } finally { await browser.close(); }
 }
 
