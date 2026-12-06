@@ -728,12 +728,16 @@ function seerFor(conv) {
 /** Pergunta sobre uma imagem a um modelo com visão, trocando de API se uma falhar. Devolve { text, by }. */
 async function askVision(url, ask, signal, exceptId) {
   const queue = visionQueue(exceptId);
+  // várias imagens numa pergunta só: cada uma com o seu rótulo (nome do arquivo), na ordem
+  const imgs = Array.isArray(url) ? url : [{ url }];
+  const content = [{ type: 'text', text: ask }];
+  for (const x of imgs) { if (x.label) content.push({ type: 'text', text: x.label }); content.push({ type: 'image_url', image_url: { url: x.url } }); }
   if (!queue.length) throw new Error(L('Nenhuma API com visão pronta: marque "Aceita imagens" numa API em Configurações › API externa.'));
   let last;
   for (const api of queue) {
     const out = { content: '', reasoning: '', tool_calls: [] };
     try {
-      await streamApi([{ role: 'user', content: [{ type: 'text', text: ask }, { type: 'image_url', image_url: { url } }] }], [], out, signal, null, { _p: api.id, _bg: true, _timeout: 120000 });
+      await streamApi([{ role: 'user', content }], [], out, signal, null, { _p: api.id, _bg: true, _timeout: imgs.length > 1 ? 240000 : 120000 });
       const text = splitThink(out.content).text.trim();
       if (text) return { text, by: `${apiLabel(api)} · ${api.model}` };
       last = new Error(L('{0} não devolveu texto.', apiLabel(api)));
@@ -1044,9 +1048,40 @@ async function setupDictation(st) {
   finally { VOICE.busy = false; drawMic(); }
 }
 
+/** analyze_image com paths: várias imagens (até 12) numa pergunta só, ex.: as capturas de browser_screenshot.
+ *  Um pedido só ao modelo com visão, em vez de um por imagem. */
+async function runAnalyzeImages(args, tctx, tmsg) {
+  const paths = [...new Set(args.paths.map((p) => String(p || '').trim()).filter(Boolean))];
+  const bad = paths.filter((p) => !IMG_RE.test(p));
+  if (bad.length) return { content: L('Não são imagens (png, jpg, gif, webp ou bmp): {0}', bad.join(', ')), isError: true };
+  const use = paths.slice(0, 12);
+  const conv = tctx?.conv || cur();
+  const imgs = [];
+  for (const [i, p] of use.entries()) {
+    const url = await loadImg(p, wsOf(conv));
+    if (!url) return { content: L('Não consegui abrir a imagem {0}.', p), isError: true };
+    imgs.push({ url, label: L('Imagem {0} de {1}: {2}', i + 1, use.length, p) });
+  }
+  const more = paths.length > use.length ? ' ' + L('(só as 12 primeiras de {0}; peça o resto numa segunda vez)', paths.length) : '';
+  const q = String(args.question || '').trim();
+  if (tmsg) tmsg._images = imgs.map((x) => x.url);
+  if (visionOn(conv) && !visionQueue(mainApiForChat(conv)?.id).length) {
+    return { content: L('{0} imagens anexadas abaixo, em ordem: {1}', imgs.length, use.join(', ')) + more + (q ? ' ' + L('Pergunta: {0}', q) : ''), isError: false, images: imgs.map((x) => x.url) };
+  }
+  if (tmsg) { tmsg.phase = L('Um modelo com visão está olhando {0} imagens...', imgs.length); scheduleRender(); }
+  try {
+    const ask = (q ? L('Olhe as imagens e responda com precisão, transcrevendo exatamente qualquer texto relevante: {0}', q) : L('Descreva estas imagens, na ordem, para um assistente que não consegue vê-las e vai trabalhar a partir da sua descrição. Para cada uma, diga o número dela, transcreva exatamente o texto visível que importar (erros, números, nomes) e o que mostra. Se forem telas seguidas da mesma página ou momentos de uma sequência, diga também o que muda de uma para a outra. Sem opinião e sem introdução.')) + '\n\n' + L('São {0} imagens; cada uma vem depois do rótulo com o número e o arquivo.', imgs.length);
+    const r = await askVision(imgs, ask, tctx?.signal, mainApiForChat(conv)?.id);
+    return { content: L('Resposta de {0} sobre {1} imagens:', r.by, imgs.length) + more + '\n\n' + r.text, isError: false };
+  } catch (e) {
+    return { content: String(e.message || e), isError: true };
+  } finally { if (tmsg) tmsg.phase = ''; }
+}
+
 /** analyze_image: uma pergunta sobre uma imagem do projeto. Se o modelo da conversa enxerga, a imagem vai para
  *  ele junto do resultado; senão, a fila de APIs com visão olha e responde em texto. */
 async function runAnalyzeImage(args, tctx, tmsg) {
+  if (Array.isArray(args.paths) && args.paths.length) return runAnalyzeImages(args, tctx, tmsg);
   const path = String(args.path || '').trim();
   if (!IMG_RE.test(path)) return { content: L('Passe o caminho de uma imagem (png, jpg, gif, webp ou bmp).'), isError: true };
   const conv = tctx?.conv || cur();

@@ -4925,6 +4925,13 @@ function turnImages(assistants, results, conv) {
       if (data === undefined) { loadImg(p, wsOf(conv)).then(() => scheduleRender()).catch(() => {}); continue; }
       if (data) add({ src: data, path: p, title: p });
     }
+    else if (n === 'analyze_image' && Array.isArray((parseArgs(tc.function.arguments) || {}).paths)) {
+      for (const p of parseArgs(tc.function.arguments).paths.slice(0, 12)) {
+        const data = S.imgData.get(p);
+        if (data === undefined) { loadImg(p, wsOf(conv)).then(() => scheduleRender()).catch(() => {}); continue; }
+        if (data) add({ src: data, path: p, title: p });
+      }
+    }
     else if (n === 'analyze_image') {
       const a = parseArgs(tc.function.arguments) || {};
       const p = a.path || a.file || '';

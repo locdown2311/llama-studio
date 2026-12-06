@@ -369,6 +369,58 @@ impl Browser {
         json!({"url": url, "title": title, "w": w, "h": h, "has_page": !url.is_empty() && url != "about:blank", "takeover": takeover})
     }
 
+    /// Várias capturas seguidas, só salvas (sem análise). Página inteira: do topo ao fim, uma tela por vez
+    /// (até 20), e volta a rolagem para onde estava. Sequência: count capturas, uma a cada every_ms.
+    async fn captures(&self, http: &reqwest::Client, ws_dir: &Path, whole: bool, count: usize, every_ms: u64) -> Result<Vec<(PathBuf, String)>, String> {
+        use base64::Engine;
+        let stamp = crate::app::now_ms();
+        let mut out = vec![];
+        let shot = |i: usize| {
+            let p = ws_dir.join("capturas").join(format!("navegador-{stamp}-{:02}.jpg", i + 1));
+            move |b64: &str| -> Result<PathBuf, String> {
+                let bytes = base64::engine::general_purpose::STANDARD.decode(b64).map_err(|e| e.to_string())?;
+                std::fs::create_dir_all(p.parent().unwrap()).map_err(|e| e.to_string())?;
+                std::fs::write(&p, bytes).map_err(|e| e.to_string())?;
+                Ok(p)
+            }
+        };
+        if whole {
+            let m = self.eval(http, "JSON.stringify({y: scrollY, h: innerHeight, H: Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0)})").await?;
+            let m: Value = serde_json::from_str(m.as_str().unwrap_or("{}")).unwrap_or_default();
+            let (y0, h, total) = (m["y"].as_f64().unwrap_or(0.0), m["h"].as_f64().unwrap_or(900.0).max(200.0), m["H"].as_f64().unwrap_or(0.0));
+            // um pouco de sobreposição entre as telas, para nada ficar cortado na emenda
+            let step = (h * 0.9).floor();
+            let n = (((total - h).max(0.0) / step).ceil() as usize + 1).clamp(1, 20);
+            for i in 0..n {
+                let y = (i as f64 * step).min((total - h).max(0.0));
+                self.eval(http, &format!("window.scrollTo(0, {y}); true")).await?;
+                // dá tempo de imagens e conteúdo preguiçoso aparecerem
+                tokio::time::sleep(Duration::from_millis(350)).await;
+                let r = self.cmd(http, "Page.captureScreenshot", json!({"format": "jpeg", "quality": 70})).await?;
+                let p = shot(i)(r["data"].as_str().unwrap_or(""))?;
+                out.push((p, LF!("tela {} de {}, a partir de {} px", "screen {} of {}, from {} px", i + 1, n, y as i64)));
+            }
+            let _ = self.eval(http, &format!("window.scrollTo(0, {y0}); true")).await;
+            if n == 20 && (19.0 * step + h) < total {
+                if let Some(last) = out.last_mut() {
+                    last.1.push_str(L!("; a página continua, parei em 20 telas", "; the page goes on, stopped at 20 screens"));
+                }
+            }
+        } else {
+            let every = every_ms.clamp(100, 30_000);
+            let t0 = std::time::Instant::now();
+            for i in 0..count {
+                if i > 0 {
+                    tokio::time::sleep(Duration::from_millis(every)).await;
+                }
+                let r = self.cmd(http, "Page.captureScreenshot", json!({"format": "jpeg", "quality": 70})).await?;
+                let p = shot(i)(r["data"].as_str().unwrap_or(""))?;
+                out.push((p, LF!("{} de {}, aos {:.1} s", "{} of {}, at {:.1} s", i + 1, count, t0.elapsed().as_secs_f64())));
+            }
+        }
+        Ok(out)
+    }
+
     /// Começa a assistir a transmissão ao vivo: liga o screencast se ainda não estiver rodando.
     /// Devolve o contador (solte para parar de assistir) e o receptor dos quadros.
     pub async fn watch(&self, http: &reqwest::Client) -> Result<(Viewer, tokio::sync::watch::Receiver<Option<std::sync::Arc<Vec<u8>>>>), String> {
@@ -543,6 +595,18 @@ impl Browser {
                 Ok((self.snapshot(http, 6000).await?, vec![]))
             }
             "browser_screenshot" => {
+                // várias capturas de uma vez (a página inteira, tela por tela, ou uma sequência no tempo): capturar é
+                // rápido, olhar é lento; ficam salvas e o modelo analisa depois, todas juntas, com analyze_image paths
+                let whole = a.get("full_page").and_then(Value::as_bool).unwrap_or(false);
+                let count = a.get("count").and_then(Value::as_u64).unwrap_or(1).clamp(1, 20) as usize;
+                if whole || count > 1 {
+                    let paths = self.captures(http, ws_dir, whole, count, a.get("every_ms").and_then(Value::as_u64).unwrap_or(1000)).await?;
+                    let list = paths.iter().map(|(p, what)| format!("- {} ({what})", p.display())).collect::<Vec<_>>().join("\n");
+                    return Ok((
+                        LF!("{} capturas salvas (nenhuma foi analisada ainda):\n{}\n\nPara ver o que elas mostram, use analyze_image com paths (todas numa pergunta só) — ou só as que interessarem.", "{} screenshots saved (none analyzed yet):\n{}\n\nTo see what they show, use analyze_image with paths (all in one question) — or just the ones that matter.", paths.len(), list),
+                        vec![],
+                    ));
+                }
                 let r = self.cmd(http, "Page.captureScreenshot", json!({"format": "jpeg", "quality": 70})).await?;
                 let b64 = r["data"].as_str().unwrap_or("");
                 use base64::Engine;

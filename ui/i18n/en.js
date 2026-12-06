@@ -4098,4 +4098,13 @@ const I18N_EN = {
   "Pronto: {0} passa as notas fiscais para {1}.": "Done: {0} passes receipts to {1}.",
   "Ligar robôs": "Connect bots",
   "Mandar as notas fiscais e recibos que o {0} encontrar para o {1}?": "Send the receipts and invoices {0} finds to {1}?",
+  "Não são imagens (png, jpg, gif, webp ou bmp): {0}": "Not images (png, jpg, gif, webp or bmp): {0}",
+  "Imagem {0} de {1}: {2}": "Image {0} of {1}: {2}",
+  "(só as 12 primeiras de {0}; peça o resto numa segunda vez)": "(only the first 12 of {0}; ask for the rest in a second call)",
+  "{0} imagens anexadas abaixo, em ordem: {1}": "{0} images attached below, in order: {1}",
+  "Um modelo com visão está olhando {0} imagens...": "A vision model is looking at {0} images...",
+  "Olhe as imagens e responda com precisão, transcrevendo exatamente qualquer texto relevante: {0}": "Look at the images and answer precisely, transcribing exactly any relevant text: {0}",
+  "Descreva estas imagens, na ordem, para um assistente que não consegue vê-las e vai trabalhar a partir da sua descrição. Para cada uma, diga o número dela, transcreva exatamente o texto visível que importar (erros, números, nomes) e o que mostra. Se forem telas seguidas da mesma página ou momentos de uma sequência, diga também o que muda de uma para a outra. Sem opinião e sem introdução.": "Describe these images, in order, for an assistant who can't see them and will work from your description. For each one, say its number, transcribe exactly the visible text that matters (errors, numbers, names) and what it shows. If they are consecutive screens of the same page or moments of a sequence, also say what changes from one to the next. No opinions and no introduction.",
+  "São {0} imagens; cada uma vem depois do rótulo com o número e o arquivo.": "There are {0} images; each comes after the label with its number and file.",
+  "Resposta de {0} sobre {1} imagens:": "Answer from {0} about {1} images:",
 };
