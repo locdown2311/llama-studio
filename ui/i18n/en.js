@@ -4107,4 +4107,12 @@ const I18N_EN = {
   "Descreva estas imagens, na ordem, para um assistente que não consegue vê-las e vai trabalhar a partir da sua descrição. Para cada uma, diga o número dela, transcreva exatamente o texto visível que importar (erros, números, nomes) e o que mostra. Se forem telas seguidas da mesma página ou momentos de uma sequência, diga também o que muda de uma para a outra. Sem opinião e sem introdução.": "Describe these images, in order, for an assistant who can't see them and will work from your description. For each one, say its number, transcribe exactly the visible text that matters (errors, numbers, names) and what it shows. If they are consecutive screens of the same page or moments of a sequence, also say what changes from one to the next. No opinions and no introduction.",
   "São {0} imagens; cada uma vem depois do rótulo com o número e o arquivo.": "There are {0} images; each comes after the label with its number and file.",
   "Resposta de {0} sobre {1} imagens:": "Answer from {0} about {1} images:",
+  "Não precisa: a sua resposta final já volta para {0} sozinha. Faça o trabalho agora e termine respondendo com o resultado pronto (não com o plano).": "No need: your final answer already goes back to {0} on its own. Do the work now and finish by answering with the finished result (not the plan).",
+  "(Faça o trabalho agora e responda com o resultado pronto, não com o plano: a sua resposta final vai direto para {0}.)": "(Do the work now and answer with the finished result, not the plan: your final answer goes straight to {0}.)",
+  "Pedido entregue a {0}. A resposta dele volta para você sozinha, numa mensagem nova, quando ele terminar: não precisa esperar nem perguntar de novo.": "Request delivered to {0}. Their answer comes back to you on its own, in a new message, when they finish: no need to wait or ask again.",
+  "{0} não conseguiu responder ao seu pedido: {1}": "{0} couldn't answer your request: {1}",
+  "Resposta do robô {0} ao seu pedido:\n\n{1}": "Answer from bot {0} to your request:\n\n{1}",
+  "{0} terminou sem responder ao seu pedido. Peça de novo, com outras palavras, ou diga ao usuário.": "{0} finished without answering your request. Ask again, in other words, or tell the user.",
+  "Resposta enviada para {0}.": "Answer sent to {0}.",
+  "Não consegui entregar a resposta a {0}: ele ficou ocupado por 10 minutos.": "Couldn't deliver the answer to {0}: they stayed busy for 10 minutes.",
 };

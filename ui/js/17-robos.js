@@ -521,20 +521,23 @@ async function runBotSend(tctx, args) {
   if (!text) return { content: L('Passe message.'), isError: true };
   // quantos repasses o pedido que acordou este robô já tinha
   const trig = [...(tctx.conv.messages || [])].reverse().find((m) => m.role === 'user');
+  // quem pediu recebe a resposta final sozinho: mandar por aqui costuma levar só o plano, antes do trabalho
+  if (trig?.botReply && trig.botFrom === to.id) return { content: L('Não precisa: a sua resposta final já volta para {0} sozinha. Faça o trabalho agora e termine respondendo com o resultado pronto (não com o plano).', to.name), isError: true };
   const hop = (trig?.botHop || 0) + 1;
   if (hop > BOT_MAX_HOPS) return { content: L('Este pedido já passou por {0} robôs; não repasse mais. Resolva ou diga ao usuário.', BOT_MAX_HOPS), isError: true };
   tctx.sent = (tctx.sent || 0) + 1;
   if (tctx.sent > 5) return { content: L('Já passou 5 pedidos nesta execução. Pare e resuma.'), isError: true };
-  const err = await botDeliver(from, to, L('Pedido do robô {0}: {1}', from.name, text), hop);
+  const err = await botDeliver(from, to, L('Pedido do robô {0}: {1}', from.name, text) + '\n\n' + L('(Faça o trabalho agora e responda com o resultado pronto, não com o plano: a sua resposta final vai direto para {0}.)', from.name), hop, { reply: true });
   if (err) return { content: err, isError: true };
-  return { content: L('Pedido entregue a {0}. Ele vai postar o resultado na conversa dele; não precisa esperar.', to.name) };
+  return { content: L('Pedido entregue a {0}. A resposta dele volta para você sozinha, numa mensagem nova, quando ele terminar: não precisa esperar nem perguntar de novo.', to.name) };
 }
 
 /** Põe um pedido na conversa de outro robô e acorda ele em segundo plano. Devolve o erro, ou ''. */
-async function botDeliver(from, to, content, hop) {
+async function botDeliver(from, to, content, hop, opt = {}) {
   const c = ensureBotConv(to);
   if (running(c) || c.bg) return L('{0} está trabalhando agora. Tente de novo mais tarde ou diga ao usuário.', to.name);
-  c.messages.push({ role: 'user', content, parts: [{ t: 'text', v: content }], refs: [], ts: Date.now(), botFrom: from.id, botHop: hop });
+  // reply: quem recebe deve responder (a resposta volta sozinha para from); answer: é a resposta a um pedido
+  c.messages.push({ role: 'user', content, parts: [{ t: 'text', v: content }], refs: [], ts: Date.now(), botFrom: from.id, botHop: hop, ...(opt.reply ? { botReply: true } : {}), ...(opt.answer ? { botAnswer: true } : {}) });
   c.updatedAt = Date.now();
   c.bg = { state: 'queued', at: Date.now() };
   saveConvsNow(true);
@@ -546,6 +549,29 @@ async function botDeliver(from, to, content, hop) {
     return L('Não consegui acordar {0}: {1}', to.name, e.message);
   }
   return '';
+}
+
+/** A resposta a um pedido de outro robô (bot_send) volta sozinha para quem pediu. Se ele estiver trabalhando,
+ *  tenta de novo a cada 30 s por 10 minutos. Também avisa quando a execução deu erro ou terminou sem texto. */
+async function botAnswerBack(conv, b, trig, last, text) {
+  const to = S.bots.find((x) => x.id === trig.botFrom);
+  if (!to || to.on === false) return;
+  const body = last?.role === 'error'
+    ? L('{0} não conseguiu responder ao seu pedido: {1}', b.name, clipText(String(last.content || ''), 600))
+    : text ? L('Resposta do robô {0} ao seu pedido:\n\n{1}', b.name, clipText(text, 8000))
+      : L('{0} terminou sem responder ao seu pedido. Peça de novo, com outras palavras, ou diga ao usuário.', b.name);
+  for (let i = 0; i < 20; i++) {
+    // a resposta conta no mesmo nível do pedido (não é um repasse novo): o limite de 3 segue valendo para pedidos em cadeia
+    const err = await botDeliver(b, to, body, trig.botHop || 1, { answer: true });
+    if (!err) {
+      conv.messages.push({ role: 'notice', icon: 'arrowRight' in ICONS ? 'arrowRight' : 'send', content: L('Resposta enviada para {0}.', to.name) });
+      saveConvs();
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 30000));
+  }
+  conv.messages.push({ role: 'notice', icon: 'alert', content: L('Não consegui entregar a resposta a {0}: ele ficou ocupado por 10 minutos.', to.name) });
+  saveConvs();
 }
 
 /** "Depois, passar para": o resultado desta execução vai para o próximo robô (sempre, ou só com novidade). */
@@ -688,11 +714,21 @@ function botAfterRun(conv) {
   if (!b) return;
   botSnapFiles(conv).catch(() => {});
   const last = conv.messages.at(-1);
+  // pedido de outro robô: a resposta volta para ele em qualquer término (texto final, erro, ou parada sem texto)
+  {
+    const t = [...conv.messages].reverse().find((m) => m.role === 'user');
+    if (t?.botReply && !t.answered && !t.dry) {
+      t.answered = true;
+      const run = conv.messages.slice(conv.messages.lastIndexOf(t) + 1);
+      const fin = [...run].reverse().find((m) => (m.role === 'assistant' && !m.tool_calls?.length && splitThink(String(m.content || '')).text.trim()) || m.role === 'error');
+      botAnswerBack(conv, b, t, fin, fin?.role === 'assistant' ? splitThink(String(fin.content || '')).text.trim() : '').catch(() => {});
+    }
+  }
   if (!last || last.notified || !['assistant', 'error'].includes(last.role) || last.tool_calls?.length) return;
   const text = last.role === 'error' ? L('Erro: {0}', String(last.content || '')) : splitThink(String(last.content || '')).text.trim();
+  const trig = [...conv.messages].reverse().find((m) => m.role === 'user');
   if (!text) return;
   last.notified = true;
-  const trig = [...conv.messages].reverse().find((m) => m.role === 'user');
   // histórico: uma linha por execução (quando, quanto durou, de onde veio, tokens, deu certo)
   const from0 = trig ? conv.messages.lastIndexOf(trig) : 0;
   const run = conv.messages.slice(from0);

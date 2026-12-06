@@ -229,10 +229,15 @@ fn collect_bot_results(app: &App, bots: &[Value], me: &str, since: u64) -> Vec<(
         let name: String = b["name"].as_str().unwrap_or("").chars().take(40).collect();
         let Some(c) = ui_get(app, &format!("c-{cid}")) else { continue };
         let Some(msgs) = c["messages"].as_array() else { continue };
+        // execução que respondia a um pedido de outro robô: a resposta já foi direto para ele
+        let mut reply_run = false;
         for (i, m) in msgs.iter().enumerate() {
             let role = m["role"].as_str().unwrap_or("");
+            if role == "user" {
+                reply_run = m["botReply"].as_bool() == Some(true);
+            }
             let ts = m["t1"].as_u64().or_else(|| m["ts"].as_u64()).unwrap_or(0);
-            if ts <= since {
+            if ts <= since || reply_run {
                 continue;
             }
             // só a resposta final da execução (a próxima mensagem é um pedido novo, ou é a última)
