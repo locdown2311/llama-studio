@@ -3029,7 +3029,8 @@ function renderBlock(b, conv, isLast) {
       "div.notice-line",
       { dataset: { start: b.start } },
       ic(nm.icon || "arrowUp"),
-      h("span", null, nm.content)
+      h("span", null, nm.content),
+      nm.skillGenerationFailed ? h("button.btn.sm", { type: "button", onclick: () => skillFromConv(conv) }, L("Gerar habilidade novamente")) : null
     );
   }
 
