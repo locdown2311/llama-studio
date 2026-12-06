@@ -211,6 +211,52 @@ fn answer_text(m: &Value) -> String {
 /// Se a tarefa é de um robô observador, devolve o que o usuário pediu desde a última vez
 /// (nada quando não há nada novo). A marca de "última vez" fica em observe-state.json,
 /// separada da agenda.json, para não brigar com o estado do tick.
+/// "Nada novo." e parecidos (o mesmo critério da interface): não vale levar ao chefe.
+fn no_news(text: &str) -> bool {
+    let t: String = text.trim().to_lowercase().chars().filter(|c| !"*_`#>".contains(*c)).collect();
+    t.chars().count() < 160 && ["nada novo", "nada de novo", "sem novidade", "nenhuma novidade", "nada a relatar", "nada a reportar", "nothing new", "no news", "no update"].iter().any(|p| t.starts_with(p))
+}
+
+/// O que os outros robôs fizeram desde a última vez: a resposta final de cada execução (sem os "Nada novo.")
+/// e os erros. O chefe recebe isso sozinho, sem ninguém ligar "Depois, passar para".
+fn collect_bot_results(app: &App, bots: &[Value], me: &str, since: u64) -> Vec<(String, u64, String)> {
+    let mut out: Vec<(String, u64, String)> = vec![];
+    for b in bots {
+        let (Some(id), Some(cid)) = (b["id"].as_str(), b["convId"].as_str()) else { continue };
+        if id == me || b["on"].as_bool() == Some(false) {
+            continue;
+        }
+        let name: String = b["name"].as_str().unwrap_or("").chars().take(40).collect();
+        let Some(c) = ui_get(app, &format!("c-{cid}")) else { continue };
+        let Some(msgs) = c["messages"].as_array() else { continue };
+        for (i, m) in msgs.iter().enumerate() {
+            let role = m["role"].as_str().unwrap_or("");
+            let ts = m["t1"].as_u64().or_else(|| m["ts"].as_u64()).unwrap_or(0);
+            if ts <= since {
+                continue;
+            }
+            // só a resposta final da execução (a próxima mensagem é um pedido novo, ou é a última)
+            // (os avisos do studio no meio, como "Resultado passado para...", não contam)
+            let last_of_run = msgs[i + 1..].iter().find(|n| n["role"].as_str() != Some("notice")).is_none_or(|n| n["role"].as_str() == Some("user"));
+            if role == "error" {
+                let e: String = m["content"].as_str().unwrap_or("").chars().take(200).collect();
+                out.push((name.clone(), ts, LF!("ERRO: {}", "ERROR: {}", e)));
+            } else if role == "assistant" && last_of_run && m["tool_calls"].as_array().is_none_or(|a| a.is_empty()) {
+                let t = answer_text(m);
+                if t.is_empty() || no_news(&t) {
+                    continue;
+                }
+                out.push((name.clone(), ts, t.chars().take(350).collect()));
+            }
+        }
+    }
+    out.sort_by_key(|(_, ts, _)| *ts);
+    if out.len() > 25 {
+        out.drain(..out.len() - 25);
+    }
+    out
+}
+
 fn observe_digest(app: &App, s: &Value) -> Option<String> {
     let bot_id = s["botId"].as_str()?;
     let bots = ui_get(app, "bots")
@@ -232,13 +278,25 @@ fn observe_digest(app: &App, s: &Value) -> Option<String> {
         .and_then(|v| v.as_u64())
         .unwrap_or(t.saturating_sub(24 * 3_600_000));
     let items = collect_prompts(app, since);
+    let results = collect_bot_results(app, &bots, bot_id, since);
     st.insert(id.to_string(), json!(t));
     let _ = std::fs::write(observe_state_file(app), Value::Object(st).to_string());
-    if items.is_empty() {
+    if items.is_empty() && results.is_empty() {
         return None;
     }
     let tz = s["when"]["tz"].as_i64().unwrap_or(180);
-    let mut out = String::from(L!("\n\n(O que o usuário pediu desde a última vez — nas conversas dele, não nas suas. Aprenda com isso: o que vale guardar, anote no caderno; o que é de outro robô, repasse para ele. Se não aprendeu nada novo, responda só \"Nada novo.\")", "\n\n(What the user asked since last time — in their conversations, not yours. Learn from it: what is worth keeping, write it in your notebook; what belongs to another bot, pass it on. If you learned nothing new, just answer \"Nothing new.\")"));
+    let mut out = String::new();
+    if !results.is_empty() {
+        out.push_str(L!("\n\n(O que os outros robôs fizeram desde a última vez — chega para você sozinho. Veja se algo pede atenção do usuário, se um robô está errando sempre do mesmo jeito, ou se o resultado de um interessa a outro (aí use bot_send). Não repita os resultados para o usuário: ele já recebeu.)", "\n\n(What the other bots did since last time — it reaches you on its own. See whether anything needs the user's attention, whether a bot keeps failing the same way, or whether one's result matters to another (then use bot_send). Don't repeat the results to the user: they already got them.)"));
+        for (name, ts, text) in &results {
+            out.push_str(&format!("\n- [{}] {}: {}", name, fmt_when(*ts, tz), text));
+        }
+        out.push(')');
+    }
+    if items.is_empty() {
+        return Some(out);
+    }
+    out.push_str(L!("\n\n(O que o usuário pediu desde a última vez — nas conversas dele, não nas suas. Aprenda com isso: o que vale guardar, anote no caderno; o que é de outro robô, repasse para ele. Se não aprendeu nada novo, responda só \"Nada novo.\")", "\n\n(What the user asked since last time — in their conversations, not yours. Learn from it: what is worth keeping, write it in your notebook; what belongs to another bot, pass it on. If you learned nothing new, just answer \"Nothing new.\")"));
     for (title, ts, text) in items {
         out.push_str(&format!("\n- [{}] {}: {}", title, fmt_when(ts, tz), text));
     }
@@ -487,6 +545,14 @@ mod tests {
         let o = json!({"when": {"kind": "once", "at": T + 100}});
         assert_eq!(next_after(&o, T), Some(T + 100));
         assert_eq!(next_after(&o, T + 200), None);
+    }
+
+    #[test]
+    fn nada_novo_nao_vai_ao_chefe() {
+        assert!(no_news("Nada novo."));
+        assert!(no_news("**Sem novidades** hoje"));
+        assert!(no_news("Nothing new."));
+        assert!(!no_news("Nota fiscal do mercado: R$ 45,88"));
     }
 
     #[test]

@@ -550,16 +550,71 @@ async function botDeliver(from, to, content, hop) {
 
 /** "Depois, passar para": o resultado desta execução vai para o próximo robô (sempre, ou só com novidade). */
 async function botChain(conv, b, trig, text) {
-  const n = b.next;
-  if (!n?.bot || trig?.dry) return;
-  const to = S.bots.find((x) => x.id === n.bot);
-  if (!to || to.id === b.id || to.on === false) return;
-  if (n.when !== 'always' && botNoNews(text)) return;
+  if (trig?.dry) return;
   const hop = (trig?.botHop || 0) + 1;
   if (hop > BOT_MAX_HOPS) return;
-  const err = await botDeliver(b, to, L('Resultado do robô {0} (encadeado):\n\n{1}', b.name, clipText(text, 6000)), hop);
-  conv.messages.push({ role: 'notice', icon: err ? 'alert' : 'arrowRight' in ICONS ? 'arrowRight' : 'send', content: err || L('Resultado passado para {0}.', to.name) });
+  for (const n of botNexts(b)) {
+    const to = S.bots.find((x) => x.id === n.bot);
+    if (!to || to.id === b.id || to.on === false) continue;
+    let body = text;
+    if (n.when === 'receipts') { body = botReceiptPart(text); if (!body) continue; }
+    else if (n.when !== 'always' && botNoNews(text)) continue;
+    const err = await botDeliver(b, to, L('Resultado do robô {0} (encadeado):\n\n{1}', b.name, clipText(body, 6000)), hop);
+    conv.messages.push({ role: 'notice', icon: err ? 'alert' : 'arrowRight' in ICONS ? 'arrowRight' : 'send', content: err || (n.when === 'receipts' ? L('Notas fiscais e recibos passados para {0}.', to.name) : L('Resultado passado para {0}.', to.name)) });
+  }
   saveConvs();
+}
+
+/** Para onde este robô repassa: a lista nova (nexts) ou o destino único antigo (next). O chefe de gabinete
+ *  fica de fora: ele já recebe o resultado de todos sozinho (no resumo de quando acorda). */
+function botNexts(b) {
+  const list = Array.isArray(b?.nexts) ? b.nexts : b?.next?.bot ? [b.next] : [];
+  return list.filter((n) => n?.bot && n.bot !== b.id && !S.bots.find((x) => x.id === n.bot)?.observe);
+}
+const BOT_NEXT_WHEN = () => [['news', L('só quando houver novidade')], ['receipts', L('só notas fiscais, recibos e faturas')], ['always', L('sempre')]];
+/** Só os trechos que falam de nota fiscal, recibo, fatura, boleto ou valor em reais. Vazio: nada a repassar. */
+const RECEIPT_RE = /nota[s]? fisca|nf-?e|nfc-?e|danfe|cupom fiscal|recibo|fatura|boleto|comprovante|invoice|receipt|pagamento|cobran[çc]a|r\$\s?\d/i;
+function botReceiptPart(text) {
+  const blocks = String(text || '').split(/\n\s*\n|\n(?=\s*(?:[-*•]|\d+[.)])\s)/).map((x) => x.trim()).filter(Boolean);
+  const keep = blocks.filter((x) => RECEIPT_RE.test(x));
+  return keep.join('\n\n');
+}
+/** Que tipo de robô é (pelo modelo de origem; os antigos, pelo nome e pela função). */
+function botKind(b) {
+  if (!b) return '';
+  if (b.kind) return b.kind;
+  const t = (b.name + ' ' + (b.role || '')).toLowerCase();
+  if (b.tgTag?.includes('#despesa') || /despesa|nota[s]? fisca|gasto/.test(t)) return 'expenses';
+  if (b.when?.kind === 'email' || ((b.groups || []).includes('email') && /e-?mail/.test(t))) return 'email';
+  return '';
+}
+/** Ligações que fazem sentido e ainda não existem: leitor de email -> robô de despesas. Uma pergunta só por par. */
+function botLinkSuggestions() {
+  const out = [];
+  const exp = S.bots.filter((x) => x.on !== false && botKind(x) === 'expenses');
+  for (const from of S.bots.filter((x) => x.on !== false && botKind(x) === 'email')) {
+    for (const to of exp) {
+      if (from.id === to.id || botNexts(from).some((n) => n.bot === to.id) || from.linkAsk?.[to.id]) continue;
+      out.push({ from, to });
+    }
+  }
+  return out;
+}
+function botLinkAnswer(from, to, yes) {
+  from.linkAsk = { ...(from.linkAsk || {}), [to.id]: yes ? 'yes' : 'no' };
+  if (yes) { from.nexts = [...botNexts(from), { bot: to.id, when: 'receipts' }]; delete from.next; }
+  saveBots(); renderBotsPage();
+  if (yes) toast(L('Pronto: {0} passa as notas fiscais para {1}.', from.name, to.name));
+}
+function botLinkPanel() {
+  const list = botLinkSuggestions();
+  if (!list.length) return null;
+  return h('div.bot-asks', null, h('b', null, L('Ligar robôs')),
+    ...list.map(({ from, to }) => h('div.bot-ask-row', null,
+      h('div.ls-text', null, L('Mandar as notas fiscais e recibos que o {0} encontrar para o {1}?', from.name, to.name)),
+      h('div.ls-acts', null,
+        h('button.btn.sm.primary', { type: 'button', onclick: () => botLinkAnswer(from, to, true) }, L('Sim')),
+        h('button.btn.sm', { type: 'button', onclick: () => botLinkAnswer(from, to, false) }, L('Não'))))));
 }
 
 function runBotsReport(tctx, args) {
@@ -1046,6 +1101,7 @@ function renderBotsPage() {
       h('span', null, L('às')),
       h('input.input', { type: 'time', value: S.settings.quietTo || '07:30', style: { maxWidth: '110px' }, onchange: (e) => { S.settings.quietTo = e.target.value || '07:30'; S.settings.quietTz = new Date().getTimezoneOffset(); store.set('settings', S.settings); } }),
       h('span.muted.small', null, L('De madrugada os robôs trabalham, mas não tocam notificação. O resultado fica na conversa deles.'))),
+    botLinkPanel(),
     botAsksPanel(),
     S.bots.length ? h('div.bots-body', null, botList(), botPane(S.bots.find((b) => b.id === S.botSel))) : botEmpty());
 }
@@ -1214,6 +1270,7 @@ function botNewDialog() {
 /** Criar ou editar: nome, função, tarefa, quando, ferramentas, conectores, aprovação, limite e modelo. */
 function botEditDialog(b0, tpl) {
   const b = b0 ? JSON.parse(JSON.stringify(b0)) : { id: 'b' + uid().slice(0, 8), created: Date.now(), on: true, approve: 'sensitive', perDay: 24, mcp: [], ...JSON.parse(JSON.stringify(tpl || BOT_TEMPLATES().at(-1))) };
+  if (!b0 && tpl?.key && tpl.key !== 'blank') b.kind = tpl.key;
   delete b.key;
   if (!b0) b.color = tpl?.color || BOT_COLORS[S.bots.length % BOT_COLORS.length];
   const name = h('input.input', { value: b.name || '', placeholder: L('Ex.: Leitor de email') });
@@ -1352,8 +1409,20 @@ function botEditDialog(b0, tpl) {
   const perDay = h('input.input', { type: 'number', min: 0, max: 1000, value: b.perDay ?? 24, style: { maxWidth: '100px' } });
   const tokDay = h('input.input', { type: 'number', min: 0, step: 1000, value: b.tokDay || 0, style: { maxWidth: '130px' } });
   const onlyNews = h('input', { type: 'checkbox', checked: b.onlyNews === true });
-  const nextBot = h('select.input', { style: { maxWidth: '260px' } }, h('option', { value: '' }, L('ninguém')), ...S.bots.filter((x) => x.id !== b.id).map((x) => h('option', { value: x.id, selected: b.next?.bot === x.id }, x.name)));
-  const nextWhen = h('select.input', { style: { maxWidth: '220px' } }, h('option', { value: 'news', selected: b.next?.when !== 'always' }, L('só quando houver novidade')), h('option', { value: 'always', selected: b.next?.when === 'always' }, L('sempre')));
+  // "Depois, passar para": vários robôs, cada um com quando repassa (o chefe de gabinete não entra: ele recebe tudo sozinho)
+  const nexts = botNexts(b).map((n) => ({ ...n }));
+  const nextBox = h('div.bot-nexts');
+  const drawNexts = () => {
+    const others = S.bots.filter((x) => x.id !== b.id && !x.observe);
+    nextBox.replaceChildren(
+      ...nexts.map((n, i) => h('div.inline.bot-next-row', null,
+        h('select.input', { style: { maxWidth: '240px' }, onchange: (e) => { n.bot = e.target.value; } }, ...others.map((x) => h('option', { value: x.id, selected: n.bot === x.id }, x.name))),
+        h('select.input', { style: { maxWidth: '260px' }, onchange: (e) => { n.when = e.target.value; } }, ...BOT_NEXT_WHEN().map(([v, l]) => h('option', { value: v, selected: (n.when || 'news') === v }, l))),
+        h('button.icon-btn.sm', { type: 'button', title: L('Tirar'), 'aria-label': L('Tirar'), html: svg('x'), onclick: () => { nexts.splice(i, 1); drawNexts(); } }))),
+      others.length > nexts.length ? h('button.btn.sm', { type: 'button', onclick: () => { const free = others.find((x) => !nexts.some((n) => n.bot === x.id)) || others[0]; nexts.push({ bot: free.id, when: botKind(free) === 'expenses' ? 'receipts' : 'news' }); drawNexts(); } }, ic('plus'), nexts.length ? L('Passar também para outro robô') : L('Passar para um robô')) : null,
+      S.bots.some((x) => x.observe && x.id !== b.id) ? h('small.muted', null, L('O chefe de gabinete já recebe o resultado de todos os robôs sozinho: não precisa estar aqui.')) : null);
+  };
+  drawNexts();
   const ntf = h('input', { type: 'checkbox', checked: b.notify !== false });
   const tgo = h('input', { type: 'checkbox', checked: b.telegram !== false });
   const avisos = h('div.bot-checks', null, h('label.kb-on', null, ntf, h('span', null, L('Notificação do Windows com som'))), h('label.kb-on', null, tgo, h('span', null, L('Mandar no Telegram (se estiver ligado)'))));
@@ -1382,7 +1451,7 @@ function botEditDialog(b0, tpl) {
       row(L('Avisos quando terminar'), avisos),
       row(L('Palavra-chave no Telegram'), tgTag, L('Mensagem ou foto com essa palavra (ex.: "almoço 32 reais #despesa") vai direto para este robô, sem escolher no menu. Separe várias com vírgula.')),
       row(L('Limite por dia'), h('div.inline', null, perDay, h('span.muted', null, L('execuções')), tokDay, h('span.muted', null, L('tokens'))), L('Execuções (as suas e as automáticas) e tokens de API por dia; ao chegar no limite, ele para até amanhã e avisa. 0 = sem limite.')),
-      row(L('Depois, passar para'), h('div.inline', null, nextBot, nextWhen), L('O resultado de cada execução vai para outro robô, que acorda com ele (ex.: o Leitor de email passa as notas fiscais para o robô de Despesas). No máximo 3 robôs em cadeia.')),
+      row(L('Depois, passar para'), nextBox, L('O resultado de cada execução vai para estes robôs, que acordam com ele (ex.: o Leitor de email passa as notas fiscais para o robô de Despesas). No máximo 3 robôs em cadeia.')),
       row(L('Só avisar com novidade'), h('label.kb-on', null, onlyNews, h('span', null, L('Quando não houver nada novo, ele responde "Nada novo." e não manda notificação nem Telegram')))),
       row(L('Modelo'), model))),
     foot: [
@@ -1403,7 +1472,7 @@ function botEditDialog(b0, tpl) {
           if (checks.some((c) => !['site', 'folder'].includes(c.type))) gset.add('monitor');
         }
         for (const g of Object.keys(rules)) if (!gset.has(g)) delete rules[g];
-        Object.assign(b, { name: nm, role: role.value.trim(), task: task.value.trim(), groups: [...gset], mcp: [...mset], approve, rules, observe: obs.checked, learnAfterTask: obs.checked && !lat.checked ? false : undefined, brief: obs.checked && !brf.checked ? false : undefined, briefTime: obs.checked && brfT.value && brfT.value !== '08:00' ? brfT.value : undefined, tidy: obs.checked && !tdy.checked ? false : undefined, perDay: Math.max(0, Number(perDay.value) || 0), tokDay: Math.max(0, Number(tokDay.value) || 0) || undefined, onlyNews: onlyNews.checked || undefined, next: nextBot.value ? { bot: nextBot.value, when: nextWhen.value } : undefined, modelId: model.value || null, notify: ntf.checked, telegram: tgo.checked, tgTag: tgTag.value.trim().split(/[,\s]+/).filter(Boolean).map((t) => (t.startsWith('#') ? t : '#' + t).toLowerCase()).join(', ') || undefined, imageAi: gset.has('image') ? { ...imgCfg } : undefined });
+        Object.assign(b, { name: nm, role: role.value.trim(), task: task.value.trim(), groups: [...gset], mcp: [...mset], approve, rules, observe: obs.checked, learnAfterTask: obs.checked && !lat.checked ? false : undefined, brief: obs.checked && !brf.checked ? false : undefined, briefTime: obs.checked && brfT.value && brfT.value !== '08:00' ? brfT.value : undefined, tidy: obs.checked && !tdy.checked ? false : undefined, perDay: Math.max(0, Number(perDay.value) || 0), tokDay: Math.max(0, Number(tokDay.value) || 0) || undefined, onlyNews: onlyNews.checked || undefined, next: undefined, nexts: nexts.filter((n, i) => n.bot && nexts.findIndex((x) => x.bot === n.bot) === i).length ? nexts.filter((n, i) => n.bot && nexts.findIndex((x) => x.bot === n.bot) === i) : undefined, modelId: model.value || null, notify: ntf.checked, telegram: tgo.checked, tgTag: tgTag.value.trim().split(/[,\s]+/).filter(Boolean).map((t) => (t.startsWith('#') ? t : '#' + t).toLowerCase()).join(', ') || undefined, imageAi: gset.has('image') ? { ...imgCfg } : undefined });
         b.when = kind === 'manual' ? null : { kind, ...(kind === 'daily' || kind === 'weekly' ? { time: time.value || '08:00' } : {}), ...(kind === 'weekly' ? { days: [...days].sort() } : {}), ...(kind === 'hours' ? { every: Math.max(1, Math.min(720, Number(every.value) || 6)), from: b0?.when?.kind === 'hours' ? b0.when.from : Date.now() } : {}), ...(kind === 'email' ? { account: acct, filter: filter.value.trim(), every: Math.max(1, Math.min(60, Number(mins.value) || 2)) } : {}), ...(kind === 'watch' ? { checks: checks.map((c) => ({ ...c, target: String(c.target || '').trim(), ...(c.type === 'folder' ? { pattern: String(c.pattern || '').trim() } : {}) })) } : {}), ...(kind === 'taskdone' ? { project: tdProj || undefined } : {}), ...(kind === 'boot' ? { daily: bootDaily.checked } : {}) };
         const i = S.bots.findIndex((x) => x.id === b.id);
         if (i >= 0) S.bots[i] = b; else { S.bots.push(b); api("/api/nivel/sinal", { sinal: "robo" }).catch(() => {}); }
