@@ -35,6 +35,31 @@ const BOT_GROUPS = () => [
   ['web', L('Pesquisar e abrir páginas')], ['read', L('Ler arquivos')], ['write', L('Criar arquivos')], ['edit', L('Editar arquivos')],
   ['email', L('Email (ler e rascunhar)')], ['monitor', L('Estado do PC')], ['image', L('Imagens (editar e gerar)')], ['shell', L('Rodar comandos')], ['browser', L('Navegador')], ['computer', L('Controlar o PC')], ['notebook', L('Caderno de notas')], ['artifact', L('Artefatos')],
 ];
+
+/** Ferramentas por grupo, do servidor (POST /api/tools já devolve o grupo em meta).
+    Cacheada: a lista só muda quando o studio atualiza. */
+let botToolsCache = null;
+function botFirstSentence(s) {
+  let t = String(s || '').trim();
+  const i = t.indexOf('. ');
+  if (i > 0) t = t.slice(0, i + 1);
+  return t.length > 110 ? t.slice(0, 110).trimEnd() + '…' : t;
+}
+async function botToolsByGroup() {
+  if (botToolsCache) return botToolsCache;
+  try {
+    const r = await api('/api/tools', { groups: [...BOT_GROUPS().map(([g]) => g), 'bot'], mcp: [], skills: [] });
+    const byGroup = {};
+    for (const t of r.tools || []) {
+      const name = t.function?.name;
+      const g = name && r.meta?.[name]?.group;
+      if (!name || !g) continue;
+      (byGroup[g] ||= []).push({ name, desc: botFirstSentence(t.function.description) });
+    }
+    botToolsCache = byGroup;
+  } catch { botToolsCache = {}; }
+  return botToolsCache;
+}
 const BOT_APPROVE = () => [['sensitive', L('Perguntar antes do que muda algo'), L('Ler e pesquisar passam direto; criar, editar, apagar, enviar e rodar comandos esperam você.')], ['all', L('Perguntar antes de tudo'), L('Toda ação espera você.')], ['none', L('Nunca perguntar'), L('Ele faz tudo sozinho. Só para tarefas sem risco.')]];
 
 const BOT_TEMPLATES = () => [
@@ -616,7 +641,21 @@ function botEditDialog(b0, tpl) {
   const gset = new Set(b.groups || []);
   const imgCfg = { provider: 'none', ...(b.imageAi || {}) };
   const imgRow = h('div.field', { hidden: !gset.has('image') }, h('label', null, L('Imagens com IA')), imageAiBox(imgCfg), h('small', null, L('Para trocar fundo, apagar ou acrescentar coisas, mudar estilo e criar imagens do zero.')));
-  const gBox = h('div.bot-checks', null, ...BOT_GROUPS().map(([g, l]) => h('label.kb-on', null, h('input', { type: 'checkbox', checked: gset.has(g), onchange: (e) => { e.target.checked ? gset.add(g) : gset.delete(g); imgRow.hidden = !gset.has('image'); drawRules(); } }), h('span', null, l))));
+  const gBox = h('div.bot-checks', null, ...BOT_GROUPS().map(([g, l]) => h('label.kb-on', null, h('input', { type: 'checkbox', checked: gset.has(g), onchange: (e) => { e.target.checked ? gset.add(g) : gset.delete(g); imgRow.hidden = !gset.has('image'); drawRules(); drawToolsHint(); } }), h('span', null, l))));
+  // sugestões: o que cada ferramenta marcada faz (nomes reais, do servidor)
+  const toolsHint = h('div.bot-tools-hint', null, h('div.muted.small', null, L('Carregando…')));
+  const drawToolsHint = async () => {
+    const byGroup = await botToolsByGroup();
+    toolsHint.replaceChildren(...[...gset, 'bot'].map((g) => {
+      const label = g === 'bot' ? L('Caderno e outros robôs') : BOT_GROUPS().find((x) => x[0] === g)?.[1] || g;
+      const tools = byGroup[g] || [];
+      return h('div.bot-tools-group', null,
+        h('div.bot-tools-name', null, label, g === 'bot' ? h('span.muted.small', null, ' ' + L('(todo robô tem)')) : null),
+        tools.length ? tools.map((t) => h('div.bot-tools-item', null, h('code', null, t.name), ' — ' + t.desc))
+          : h('div.muted.small', null, g === 'email' ? L('Ligue uma conta de email para usar estas ferramentas.') : L('Nenhuma ferramenta disponível.')));
+    }));
+  };
+  drawToolsHint();
   const mset = new Set(b.mcp || []);
   const mBox = S.mcp.length ? h('div.bot-checks', null, ...S.mcp.map((s) => h('label.kb-on', null, h('input', { type: 'checkbox', checked: mset.has(s.name), onchange: (e) => { e.target.checked ? mset.add(s.name) : mset.delete(s.name); } }), h('span', null, s.name + (s.status === 'connected' ? '' : ' (' + L('desconectado') + ')'))))) : h('small.muted', null, L('Nenhum conector configurado. Conectores (MCP) dão acesso a serviços como email, agenda e Slack.'));
   let approve = b.approve || 'sensitive';
@@ -652,6 +691,7 @@ function botEditDialog(b0, tpl) {
       row(L('Quando'), h('div', null, seg, whenBox), L('Com horário, ele roda em segundo plano mesmo com a janela fechada (o studio precisa estar aberto na bandeja).')),
       row(L('Observador'), h('div.bot-checks', null, h('label.kb-on', null, obs, h('span', null, L('Observar os pedidos do usuário e aprender com eles')))), L('A cada vez que acorda, ele recebe o que o usuário pediu desde a última vez e anota o que vale guardar, repassando aos outros robôs.')),
       row(L('Ferramentas'), gBox, L('Só o que a função pede. Um robô de notícias não precisa rodar comandos.')),
+      row(L('O que cada ferramenta faz'), toolsHint, L('Os nomes reais, com uma frase do que cada uma faz. Use esses nomes na tarefa do robô.')),
       imgRow,
       row(L('Conectores'), mBox),
       row(L('Aprovação'), apBox),
