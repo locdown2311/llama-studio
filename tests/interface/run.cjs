@@ -405,12 +405,19 @@ async function run() {
     const notes = [];
     const attempts = [];
     let truncated = false;
+    let summaryNeverFinishes = false;
+    let chunkToSplit;
     skillReply = ({ messages, max_tokens }) => {
       const system = messages[0].content;
       const source = messages[1].content;
       if (system.includes('FIM_DAS_NOTAS')) {
-        notes.push(source);
-        return { text: (source.includes('CORREÇÃO_INTERMEDIÁRIA') ? 'Correção no meio da conversa.' : 'Evidência resumida.') + '\nFIM_DAS_NOTAS', finish: 'stop' };
+        notes.push({ source, maxTokens: max_tokens });
+        const hasCorrection = source.includes('CORREÇÃO_INTERMEDIÁRIA');
+        if (hasCorrection && !chunkToSplit) chunkToSplit = source;
+        if (summaryNeverFinishes || source === chunkToSplit || notes.length === 1) {
+          return { text: 'PARCIAL_NAO_USAR\nFIM_DAS_NOTAS', finish: 'length' };
+        }
+        return { text: hasCorrection ? 'Correção no meio da conversa.' : 'Evidência resumida.', finish: 'stop' };
       }
       if (!system.includes('FIM_DA_HABILIDADE')) return;
       attempts.push({ source, maxTokens: max_tokens });
@@ -431,7 +438,11 @@ async function run() {
       await maybeAutoSkill({ id: 'skill-completa', title: 'Revisão longa', messages }, { writes: 1 });
     });
     assert(notes.length > 1);
-    assert(notes.some((text) => text.includes('CORREÇÃO_INTERMEDIÁRIA')));
+    const repeatedChunk = notes.filter(({ source }) => source === chunkToSplit);
+    assert.equal(repeatedChunk.length, 2);
+    assert(repeatedChunk[1].maxTokens > repeatedChunk[0].maxTokens);
+    assert(notes.some(({ source }) => source !== chunkToSplit && source.includes('CORREÇÃO_INTERMEDIÁRIA')));
+    assert(!attempts[1].source.includes('PARCIAL_NAO_USAR'));
     assert(attempts[1].source.includes('Correção no meio da conversa.'));
     assert(attempts[1].maxTokens > attempts[0].maxTokens);
     assert.equal(backend.savedSkills.length, 1);
@@ -444,10 +455,13 @@ async function run() {
         { role: 'user', content: 'Revise o relatório.' }, { role: 'assistant', finish: 'stop', content: 'Revisei o relatório.' },
       ] };
       await maybeAutoSkill(conv, { writes: 1 });
-      return { offered: conv.skillOffered, notice: conv.messages.at(-1)?.content };
+      const note = conv.messages.at(-1);
+      const card = renderBlock({ type: 'notice', msgs: [note], start: 0 }, conv, false);
+      return { offered: conv.skillOffered, notice: note?.content, retry: card.querySelector('button')?.textContent.trim() };
     });
     assert.equal(failure.offered, undefined);
     assert.match(failure.notice, /não foi salva/);
+    assert.equal(failure.retry, 'Gerar habilidade novamente');
     assert.equal(backend.savedSkills.length, 1);
     assert.equal(attempts.length, 4);
     const legacy = await page.evaluate(() => {
@@ -456,8 +470,17 @@ async function run() {
       return [...card.querySelectorAll('button')].map((button) => button.textContent.trim());
     });
     assert(legacy.includes('Revisar') && !legacy.includes('Ativar'));
+    summaryNeverFinishes = true;
+    const summaryError = await page.evaluate(async () => {
+      try {
+        const options = { withFinish: true };
+        await summarizeSkillChunk({ title: 'Teste', messages: [] }, 'Primeira parte.\nSegunda parte.', 1000, 1200, options);
+        return '';
+      } catch (error) { return error.message; }
+    });
+    assert.match(summaryError, /mesmo após novas tentativas/);
     assert.deepEqual(errors, []);
-    console.log('Habilidades automáticas: etapas intermediárias, recuperação após limite e bloqueio de rascunho incompleto: ok.');
+    console.log('Habilidades automáticas: recuperação de resumos cortados, conclusão sem marcador e validação final: ok.');
   } finally { await browser.close(); }
 }
 
