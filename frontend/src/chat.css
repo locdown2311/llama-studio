@@ -4,4 +4,6 @@
 @source "./ChatHeader.vue";
 @source "./HeaderMenu.vue";
 @source "./ChatComposer.vue";
+@source "./UserBubble.vue";
+@source "./AssistantBubble.vue";
 @custom-variant mobile (@media (max-width: 640px));

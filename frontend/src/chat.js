@@ -1,6 +1,8 @@
-import { createApp, shallowReactive } from 'vue';
+import { createApp, h, render, shallowReactive } from 'vue';
 import ChatHeader from './ChatHeader.vue';
 import ChatComposer from './ChatComposer.vue';
+import AssistantBubble from './AssistantBubble.vue';
+import UserBubble from './UserBubble.vue';
 import './chat.css';
 
 export function mountChatHeader(element, { title, ...props }) {
@@ -34,4 +36,9 @@ export function mountChatComposer(element, { initialSend, ...props }) {
   });
   createApp(ChatComposer, { ...props, state }).mount(element);
   return state;
+}
+
+export function renderMessageBubble(element, view) {
+  const bubble = view && h(view.role === 'user' ? UserBubble : AssistantBubble, view.props);
+  render(bubble, element);
 }

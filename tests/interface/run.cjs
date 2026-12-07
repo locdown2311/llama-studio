@@ -347,6 +347,7 @@ async function run() {
       await page.locator('#send').tap();
       await page.getByRole('button', { name: 'Parar (Esc)', exact: true }).waitFor();
       assert(await page.evaluate(() => cur().messages.some((m) => m.refs?.some((r) => r.name === 'rascunho.txt'))));
+      await page.locator('[data-chat-bubble="user"] .pill-file').getByText('rascunho.txt').waitFor();
       await editor.fill('Esta mensagem fica na fila.');
       await page.getByRole('button', { name: /Pôr na fila/ }).tap();
       assert(await page.evaluate(() => cur().queue.some((item) => item.content === 'Esta mensagem fica na fila.' && !item.now)));
@@ -677,8 +678,86 @@ async function run() {
     await page.waitForFunction(() => !navClosing);
     await page.locator('#browser-btn').click();
     assert.equal(await browserFrame.getAttribute('src'), null);
-    assert.deepEqual(errors, []);
     console.log('Navegador interno: fechar destrói a prévia com áudio, encerra a sessão e reabre em branco: ok.');
+
+    await page.setViewportSize({ width: 390, height: 640 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.evaluate(() => {
+      closeDrawers();
+      setView('chat');
+      const model = cur()?.modelId;
+      const conversation = newConv();
+      conversation.modelId = model;
+      for (let i = 1; i <= 8; i++) {
+        conversation.messages.push(
+          { role: 'user', content: `Pergunta anterior ${i}`, ts: Date.now() },
+          { role: 'assistant', content: (`Resposta anterior ${i}. `).repeat(35), t0: Date.now(), t1: Date.now() },
+        );
+      }
+      renderChat();
+      const fetchStudio = window.fetch;
+      window.fetch = (url, options) => {
+        if (!String(url).includes('/v1/chat/completions')) return fetchStudio(url, options);
+        window.fetch = fetchStudio;
+        return Promise.resolve(new Response(new ReadableStream({ start(controller) { window.testChatStream = controller; } }), {
+          headers: { 'content-type': 'text/event-stream' },
+        }));
+      };
+    });
+
+    const sendChunk = (content, finish = false) => page.evaluate(({ content, finish }) => {
+      const stream = window.testChatStream;
+      const encoder = new TextEncoder();
+      const event = { choices: [{ delta: { content }, finish_reason: finish ? 'stop' : null }] };
+      stream.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+      if (finish) { stream.enqueue(encoder.encode('data: [DONE]\n\n')); stream.close(); delete window.testChatStream; }
+    }, { content, finish });
+    const atEnd = () => page.waitForFunction(() => {
+      const box = $('#messages');
+      return box.scrollHeight - box.clientHeight - box.scrollTop <= 2;
+    });
+
+    await editor.fill('Leia <b>este texto literal</b>.');
+    await page.locator('#send').tap();
+    await page.waitForFunction(() => !!window.testChatStream);
+    const sentBubble = page.locator('[data-chat-bubble="user"] .bubble').last();
+    assert.equal(await sentBubble.innerText(), 'Leia <b>este texto literal</b>.');
+    assert.equal(await sentBubble.locator('b').count(), 0);
+    await sendChunk('Primeiro parágrafo **parcial**.\n\n');
+    const liveAnswer = page.locator('[data-chat-bubble="assistant"] .md').last();
+    const firstParagraph = liveAnswer.locator('p').filter({ hasText: 'Primeiro parágrafo parcial.' });
+    await firstParagraph.waitFor();
+    await firstParagraph.evaluate((el) => { window.testFirstParagraph = el; });
+    assert(await page.evaluate(() => running(cur())));
+    await atEnd();
+
+    await sendChunk('Segundo trecho no fim. '.repeat(25) + '\n\n');
+    await liveAnswer.getByText(/Segundo trecho no fim/).waitFor();
+    assert(await firstParagraph.evaluate((el) => el === window.testFirstParagraph));
+    await atEnd();
+
+    const readPosition = await page.evaluate(async () => {
+      const box = $('#messages');
+      const touch = (clientY) => new Touch({ identifier: 1, target: box, clientX: 100, clientY });
+      box.dispatchEvent(new TouchEvent('touchstart', { touches: [touch(160)] }));
+      box.dispatchEvent(new TouchEvent('touchmove', { touches: [touch(230)] }));
+      box.scrollTop -= 350;
+      await new Promise(requestAnimationFrame);
+      return box.scrollTop;
+    });
+    await page.locator('#to-end.on').waitFor();
+    await sendChunk('Novo conteúdo enquanto leio acima. '.repeat(35) + '\n\n');
+    await liveAnswer.getByText(/Novo conteúdo enquanto leio acima/).waitFor({ state: 'attached' });
+    assert(Math.abs(await page.locator('#messages').evaluate((box) => box.scrollTop) - readPosition) <= 2);
+    await page.locator('#to-end').tap();
+    await atEnd();
+    await sendChunk('Último trecho transmitido.', true);
+    await liveAnswer.getByText('Último trecho transmitido.', { exact: true }).waitFor();
+    await page.waitForFunction(() => !running(cur()));
+    await atEnd();
+    await page.evaluate(() => { delete window.testFirstParagraph; });
+    assert.deepEqual(errors, []);
+    console.log('Balões Vue com streaming fragmentado, leitura acima e retorno ao fim no celular: ok.');
   } finally { await browser.close(); }
 }
 
