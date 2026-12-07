@@ -3103,14 +3103,14 @@ body.conv-empty #chat .composer-wrap { margin-bottom: auto; width: 100%; max-wid
 body.conv-empty .composer { box-shadow: 0 2px 14px rgba(0, 0, 0, .05); border-radius: 16px; }
 .home-extras { display: flex; flex-direction: column; gap: 14px; margin-top: 10px; }
 .home-extras[hidden] { display: none; }
-.home-chips { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; padding: 0 4px; }
+.home-chips { gap: 6px; padding: 0 4px; }
 .home-chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 8px; border: 0; background: transparent; color: var(--text-2); font: inherit; font-size: 12.5px; cursor: pointer; max-width: 260px; }
 .home-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .home-chip svg { width: 14px; height: 14px; flex: none; }
 .home-chip:hover:not(.static) { background: var(--hover); color: var(--text); }
 .home-chip.static { cursor: default; }
-.home-cats-row { display: flex; align-items: center; gap: 4px; margin-top: 18px; }
-.home-cats { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; scroll-snap-type: x proximity; flex: 1; min-width: 0; padding: 2px; }
+.home-cats-row { gap: 4px; margin-top: 18px; }
+.home-cats { gap: 8px; scrollbar-width: none; scroll-snap-type: x proximity; padding: 2px; }
 .home-cats::-webkit-scrollbar { display: none; }
 .home-cat { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 32px; padding: 0 12px; border-radius: 9px; border: 1px solid var(--line); background: var(--card); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; scroll-snap-align: start; }
 .home-cat svg { width: 14px; height: 14px; color: var(--text-2); }
@@ -3121,7 +3121,7 @@ body.conv-empty .composer { box-shadow: 0 2px 14px rgba(0, 0, 0, .05); border-ra
 .home-arrow:hover { background: var(--hover); color: var(--text); }
 .home-arrow svg { width: 14px; height: 14px; transform: rotate(180deg); }
 .home-arrow.right svg { transform: none; }
-.home-examples { display: flex; flex-direction: column; gap: 2px; border: 1px solid var(--line); border-radius: 12px; padding: 6px; background: var(--card); }
+.home-examples { gap: 2px; border: 1px solid var(--line); border-radius: 12px; padding: 6px; background: var(--card); }
 .home-example { display: flex; align-items: center; gap: 8px; text-align: left; padding: 9px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--text-2); font: inherit; font-size: 13.5px; cursor: pointer; }
 .home-example svg { width: 13px; height: 13px; color: var(--muted); flex: none; }
 .home-example:hover { background: var(--hover); color: var(--text); }

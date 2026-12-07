@@ -255,7 +255,12 @@ function initChatComposer() {
       plan: togglePlan,
       options: () => togglePop('#bar-more', updatePickers),
       mic: () => VOICE.on ? stopDictation() : startDictation(),
-      send: () => send(),
+      // Desfocar no pointerdown encolhe a caixa antes de o toque chegar ao botão.
+      holdSend: (event) => { if (document.activeElement === editor()) event.preventDefault(); },
+      send: (event) => {
+        if (document.activeElement === editor()) event.currentTarget.focus({ preventScroll: true });
+        return send();
+      },
     },
   });
   initDictation();
@@ -295,10 +300,7 @@ let menuOpen = null; // { key, build, host }
 let MENU_ICONS = null;
 function menuIcons() { return MENU_ICONS ||= Object.fromEntries(Object.keys(ICONS).map((k) => [k, svg(k)])); }
 function menuHost(key) {
-  if (key !== 'pop-ws-home') return chatComposer;
-  const el = $('#home-ws-host');
-  if (!el) return null;
-  return el._menu ||= window.StudioChat.mountMenuPopover(el, { id: key, icons: menuIcons(), down: true, onClose: closeMenu });
+  return key === 'pop-ws-home' ? chatHome : chatComposer;
 }
 function menuSpec(out) { return Array.isArray(out) ? { blocks: out.filter(Boolean) } : { ...out, blocks: out.blocks.filter(Boolean) }; }
 function closePops() {
@@ -612,7 +614,7 @@ function modelMenu() {
   const want = convModel(cur());
   const effort = THINK_OPTS.find(([value]) => value === thinkOf(cur()))?.[1];
   return { label: L('Modelo'), blocks: [
-    thinkLengthBlock('model', 'pop-model'),
+    thinkLengthBlock('model'),
     { type: 'head', text: L('Modelo desta conversa') },
     { type: 'item', icon: 'brain', label: L('Raciocínio'), sub: effort, chev: true, keep: true, run: () => togglePop('#pop-think', thinkMenu) },
     { type: 'sep' },

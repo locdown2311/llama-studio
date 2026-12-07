@@ -4,6 +4,7 @@
 @source "./ChatHeader.vue";
 @source "./HeaderMenu.vue";
 @source "./ChatComposer.vue";
+@source "./ChatHome.vue";
 @source "./ComposerMenu.vue";
 @source "./MentionMenu.vue";
 @source "./ComposerNotices.vue";
