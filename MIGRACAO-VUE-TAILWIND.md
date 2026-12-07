@@ -80,11 +80,15 @@
 - [x] Diálogo de gerenciamento de pacotes do Isolamento, com busca e progresso reativos.
 - [x] Configurações renderizadas a partir dos modelos Vue, com busca pelos dados dos campos.
 
-## Lote de diálogos · 3.3.83
+## Lote integrado no PR #82 · 3.3.83
 
 - [x] Gerenciadores e editores de etiquetas e prompts, incluindo preenchimento de variáveis por teclado.
 - [x] Formulários de nova meta, conectores MCP e regras de pastas em Vue, com rascunhos preservados ao trocar o tipo de conector.
 - [x] Nome e ações dos conectores em duas linhas em telas estreitas.
+
+## Lote de projetos · 3.3.84
+
+- [x] Edição de projetos, fontes da base de conhecimento, manual e cartões do caderno em Vue.
 
 ## Pendências das demais telas
 

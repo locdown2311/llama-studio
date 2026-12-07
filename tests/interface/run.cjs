@@ -100,6 +100,7 @@ function testBackend() {
         case '/api/limit-status': return { limited: true, max: 40, used: 12 };
         case '/api/ws/list': return { items: this.workspaceDirectories?.[query.get('path')] ?? [{ name: 'relatorio.md', rel: 'relatorio.md', path: 'C:/teste/relatorio.md', size: 12 }] };
         case '/api/notebook': return { cards: this.notebookCards, migrated: true };
+        case '/api/stat': return { exists: true, dir: true, path: request.path };
         case '/api/artifacts': return { artifacts: this.artifacts };
         case '/api/artifacts/rename':
           this.artifacts.find(({ id }) => id === request.id).title = request.title;
@@ -202,7 +203,7 @@ async function run() {
         const hasJson = pathname.startsWith('/api/publicar/') || [
           '/api/ws/git/action', '/api/ws/import-file', '/api/skills/save', '/api/mcp/hide', '/api/artifacts/rename', '/api/llama/config',
           '/api/videos/captions-save',
-          '/api/backup/settings', '/api/sandbox/settings', '/api/config', '/api/mcp/upsert',
+          '/api/backup/settings', '/api/sandbox/settings', '/api/config', '/api/mcp/upsert', '/api/stat',
         ].includes(pathname);
         const response = backend.response(pathname, searchParams, hasJson ? route.request().postDataJSON() : undefined);
         if (/\/(llama|engines|models|hf)/.test(pathname)) setupTrace.push([pathname, response]);
@@ -1806,6 +1807,31 @@ async function run() {
     await dialog.getByRole('button', { name: 'Salvar', exact: true }).tap();
     await dialog.waitFor({ state: 'hidden' });
     assert.deepEqual(backend.captionEdits, [{ from: 1, to: 2, text: 'Trecho corrigido' }]);
+    await page.evaluate(() => { setView('chat'); editProject(null); });
+    await dialog.getByLabel('Nome', { exact: true }).fill('Projeto Vue');
+    await dialog.getByLabel('Pasta do projeto', { exact: true }).fill('C:/teste/projeto-vue');
+    await dialog.getByRole('checkbox', { name: 'Ligar a base de conhecimento', exact: true }).check();
+    await dialog.getByRole('button', { name: 'Adicionar link', exact: true }).tap();
+    const source = dialog.getByRole('textbox', { name: 'Adicionar link', exact: true });
+    await source.fill('https://projeto.teste/guia');
+    await source.press('Enter');
+    await dialog.getByText('https://projeto.teste/guia', { exact: true }).waitFor();
+    await dialog.getByRole('button', { name: 'Criar projeto', exact: true }).tap();
+    await dialog.waitFor({ state: 'hidden' });
+    assert.deepEqual(await page.evaluate(() => S.projects.find((project) => project.name === 'Projeto Vue').kb.paths), ['https://projeto.teste/guia']);
+    await page.evaluate(() => manualDialog(cur()));
+    await dialog.getByRole('textbox', { name: 'Novo item', exact: true }).fill('Instrução salva pelo Vue');
+    await dialog.getByRole('button', { name: 'Adicionar', exact: true }).tap();
+    const instruction = dialog.getByRole('textbox', { name: /Editar item de Como rodar/ });
+    assert.equal(await instruction.inputValue(), 'Instrução salva pelo Vue');
+    await dialog.getByRole('button', { name: 'Fixar', exact: true }).tap();
+    assert.equal(await dialog.getByRole('button', { name: 'Fixar', exact: true }).getAttribute('aria-pressed'), 'false');
+    await dialog.getByRole('button', { name: 'Fechar', exact: true }).last().tap();
+    await page.evaluate(() => editCard(cur(), null));
+    await dialog.getByLabel('Título', { exact: true }).fill('Nota no caderno em Vue');
+    await dialog.getByRole('button', { name: 'Salvar', exact: true }).tap();
+    await dialog.waitFor({ state: 'hidden' });
+    assert(await page.evaluate(async () => (await nbLoad(nbKey(cur()), cur())).cards.some((card) => card.title === 'Nota no caderno em Vue')));
     assert.deepEqual(errors, []);
     console.log('Vídeos em Vue: prévia preservada durante render, rascunho e seleção de mídia: ok.');
   } finally { await browser.close(); }

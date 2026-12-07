@@ -84,3 +84,6 @@
 @source './SandboxPackages.vue';
 @source './DialogForm.vue';
 @source './DialogList.vue';
+@source './ProjectEditor.vue';
+@source './ProjectKnowledge.vue';
+@source './ProjectManual.vue';

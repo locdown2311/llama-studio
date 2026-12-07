@@ -27,74 +27,44 @@ async function runSearchKnowledge(tctx, args) {
   return { content: L('{0} trecho(s) da base de conhecimento para "{1}":\n\n', r.hits.length, query) + out.join('\n\n---\n\n') + tr };
 }
 
-/** Parte "Base de conhecimento" do formulário do projeto. Devolve o elemento e um leitor do estado. */
-function kbEditor(p) {
-  const st = { on: !!p?.kb?.on, dir: p?.kb?.dir !== false, paths: [...(p?.kb?.paths || [])] };
-  const box = h('div.kb-ed');
-  const info = h('div.kb-info.small.muted');
-  const draw = () => {
-    box.innerHTML = '';
-    const sw = h('input', { type: 'checkbox', checked: st.on });
-    sw.addEventListener('change', () => { st.on = sw.checked; draw(); });
-    box.append(h('label.kb-on', null, sw, h('span', null, L('Ligar a base de conhecimento'))),
-      h('small.muted', null, L('O modelo procura nos documentos das fontes abaixo e cita de onde tirou: texto, Markdown, código, HTML, Word, PDF, áudio e vídeo (transcritos pelo Whisper) e links (sites, repositórios do GitHub e vídeos do YouTube). O índice se atualiza sozinho quando os arquivos mudam.')));
-    if (!st.on) return;
-    const dirSw = h('input', { type: 'checkbox', checked: st.dir });
-    dirSw.addEventListener('change', () => { st.dir = dirSw.checked; });
-    box.append(h('label.kb-src', null, dirSw, h('span', null, L('A pasta do projeto'))));
-    for (const x of st.paths) {
-      const web = /^https?:\/\//i.test(x);
-      box.append(h('div.kb-src', null, ic(web ? 'globe' : 'file'), h('span.mono', { title: x }, x),
-        h('button.icon-btn.sm', { type: 'button', title: L('Remover'), 'aria-label': L('Remover'), html: svg('x'), onclick: () => { st.paths = st.paths.filter((y) => y !== x); draw(); } })));
-    }
-    box.append(h('div.kb-actions', null,
-      h('button.btn.sm', { type: 'button', onclick: async () => {
-        const r = await pickPath({ title: L('Pasta ou arquivo da base'), mode: 'any', start: st.paths.at(-1) || p?.dir || S.info.workspace });
-        if (r && !st.paths.includes(r)) { st.paths.push(r); draw(); }
-      } }, ic('plus'), L('Adicionar pasta ou arquivo')),
-      h('button.btn.sm', { type: 'button', onclick: () => {
-        const inp = h('input.input', { placeholder: L('https://... (site, github.com/dono/repo ou vídeo do YouTube)') });
-        const add = () => {
-          const v = inp.value.trim();
-          if (!/^https?:\/\/\S+\.\S+/i.test(v)) { toast(L('Cole um link começando com https://'), 'err'); return; }
-          if (!st.paths.includes(v)) st.paths.push(v);
-          draw();
-          if (p?.id) kbIndexNow(p.id, read(), info);
-        };
-        inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
-        const row = h('div.kb-link', null, inp, h('button.btn.sm.primary', { type: 'button', onclick: add }, L('Adicionar')));
-        box.querySelector('.kb-link')?.remove();
-        box.querySelector('.kb-actions').after(row);
-        inp.focus();
-      } }, ic('globe'), L('Adicionar link')),
-      p?.id ? h('button.btn.sm', { type: 'button', onclick: () => kbIndexNow(p.id, read(), info, false, true) }, ic('refresh'), L('Indexar agora')) : null),
-    info);
+function knowledgeProjectSettings(p) {
+  return {
+    labels: {
+      title: L('Base de conhecimento'), enable: L('Ligar a base de conhecimento'), projectFolder: L('A pasta do projeto'),
+      hint: L('O modelo procura nos documentos das fontes abaixo e cita de onde tirou: texto, Markdown, código, HTML, Word, PDF, áudio e vídeo (transcritos pelo Whisper) e links (sites, repositórios do GitHub e vídeos do YouTube). O índice se atualiza sozinho quando os arquivos mudam.'),
+      remove: L('Remover'), pick: L('Adicionar pasta ou arquivo'), link: L('Adicionar link'), index: L('Indexar agora'), add: L('Adicionar'),
+      linkExample: L('https://... (site, github.com/dono/repo ou vídeo do YouTube)'),
+      checking: L('Conferindo o índice...'), indexing: L('Indexando... (links e PDFs grandes podem levar um tempo)'),
+    },
+    icons: { web: svg('globe'), file: svg('file'), remove: svg('x'), add: svg('plus'), refresh: svg('refresh') },
+    pick: (draft) => pickPath({ title: L('Pasta ou arquivo da base'), mode: 'any', start: draft.kb.paths.at(-1) || draft.dir || S.info.workspace }),
+    invalid: () => toast(L('Cole um link começando com https://'), 'err'),
+    error: (error) => toast(error.message, 'err'),
+    index: p ? (draft, force) => knowledgeStatus(p.id, draft, force) : null,
   };
-  const read = () => ({ on: st.on, dir: st.dir, paths: st.paths });
-  draw();
-  if (p?.kb?.on) kbIndexNow(p.id, read(), info, true);
-  return { el: box, read };
 }
 
-async function kbIndexNow(id, kb, info, quiet, force) {
-  const sources = kbSources({ dir: S.projects.find((x) => x.id === id)?.dir, kb });
-  if (!sources.length) { info.textContent = L('Nenhuma fonte escolhida.'); return; }
-  info.textContent = quiet ? L('Conferindo o índice...') : L('Indexando... (links e PDFs grandes podem levar um tempo)');
-  try {
-    const r = await api('/api/kb/status', { id, sources, force: !!force });
-    info.textContent = (r.chars >= 1000 ? L('{0} documento(s), {1} trechos (~{2} mil caracteres).', r.files, r.chunks, Math.round(r.chars / 1000)) : L('{0} documento(s), {1} trechos.', r.files, r.chunks))
-      + (r.changed ? ' ' + L('{0} lido(s) agora.', r.changed) : '')
-      + (r.errors.length ? ' ' + L('{0} ficaram de fora (ex.: {1}: {2}).', r.errors.length, basename(r.errors[0].path), r.errors[0].error) : '')
-      + (r.missing.length ? ' ' + L('Não achei: {0}.', r.missing.join(', ')) : '')
-      + (r.capped ? ' ' + L('Parou em 6000 arquivos: escolha pastas mais específicas.') : '')
-      + (r.transcribing ? ' ' + L('Transcrevendo {0} gravação(ões){1}: elas entram na base quando terminar.', r.transcribing, r.media?.current ? ` (${r.media.current})` : '') : '');
-    for (const w of r.web || []) {
-      info.append(h('div.kb-web' + (w.error ? '.err' : ''), null, ic(w.kind === 'youtube' ? 'play' in ICONS ? 'play' : 'globe' : 'globe'),
-        h('span', null, w.error ? L('{0}: {1}', w.url, w.error) : L('{0}: {1} arquivo(s){2}', w.title || w.url, w.files, w.kind === 'site' ? L(' (páginas do site)') : w.kind === 'github' ? L(' (do repositório)') : L(' (transcrição)')))));
-    }
-    // transcrição em andamento: confere de novo daqui a pouco
-    if (r.transcribing && info.isConnected) setTimeout(() => { if (info.isConnected) kbIndexNow(id, kb, info, true); }, 15000);
-  } catch (e) { info.textContent = e.message; }
+async function knowledgeStatus(id, project, force) {
+  const sources = kbSources(project);
+  if (!sources.length) return { text: L('Nenhuma fonte escolhida.') };
+  const result = await api('/api/kb/status', { id, sources, force: !!force });
+  const errors = result.errors || [], missing = result.missing || [];
+  const text = [
+    result.chars >= 1000 ? L('{0} documento(s), {1} trechos (~{2} mil caracteres).', result.files, result.chunks, Math.round(result.chars / 1000)) : L('{0} documento(s), {1} trechos.', result.files, result.chunks),
+    result.changed ? L('{0} lido(s) agora.', result.changed) : '',
+    errors.length ? L('{0} ficaram de fora (ex.: {1}: {2}).', errors.length, basename(errors[0].path), errors[0].error) : '',
+    missing.length ? L('Não achei: {0}.', missing.join(', ')) : '',
+    result.capped ? L('Parou em 6000 arquivos: escolha pastas mais específicas.') : '',
+    result.transcribing ? L('Transcrevendo {0} gravação(ões){1}: elas entram na base quando terminar.', result.transcribing, result.media?.current ? ' (' + result.media.current + ')' : '') : '',
+  ].filter(Boolean).join(' ');
+  return {
+    text, poll: !!result.transcribing,
+    links: (result.web || []).map((source) => ({
+      url: source.url, error: source.error, icon: svg(source.kind === 'youtube' && 'play' in ICONS ? 'play' : 'globe'),
+      text: source.error ? L('{0}: {1}', source.url, source.error) : L('{0}: {1} arquivo(s){2}', source.title || source.url, source.files,
+        source.kind === 'site' ? L(' (páginas do site)') : source.kind === 'github' ? L(' (do repositório)') : L(' (transcrição)')),
+    })),
+  };
 }
 
 /* ============================================================ conversas do projeto falando entre si

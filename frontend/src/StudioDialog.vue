@@ -7,9 +7,11 @@ import ScheduleEditor from './ScheduleEditor.vue';
 import SandboxPackages from './SandboxPackages.vue';
 import DialogForm from './DialogForm.vue';
 import DialogList from './DialogList.vue';
+import ProjectEditor from './ProjectEditor.vue';
+import ProjectManual from './ProjectManual.vue';
 
 defineProps({ model: { type: Object, required: true }, state: { type: Object, required: true } });
-const editors = { persona: PersonaEditor, captions: CaptionEditor, post: PostEditor, schedule: ScheduleEditor, packages: SandboxPackages, form: DialogForm, list: DialogList };
+const editors = { persona: PersonaEditor, captions: CaptionEditor, post: PostEditor, schedule: ScheduleEditor, packages: SandboxPackages, form: DialogForm, list: DialogList, project: ProjectEditor, manual: ProjectManual };
 </script>
 
 <template>

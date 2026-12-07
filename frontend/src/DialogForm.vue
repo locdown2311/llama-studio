@@ -43,6 +43,12 @@ async function runAction(field) {
   catch (error) { props.model.error(error); }
   finally { fieldPending.value = ''; }
 }
+
+async function open(action) {
+  props.close();
+  try { await action.run(); } catch (error) { props.model.error(error); }
+}
+
 </script>
 
 <template>
@@ -72,8 +78,9 @@ async function runAction(field) {
             <option v-for="[value, title] in field.options" :key="value" :value="value">{{ title }}</option>
           </select>
           <div v-else class="tw:flex tw:gap-2">
-            <input :id="`${id}-${field.key}`" class="input tw:min-w-0 tw:flex-1" :class="field.class" :type="field.type || 'text'" v-bind="field.attrs"
+            <input :id="`${id}-${field.key}`" class="input tw:min-w-0 tw:flex-1" :class="field.class" :type="field.type || 'text'" v-bind="field.attrs" :list="field.suggestions ? `${id}-${field.key}-choices` : undefined"
               :value="values[field.key] ?? ''" :disabled="pending" @input="update(field, $event.target.value)">
+            <datalist v-if="field.suggestions" :id="`${id}-${field.key}-choices`"><option v-for="choice in field.suggestions" :key="choice" :value="choice"></option></datalist>
             <button v-if="field.action" class="btn" type="button" :disabled="pending || !!fieldPending" @click="runAction(field)">{{ field.action.label }}</button>
           </div>
           <div v-if="field.type === 'textarea' && field.action">
@@ -88,6 +95,9 @@ async function runAction(field) {
     </form>
   </div>
   <footer class="modal-foot tw:shrink-0">
+    <button v-for="action in model.actions" :key="action.label" class="btn" type="button" :title="action.hint" :disabled="pending" @click="open(action)">
+      <span v-if="action.icon" class="tw:contents" v-html="action.icon"></span>{{ action.label }}
+    </button>
     <button class="btn" type="button" @click="close">{{ model.cancel }}</button>
     <button class="btn primary" type="submit" :form="id" :disabled="pending || !!fieldPending">
       <span v-if="model.icon" class="tw:contents" v-html="model.icon"></span>{{ typeof model.submit === 'function' ? model.submit(values) : model.submit }}

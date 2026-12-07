@@ -112,34 +112,48 @@ function manualAfterGoal(conv) {
 function manualDialog(conv) {
   const key = pbKey(conv || cur());
   if (!key) { toast(L('Abra uma pasta de projeto primeiro.'), 'err'); return; }
-  const body = h('div.pb');
-  const draw = () => {
-    const pb = pbGet(key);
-    body.replaceChildren(
-      h('p.muted.small', null, L('O agente lê este manual no começo de cada conversa deste projeto. Ele cresce sozinho depois de tarefas e metas (pequenas correções, nunca reescrito de uma vez) e quando o studio estuda o projeto com o PC parado. Itens fixados não são mudados por ele.')),
-      ...Object.entries(PB_SECS).map(([k, label]) => {
-        const its = pb.items.filter((x) => x.sec === k);
-        return h('div.pb-sec', null, h('div.tool-sec-label', null, L(label), h('span.proc-n', null, String(its.length))),
-          its.length ? its.map((x) => h('div.pb-item', null,
-            h('span.pb-text', { contenteditable: 'true', spellcheck: 'false', onblur: (e) => { const t = e.target.textContent.trim(); const p2 = pbGet(key); const it = p2.items.find((y) => y.id === x.id); if (it && t && t !== it.text) { it.text = t; it.at = Date.now(); pbPut(key, p2); } } }, x.text),
-            h('button.icon-btn.sm' + (x.pinned ? '.on' : ''), { title: x.pinned ? L('Fixado: o studio não muda') : L('Fixar'), onclick: () => { const p2 = pbGet(key); const it = p2.items.find((y) => y.id === x.id); if (it) { it.pinned = !it.pinned; pbPut(key, p2); draw(); } } }, ic('pin')),
-            h('button.icon-btn.sm', { title: L('Apagar'), onclick: () => { const p2 = pbGet(key); p2.items = p2.items.filter((y) => y.id !== x.id); pbPut(key, p2); draw(); } }, ic('x'))))
-            : h('div.muted.small', null, '—'));
-      }),
-      (() => {
-        const sec = h('select.input', { style: { maxWidth: '190px' } }, ...Object.entries(PB_SECS).map(([k, l]) => h('option', { value: k }, L(l))));
-        const inp = h('input.input', { placeholder: L('Novo item, ex.: o build é .\\build.ps1, não cargo build') });
-        const add = () => { const t = inp.value.trim(); if (!t) return; const p2 = pbGet(key); p2.items.push({ id: Math.random().toString(36).slice(2, 6), sec: sec.value, text: t, at: Date.now(), pinned: true, src: L('você') }); pbPut(key, p2); draw(); };
-        inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') add(); });
-        return h('div.pb-add', null, sec, inp, h('button.btn', { type: 'button', onclick: add }, L('Adicionar')));
-      })(),
-      h('p.muted.small', null, pb.studied ? L('Último estudo do projeto: {0}', fmtStamp(pb.studied)) : L('O projeto ainda não foi estudado.')));
+  const sections = Object.entries(PB_SECS).map(([id, label]) => [id, L(label)]);
+  const state = window.StudioChat.settingsItem({ groups: [], lastStudy: '' });
+  const refresh = () => {
+    const manual = pbGet(key);
+    state.groups = sections.map(([id, title]) => ({ id, title, items: manual.items.filter((entry) => entry.sec === id) }));
+    state.lastStudy = manual.studied ? L('Último estudo do projeto: {0}', fmtStamp(manual.studied)) : L('O projeto ainda não foi estudado.');
   };
-  draw();
-  const m = modal({ title: L('Manual do projeto'), wide: true, body, foot: [
-    h('button.btn', { type: 'button', onclick: async () => { m.close(); await studyProject(conv || cur(), true); } }, ic('search'), L('Estudar o projeto agora')),
-    h('button.btn.primary', { type: 'button', onclick: () => m.close() }, L('Fechar')),
-  ] });
+  const change = (update) => {
+    const manual = pbGet(key);
+    update(manual);
+    pbPut(key, manual);
+    refresh();
+  };
+  refresh();
+  modal({
+    title: L('Manual do projeto'), wide: true,
+    editor: {
+      type: 'manual', state, sections,
+      labels: {
+        description: L('O agente lê este manual no começo de cada conversa deste projeto. Ele cresce sozinho depois de tarefas e metas (pequenas correções, nunca reescrito de uma vez) e quando o studio estuda o projeto com o PC parado. Itens fixados não são mudados por ele.'),
+        edit: (section) => L('Editar item de {0}', section), section: L('Seção'), newItem: L('Novo item'),
+        example: L('Novo item, ex.: o build é .\\build.ps1, não cargo build'),
+        pin: L('Fixar'), pinned: L('Fixado: o studio não muda'), remove: L('Apagar'),
+        add: L('Adicionar'), study: L('Estudar o projeto agora'), close: L('Fechar'),
+      },
+      icons: { study: svg('search'), pin: svg('pin'), remove: svg('x') },
+      add(sec, text) { change((manual) => manual.items.push({ id: uid(), sec, text, at: Date.now(), pinned: true, src: L('você') })); },
+      edit(id, input) {
+        const manual = pbGet(key), entry = manual.items.find((item) => item.id === id);
+        if (!entry) return;
+        const text = input.value.trim();
+        input.value = text || entry.text;
+        if (!text || entry.text === text) return;
+        Object.assign(entry, { text, at: Date.now() });
+        pbPut(key, manual);
+        refresh();
+      },
+      toggle(id) { change((manual) => { const entry = manual.items.find((item) => item.id === id); if (entry) entry.pinned = !entry.pinned; }); },
+      remove(id) { change((manual) => { manual.items = manual.items.filter((entry) => entry.id !== id); }); },
+      study: () => studyProject(conv || cur(), true),
+    },
+  });
 }
 
 /* ---------------------------------------------------------------- estudo com o PC parado */
