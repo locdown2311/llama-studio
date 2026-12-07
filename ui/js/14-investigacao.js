@@ -174,75 +174,85 @@ async function testCard(conv, card) {
 /* ------------------------------------------------------------ assinaturas de funções */
 // Montadas e procuradas pelo servidor, sem o modelo: zero tokens.
 function binKey(conv) { return 'nbBin:' + nbKey(conv); }
-async function sigDialog(conv, card) {
-  const file = h('input.input.mono', { value: card.module || store.get(binKey(conv), ''), placeholder: L('C:\\\\caminho\\\\programa.exe ou .dll') });
-  const addr = h('input.input.mono', { value: card.addr || '' });
-  const base = h('input.input.mono', { placeholder: L('só se o x64dbg carregou em outra base (ASLR)') });
-  const len = h('input.input', { value: '48', inputmode: 'numeric' });
-  const out = h('div.sig-out');
-  let made = null;
-  const gen = async () => {
-    out.innerHTML = ''; made = null;
-    try {
-      const r = await api('/api/sig/make', { file: file.value.trim().replace(/^"|"$/g, ''), addr: addr.value, base: base.value, len: Number(len.value) || 48, ws: wsOf(conv) });
-      made = r;
-      out.append(h('code.sig-pat', null, r.pattern),
-        h('small', null, L('RVA {0} · base preferida {1} · {2} bits · ', r.rva, r.imageBase, r.is64 ? '64' : '32'), r.unique ? h('b.ok', null, L('única no binário')) : h('b.warn', null, L('aparece {0}× no binário; aumente o tamanho', r.hits))));
-      saveBtn.disabled = !r.unique;
-    } catch (e) { out.append(h('div.chg-note', null, e.message)); saveBtn.disabled = true; }
-  };
-  const saveBtn = h('button.btn.primary', { disabled: true, onclick: async () => {
-    if (!made) return;
-    const all = (await api('/api/sig', {})).sigs || [];
-    all.push({ id: uid(), name: card.title, kind: card.kind || L('função'), note: clipText(card.text || '', 300), pattern: made.pattern, is64: made.is64, from: basename(file.value.trim()), rva: made.rva, at: Date.now() });
-    await api('/api/sig/save', { sigs: all });
-    store.set(binKey(conv), file.value.trim());
-    card.module = file.value.trim(); card.sig = true; await nbSave(nbKey(conv));
-    m.close(); toast(L('Assinatura salva ({0} no total)', all.length));
-  } }, L('Salvar assinatura'));
-  const m = modal({ title: L('Assinatura de "{0}"', card.title), wide: true, body: h('div.form', null,
-    h('p.muted', { style: { margin: 0 } }, L('Os primeiros bytes da função, com curingas onde o código muda entre versões (chamadas, saltos e endereços). Depois o studio reconhece a função em outros binários, sem o modelo.')),
-    h('div.field', null, h('label', null, L('Binário (exe ou dll)')), h('div', { style: { display: 'flex', gap: '8px' } }, file, h('button.btn', { type: 'button', onclick: async () => { const p = await pickPath({ title: L('Escolher o binário'), mode: 'file', start: file.value ? file.value.replace(/[\\/][^\\/]*$/, '') : S.info.home }); if (p) { file.value = p; gen(); } } }, L('Procurar')))),
-    h('div.row', null, h('div.field', null, h('label', null, L('Endereço')), addr), h('div.field', null, h('label', null, L('Base do módulo')), base), h('div.field', null, h('label', null, L('Bytes')), len)),
-    out),
-  foot: [h('button.btn', { onclick: gen }, L('Gerar')), h('button.btn', { onclick: () => m.close() }, L('Cancelar')), saveBtn] });
-  if (file.value) gen();
+function sigDialog(conv, card) {
+  modal({ title: L('Assinatura de "{0}"', card.title), wide: true, editor: {
+    type: 'signatureEditor',
+    values: { file: card.module || store.get(binKey(conv), ''), addr: card.addr || '', base: '', len: '48' },
+    fields: [
+      { key: 'addr', label: L('Endereço') },
+      { key: 'base', label: L('Base do módulo'), placeholder: L('só se o x64dbg carregou em outra base (ASLR)') },
+      { key: 'len', label: L('Bytes'), inputmode: 'numeric' },
+    ],
+    labels: {
+      description: L('Os primeiros bytes da função, com curingas onde o código muda entre versões (chamadas, saltos e endereços). Depois o studio reconhece a função em outros binários, sem o modelo.'),
+      file: L('Binário (exe ou dll)'), filePlaceholder: L('C:\\caminho\\programa.exe ou .dll'), browse: L('Procurar'),
+      metadata: (r) => L('RVA {0} · base preferida {1} · {2} bits · ', r.rva, r.imageBase, r.is64 ? '64' : '32'),
+      uniqueness: (r) => r.unique ? L('única no binário') : L('aparece {0}× no binário; aumente o tamanho', r.hits),
+      generating: L('Gerando...'), generate: L('Gerar'), cancel: L('Cancelar'), save: L('Salvar assinatura'),
+    },
+    pick: (file) => pickPath({ title: L('Escolher o binário'), mode: 'file', start: file ? file.replace(/[\\/][^\\/]*$/, '') : S.info.home }),
+    generate: ({ file, addr, base, len }, signal) => api('/api/sig/make', {
+      file: file.trim().replace(/^"|"$/g, ''), addr, base, len: Number(len) || 48, ws: wsOf(conv),
+    }, { signal }),
+    async save(path, signature) {
+      const file = path.trim().replace(/^"|"$/g, '');
+      const all = (await api('/api/sig', {})).sigs || [];
+      all.push({ id: uid(), name: card.title, kind: card.kind || L('função'), note: clipText(card.text || '', 300),
+        pattern: signature.pattern, is64: signature.is64, from: basename(file), rva: signature.rva, at: Date.now() });
+      await api('/api/sig/save', { sigs: all });
+      store.set(binKey(conv), file);
+      card.module = file; card.sig = true;
+      await nbSave(nbKey(conv));
+      toast(L('Assinatura salva ({0} no total)', all.length));
+    },
+  } });
 }
+
 async function sigScan(conv) {
-  const p = await pickPath({ title: L('Procurar assinaturas em qual binário?'), mode: 'file', start: store.get(binKey(conv), '').replace(/[\\/][^\\/]*$/, '') || S.info.home });
-  if (!p) return;
-  let r;
-  try { r = await api('/api/sig/scan', { file: p, ws: wsOf(conv) }); } catch (e) { toast(e.message, 'err'); return; }
-  if (!r.total) { toast(L('Nenhuma assinatura salva ainda. Crie pelo cartão de uma função (botão Criar assinatura).')); return; }
-  const key = nbKey(conv); const nb = await nbLoad(key, conv);
-  const addCard = (x) => {
-    if (x.hits.length !== 1) return false;
-    const va = x.hits[0].va;
-    if (nb.cards.some((c) => (c.addr || '').toLowerCase() === va.toLowerCase())) return false;
-    nb.cards.push({ id: nb.next++, title: x.name, kind: x.kind || L('função'), addr: va, status: 'hipótese', module: p, text: L('Reconhecida por assinatura (vinda de {0}).{1}', x.from || L('outro binário'), x.note ? '\n' + x.note : ''), at: Date.now(), conv: conv.id });
-    return true;
-  };
-  const list = h('div.sig-list', null, r.matches.length ? r.matches.map((x) => h('div.sig-row', null,
-    h('div', null, h('b', null, x.name), h('small.muted', null, L(' · {0} · de {1}', x.kind || L('função'), x.from || '?'))),
-    h('code', null, x.hits.length === 1 ? x.hits[0].va : L('{0} lugares', x.hits.length)),
-    h('button.btn.sm', { disabled: x.hits.length !== 1, onclick: async (e) => { if (addCard(x)) { await nbSave(key); e.currentTarget.textContent = L('Criado'); } e.currentTarget.disabled = true; } }, L('Criar cartão')))) : h('p.muted', null, L('Nenhuma assinatura encontrada neste binário.')));
-  const m = modal({ title: L('Assinaturas em {0}', basename(p)), wide: true, body: h('div.form', null,
-    h('p.muted', { style: { margin: 0 } }, L('{0} de {1} assinaturas encontradas · base {2} · {3} bits. Endereços na base preferida do binário.', r.matches.length, r.total, r.imageBase, r.is64 ? '64' : '32')), list),
-  foot: [r.matches.some((x) => x.hits.length === 1) ? h('button.btn', { onclick: async () => { let n = 0; for (const x of r.matches) if (addCard(x)) n++; await nbSave(key); toast(L('{0} cartões criados', n)); m.close(); } }, L('Criar todos')) : null, h('button.btn.primary', { onclick: () => m.close() }, L('Fechar'))] });
+  const file = await pickPath({ title: L('Procurar assinaturas em qual binário?'), mode: 'file',
+    start: store.get(binKey(conv), '').replace(/[\\/][^\\/]*$/, '') || S.info.home });
+  if (!file) return;
+  let scan;
+  try { scan = await api('/api/sig/scan', { file, ws: wsOf(conv) }); }
+  catch (error) { toast(error.message, 'err'); return; }
+  if (!scan.total) { toast(L('Nenhuma assinatura salva ainda. Crie pelo cartão de uma função (botão Criar assinatura).')); return; }
+  const key = nbKey(conv);
+  const notebook = await nbLoad(key, conv);
+  const entries = (scan.matches || []).map((match, index) => ({
+    id: index, title: match.name, subtitle: L(' · {0} · de {1}', match.kind || L('função'), match.from || '?'),
+    code: match.hits.length === 1 ? match.hits[0].va : L('{0} lugares', match.hits.length), unique: match.hits.length === 1, match,
+  }));
+  modal({ title: L('Assinaturas em {0}', basename(file)), wide: true, editor: {
+    type: 'signatureList', entries,
+    summary: L('{0} de {1} assinaturas encontradas · base {2} · {3} bits. Endereços na base preferida do binário.', entries.length, scan.total, scan.imageBase, scan.is64 ? '64' : '32'),
+    empty: L('Nenhuma assinatura encontrada neste binário.'), createLabel: L('Criar cartão'), createdLabel: L('Criado'),
+    createAll: L('Criar todos'), closeLabel: L('Fechar'), created: (count) => toast(L('{0} cartões criados', count)),
+    async create(items) {
+      let count = 0;
+      for (const { match, unique } of items) {
+        if (!unique) continue;
+        const addr = match.hits[0].va;
+        if (notebook.cards.some((card) => (card.addr || '').toLowerCase() === addr.toLowerCase())) continue;
+        notebook.cards.push({ id: notebook.next++, title: match.name, kind: match.kind || L('função'), addr, status: 'hipótese', module: file,
+          text: L('Reconhecida por assinatura (vinda de {0}).{1}', match.from || L('outro binário'), match.note ? '\n' + match.note : ''), at: Date.now(), conv: conv.id });
+        count++;
+      }
+      await nbSave(key);
+      return count;
+    },
+  } });
 }
+
 async function sigManage() {
-  const r = await api('/api/sig', {});
-  let sigs = r.sigs || [];
-  const list = h('div.sig-list');
-  const draw = () => {
-    list.innerHTML = '';
-    if (!sigs.length) list.append(h('p.muted', null, L('Nenhuma assinatura salva.')));
-    for (const x of sigs) list.append(h('div.sig-row', null,
-      h('div', null, h('b', null, x.name), h('small.muted', null, L(' · de {0} {1}', x.from || '?', x.rva || '')), h('code.sig-pat.sm', null, x.pattern)),
-      h('button.icon-btn.sm', { title: L('Apagar'), 'aria-label': L('Apagar'), html: svg('trash'), onclick: async () => { sigs = sigs.filter((y) => y !== x); await api('/api/sig/save', { sigs }); draw(); } })));
-  };
-  draw();
-  const m = modal({ title: L('Assinaturas salvas'), wide: true, body: list, foot: [h('button.btn.primary', { onclick: () => m.close() }, L('Fechar'))] });
+  try {
+    const { sigs = [] } = await api('/api/sig', {});
+    modal({ title: L('Assinaturas salvas'), wide: true, editor: {
+      type: 'signatureList',
+      entries: sigs.map((item, index) => ({ id: item.id || index, title: item.name, subtitle: L(' · de {0} {1}', item.from || '?', item.rva || ''), code: item.pattern, item })),
+      empty: L('Nenhuma assinatura salva.'), removeLabel: L('Apagar'), removeIcon: svg('trash'), closeLabel: L('Fechar'),
+      remove: (entries) => api('/api/sig/save', { sigs: entries.map(({ item }) => item) }),
+    } });
+  } catch (error) { toast(error.message, 'err'); }
 }
 
 let notebookRequest = 0;

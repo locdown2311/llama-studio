@@ -123,20 +123,25 @@
 - [x] Migrar a busca no Hugging Face, a seleção de arquivos e projetor de visão, e a configuração do token.
 - [x] Migrar o benchmark com progresso, cancelamento e resultados, e os diálogos de atualização e reinício.
 
-## Lote de diálogos de Plugins · 3.3.92
+## Lote integrado no PR #92 · 3.3.92
 
 - [x] Migrar o catálogo com filtro, estados de carregamento e instalação, e atualização da lista de plugins instalados.
 - [x] Migrar a confirmação de permissões e reutilizar a exibição de comandos na página de Plugins.
 
-## Lote de diálogos da Coordenação · 3.3.93
+## Lote integrado no PR #93 · 3.3.93
 
 - [x] Migrar a criação de coordenações, incluindo modelo, limite de rodadas, execução e aprovação.
 - [x] Migrar os detalhes das tarefas, mantendo rascunhos, seções abertas e rolagem durante a atualização de passos.
 - [x] Migrar a revisão de mudanças pendentes, com carregamento e nova tentativa por tarefa.
 
+## Lote de diálogos de análise · 3.3.94
+
+- [x] Migrar as sugestões de regras, o progresso da criação de habilidades e o mapa da pasta.
+- [x] Migrar a criação, busca e gerenciamento de assinaturas no Caderno.
+- [x] Migrar o placar, as estatísticas de modelos e o teste de paralelo das APIs com resultados progressivos.
+
 ## Pendências das demais telas
 
-- [ ] Migrar os diálogos de aprendizado, investigação, assinaturas e comparação de modelos.
 - [ ] Migrar as prévias de anexos e páginas, a revisão de ramificações e a saída de processos. Integrar os componentes de histórico, artefatos e modelos de robôs diretamente aos diálogos Vue.
 
 ## Fechamento

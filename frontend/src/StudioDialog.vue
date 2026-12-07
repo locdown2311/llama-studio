@@ -25,6 +25,10 @@ import PluginCatalog from './PluginCatalog.vue';
 import PluginPermissions from './PluginPermissions.vue';
 import CoordinationTaskDialog from './CoordinationTaskDialog.vue';
 import CoordinationChanges from './CoordinationChanges.vue';
+import FolderMapDialog from './FolderMapDialog.vue';
+import SignatureEditor from './SignatureEditor.vue';
+import SignatureList from './SignatureList.vue';
+import ModelStatsDialog from './ModelStatsDialog.vue';
 
 defineProps({ model: { type: Object, required: true }, state: { type: Object, required: true } });
 const editors = {
@@ -35,6 +39,7 @@ const editors = {
   modelCatalog: ModelCatalog, modelBenchmark: ModelBenchmark, serverUpdate: ServerUpdate,
   pluginCatalog: PluginCatalog, pluginPermissions: PluginPermissions,
   coordinationTask: CoordinationTaskDialog, coordinationChanges: CoordinationChanges,
+  folderMap: FolderMapDialog, signatureEditor: SignatureEditor, signatureList: SignatureList, modelStats: ModelStatsDialog,
 };
 </script>
 

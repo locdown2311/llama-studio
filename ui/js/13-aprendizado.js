@@ -168,40 +168,48 @@ const clipText = (t, n) => { t = String(t ?? ''); return t.length > n ? t.slice(
 /* ------------------------------------------------------------ correções viram regras */
 // Negou uma ação ou desfez uma alteração: o studio propõe uma regra curta e você escolhe onde ela vale.
 // Só chama o modelo quando você clica (custa uma resposta curta).
-async function ruleFrom(conv, res, tc, what) {
+function ruleFrom(conv, res, tc, what) {
   const args = parseArgs(tc.function?.arguments) ?? tc.function?.arguments;
-  const proj = projectOf(conv);
-  const ta = h('textarea.textarea', { rows: 3, placeholder: L('Escrevendo uma sugestão...') });
-  const dests = [['system', L('Todas as conversas (prompt de sistema)')], ...(proj ? [['project', L('Só o projeto "{0}"', proj.name)]] : []), ['auditor', L('Política do auditor') + (S.settings.auditor ? '' : ' (desligado)')]];
-  const dest = h('select.select', null, dests.map(([v, l]) => h('option', { value: v }, l)));
-  dest.value = proj ? 'project' : 'system';
-  let m;
-  const save = () => {
-    const rule = ta.value.trim().replace(/^[-*]\s*/, '');
-    if (!rule) { toast(L('Escreva a regra.'), 'err'); return; }
-    const add = (txt) => {
-      const head = L('Regras aprendidas com o usuário:');
-      txt = (txt || '').trimEnd();
-      return txt.includes(head) ? `${txt}\n- ${rule}` : `${txt}${txt ? '\n\n' : ''}${head}\n- ${rule}`;
-    };
-    if (dest.value === 'project' && proj) { proj.instructions = add(proj.instructions); saveProjects(); }
-    else if (dest.value === 'auditor') { S.settings.auditPolicy = add(S.settings.auditPolicy?.trim() || AUDIT_POLICY); store.set('settings', S.settings); }
-    else { S.settings.systemPrompt = add(S.settings.systemPrompt); store.set('settings', S.settings); }
-    m.close(); toast(L('Regra salva. Vale a partir da próxima mensagem.'));
-  };
-  m = modal({ title: L('Transformar em regra'), body: h('div.form', null,
-    h('p.muted', { style: { margin: 0 } }, L('Você {0} {1} ({2}). Uma regra curta evita que isso se repita.', what === 'negou' ? L('negou') : L('desfez'), tc.function?.name, clipText(toolSummary(tc.function?.name, args), 80))),
-    h('div.field', null, h('label', null, L('Regra')), ta),
-    h('div.field', null, h('label', null, L('Onde vale')), dest, h('small', null, L('No prompt ou no projeto, o modelo evita a ação. No auditor, ela passa a exigir sua aprovação.')))),
-  foot: [h('button.btn', { onclick: () => m.close() }, L('Cancelar')), h('button.btn.primary', { onclick: save }, L('Salvar regra'))] });
-  const lastUser = [...conv.messages].reverse().find((x) => x.role === 'user' && !x.hidden);
-  const fallback = L('Não use {0} para "{1}" sem perguntar antes.', tc.function?.name, clipText(toolSummary(tc.function?.name, args), 60));
-  try {
-    const r = await sideAsk(conv, L('Você transforma uma correção do usuário numa regra curta para um agente de IA. Escreva UMA regra no imperativo, em português, com no máximo 25 palavras, generalizando o que o usuário não quer (não cite valores únicos se uma regra geral servir). Responda só com a regra, sem aspas.'),
-      L('Pedido do usuário: {0}\nAção do agente: {1} {2}\nO usuário {3} dessa ação.', clipText(lastUser ? plainOf(lastUser) : '', 600), tc.function?.name, clipText(JSON.stringify(args), 1200), what === 'negou' ? L('negou a execução') : L('desfez o resultado')), { maxTokens: 80 });
-    if (!ta.value) ta.value = r.split('\n')[0].replace(/^["'“]|["'”]$/g, '') || fallback;
-  } catch { if (!ta.value) ta.value = fallback; }
-  ta.placeholder = '';
+  const project = projectOf(conv);
+  const name = tc.function?.name;
+  const options = [['system', L('Todas as conversas (prompt de sistema)')],
+    ...(project ? [['project', L('Só o projeto "{0}"', project.name)]] : []),
+    ['auditor', L('Política do auditor') + (S.settings.auditor ? '' : ' (desligado)')]];
+  const lastUser = conv.messages.findLast((message) => message.role === 'user' && !message.hidden);
+  const fallback = L('Não use {0} para "{1}" sem perguntar antes.', name, clipText(toolSummary(name, args), 60));
+  formDialog({
+    title: L('Transformar em regra'), submit: L('Salvar regra'),
+    description: L('Você {0} {1} ({2}). Uma regra curta evita que isso se repita.', what === 'negou' ? L('negou') : L('desfez'), name, clipText(toolSummary(name, args), 80)),
+    values: { rule: '', destination: project ? 'project' : 'system' },
+    fields: [
+      { key: 'rule', type: 'textarea', label: L('Regra'), attrs: { rows: 3 } },
+      { key: 'destination', type: 'select', label: L('Onde vale'), options, hint: L('No prompt ou no projeto, o modelo evita a ação. No auditor, ela passa a exigir sua aprovação.') },
+    ],
+    suggestion: { key: 'rule', placeholder: L('Escrevendo uma sugestão...'), async load(signal) {
+      try {
+        const reply = await sideAsk(conv, L('Você transforma uma correção do usuário numa regra curta para um agente de IA. Escreva UMA regra no imperativo, em português, com no máximo 25 palavras, generalizando o que o usuário não quer (não cite valores únicos se uma regra geral servir). Responda só com a regra, sem aspas.'),
+          L('Pedido do usuário: {0}\nAção do agente: {1} {2}\nO usuário {3} dessa ação.', clipText(lastUser ? plainOf(lastUser) : '', 600), name, clipText(JSON.stringify(args), 1200), what === 'negou' ? L('negou a execução') : L('desfez o resultado')), { maxTokens: 80, signal });
+        return reply.split('\n')[0].replace(/^["'“]|["'”]$/g, '') || fallback;
+      } catch { return fallback; }
+    } },
+    save({ rule, destination }) {
+      rule = rule.trim().replace(/^[-*]\s*/, '');
+      if (!rule) { toast(L('Escreva a regra.'), 'err'); return false; }
+      const add = (text) => {
+        const head = L('Regras aprendidas com o usuário:');
+        text = (text || '').trimEnd();
+        return text.includes(head) ? text + '\n- ' + rule : text + (text ? '\n\n' : '') + head + '\n- ' + rule;
+      };
+      if (destination === 'project' && project) { project.instructions = add(project.instructions); saveProjects(); }
+      else {
+        if (destination === 'auditor') S.settings.auditPolicy = add(S.settings.auditPolicy?.trim() || AUDIT_POLICY);
+        else S.settings.systemPrompt = add(S.settings.systemPrompt);
+        store.set('settings', S.settings);
+      }
+      toast(L('Regra salva. Vale a partir da próxima mensagem.'));
+      return true;
+    },
+  });
 }
 
 /* ------------------------------------------------------------ habilidade a partir da conversa */
@@ -227,9 +235,12 @@ function transcriptOf(c, limit = 14000) {
 async function skillFromConv(c) {
   if (!c.messages.some((m) => m.role === 'assistant')) { toast(L('A conversa ainda não tem trabalho para virar habilidade.')); return; }
   const ac = new AbortController();
-  const m = modal({ title: L('Criar habilidade'), body: h('div.gen-wait', null, h('span', { html: svg('loader', 'spin') }), L('Lendo a conversa e escrevendo a habilidade...')), foot: [h('button.btn', { onclick: () => m.close() }, L('Cancelar'))], onClose: () => ac.abort() });
+  const m = modal({ title: L('Criar habilidade'), editor: {
+    type: 'utilityReport', summary: L('Lendo a conversa e escrevendo a habilidade...'), busyIcon: svg('loader', 'spin'), closeLabel: L('Cancelar'),
+  }, onClose: () => ac.abort() });
   try {
     const d = await draftSkill(c, ac.signal);
+    if (ac.signal.aborted) return;
     m.close();
     editSkill(null, d);
   } catch (e) { if (!ac.signal.aborted) { m.close(); toast(L('Não consegui gerar: ') + e.message, 'err'); } }
@@ -415,35 +426,40 @@ async function maybeAutoSkill(conv, g) {
 // Mapa da pasta montado pelo servidor sem o modelo (milissegundos, em cache por 7 dias).
 // O resumo em linguagem natural é opcional: uma resposta curta, só com o servidor parado à toa.
 S.maps = new Map(); const mapTried = new Set();
-async function ensureMap(conv, refresh) {
+async function ensureMap(conv, refresh, signal) {
   const ws = wsOf(conv); if (!ws) return null;
   if (!refresh && S.maps.has(ws)) return S.maps.get(ws);
-  try { const m = await api('/api/projmap', { ws, refresh: !!refresh }); S.maps.set(ws, m); return m; } catch { return null; }
+  try { const m = await api('/api/projmap', { ws, refresh: !!refresh }, { signal }); S.maps.set(ws, m); return m; } catch (error) { if (signal) throw error; return null; }
 }
-async function maybeSummarizeMap(conv, force) {
+async function maybeSummarizeMap(conv, force, signal) {
   if (!conv || (!force && S.settings.projSummary !== true) || S.settings.projMap !== true && !force) return;
   const ws = wsOf(conv);
   if (!force && (mapTried.has(ws) || S.runs.size || S.health.status !== 'ok')) return;
   mapTried.add(ws);
-  const map = await ensureMap(conv);
+  const map = await ensureMap(conv, false, signal);
   if (!map || (map.summary && !force) || map.files === 0) return;
   try {
     const sum = await sideAsk(conv, L('Você recebe o mapa de uma pasta de trabalho (estrutura, tipos de arquivo e o começo de arquivos-chave). Escreva em português, em no máximo 6 linhas curtas: do que se trata, linguagem e ferramentas, onde fica o código principal, como rodar ou compilar se der para saber, e o que parecer importante. Não invente o que o mapa não mostra.'),
-      map.text, { maxTokens: 260 });
-    if (sum) { const r = await api('/api/projmap/summary', { ws, summary: sum }); S.maps.set(ws, r); }
-  } catch { /* tenta de novo na próxima abertura */ }
+      map.text, { maxTokens: 260, signal });
+    if (sum) { const r = await api('/api/projmap/summary', { ws, summary: sum }, { signal }); S.maps.set(ws, r); }
+  } catch (error) { if (signal) throw error; }
 }
-async function showMap(conv) {
-  const box = h('pre.map-text', null, 'Carregando...');
-  const sum = h('div.map-sum');
-  const fill = (m) => { box.textContent = m?.text || L('Sem mapa.'); sum.textContent = m?.summary || L('Sem resumo ainda.'); meta.textContent = m ? L('{0} arquivos lidos em {1} ms · {2}', m.files, m.ms, new Date(m.built).toLocaleString(LOCALE)) : ''; };
-  const meta = h('small.muted');
-  const m = modal({ title: L('Mapa da pasta'), wide: true, body: h('div.form', null,
-    h('p.muted', { style: { margin: 0 } }, L('O que o modelo recebe sobre esta pasta no começo de cada conversa. Montado sem o modelo; o resumo é opcional.')),
-    h('div.field', null, h('label', null, L('Resumo')), sum), h('div.field', null, h('label', null, L('Estrutura')), box), meta),
-  foot: [
-    h('button.btn', { onclick: async () => { fill(await ensureMap(conv, true)); toast(L('Mapa atualizado')); } }, ic('refresh'), L('Ler de novo')),
-    h('button.btn', { onclick: async (e) => { e.currentTarget.disabled = true; sum.textContent = 'Resumindo...'; await maybeSummarizeMap(conv, true); fill(S.maps.get(wsOf(conv))); e.currentTarget.disabled = false; } }, ic('sparkles'), L('Resumir com o modelo')),
-    h('button.btn.primary', { onclick: () => m.close() }, L('Fechar'))] });
-  fill(await ensureMap(conv));
+function showMap(conv) {
+  modal({ title: L('Mapa da pasta'), wide: true, editor: {
+    type: 'folderMap',
+    async load(action, signal) {
+      if (action !== 'summary') return ensureMap(conv, action === 'refresh', signal);
+      await maybeSummarizeMap(conv, true, signal);
+      return S.maps.get(wsOf(conv));
+    },
+    refreshed: () => toast(L('Mapa atualizado')),
+    icons: { refresh: svg('refresh'), summary: svg('sparkles') },
+    labels: {
+      description: L('O que o modelo recebe sobre esta pasta no começo de cada conversa. Montado sem o modelo; o resumo é opcional.'),
+      summary: L('Resumo'), noSummary: L('Sem resumo ainda.'), summarizing: L('Resumindo...'),
+      structure: L('Estrutura'), loading: L('Carregando...'), empty: L('Sem mapa.'),
+      meta: (map) => L('{0} arquivos lidos em {1} ms · {2}', map.files, map.ms, new Date(map.built).toLocaleString(LOCALE)),
+      refresh: L('Ler de novo'), summarize: L('Resumir com o modelo'), close: L('Fechar'),
+    },
+  } });
 }

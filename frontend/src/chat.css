@@ -108,3 +108,7 @@
 @source './PluginCatalog.vue';
 @source './CoordinationTaskDialog.vue';
 @source './CoordinationChanges.vue';
+@source './FolderMapDialog.vue';
+@source './SignatureEditor.vue';
+@source './SignatureList.vue';
+@source './ModelStatsDialog.vue';
