@@ -19,6 +19,7 @@ mod entender;
 mod inteligencia;
 mod memoria;
 mod browser;
+mod proxyrelay;
 mod computer;
 mod shell;
 #[cfg(feature = "desktop")]
