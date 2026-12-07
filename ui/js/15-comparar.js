@@ -130,18 +130,22 @@ function abData(conv, b) {
 }
 
 /** Placar das comparações, por modelo. */
+function statsCell(text, options) { return { text: String(text), ...options }; }
+
 function showAbStats() {
-  const st = Object.entries(abStats()).map(([by, s]) => ({ by, ...s, n: s.w + s.l + s.t })).sort((a, b) => (b.w - b.l) - (a.w - a.l) || b.n - a.n);
-  const auto = h('input', { type: 'checkbox', checked: S.settings.abAuto !== false, onchange: () => { S.settings.abAuto = auto.checked; store.set('settings', S.settings); } });
-  const m = modal({
-    title: L('Placar das comparações'),
-    body: h('div', null,
-      st.length ? h('table.ab-table', null, h('tr', null, h('th', null, L('Modelo')), h('th', null, L('Venceu')), h('th', null, L('Perdeu')), h('th', null, L('Empate'))),
-        st.map((s) => h('tr', null, h('td', null, s.by), h('td', null, String(s.w)), h('td', null, String(s.l)), h('td', null, String(s.t)))))
-        : h('p.muted', null, L('Nenhuma comparação ainda. Use o botão Comparar embaixo de uma resposta.')),
-      h('label.ab-auto', null, auto, h('span', null, L('Perguntar de vez em quando (1 em cada ~{0} respostas sem ferramentas)', AB_EVERY)))),
-    foot: [st.length ? h('button.btn', { onclick: async () => { if (await confirmBox(L('Zerar o placar?'), L('Zerar'), true)) { store.set('abStats', {}); m.close(); } } }, L('Zerar')) : null, h('span.spacer'), h('button.btn', { onclick: () => m.close() }, L('Fechar'))],
-  });
+  const entries = Object.entries(abStats()).map(([by, s]) => ({ by, ...s, n: s.w + s.l + s.t })).sort((a, b) => (b.w - b.l) - (a.w - a.l) || b.n - a.n);
+  modal({ title: L('Placar das comparações'), editor: {
+    type: 'modelStats', headers: [[L('Modelo')], [L('Venceu')], [L('Perdeu')], [L('Empate')]],
+    rows: entries.map((row) => ({ id: row.by, cells: [row.by, row.w, row.l, row.t].map((value) => statsCell(value)) })),
+    empty: L('Nenhuma comparação ainda. Use o botão Comparar embaixo de uma resposta.'), closeLabel: L('Fechar'),
+    toggle: {
+      initial: S.settings.abAuto !== false, label: L('Perguntar de vez em quando (1 em cada ~{0} respostas sem ferramentas)', AB_EVERY),
+      set(on) { S.settings.abAuto = on; store.set('settings', S.settings); },
+    },
+    actions: entries.length ? [{ label: L('Zerar'), async run(close) {
+      if (await confirmBox(L('Zerar o placar?'), L('Zerar'), true)) { store.set('abStats', {}); close(); }
+    } }] : [],
+  } });
 }
 
 /* ============================================================ verificação das afirmações (pesquisa na web) */
@@ -320,26 +324,34 @@ function modelStats() {
 }
 
 function showModelStats() {
-  const rows = modelStats();
-  const pct = (a, b) => (b ? Math.round((100 * a) / b) + '%' : '—');
-  const sec = (ms, n) => (n ? fmtMs(ms / n) : '—');
-  const best = rows.filter((r) => r.calls >= 20).sort((a, b) => a.errs / a.calls - b.errs / b.calls)[0];
-  const m = modal({
-    title: L('Desempenho dos modelos'), wide: true,
-    body: h('div', null,
-      rows.length ? h('div.mstats-wrap', null, h('table.ab-table.mstats', null,
-        h('tr', null, [[L('Modelo')], [L('Respostas')], [L('Chamadas')], [L('Por passo'), L('Média de operações por passo que usou ferramenta (um lote de leitura conta cada arquivo). Perto de 1 = faz uma coisa por vez.')], [L('Juntas'), L('Passos em que pediu 2 ou mais coisas de uma vez, que o studio executa em paralelo.')], [L('Erros')], [L('Vazias')], [L('Repetição')], [L('Cortadas')], [L('Tempo médio')], [L('1º sinal')]].map(([t, tip]) => h('th', tip ? { title: tip } : null, t))),
-        rows.map((r) => h('tr', r === best ? { class: 'best' } : null,
-          h('td', { title: r.by }, r.by), h('td', null, String(r.resp)), h('td', null, String(r.calls)),
-          h('td', { class: r.steps >= 10 && r.ops / r.steps < 1.15 ? 'bad' : '' }, r.steps ? (r.ops / r.steps).toFixed(1) : '—'), h('td', null, pct(r.multi, r.steps)),
-          h('td', { class: r.calls >= 10 && r.errs / r.calls > 0.08 ? 'bad' : '' }, pct(r.errs, r.calls)),
-          h('td', null, String(r.empty)), h('td', { class: r.loops ? 'bad' : '' }, String(r.loops)), h('td', { class: r.cut ? 'bad' : '' }, String(r.cut)),
-          h('td', null, sec(r.ms, r.msN)), h('td', null, sec(r.ttft, r.ttftN))))))
-        : h('p.muted', null, L('Ainda não há respostas suficientes para comparar.')),
-      h('small.muted', null, L('Erros = chamadas de ferramenta que falharam (sem contar cancelamentos e permissões negadas). Destacado: o que menos erra entre os que fizeram 20+ chamadas. O 1º sinal só existe nas respostas desta versão em diante.')),
-      h('small.muted', { style: { display: 'block', marginTop: '6px' } }, L('Por passo e Juntas mostram quanto cada modelo aproveita o paralelo: quem fica perto de 1,0 e 0% faz uma coisa por vez e demora mais nas tarefas longas.'))),
-    foot: [h('button.btn', { onclick: () => { m.close(); openSettings('economy'); } }, ic('dollar'), L('Economia e aprendizado')), h('button.btn', { onclick: () => { m.close(); runParTest(); } }, ic('zap'), L('Testar paralelo das APIs')), h('span.spacer'), h('button.btn', { onclick: () => m.close() }, L('Fechar'))],
-  });
+  const entries = modelStats();
+  const pct = (a, b) => b ? Math.round(100 * a / b) + '%' : '—';
+  const sec = (ms, n) => n ? fmtMs(ms / n) : '—';
+  const best = entries.filter((row) => row.calls >= 20).sort((a, b) => a.errs / a.calls - b.errs / b.calls)[0];
+  modal({ title: L('Desempenho dos modelos'), wide: true, editor: {
+    type: 'modelStats', wide: true, closeLabel: L('Fechar'), empty: L('Ainda não há respostas suficientes para comparar.'),
+    headers: [[L('Modelo')], [L('Respostas')], [L('Chamadas')],
+      [L('Por passo'), L('Média de operações por passo que usou ferramenta (um lote de leitura conta cada arquivo). Perto de 1 = faz uma coisa por vez.')],
+      [L('Juntas'), L('Passos em que pediu 2 ou mais coisas de uma vez, que o studio executa em paralelo.')],
+      [L('Erros')], [L('Vazias')], [L('Repetição')], [L('Cortadas')], [L('Tempo médio')], [L('1º sinal')]],
+    rows: entries.map((row) => ({
+      id: row.by, best: row === best, cells: [
+        statsCell(row.by, { title: row.by }), statsCell(row.resp), statsCell(row.calls),
+        statsCell(row.steps ? (row.ops / row.steps).toFixed(1) : '—', { class: row.steps >= 10 && row.ops / row.steps < 1.15 ? 'bad' : '' }),
+        statsCell(pct(row.multi, row.steps)), statsCell(pct(row.errs, row.calls), { class: row.calls >= 10 && row.errs / row.calls > 0.08 ? 'bad' : '' }),
+        statsCell(row.empty), statsCell(row.loops, { class: row.loops && 'bad' }), statsCell(row.cut, { class: row.cut && 'bad' }),
+        statsCell(sec(row.ms, row.msN)), statsCell(sec(row.ttft, row.ttftN)),
+      ],
+    })),
+    notes: [
+      L('Erros = chamadas de ferramenta que falharam (sem contar cancelamentos e permissões negadas). Destacado: o que menos erra entre os que fizeram 20+ chamadas. O 1º sinal só existe nas respostas desta versão em diante.'),
+      L('Por passo e Juntas mostram quanto cada modelo aproveita o paralelo: quem fica perto de 1,0 e 0% faz uma coisa por vez e demora mais nas tarefas longas.'),
+    ],
+    actions: [
+      { label: L('Economia e aprendizado'), icon: svg('dollar'), run(close) { close(); openSettings('economy'); } },
+      { label: L('Testar paralelo das APIs'), icon: svg('zap'), run(close) { close(); runParTest(); } },
+    ],
+  } });
 }
 
 /* o analisador de falhas virou a economia de tokens (07-agente.js): aprende sozinho por projeto */
@@ -375,31 +387,27 @@ async function parTestOne(api, signal) {
   return { api, ops: seen.size, calls: calls.length, batch, ms: performance.now() - t0, text: !calls.length ? splitThink(m.content || '').text.slice(0, 120) : '' };
 }
 
-async function runParTest() {
-  const apis = (S.info?.apis || []).filter((a) => a.ready);
+function runParTest() {
+  const apis = (S.info?.apis || []).filter((provider) => provider.ready);
   if (!apis.length) { toast(L('Nenhuma API externa pronta para testar.'), 'err'); return; }
-  const ac = new AbortController();
-  const rows = new Map(apis.map((a) => [a.id, null]));
-  const table = h('div.mstats-wrap');
-  const draw = () => {
-    table.innerHTML = '';
-    const list = [...rows.entries()].map(([id, r]) => ({ id, r, a: apis.find((x) => x.id === id) }));
-    list.sort((x, y) => (y.r?.ops ?? -1) - (x.r?.ops ?? -1) || (x.r?.ms ?? 1e9) - (y.r?.ms ?? 1e9));
-    table.append(h('table.ab-table.mstats', null,
-      h('tr', null, [L('API'), L('Partes no 1º passo'), L('Chamadas'), L('Lote de leitura'), L('Tempo')].map((t) => h('th', null, t))),
-      list.map(({ a, r }, i) => h('tr', r && !r.err && i === 0 && r.ops > 1 ? { class: 'best' } : null,
-        h('td', { title: apiLabel(a) }, apiLabel(a)),
-        !r ? h('td', { colspan: 4, class: 'muted' }, L('testando...'))
-          : r.err ? h('td', { colspan: 4, class: 'bad' }, r.err)
-            : [h('td', { class: r.ops <= 1 ? 'bad' : '' }, L('{0} de 5', r.ops) + (r.text ? ' · ' + L('respondeu sem ferramenta') : '')), h('td', null, String(r.calls)), h('td', null, r.batch ? L('sim') : L('não')), h('td', null, fmtMs(r.ms))]))));
+  const rowFor = (provider, result) => {
+    const name = apiLabel(provider);
+    const cells = !result ? [statsCell(L('testando...'), { span: 4, class: 'muted' })]
+      : result.err ? [statsCell(result.err, { span: 4, class: 'bad' })]
+        : [statsCell(L('{0} de 5', result.ops) + (result.text ? ' · ' + L('respondeu sem ferramenta') : ''), { class: result.ops <= 1 ? 'bad' : '' }),
+          statsCell(result.calls), statsCell(result.batch ? L('sim') : L('não')), statsCell(fmtMs(result.ms))];
+    return {
+      id: provider.id, ops: result?.ops ?? -1, ms: result?.ms ?? Infinity, leader: result?.ops > 1,
+      cells: [statsCell(name, { title: name }), ...cells],
+    };
   };
-  draw();
-  const m = modal({
-    title: L('Teste de paralelo das APIs'), wide: true,
-    body: h('div', null,
-      h('p.muted.small', null, L('Cada API recebe a mesma tarefa com 5 partes independentes (ler 3 arquivos, procurar TODO no projeto, pesquisar na web). Conta quantas ela pediu já na primeira resposta; nada é executado. 5 de 5 = aproveita o paralelo ao máximo.')),
-      table),
-    foot: [h('span.spacer'), h('button.btn', { onclick: () => { ac.abort(); m.close(); } }, L('Fechar'))],
-  });
-  await Promise.all(apis.map((a) => parTestOne(a, ac.signal).then((r) => { rows.set(a.id, r); draw(); })));
+  modal({ title: L('Teste de paralelo das APIs'), wide: true, editor: {
+    type: 'modelStats', wide: true, closeLabel: L('Fechar'),
+    description: L('Cada API recebe a mesma tarefa com 5 partes independentes (ler 3 arquivos, procurar TODO no projeto, pesquisar na web). Conta quantas ela pediu já na primeira resposta; nada é executado. 5 de 5 = aproveita o paralelo ao máximo.'),
+    headers: [[L('API')], [L('Partes no 1º passo')], [L('Chamadas')], [L('Lote de leitura')], [L('Tempo')]],
+    rows: apis.map((provider) => rowFor(provider)), order: (a, b) => b.ops - a.ops || a.ms - b.ms,
+    load(update, signal) {
+      return Promise.all(apis.map(async (provider) => update(rowFor(provider, await parTestOne(provider, signal)))));
+    },
+  } });
 }

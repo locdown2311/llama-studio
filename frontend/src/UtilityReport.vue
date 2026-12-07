@@ -16,7 +16,10 @@ async function action() {
 <template>
   <div class="modal-body tw:min-h-0">
     <div class="form">
-      <p class="tw:m-0">{{ model.summary }}<code v-if="model.path" class="tw:break-all">{{ model.path }}</code></p>
+      <p v-if="model.busyIcon" class="gen-wait tw:m-0" role="status">
+        <span class="tw:contents" aria-hidden="true" v-html="model.busyIcon"></span>{{ model.summary }}
+      </p>
+      <p v-else class="tw:m-0">{{ model.summary }}<code v-if="model.path" class="tw:break-all">{{ model.path }}</code></p>
       <div v-if="model.moves?.length" class="arr-moves">
         <div v-for="move in model.moves" :key="move.id">
           <span>{{ move.name }}</span><span class="muted"> → </span><code>{{ move.destination }}</code>

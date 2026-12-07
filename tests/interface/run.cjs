@@ -155,6 +155,17 @@ function testBackend() {
         case '/api/share/apply': this.importedPackage = request; return { mcp: { added: 1 } };
         case '/api/context': return { text: '' };
         case '/api/tools': return { tools: [], meta: {}, catalog: '' };
+        case '/api/projmap':
+          return { text: request.refresh ? 'pasta/novo-arquivo.txt' : 'pasta/arquivo.txt', files: 1, ms: 2, built: Date.now() };
+        case '/api/sig/make':
+          this.signatureInput = request;
+          return { pattern: request.len === 64 ? 'AA BB CC ??' : 'AA BB', unique: request.len === 64, hits: 2, rva: '0x100', imageBase: '0x400000', is64: true };
+        case '/api/sig': return { sigs: this.signatures || [] };
+        case '/api/sig/save': this.signatures = request.sigs; return {};
+        case '/api/sig/scan': return { total: 2, imageBase: '0x400000', is64: true, matches: [
+          { name: 'Correspondência única', hits: [{ va: '0x401120' }] },
+          { name: 'Correspondência repetida', hits: [{ va: '0x401180' }, { va: '0x401190' }] },
+        ] };
         case '/api/tools/call': {
           if (request?.name !== 'read_file' || request.arguments.path !== 'C:/teste/copia/pendente.patch') return {};
           this.coordPatchRequest = request;
@@ -177,6 +188,7 @@ function testBackend() {
         case '/api/stat': return { exists: true, dir: true, path: request.path };
         case '/api/browse': {
           const path = query.get('path') || '';
+          if (this.signatureBrowse) return { path: 'C:\\teste', parent: '', items: [{ path: 'C:\\teste\\exemplo.exe', name: 'exemplo.exe', dir: false, size: 120 }] };
           if (path === 'C:\\teste\\sub') return { path, parent: 'C:\\teste', items: [{ path: `${path}\\exemplo.txt`, name: 'exemplo.txt', dir: false, size: 120 }] };
           return { path: 'C:\\teste', parent: '', items: [{ path: 'C:\\teste\\sub', name: 'sub', dir: true }] };
         }
@@ -288,6 +300,7 @@ async function run() {
           '/api/hf/download', '/api/bench/start',
           '/api/plugins/install', '/api/plugins/enable',
           '/api/tools/call',
+          '/api/projmap', '/api/sig/make', '/api/sig/save',
         ].includes(pathname) || (pathname === '/api/hf' && route.request().method() === 'POST');
         const response = backend.response(pathname, searchParams, hasJson || (pathname === '/api/models' && route.request().method() === 'POST') ? route.request().postDataJSON() : undefined);
         if (/\/(llama|engines|models|hf)/.test(pathname)) setupTrace.push([pathname, response]);
@@ -2188,6 +2201,117 @@ async function run() {
     assert.deepEqual(backend.coordPatchRequest.allow, ['C:/teste/copia']);
     await coordinationChanges.getByRole('button', { name: 'Fechar', exact: true }).last().tap();
     console.log('Diálogos de Coordenação em Vue a 320 px: criação, rolagem, rascunho de recado e prévia de mudanças: ok.');
+
+    await page.evaluate(() => {
+      const original = sideAsk;
+      sideAsk = () => new Promise((resolve) => {
+        window.finishRuleSuggestion = () => { sideAsk = original; resolve('Sugestão que chegou depois.'); };
+      });
+      ruleFrom(cur(), {}, { function: { name: 'write_file', arguments: '{"path":"nota.txt"}' } }, 'negou');
+    });
+    const learnedRule = page.getByRole('dialog', { name: 'Transformar em regra' });
+    const ruleText = learnedRule.getByLabel('Regra', { exact: true });
+    await ruleText.fill('Confirme antes de editar a nota.');
+    await page.evaluate(() => window.finishRuleSuggestion());
+    await ruleText.getAttribute('placeholder').then((value) => assert.equal(value, null));
+    assert.equal(await ruleText.inputValue(), 'Confirme antes de editar a nota.');
+    await learnedRule.getByRole('button', { name: 'Salvar regra' }).tap();
+    await learnedRule.waitFor({ state: 'hidden' });
+    assert(await page.evaluate(() => S.settings.systemPrompt.includes('Confirme antes de editar a nota.')));
+
+    await page.evaluate(() => {
+      const original = draftSkill;
+      draftSkill = (conversation, signal) => new Promise((resolve) => {
+        signal.addEventListener('abort', () => {
+          draftSkill = original;
+          window.skillDialogAborted = true;
+          resolve({ name: 'Rascunho descartado' });
+        }, { once: true });
+      });
+      skillFromConv({ messages: [{ role: 'assistant', content: 'Resposta simulada.' }] });
+    });
+    const creatingSkill = page.getByRole('dialog', { name: 'Criar habilidade' });
+    await creatingSkill.getByRole('status').waitFor();
+    await creatingSkill.getByRole('button', { name: 'Cancelar' }).tap();
+    await creatingSkill.waitFor({ state: 'hidden' });
+    assert(await page.evaluate(() => window.skillDialogAborted));
+    assert.equal(await dialog.count(), 0);
+
+    await page.evaluate(() => { S.maps.clear(); showMap(cur()); });
+    const folderMap = page.getByRole('dialog', { name: 'Mapa da pasta' });
+    await folderMap.getByText('pasta/arquivo.txt', { exact: true }).waitFor();
+    await folderMap.getByRole('button', { name: 'Ler de novo' }).tap();
+    await folderMap.getByText('pasta/novo-arquivo.txt', { exact: true }).waitFor();
+    await folderMap.getByRole('button', { name: 'Fechar', exact: true }).last().tap();
+
+    await page.evaluate(() => sigDialog(cur(), { title: 'Função de teste', module: 'C:/teste/exemplo.exe', addr: '0x401100' }));
+    const signatureDialog = page.getByRole('dialog', { name: 'Assinatura de "Função de teste"' });
+    await signatureDialog.getByText('AA BB', { exact: true }).waitFor();
+    const saveSignature = signatureDialog.getByRole('button', { name: 'Salvar assinatura' });
+    assert(await saveSignature.isDisabled());
+    await signatureDialog.getByLabel('Bytes').fill('64');
+    await signatureDialog.getByRole('button', { name: 'Gerar', exact: true }).tap();
+    await signatureDialog.getByText('AA BB CC ??', { exact: true }).waitFor();
+    await signatureDialog.getByLabel('Endereço').fill('0x401120');
+    assert(await saveSignature.isDisabled());
+    await signatureDialog.getByRole('button', { name: 'Gerar', exact: true }).tap();
+    await signatureDialog.getByText('única no binário', { exact: true }).waitFor();
+    await saveSignature.tap();
+    await signatureDialog.waitFor({ state: 'hidden' });
+    assert.equal(backend.signatureInput.addr, '0x401120');
+    await page.evaluate(() => sigManage());
+    const signatureList = page.getByRole('dialog', { name: 'Assinaturas salvas' });
+    await signatureList.getByText('Função de teste', { exact: true }).waitFor();
+    await signatureList.getByRole('button', { name: 'Apagar', exact: true }).tap();
+    await signatureList.getByText('Nenhuma assinatura salva.', { exact: true }).waitFor();
+    assert.deepEqual(backend.signatures, []);
+    await signatureList.getByRole('button', { name: 'Fechar', exact: true }).last().tap();
+    backend.signatureBrowse = true;
+    await page.evaluate(() => { void sigScan(cur()); });
+    await dialog.getByRole('button', { name: /^exemplo\.exe/ }).tap();
+    await dialog.getByRole('button', { name: 'Selecionar', exact: true }).tap();
+    const signatureScan = page.getByRole('dialog', { name: 'Assinaturas em exemplo.exe' });
+    await signatureScan.getByText('Correspondência repetida', { exact: true }).waitFor();
+    assert(await signatureScan.locator('.sig-row').filter({ hasText: 'Correspondência repetida' }).getByRole('button', { name: 'Criar cartão' }).isDisabled());
+    await signatureScan.getByRole('button', { name: 'Criar todos' }).tap();
+    await signatureScan.waitFor({ state: 'hidden' });
+    assert(await page.evaluate(() => NB.get(nbKey(cur())).cards.some((card) => card.title === 'Correspondência única')));
+
+    await page.evaluate(() => {
+      const conversation = cur();
+      const messages = Array.from({ length: 3 }, () => ({ role: 'assistant', via: 'Modelo das estatísticas', content: 'Resposta de exemplo.' }));
+      conversation.messages.push(...messages);
+      showModelStats();
+      conversation.messages.splice(-messages.length);
+    });
+    const modelStatsModal = page.getByRole('dialog', { name: 'Desempenho dos modelos' });
+    await modelStatsModal.getByRole('cell', { name: 'Modelo das estatísticas' }).waitFor();
+    await modelStatsModal.getByRole('columnheader', { name: 'Tempo médio' }).waitFor();
+    await modelStatsModal.getByRole('button', { name: 'Fechar', exact: true }).last().tap();
+
+    await page.evaluate(() => { store.set('abStats', { 'Modelo do placar': { w: 3, l: 0, t: 1 } }); showAbStats(); });
+    const scoreboard = page.getByRole('dialog', { name: 'Placar das comparações' });
+    await scoreboard.getByRole('cell', { name: 'Modelo do placar' }).waitFor();
+    const autoChoice = scoreboard.getByRole('checkbox');
+    const newChoice = !(await autoChoice.isChecked());
+    await autoChoice.setChecked(newChoice);
+    assert.equal(await page.evaluate(() => S.settings.abAuto), newChoice);
+    await scoreboard.getByRole('button', { name: 'Fechar', exact: true }).last().tap();
+    await page.evaluate(() => {
+      S.info.apis = [{ id: 'simulado', name: 'API simulada', ready: true }];
+      const original = parTestOne;
+      parTestOne = (provider) => new Promise((resolve) => {
+        window.finishParallelTest = () => { parTestOne = original; resolve({ api: provider, ops: 5, calls: 3, batch: true, ms: 50 }); };
+      });
+      runParTest();
+    });
+    const parallelStats = page.getByRole('dialog', { name: 'Teste de paralelo das APIs' });
+    await parallelStats.getByRole('cell', { name: 'testando...' }).waitFor();
+    await page.evaluate(() => window.finishParallelTest());
+    await parallelStats.getByRole('cell', { name: '5 de 5', exact: true }).waitFor();
+    assert(await parallelStats.locator('.modal-body').evaluate((element) => element.scrollWidth <= element.clientWidth + 1));
+    await parallelStats.getByRole('button', { name: 'Fechar', exact: true }).last().tap();
+    console.log('Diálogos de análise em Vue a 320 px: regras, cancelamento de habilidade, mapa, assinaturas e os resultados progressivos das APIs: ok.');
     assert.deepEqual(errors, []);
     console.log('Vídeos em Vue: prévia preservada durante render, rascunho e seleção de mídia: ok.');
   } finally { await browser.close(); }

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, reactive, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 
 const props = defineProps({ model: { type: Object, required: true }, close: { type: Function, required: true } });
 const values = reactive({ ...props.model.values });
@@ -9,6 +9,20 @@ const fieldPending = ref('');
 const form = ref(null);
 const id = props.model.id;
 const visible = computed(() => props.model.fields.filter((field) => !field.when || field.when(values)));
+const suggestion = props.model.suggestion;
+const suggesting = ref(!!suggestion);
+const suggestionRequest = suggestion ? new AbortController() : null;
+
+onMounted(async () => {
+  if (!suggestion) return;
+  try {
+    const value = await suggestion.load(suggestionRequest.signal);
+    if (!suggestionRequest.signal.aborted && !touched.has(suggestion.key)) values[suggestion.key] = value;
+  } catch (error) {
+    if (!suggestionRequest.signal.aborted) props.model.error(error);
+  } finally { suggesting.value = false; }
+});
+onBeforeUnmount(() => suggestionRequest?.abort());
 
 function update(field, value) {
   touched.add(field.key);
@@ -75,6 +89,7 @@ async function open(action) {
             <label v-for="[value, label] in field.options" :key="value" class="chk"><input v-model="values[field.key]" type="checkbox" :value="value" :disabled="pending"><span>{{ label }}</span></label>
           </div>
           <textarea v-else-if="field.type === 'textarea'" :id="`${id}-${field.key}`" class="textarea" :class="field.class" v-bind="field.attrs"
+            :placeholder="suggesting && suggestion?.key === field.key ? suggestion.placeholder : field.attrs?.placeholder"
             :value="values[field.key] ?? ''" :disabled="pending" @input="update(field, $event.target.value)"></textarea>
           <select v-else-if="field.type === 'select'" :id="`${id}-${field.key}`" class="select" :class="field.class" v-bind="field.attrs"
             :value="values[field.key] ?? ''" :disabled="pending" @change="update(field, $event.target.value)">
