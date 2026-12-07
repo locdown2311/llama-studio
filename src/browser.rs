@@ -224,6 +224,10 @@ impl Browser {
                 .args(["--no-first-run", "--no-default-browser-check", "--disable-features=Translate", "--new-window", "about:blank"]);
             #[cfg(not(windows))]
             c.arg("--no-sandbox");
+            // nuvem: o proxy da central pede senha, que o Chromium não aceita no endereço; vai pelo repasse local
+            if let Some(p) = crate::proxyrelay::port().await {
+                c.arg(format!("--proxy-server=http://127.0.0.1:{p}")).arg(format!("--proxy-bypass-list={}", crate::proxyrelay::bypass_list()));
+            }
             if self.headless {
                 // sem janela o Chrome abre em ~780x380: pequeno para o modelo ler a página e para o painel Ao vivo
                 c.args(["--headless=new", "--window-size=1280,900"]);
