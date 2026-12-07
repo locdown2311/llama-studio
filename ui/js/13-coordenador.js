@@ -320,24 +320,26 @@ function coordShown(conv) { return !!conv?.coord && S.coordView === conv.id; }
 
 /** Chamado a cada desenho da conversa. */
 let coordT = 0;
+function setCoordChatView(show) {
+  S.coordView = show ? cur()?.id : null;
+  coordTick();
+  if (!show) renderMessages(false);
+}
+
 function coordTick() {
   const conv = cur();
-  const seg = $('#coord-seg');
-  if (!seg) return;
   const has = !!conv?.coord;
-  seg.hidden = !has;
   const show = has && coordShown(conv);
+  chatHeader?.setCoordination(has ? {
+    showTeam: show,
+    running: (conv.coord.tasks || []).filter((t) => t.status === 'rodando').length,
+  } : null);
   $('#chat-transcript').hidden = show;
   $('#messages').hidden = show;
   $('#coord-view').hidden = !show;
   // na Equipe, a faixa do coordenador já diz tudo: some com as barras e a lista de etapas de baixo
   $('.composer-wrap')?.classList.toggle('coord-mode', show);
   if (!has) return;
-  const run = (conv.coord.tasks || []).filter((t) => t.status === 'rodando').length;
-  seg.innerHTML = '';
-  seg.append(
-    h('button' + (show ? '' : '.on'), { type: 'button', onclick: () => { S.coordView = null; coordTick(); renderMessages(false); } }, L('Conversa')),
-    h('button' + (show ? '.on' : ''), { type: 'button', onclick: () => { S.coordView = conv.id; coordTick(); } }, L('Equipe'), run ? h('span.coord-dot', null, String(run)) : null));
   if (show && !coordT) coordT = setTimeout(() => { coordT = 0; drawCoordView(); }, 250);
   if (S.view === 'coord') coordPageSoon();
 }

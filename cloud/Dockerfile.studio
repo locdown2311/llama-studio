@@ -1,11 +1,20 @@
 # Studio de cada usuário na nuvem (o mesmo llama-studio, sem llama.cpp nem nada do PC).
 # Compila nativo na arquitetura do servidor (ARM64 ou x86_64).
+FROM node:24-bookworm-slim AS frontend
+WORKDIR /src
+COPY frontend/package.json frontend/package-lock.json frontend/
+RUN npm ci --prefix frontend --no-audit --no-fund
+COPY frontend/src frontend/src
+COPY frontend/vite.config.js frontend/
+RUN npm run build --prefix frontend
+
 FROM rust:1-bookworm AS build
 RUN apt-get update && apt-get install -y --no-install-recommends pkg-config libssl-dev && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY Cargo.toml Cargo.lock build.rs ./
 COPY src src
 COPY ui ui
+COPY --from=frontend /src/ui/components ui/components
 COPY assets assets
 RUN cargo build --release --locked --no-default-features && strip target/release/llama-studio
 

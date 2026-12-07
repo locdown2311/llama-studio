@@ -208,14 +208,19 @@ Uma interface nova só é aplicada se o executável for compatível: o `ui/min-e
 
 ## Desenvolvimento
 
+Com Rust e Node.js 24 instalados, gere os componentes da interface antes de compilar o executável.
+
 ```
+npm ci --prefix frontend
+npm run build --prefix frontend
 cargo build --release
 ```
 
 | Pasta | O quê |
 |---|---|
 | `src/` | Servidor local (axum), cliente MCP, gerenciador do llama-server, ferramentas, downloads, janela e bandeja |
-| `ui/` | Interface (HTML, CSS e JS sem build), embutida no executável |
+| `frontend/` | Componentes Vue 3 e Tailwind CSS, compilados pelo Vite em `ui/components/` |
+| `ui/` | Interface e componentes compilados, embutidos no executável |
 | `ui/js/` | O JavaScript da interface, um arquivo por assunto (`01-base.js` … `16-inicio.js`). São scripts comuns que dividem o mesmo escopo e carregam na ordem do número; código que roda ao carregar só pode usar o que vem de arquivos anteriores. |
 | `ui/i18n/` | Traduções. O texto em português é a chave: na interface `L('texto', ...)` com `{0}`, `{1}`; no Rust `L!(pt, en)` e `LF!(pt, en, args)` (`src/i18n.rs`). As descrições das ferramentas em inglês ficam em `src/tools_en.rs`. |
 | `tests/` | `rotas/`: frases que conferem os recursos automáticos. `ordem/`: confere a regra de ordem dos arquivos de `ui/js`. Os dois rodam no CI. |

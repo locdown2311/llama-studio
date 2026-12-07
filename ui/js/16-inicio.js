@@ -1,7 +1,32 @@
 /* llama studio - início (init) */
 'use strict';
 
+let chatHeader;
+
 async function init() {
+  chatHeader = window.StudioChat.mountChatHeader($('#chat-header'), {
+    title: L('Nova tarefa'),
+    labels: {
+      conversation: L('Mais opções'),
+      export: L('Exportar a tarefa'),
+      browser: L('Navegador interno'),
+      history: L('Histórico da conversa'),
+      workspaceToggle: L('Mostrar ou ocultar o espaço de trabalho'),
+      workspace: L('Espaço de trabalho'),
+      chat: L('Conversa'),
+      team: L('Equipe'),
+    },
+    icons: { conversation: svg('more'), export: svg('download'), history: svg('history'), browser: svg('globe'), workspace: svg('panel') },
+    openConversationMenu: () => chatHeader.toggleMenu('pop-conv', conversationHeaderMenu),
+    openExportMenu: () => chatHeader.toggleMenu('pop-export', exportHeaderMenu),
+    closeMenus: closePops,
+    showConversation: () => setCoordChatView(false),
+    showTeam: () => setCoordChatView(true),
+    showHistory: openChatHistory,
+    toggleBrowser: () => navToggle(),
+    toggleWorkspace: toggleWs,
+  });
+  initChatComposer();
   translateStatic();
   applyTheme();
   for (const [v] of SET_EMBED) {
@@ -37,13 +62,7 @@ async function init() {
   $('#bins-check').addEventListener('click', () => loadBins(true, true));
   $('#persona-new').append(ic('plus'), L('Nova personalidade'));
   $('#persona-new').addEventListener('click', () => editPersona(null));
-  $('#pick-persona').addEventListener('click', () => togglePop('#pop-persona', fillPersonaPop));
-  $('#conv-menu-btn').innerHTML = svg('more');
-  $('#conv-menu-btn').addEventListener('click', () => togglePop('#pop-conv', fillConvMenu));
-  $('#toggle-ws').innerHTML = svg('panel');
   initChatHistory();
-  $('#export-btn').innerHTML = svg('download');
-  $('#export-btn').addEventListener('click', () => togglePop('#pop-export', fillExportPop));
   $('#ws-refresh').innerHTML = svg('refresh');
   // abas do painel: ícone sempre, nome só na aba aberta (cabe num painel estreito)
   const WS_TAB_IC = { files: 'folder', notebook: 'book', artifact: 'eye', browser: 'globe' };
@@ -59,11 +78,9 @@ async function init() {
   });
   initWsResize();
   $('#ws-open').innerHTML = svg('external');
-  $('.drop-icon').innerHTML = svg('pin');
-  $('#plus-btn').innerHTML = svg('plus');
   initWsTabs();
   applyLayout();
-  MQ_WS.addEventListener('change', applyLayout); MQ_SIDE.addEventListener('change', applyLayout);
+  for (const media of [MQ_WS, MQ_SIDE, MQ_CHAT_HEADER]) media.addEventListener('change', applyLayout);
   $('#scrim').addEventListener('click', closeDrawers);
   $('#side-btn').innerHTML = svg('menu');
   $('#side-btn').addEventListener('click', () => (MQ_SIDE.matches ? toggleSide() : setSideCollapsed(false)));
@@ -79,7 +96,6 @@ async function init() {
       else keepTabInside(e, $('.composer-wrap'), $('#ws'));
     }
   });
-  $('#toggle-ws').addEventListener('click', toggleWs);
   $('#ws-refresh').addEventListener('click', () => {
     S.ws.fresh.clear();
     refreshTree();
@@ -89,34 +105,6 @@ async function init() {
   $('#ws-open').addEventListener('click', () => api('/api/reveal', { path: '.', ws: S.ws.path }));
   $('#ws-path').addEventListener('click', chooseWorkspace);
 
-  const ed = editor();
-  ed.setAttribute('aria-label', L('Mensagem'));
-  ed.addEventListener('keydown', (e) => {
-    if (mention && $('#pop-mention').classList.contains('open') && mention.items.length) {
-      if (e.key === 'ArrowDown') { e.preventDefault(); mention.index = (mention.index + 1) % mention.items.length; drawMention(); return; }
-      if (e.key === 'ArrowUp') { e.preventDefault(); mention.index = (mention.index - 1 + mention.items.length) % mention.items.length; drawMention(); return; }
-      if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); chooseMention(mention.index); return; }
-      if (e.key === 'Escape') { e.preventDefault(); closeMention(); return; }
-    }
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(e.ctrlKey || e.metaKey); return; }
-    if (e.key === 'Enter' && e.shiftKey) { e.preventDefault(); document.execCommand('insertLineBreak'); }
-  });
-  ed.addEventListener('input', () => {
-    if (!ed.textContent.trim() && !ed.querySelector('.pill')) ed.innerHTML = '';
-    saveRange(); checkMention(); updatePickers(); updateSendBtn();
-  });
-  ed.addEventListener('keyup', saveRange);
-  ed.addEventListener('mouseup', saveRange);
-  ed.addEventListener('blur', () => { saveRange(); setTimeout(closeMention, 150); });
-  ed.addEventListener('paste', (e) => {
-    e.preventDefault();
-    const imgs = [...(e.clipboardData?.items || [])].filter((i) => i.kind === 'file' && i.type.startsWith('image/')).map((i) => i.getAsFile()).filter(Boolean);
-    if (imgs.length) { saveRange(); imgs.forEach(pasteImage); return; }
-    if (e.clipboardData?.files?.length) { saveRange(); handleDrop(e.clipboardData); return; }
-    const text = e.clipboardData.getData('text/plain');
-    if (text) document.execCommand('insertText', false, text);
-  });
-  ed.addEventListener('drop', (e) => e.preventDefault());
   const botsView = $('#view-bots');
   botsView.addEventListener('dragover', (e) => {
     if (isBotFileDrag(e) && !e.target.closest('[data-bot-drop]')) {
@@ -131,20 +119,6 @@ async function init() {
     setBotFileTarget(null);
   });
 
-  $('#send').addEventListener('click', send);
-  initDictation();
-  $('#plus-btn').addEventListener('click', () => togglePop('#pop-plus', fillPlusPop));
-  $('#pick-model').addEventListener('click', () => togglePop('#pop-model', fillModelPop));
-  $('#pick-skills').addEventListener('click', () => togglePop('#pop-skills', fillSkillsPop));
-  $('#pick-mcp').addEventListener('click', () => togglePop('#pop-mcp', fillMcpPop));
-  $('#pick-ws').addEventListener('click', () => togglePop('#pop-ws', fillWsPop));
-  $('#ctx-meter').addEventListener('click', () => togglePop('#pop-ctx', fillCtxPop));
-  $('#nim-meter').addEventListener('click', () => togglePop('#pop-limits', fillLimitsPop));
-  $('#pick-approve').addEventListener('click', () => togglePop('#pop-approve', fillApprovePop));
-  $('#approval-shortcut').addEventListener('click', () => togglePop('#pop-approve', fillApprovePop));
-  $('#pick-auto').addEventListener('click', () => togglePop('#pop-auto', fillAutoPop));
-  $('#pick-plan').addEventListener('click', togglePlan);
-  $('#more-btn').addEventListener('click', () => togglePop('#bar-more', updatePickers));
   document.addEventListener('keydown', (e) => {
     if (e.defaultPrevented || $('#app').inert) return;
     if (e.key === 'Escape' && S.view === 'chat') {
@@ -212,7 +186,6 @@ async function init() {
     setInterval(() => checkUpdates(), 6 * 3600 * 1000);
   }
   if (EXECUTOR) { executorLoop(); return; }
-  $('#input').dataset.placeholder = L('Pergunte algo ou peça uma tarefa');
   focusEditor(true);
   drawBgBar();
   setInterval(reconcileBg, 15000);

@@ -5,7 +5,7 @@ name: Nuvem
 on:
   push:
     branches: [main]
-    paths: ['src/**', 'ui/**', 'hub/**', 'cloud/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/cloud.yml']
+    paths: ['src/**', 'ui/**', 'frontend/**', 'hub/**', 'cloud/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/cloud.yml']
   workflow_dispatch:
 
 permissions:

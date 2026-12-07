@@ -131,6 +131,8 @@ async function run() {
     });
 
     await page.goto('http://studio.test/');
+    await page.locator('#chat-header[data-v-app]').waitFor();
+    await page.locator('#composer[data-v-app]').waitFor();
     const dialog = page.getByRole('dialog');
     await dialog.getByRole('button', { name: 'Fechar', exact: true }).focus();
     await page.keyboard.press('Shift+Tab');
@@ -209,9 +211,17 @@ async function run() {
 
     for (const width of [320, 390, 640]) {
       await page.setViewportSize({ width, height: 520 });
-      const headerCenters = await page.evaluate(() => [$('#side-btn'), ...$$('.head-btns .square-btn:not([hidden])')]
-        .map((button) => { const rect = button.getBoundingClientRect(); return rect.top + rect.height / 2; }));
-      assert(Math.max(...headerCenters) - Math.min(...headerCenters) <= 1, `${width}px: ${headerCenters}`);
+      await page.locator('#chat-header > #side-btn').waitFor();
+      const header = await page.evaluate(() => ({
+        centers: [$('#side-btn'), ...$$('.head-btns .square-btn:not([hidden])')].map((button) => {
+          const rect = button.getBoundingClientRect();
+          return rect.top + rect.height / 2;
+        }),
+        top: $('#chat-header').getBoundingClientRect().top,
+        viewportOffset: window.visualViewport?.offsetTop,
+        scrollY: window.scrollY,
+      }));
+      assert(Math.max(...header.centers) - Math.min(...header.centers) <= 1, `${width}px: ${JSON.stringify(header)}`);
       for (const [trigger, menu, item] of [
         ['#conv-menu-btn', '#pop-conv', 'Renomear'],
         ['#export-btn', '#pop-export', 'Salvar como PDF'],
@@ -229,6 +239,27 @@ async function run() {
     }
 
     await page.setViewportSize({ width: 390, height: 740 });
+    await page.locator('#conv-menu-btn').focus();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Tab');
+    assert.equal(await page.evaluate(() => document.activeElement.textContent.trim()), 'Renomear');
+    await page.keyboard.press('Enter');
+    await dialog.getByRole('textbox').fill('Conversa no cabeçalho Vue');
+    await dialog.getByRole('button', { name: 'Renomear', exact: true }).tap();
+    await dialog.waitFor({ state: 'hidden' });
+    assert.equal(await page.locator('#chat-title').innerText(), 'Conversa no cabeçalho Vue');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'conv-menu-btn');
+
+    await page.evaluate(() => { cur().coord = { tasks: [], status: 'done' }; coordTick(); });
+    const teamSwitch = page.locator('#coord-seg');
+    await teamSwitch.getByRole('button', { name: 'Equipe' }).tap();
+    assert.equal(await teamSwitch.getByRole('button', { name: 'Equipe' }).getAttribute('aria-pressed'), 'true');
+    await page.locator('#coord-view').waitFor();
+    await teamSwitch.getByRole('button', { name: 'Conversa' }).tap();
+    await page.locator('#chat-transcript').waitFor();
+    await page.evaluate(() => { delete cur().coord; coordTick(); });
+    await teamSwitch.waitFor({ state: 'hidden' });
+
     const composer = page.locator('#composer');
     const compactComposer = await composer.boundingBox();
     await editor.tap();
@@ -294,6 +325,37 @@ async function run() {
     await page.locator('#ctx-meter').tap();
     await page.locator('#pop-ctx.open').waitFor();
     console.log('Enviar, Pedidos, Contexto e texto longo de 320 a 1366 px: ok.');
+
+    await editor.fill('Confira meu rascunho com o anexo.');
+    await page.locator('#plus-btn').tap();
+    const chooseAttachment = page.waitForEvent('filechooser');
+    await page.locator('#pop-plus').getByRole('button', { name: 'Enviar arquivos' }).tap();
+    await (await chooseAttachment).setFiles({ name: 'rascunho.txt', mimeType: 'text/plain', buffer: Buffer.from('Anexo do chat') });
+    const draftAttachment = editor.locator('.pill-file:not(.loading)').getByText('rascunho.txt');
+    await draftAttachment.waitFor();
+    await page.locator('#more-btn').tap();
+    assert.equal(await page.locator('#more-btn').getAttribute('aria-expanded'), 'true');
+    await page.locator('#bar-more').getByRole('button', { name: /Conectores/ }).tap();
+    await page.locator('#pop-mcp.open').getByText('Ferramentas disponíveis ao modelo').waitFor();
+    assert.equal(await page.locator('#more-btn').getAttribute('aria-expanded'), 'false');
+    await draftAttachment.waitFor();
+    assert.match(await editor.innerText(), /Confira meu rascunho/);
+
+    let releaseChatReply;
+    pendingReply = new Promise((resolve) => { releaseChatReply = resolve; });
+    try {
+      await page.locator('#send').tap();
+      await page.getByRole('button', { name: 'Parar (Esc)', exact: true }).waitFor();
+      assert(await page.evaluate(() => cur().messages.some((m) => m.refs?.some((r) => r.name === 'rascunho.txt'))));
+      await editor.fill('Esta mensagem fica na fila.');
+      await page.getByRole('button', { name: /Pôr na fila/ }).tap();
+      assert(await page.evaluate(() => cur().queue.some((item) => item.content === 'Esta mensagem fica na fila.' && !item.now)));
+    } finally {
+      releaseChatReply();
+      pendingReply = null;
+    }
+    await page.waitForFunction(() => !running(cur()) && !cur().queue?.length);
+    console.log('Caixa Vue com anexo, conectores e estados de parar e enfileirar: ok.');
 
     await page.setViewportSize({ width: 320, height: 740 });
     for (const [view, selector] of [['bots', '.bot-tpls'], ['videos', '.vid-new'], ['settings', '.set-nav-select']]) {
@@ -491,7 +553,7 @@ async function run() {
     await page.evaluate(([x, y]) => studioNativeDrop(['C:/tmp/desktop.txt'], x, y), position);
     await page.waitForFunction(() => botConv(S.bots[1])?.messages.some((m) => m.refs?.some((r) => r.name === 'desktop.txt')));
     assert.equal(await page.evaluate(() => S.view), 'bots');
-    assert.deepEqual(backend.attachments.map(({ via, name }) => [via, name]), [['browser', 'navegador.txt'], ['native', 'desktop.txt']]);
+    assert.deepEqual(backend.attachments.map(({ via, name }) => [via, name]), [['browser', 'rascunho.txt'], ['browser', 'navegador.txt'], ['native', 'desktop.txt']]);
 
     pendingReply = new Promise((resolve) => { releaseReply = resolve; });
     await command.fill('Pedido sem anexo');

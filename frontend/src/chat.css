@@ -1,0 +1,7 @@
+@layer theme, utilities;
+@import "tailwindcss/theme.css" layer(theme) prefix(tw);
+@import "tailwindcss/utilities.css" layer(utilities) prefix(tw) source(none);
+@source "./ChatHeader.vue";
+@source "./HeaderMenu.vue";
+@source "./ChatComposer.vue";
+@custom-variant mobile (@media (max-width: 640px));

@@ -191,8 +191,7 @@ svg { display: block; flex: none; width: 16px; height: 16px; }
   display: flex; align-items: center; gap: 12px; padding: 14px 18px 12px 24px;
   border-bottom: 1px solid var(--line); background: var(--card);
 }
-.chat-head-main { flex: 1; min-width: 0; }
-.chat-title { font-weight: 600; font-size: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-title { font-weight: 600; font-size: 17px; }
 .chat-sub { display: flex; align-items: center; gap: 6px; margin-top: 5px; font-size: 12px; color: var(--muted); min-height: 22px; flex-wrap: nowrap; overflow: hidden; }
 .hchip { display: inline-flex; align-items: center; gap: 5px; height: 24px; box-sizing: border-box; padding: 0 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel, transparent); color: var(--text-2, var(--muted)); font: inherit; white-space: nowrap; cursor: pointer; flex-shrink: 0; max-width: 220px; transition: background .12s, border-color .12s; }
 .hchip:hover { border-color: var(--line-2); background: var(--hover, rgba(0,0,0,.04)); }
@@ -209,7 +208,6 @@ svg { display: block; flex: none; width: 16px; height: 16px; }
 .chat-sub .sq { width: 8px; height: 8px; border-radius: 2px; background: var(--accent); }
 .chat-sub .model { display: inline-flex; align-items: center; gap: 6px; }
 .chat-sub .sep { width: 3px; height: 3px; border-radius: 50%; background: var(--line-2); }
-.head-btns { display: flex; align-items: center; gap: 8px; }
 
 /* contador do NVIDIA NIM no rodapé do cartão da conversa */
 .nim-meter { position: relative; display: inline-flex; align-items: center; height: 24px; padding: 0 8px; margin-right: 4px; flex-shrink: 0; border-radius: 7px; background: var(--hover); color: var(--text-2); font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; cursor: default; }
@@ -486,8 +484,7 @@ svg { display: block; flex: none; width: 16px; height: 16px; }
 }
 .composer:focus-within { border-color: var(--accent-line); box-shadow: var(--sh-2), 0 0 0 3px var(--accent-soft); }
 .editor {
-  min-height: 76px; max-height: 300px; overflow-y: auto; outline: 0;
-  padding: 16px 20px 8px; font-size: 15px; line-height: 1.9; white-space: pre-wrap; word-wrap: break-word;
+  outline: 0; font-size: 15px; white-space: pre-wrap; word-wrap: break-word;
 }
 .editor:empty::before { content: attr(data-placeholder); color: var(--muted); pointer-events: none; }
 
@@ -508,8 +505,7 @@ svg { display: block; flex: none; width: 16px; height: 16px; }
 .pill-file.choose::after { content: '?'; font-weight: 700; margin-left: 2px; }
 .bubble .pill { font-size: 13.5px; }
 
-.bar { position: relative; display: flex; align-items: center; gap: 6px; padding: 6px 10px 10px; flex-wrap: wrap; min-width: 0; }
-.bar-inputs, .bar-actions { display: flex; align-items: center; gap: inherit; }
+.bar { gap: 6px; padding: 6px 10px 10px; }
 .bar .bar-inputs { position: static; flex: 1 1 160px; min-width: 0; }
 .bar-inputs > .bar-btn, .bar-actions > button { flex: none; }
 .bar-actions { margin-inline-start: auto; max-width: 100%; min-width: 0; }
@@ -537,6 +533,7 @@ svg { display: block; flex: none; width: 16px; height: 16px; }
 .bar-btn.has-skill b { color: var(--skill); }
 .bar-btn.has-mcp b { color: var(--mcp); }
 #pick-model b { max-width: 170px; }
+#pick-model .caret { transform: rotate(90deg); }
 @media (max-width: 1320px) { #pick-ws .lbl { display: none; } }
 @media (max-width: 1180px) { #pick-skills .lbl, #pick-mcp .lbl { display: none; } }
 .send { width: 36px; height: 36px; border-radius: 9px; border: 0; display: grid; place-items: center; background: var(--accent); color: #fff; box-shadow: 0 2px 6px color-mix(in srgb, var(--accent) 40%, transparent); }
@@ -1034,7 +1031,7 @@ body.tree-dragging, body.tree-dragging * { cursor: grabbing !important; user-sel
 
 /* barra do chat: seletores só com ícone */
 .bar-btn.icon-only { position: relative; width: 31px; padding: 0; justify-content: center; border-color: transparent; color: var(--muted); }
-.bar-btn.icon-only > svg { width: 16px; height: 16px; }
+.bar-btn.icon-only svg { width: 16px; height: 16px; }
 .bar-btn.icon-only.on { color: var(--on, var(--accent)); background: color-mix(in srgb, var(--on, var(--accent)) 10%, transparent); }
 .bar-btn.icon-only .badge { position: absolute; top: -3px; right: -4px; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 8px; background: var(--on, var(--accent)); color: #fff; font-size: 10px; font-weight: 700; line-height: 15px; text-align: center; box-shadow: 0 0 0 2px var(--card); }
 .bar-btn .p-ava { width: 19px; height: 19px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-size: 10.5px; font-weight: 700; }
@@ -1984,11 +1981,11 @@ details.verify.warn summary svg { color: var(--warn); }
   .nim-meter .nm-short { display: inline; }
   .modal { max-height: calc(100dvh - 40px); }
   .ctx-meter { margin-right: 0; padding: 0 4px; }
-  .bar-btn.icon-only > svg { width: 18px; height: 18px; }
+  .bar-btn.icon-only svg { width: 18px; height: 18px; }
   #pick-model b { max-width: 104px; }
   .mic-btn { width: 34px; height: 36px; margin: 0; }
   .send { width: 38px; height: 38px; }
-  .editor { font-size: 16px; min-height: 26px; } /* menos que 16 px faz o iPhone dar zoom ao tocar */
+  .editor { font-size: 16px; } /* menos que 16 px faz o iPhone dar zoom ao tocar */
   .composer-wrap { padding-bottom: max(10px, env(safe-area-inset-bottom)); }
   /* menus da barra viram uma folha embaixo, na largura da tela */
   .composer .popover, .popover.mention, #pop-ctx {
@@ -2796,7 +2793,8 @@ details.verify.v-clean .verify-acts { margin: 4px 0 0 22px; gap: 14px; font-size
 /* ============================================================ celular: o mínimo na tela */
 @media (max-width: 640px) {
   #side-btn { top: 8px; left: 8px; }
-  .chat-head { position: relative; z-index: 31; flex-wrap: wrap; gap: 4px; padding: 8px 8px 8px 60px; }
+  #chat-header > #side-btn { position: absolute; }
+  .chat-head { position: relative; z-index: 31; flex-shrink: 0; flex-wrap: wrap; gap: 4px; padding: 8px 8px 8px 60px; }
   .chat-head .chat-title { font-size: 16px; }
   .head-btns { gap: 1px; }
   .head-btns > .pick-wrap { position: static; }
@@ -2833,9 +2831,6 @@ details.verify.v-clean .verify-acts { margin: 4px 0 0 22px; gap: 14px; font-size
   .clean .msg-ai:not(:last-of-type) .chips { display: none; }
   .composer-wrap { padding: 6px 10px calc(8px + env(safe-area-inset-bottom)); }
   .composer { border-radius: 18px; }
-  .composer > .editor { min-height: 38px; max-height: 38px; padding: 8px 12px; line-height: 22px; }
-  .composer > .editor:not(:focus) { overflow-y: hidden; }
-  .composer > .editor:focus { min-height: 76px; max-height: max(76px, min(200px, 30dvh)); }
   .composer > .editor:empty::before { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .composer .bar { gap: 2px; padding: 0 6px 5px; }
   .bar .bar-inputs { flex-basis: 108px; }

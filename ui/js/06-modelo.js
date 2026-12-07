@@ -265,18 +265,17 @@ function ctxUsage(conv) {
 function fmtK(n) { return n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1).replace('.', ',') + 'k' : String(n); }
 
 function drawCtxMeter() {
-  const el = $('#ctx-meter'); if (!el) return;
+  if (!chatComposer) return;
   const c = cur();
   const { used, nCtx, exact } = ctxUsage(c);
   const at = Number(S.settings.compactAt) || 75;
   const pct = nCtx ? Math.min(100, used / nCtx * 100) : 0;
   const lvl = pct >= at ? 'hi' : pct >= at * 0.75 ? 'mid' : 'lo';
-  const R = 7, C = 2 * Math.PI * R;
-  el.className = 'ctx-meter ' + lvl;
-  el.hidden = !nCtx;
-  el.innerHTML = `<svg viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="${R}" class="trk"/><circle cx="9" cy="9" r="${R}" class="val" stroke-dasharray="${(pct / 100 * C).toFixed(2)} ${C.toFixed(2)}" transform="rotate(-90 9 9)"/></svg><span><span class="meter-label">${esc(L('Contexto'))}</span>${used ? (exact ? '' : '~') + Math.round(pct) + '%' : '0%'}</span>`;
-  el.title = L('Contexto: {0} de {1} tokens ({2}%){3}. Clique para detalhes.', used.toLocaleString(LOCALE), nCtx.toLocaleString(LOCALE), pct.toFixed(0), exact ? '' : L(', estimado'));
-  el.setAttribute('aria-label', el.title);
+  chatComposer.context = nCtx ? {
+    level: lvl, label: L('Contexto'), percent: pct,
+    text: used ? (exact ? '' : '~') + Math.round(pct) + '%' : '0%',
+    title: L('Contexto: {0} de {1} tokens ({2}%){3}. Clique para detalhes.', used.toLocaleString(LOCALE), nCtx.toLocaleString(LOCALE), pct.toFixed(0), exact ? '' : L(', estimado')),
+  } : null;
 }
 
 function fillCtxPop() {

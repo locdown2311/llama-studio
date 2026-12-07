@@ -6,6 +6,7 @@
 <title>llama studio</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%230f9d7a'/%3E%3Cpath d='M11 23V9h3v11h7v3z' fill='white'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/components/chat.css">
 <script src="/vendor/marked.js"></script>
 <script src="/vendor/purify.js"></script>
 <script src="/vendor/hljs.js"></script>
@@ -58,27 +59,7 @@
   <!-- ===================== CHAT ===================== -->
   <section class="view active" id="view-chat">
     <main id="chat">
-      <header class="chat-head">
-        <div class="chat-head-main">
-          <div class="chat-title" id="chat-title">Nova tarefa</div>
-          <div class="chat-sub" id="chat-sub"></div>
-          <div id="ai-status" class="ai-status muted" style="display:none;"></div>
-        </div>
-        <div class="seg coord-seg" id="coord-seg" hidden></div>
-        <div class="head-btns">
-          <div class="pick-wrap">
-            <button class="square-btn" id="conv-menu-btn" type="button" title="Mais opções" aria-label="Mais opções" aria-expanded="false" aria-controls="pop-conv"></button>
-            <div class="popover down right" id="pop-conv"></div>
-          </div>
-          <button class="square-btn" id="chat-history-btn" type="button" aria-haspopup="dialog" hidden></button>
-          <button class="square-btn" id="browser-btn" title="Navegador interno" aria-label="Navegador interno"></button>
-          <div class="pick-wrap">
-            <button class="square-btn" id="export-btn" type="button" title="Exportar a tarefa" aria-label="Exportar a tarefa" aria-expanded="false" aria-controls="pop-export"></button>
-            <div class="popover down right" id="pop-export"></div>
-          </div>
-          <button class="square-btn" id="toggle-ws" title="Mostrar ou ocultar o espaço de trabalho" aria-label="Espaço de trabalho" aria-controls="ws" aria-expanded="false"></button>
-        </div>
-      </header>
+      <header class="chat-head" id="chat-header"></header>
       <div class="chat-transcript" id="chat-transcript">
         <nav class="chat-history-rail" id="chat-history-rail" hidden></nav>
         <div id="messages" class="messages" role="log" aria-live="polite"></div>
@@ -92,54 +73,7 @@
         <div class="queue" id="queue" hidden></div>
         <div class="lim-warn" id="lim-warn" hidden></div>
         <div class="chat-readiness" id="chat-readiness" hidden></div>
-        <div class="composer" id="composer">
-          <div id="input" class="editor" contenteditable="true" tabindex="0" role="textbox" aria-label="Mensagem" aria-multiline="true" spellcheck="true"
-               data-placeholder="Pergunte algo ou peça uma tarefa"></div>
-          <div class="bar">
-            <div class="bar-inputs pick-wrap">
-              <button class="bar-btn round" id="plus-btn" title="Inserir" aria-label="Inserir"></button>
-              <div class="popover" id="pop-plus"></div>
-              <button class="bar-btn" id="pick-model"></button>
-              <div class="popover" id="pop-model"></div>
-              <div class="popover" id="pop-think"></div>
-              <button class="bar-btn" id="approval-shortcut" type="button" hidden></button>
-              <div class="popover" id="pop-approve"></div>
-              <button class="bar-btn more-btn" id="more-btn" type="button" aria-expanded="false" aria-controls="bar-more"></button>
-              <div class="popover bar-more" id="bar-more">
-                <button class="bar-btn" id="pick-approve"></button>
-                <button class="bar-btn" id="pick-persona"></button>
-                <button class="bar-btn" id="pick-plan"></button>
-                <button class="bar-btn" id="pick-auto"></button>
-                <button class="bar-btn" id="pick-skills"></button>
-                <button class="bar-btn" id="pick-mcp"></button>
-                <button class="bar-btn" id="pick-ws"></button>
-              </div>
-              <div class="popover" id="pop-persona"></div>
-              <div class="popover" id="pop-auto"></div>
-              <div class="popover" id="pop-skills"></div>
-              <div class="popover" id="pop-mcp"></div>
-              <div class="popover" id="pop-ws"></div>
-            </div>
-            <div class="bar-actions">
-              <div class="composer-meters pick-wrap">
-                <button class="lim-chip" id="nim-meter" type="button" hidden></button>
-                <button class="ctx-meter" id="ctx-meter" type="button" hidden></button>
-                <div class="popover lim-pop" id="pop-limits"></div>
-                <div class="popover" id="pop-ctx"></div>
-              </div>
-              <button class="mic-btn" id="mic" type="button"></button>
-              <button class="send" id="send" aria-label="Enviar"></button>
-            </div>
-          </div>
-          <div class="popover mention" id="pop-mention"></div>
-          <div class="drop-overlay" aria-hidden="true">
-            <div class="drop-card">
-              <div class="drop-icon"></div>
-              <div class="drop-title">Solte para referenciar</div>
-              <div class="drop-sub">O arquivo não é enviado. Entra na mensagem como uma etiqueta com o caminho completo.</div>
-            </div>
-          </div>
-        </div>
+        <div class="composer" id="composer"></div>
         <div class="home-extras" id="home-extras"></div>
       </div>
     </main>
@@ -402,6 +336,7 @@
 <script src="/js/15-comparar.js"></script>
 <script src="/js/15-coordenacao.js"></script>
 <script src="/js/15-processos.js"></script>
+<script src="/components/chat.js"></script>
 <script src="/js/16-inicio.js"></script>
 <script src="/js/17-robos.js"></script>
 <script src="/js/18-publicar.js"></script>
