@@ -1132,6 +1132,33 @@ async function run() {
     await page.evaluate(() => { S.runs.delete(cur().id); S.approvals.delete('c1'); renderMessages(); });
     console.log('Corpo do cartão Vue: diff, resultado e permissão: ok.');
 
+    // Perguntas do modelo (ask_user) em Vue: marcar, redesenhar sem perder, outra resposta e Responder
+    await page.evaluate(() => {
+      const c = newConv();
+      const questions = [
+        { question: 'Qual cor?', header: 'Cor', options: [{ label: 'Azul (recomendado)' }, { label: 'Verde' }] },
+        { question: 'Qual tamanho?', header: 'Tamanho', options: [{ label: 'P' }, { label: 'G' }] },
+      ];
+      const ask = { id: 'q1', type: 'function', function: { name: 'ask_user', arguments: JSON.stringify({ questions }) } };
+      c.messages.push({ role: 'user', content: 'Pergunte.', ts: Date.now() }, { role: 'assistant', content: '', tool_calls: [ask] },
+        { role: 'tool', tool_call_id: 'q1', name: 'ask_user', status: 'question', content: '' });
+      S.runs.set(c.id, { abort() {} });
+      window.testAnswer = null;
+      S.approvals.set('q1', (a) => { window.testAnswer = a; });
+      renderChat();
+    });
+    const askCard = page.locator('#messages .askq[data-ask="q1"]');
+    await askCard.getByRole('button', { name: /Verde/ }).click();
+    await page.evaluate(() => renderMessages());
+    assert.equal(await askCard.getByRole('button', { name: /Verde/ }).getAttribute('aria-pressed'), 'true', 'a marcação sobrevive ao redesenho');
+    await askCard.locator('.askq-next').click();
+    await askCard.locator('.askq-other').fill('Médio');
+    await askCard.locator('.askq-other').press('Enter');
+    const answered = await page.evaluate(() => window.testAnswer);
+    assert.deepEqual(answered.answers.map((a) => [a.chosen, a.other]), [[['Verde'], ''], [[], 'Médio']]);
+    await page.evaluate(() => { S.runs.delete(cur().id); renderMessages(); });
+    console.log('Perguntas do modelo em Vue: marcar, redesenhar, outra resposta e Responder: ok.');
+
     await page.evaluate(() => {
       const c = newConv();
       const call = (id, name, path) => ({ id, type: 'function', function: { name, arguments: JSON.stringify({ path }) } });
