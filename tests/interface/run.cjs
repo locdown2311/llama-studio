@@ -1092,6 +1092,19 @@ async function run() {
     assert(await page.evaluate(() => document.querySelector('#messages > [data-kind="ai"]:last-child details.think').open), 'raciocínio continua aberto depois de redesenhar');
     console.log('Linha do tempo Vue: passos concluídos estáveis no streaming, grupo e raciocínio que lembram aberto: ok.');
 
+    const toolHead = streamed.locator('[data-k="t:s1"] .tool-head');
+    await toolHead.click();
+    assert.equal(await toolHead.getAttribute('aria-expanded'), 'true');
+    assert(await page.evaluate(() => S.openTools.has('s1')));
+    await page.evaluate(() => renderMessages());
+    assert.equal(await toolHead.getAttribute('aria-expanded'), 'true', 'o cartão continua aberto depois de redesenhar');
+    assert.match(await streamed.locator('[data-k="t:s1"] .tool').getAttribute('class'), /\bopen\b/);
+    await toolHead.click();
+    await page.evaluate(() => renderMessages());
+    assert.equal(await toolHead.getAttribute('aria-expanded'), 'false');
+    assert.equal((await streamed.locator('[data-k="t:s1"] .tool-state').textContent()).trim(), 'ok');
+    console.log('Cartão de ferramenta Vue: abrir, fechar e estado com o tempo: ok.');
+
     await page.evaluate(() => {
       const c = newConv();
       const call = (id, name, path) => ({ id, type: 'function', function: { name, arguments: JSON.stringify({ path }) } });

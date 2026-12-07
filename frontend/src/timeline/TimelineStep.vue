@@ -1,5 +1,6 @@
 <script setup>
 import ThinkStep from './ThinkStep.vue';
+import ToolCard from './ToolCard.vue';
 import { useLegacyPatch } from '../messages/legacy.js';
 
 // Um passo da linha do tempo: o ponto com o ícone e o conteúdo (raciocínio, fala, espera ou o cartão da
@@ -19,6 +20,7 @@ const vMarkdown = {
       <ThinkStep v-if="step.think" :think="step.think" :icons="icons" />
       <div v-else-if="step.say" v-markdown="step.say" class="md"></div>
       <div v-else-if="step.text" class="tl-wait">{{ step.text }}</div>
+      <ToolCard v-else-if="step.tool" :tool="step.tool" :icons="icons" />
       <div v-else-if="step.node" v-legacy="step.node" class="tw:contents"></div>
     </div>
   </div>

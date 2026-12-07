@@ -2804,13 +2804,13 @@ function aiItem(b, conv, isLast) {
 
     for (const tc of m.tool_calls || []) {
       const res = results.get(tc.id);
-      const t = renderTool(tc, res, live);
-      const st = [...t.classList].find((c) => c.startsWith("s-")) || "s-ok";
+      const t = toolItem(tc, res, live);
+      const st = "s-" + (t.status || "ok");
       steps.push({
         key: "t:" + (tc.id || b.start + ":" + ai + ":" + steps.length), cls: "k-tool " + st,
         icon: svg(toolIcon(tc.function?.name || "", res?.source || ((tc.function?.name || "").includes("__") ? "mcp" : "builtin"))),
         meta: { kind: "tool", name: tc.function?.name || "", ms: res?.ms, status: st.slice(2), t: res?.t || 0 },
-        node: t,
+        tool: t,
       });
     }
     if (sig) STEP_CACHE.set(m, { sig, steps: steps.slice(from) });
@@ -2965,13 +2965,9 @@ function assistantMessageActions(conv, b, last, { isLast, toolCount, finalText }
       runAgent(conv);
     }));
     if (toolCount) actions.push(messageAction('tools', 'list', L('Expandir ferramentas'), (e) => {
-      const row = e.currentTarget.closest('.msg-ai');
-      const key = 'tl-open-' + b.start;
-      if (!S.openTools.has(key)) { S.openTools.add(key); renderMessages(false); }
-      $$('.tool', row).forEach((tool) => {
-        tool.classList.add('open');
-        S.openTools.add(tool.dataset.id);
-      });
+      S.openTools.add('tl-open-' + b.start);
+      for (const m of b.msgs) for (const tc of m.tool_calls || []) S.openTools.add(tc.id);
+      renderMessages();
     }));
   }
   return { actions };
@@ -3069,7 +3065,8 @@ function toolSummary(name, args) {
   return first ? first.slice(0, 120) : "";
 }
 
-function renderTool(tc, res, live) {
+/** Uma chamada de ferramenta como dados para o ToolCard (Vue); o corpo do cartão ainda é DOM. */
+function toolItem(tc, res, live) {
   const name = tc.function?.name || "...";
 
   const meta = res || {};
@@ -3088,16 +3085,9 @@ function renderTool(tc, res, live) {
 
   const open = S.openTools.has(key);
 
-  const el = h(
-    "div.tool.s-" +
-      status +
-      ".src-" +
-      source +
-      (open ? ".open" : "") +
-      ((name === "multi_explore" || name === "video_scenes" || name === "coord_run") && res?.subs?.length ? ".multi" : "") +
-      (res?.asks?.length || status === "question" ? ".asking" : ""),
-    { dataset: { id: key } }
-  );
+  const cls = "s-" + status + " src-" + source +
+    ((name === "multi_explore" || name === "video_scenes" || name === "coord_run") && res?.subs?.length ? " multi" : "") +
+    (res?.asks?.length || status === "question" ? " asking" : "");
 
   let displayName = name;
   let server = "";
@@ -3124,46 +3114,16 @@ function renderTool(tc, res, live) {
   if (name === "ask_user") displayName = L("Pergunta");
   else if (cleanUI() && source !== "mcp") displayName = toolVerb(name) || displayName;
 
-  const head = h(
-    "button.tool-head",
-    {
-      onclick: (e) => {
-        const t = e.currentTarget.closest(".tool");
-        t.classList.toggle("open");
-        if (t.classList.contains("open")) {
-          S.openTools.add(key);
-          followBottom = false;
-        } else S.openTools.delete(key);
-      },
-    },
-
-    h("span.tool-ico", { html: svg(toolIcon(name, source)) }),
-
-    h("span.tool-name", null, displayName),
-
-    server ? h("span.tool-server", null, server) : null,
-
-    h("span.tool-sub", { title: cleanUI() ? toolSummary(name, args) : null }, name === "ask_user" && res?.askA ? askSummary(res.askA, res) : cleanUI() ? cleanSummary(name, toolSummary(name, args)) : toolSummary(name, args)),
-
-    res?.runOn ? runOnChip(res) : null,
-
-    res?.audit?.approve && status !== "approval"
-      ? h("span.audit-chip", {
-          title:
-            L("Aprovado pelo auditor: ") +
-            res.audit.reason +
-            (res.audit.via ? L(" (via API: {0})", res.audit.via) : ""),
-          html: svg("shield"),
-        })
-      : null,
-
-    messageView('tool-status', { model: {
-      status, label, icon: icon ? svg(icon, icon === 'loader' ? 'spin' : '') : '',
-      startedAt: res?._t0, formatTime: fmtMs,
-    } }),
-
-    h("span", { html: svg("chev", "chev"), style: { display: "contents" } })
-  );
+  const head = {
+    icon: svg(toolIcon(name, source)), name: displayName, server,
+    subTitle: cleanUI() ? toolSummary(name, args) : "",
+    sub: name === "ask_user" && res?.askA ? askSummary(res.askA, res) : cleanUI() ? cleanSummary(name, toolSummary(name, args)) : toolSummary(name, args),
+    runOn: res?.runOn ? runOnChip(res) : null,
+    audit: res?.audit?.approve && status !== "approval"
+      ? L("Aprovado pelo auditor: ") + res.audit.reason + (res.audit.via ? L(" (via API: {0})", res.audit.via) : "") : "",
+    status: { status, label, icon: icon ? svg(icon, icon === 'loader' ? 'spin' : '') : '', startedAt: res?._t0, formatTime: fmtMs },
+    chev: svg("chev", "chev"),
+  };
 
   const bodyEl = h("div.tool-body");
   if (name === "ask_user") { const v = askView(tc, res); if (v) bodyEl.append(v); }
@@ -3839,16 +3799,15 @@ function renderTool(tc, res, live) {
   }
 
   // pesquisa na web: os resultados viram links (abrem no navegador do sistema, só se você clicar)
-  const web = webCards(name, res);
-  el.append(h("div.tool-card", null, head, web, bodyEl));
-
   // página HTML/SVG que o agente escreveu: a prévia aparece logo abaixo (só na última vez que mexeu no arquivo)
   const pvPath = prevToolPath(name, args, res);
-  if (pvPath && prevIsLastTouch(cur(), tc.id, pvPath)) el.append(prevToolCard(tc, pvPath, cur()));
-  // artefato criado ou atualizado: um cartão que abre no painel
-  if (name === "artifact" && res?.data?.artifact) el.append(artCard(res.data.artifact));
-
-  return el;
+  return {
+    id: key, status, cls, open, head, body: bodyEl, web: webCards(name, res) || null,
+    preview: pvPath && prevIsLastTouch(cur(), tc.id, pvPath) ? prevToolCard(tc, pvPath, cur()) : null,
+    // artefato criado ou atualizado: um cartão que abre no painel
+    artifact: name === "artifact" && res?.data?.artifact ? artCard(res.data.artifact) : null,
+    toggle: (on) => { if (on) { S.openTools.add(key); followBottom = false; } else S.openTools.delete(key); },
+  };
 }
 
 /** Cartões de link do web_search (e a página lida pelo web_fetch). */
