@@ -102,45 +102,36 @@ async function exportDialog() {
     ['signatures', L('Assinaturas de funções'), L('{0} assinatura(s).', sigs.length), sigs.length],
     ['arrumar', L('Regras de pastas'), L('{0} regra(s). Entram desligadas em quem importa.', rules.length), rules.length],
   ];
-  const checks = {};
-  const skillChecks = {};
-  const name = h('input.input', { value: 'Meu Llama Studio', placeholder: L('Nome do pacote') });
-  const desc = h('textarea.textarea', { rows: 2, placeholder: L('Para que serve (opcional). Ex.: setup de engenharia reversa com x64dbg') });
-  const list = h('div.share-parts', null, parts.map(([id, label, d, n]) => {
-    const c = h('input', { type: 'checkbox', checked: n > 0 && id !== 'arrumar', disabled: n === 0 });
-    checks[id] = c;
-    const row = h('label.share-part' + (n ? '' : '.off'), null, c, h('span', null, h('b', null, label), h('small', null, d)));
-    if (id !== 'skills' || !S.skills.length) return row;
-    const sub = h('div.share-sub', null, S.skills.map((sk) => { const x = h('input', { type: 'checkbox', checked: true }); skillChecks[sk.id] = x; return h('label', null, x, sk.name); }));
-    c.addEventListener('change', () => { sub.hidden = !c.checked; });
-    return h('div', null, row, sub);
-  }));
-  const m = modal({ title: L('Exportar configurações'), wide: true, body: h('div.form', null,
-    h('div.field', null, h('label', null, L('Nome')), name), h('div.field', null, h('label', null, L('Descrição')), desc),
-    h('div.field', null, h('label', null, L('O que vai no pacote')), list)),
-  foot: [h('button.btn', { onclick: () => m.close() }, L('Cancelar')), h('button.btn.primary', { onclick: async (e) => {
-    const sel = Object.keys(checks).filter((k) => checks[k].checked);
-    if (!sel.length) { toast(L('Escolha ao menos uma parte.')); return; }
-    e.currentTarget.disabled = true;
-    try {
-      const pkg = { format: SHARE_FORMAT, version: 1, app: S.info.version, name: name.value.trim() || L('Llama Studio'), description: desc.value.trim(), at: new Date().toISOString(), parts: sel };
-      if (sel.includes('settings')) { const { ...st } = S.settings; pkg.settings = st; }
+  modal({ title: L('Exportar configurações'), wide: true, editor: {
+    type: 'share', name: 'Meu Llama Studio', nameLabel: L('Nome'), descriptionLabel: L('Descrição'),
+    placeholder: L('Para que serve (opcional). Ex.: setup de engenharia reversa com x64dbg'),
+    partsLabel: L('O que vai no pacote'), cancel: L('Cancelar'), submit: L('Exportar'),
+    parts: parts.map(([id, label, description, count]) => ({ id, label, description, selected: count > 0 && id !== 'arrumar', disabled: !count })),
+    skills: S.skills.map(({ id, name }) => ({ id, name })),
+    error: (err) => toast(L('Não consegui exportar: ') + err.message, 'err'),
+    async save({ parts: sel, name, description, skills }, close) {
+      const pkg = { format: SHARE_FORMAT, version: 1, app: S.info.version, name: name.trim() || L('Llama Studio'), description: description.trim(), at: new Date().toISOString(), parts: sel };
+      if (sel.includes('settings')) pkg.settings = { ...S.settings };
       if (sel.includes('personas')) pkg.personas = S.personas;
       if (sel.includes('projects')) pkg.projects = S.projects.map((p) => ({ ...p }));
       if (sel.includes('tags')) pkg.tags = S.tags;
       const srv = sel.filter((x) => ['skills', 'mcp', 'models', 'signatures', 'arrumar'].includes(x));
-      if (srv.length) Object.assign(pkg, await api('/api/share/collect', { parts: srv, skills: Object.keys(skillChecks).filter((k) => skillChecks[k].checked) }));
+      if (srv.length) Object.assign(pkg, await api('/api/share/collect', { parts: srv, skills }));
       const r = await api('/api/share/save', { name: pkg.name, data: pkg });
-      m.close();
+      close();
       const secrets = pkg.mcp?.secrets?.length || 0;
-      modal({ title: L('Pacote exportado'), body: h('div.form', null,
-        h('p', { style: { margin: 0 } }, L('Salvo em '), h('code', null, r.path)),
-        secrets ? h('p.muted', { style: { margin: 0 } }, L('{0} segredo(s) dos conectores foram retirados. Quem importar vai preencher os dele.', secrets)) : null,
-        pkg.notes?.length ? h('p.muted', { style: { margin: 0 } }, pkg.notes.join(' ')) : null,
-        h('p.muted', { style: { margin: 0 } }, L('Para importar: Configurações → Compartilhar → Importar, ou arraste o arquivo para a janela.'))),
-      foot: [h('button.btn', { onclick: () => api('/api/reveal', { path: r.path }).catch(() => {}) }, ic('folderOpen'), L('Mostrar na pasta'))] });
-    } catch (err) { toast(L('Não consegui exportar: ') + err.message, 'err'); e.currentTarget.disabled = false; }
-  } }, L('Exportar'))] });
+      modal({ title: L('Pacote exportado'), editor: {
+        type: 'utilityReport', summary: L('Salvo em '), path: r.path,
+        notes: [
+          secrets ? L('{0} segredo(s) dos conectores foram retirados. Quem importar vai preencher os dele.', secrets) : '',
+          pkg.notes?.join(' '),
+          L('Para importar: Configurações → Compartilhar → Importar, ou arraste o arquivo para a janela.'),
+        ].filter(Boolean),
+        action: { label: L('Mostrar na pasta'), icon: ic('folderOpen'), run: () => api('/api/reveal', { path: r.path }) },
+        error: (err) => toast(err.message, 'err'),
+      } });
+    },
+  } });
 }
 async function importDialog(path) {
   if (!path) path = await pickPath({ title: L('Escolha o pacote (.studio.json)'), mode: 'file', start: S.info.home ? S.info.home.replace(/[\\/]+$/, '') + (S.info.home.includes('\\') ? '\\Downloads' : '/Downloads') : '' });
@@ -161,49 +152,39 @@ async function importDialog(path) {
     ...(pkg.skills || []).filter(exists.skills).map((x) => x.name),
     ...Object.keys(pkg.mcp?.servers || {}).filter(exists.mcp),
   ];
-  const checks = {};
-  const list = h('div.share-parts', null, (pkg.parts || []).filter((p) => count[p]).map((p) => {
-    const c = h('input', { type: 'checkbox', checked: p !== 'settings' });
-    checks[p] = c;
-    const extra = p === 'settings' ? L('Substitui as suas configurações gerais (as conversas não mudam).')
+  const parts = [...new Set(pkg.parts || [])].filter((p) => Object.hasOwn(label, p) && count[p]).map((p) => {
+    const description = p === 'settings' ? L('Substitui as suas configurações gerais (as conversas não mudam).')
       : p === 'mcp' ? L('{0} conector(es): {1}', count[p], Object.keys(pkg.mcp.servers).join(', '))
       : p === 'skills' ? pkg.skills.map((x) => x.name).join(', ')
       : p === 'models' ? L('O arquivo do modelo precisa já estar no seu PC (o studio procura pelo nome).')
       : p === 'arrumar' ? L('Entram desligadas; confira as pastas antes de ligar.')
       : p === 'projects' ? L('Projetos com pasta que não existe aqui ficam sem pasta até você escolher.') : L('{0} item(ns)', count[p]);
-    return h('label.share-part', null, c, h('span', null, h('b', null, `${label[p]}${p === 'settings' ? '' : ` (${count[p]})`}`), h('small', null, extra)));
-  }));
-  const secrets = (pkg.mcp?.secrets || []);
-  const secretInputs = {};
-  const secBox = secrets.length ? h('div.field', null, h('label', null, L('Segredos dos conectores')),
-    h('small', null, L('O pacote não traz tokens nem chaves. Preencha os seus; o que ficar em branco deixa o conector desligado até você completar.')),
-    h('div.share-secrets', null, secrets.map((x) => {
-      const key = `${x.server}:${x.where}:${x.key}`;
-      const inp = h('input.input.mono', { type: 'password', placeholder: x.key.replace(/^\d+:/, ''), autocomplete: 'off' });
-      secretInputs[key] = inp;
-      return h('label', null, h('span', null, h('b', null, x.server), ` · ${x.where === 'headers' ? L('cabeçalho') : x.where === 'env' ? L('variável') : x.where === 'args' ? L('argumento') : L('endereço')} ${x.key.replace(/^\d+:/, '')}`), inp);
-    }))) : null;
-  const pol = h('select.select', null, h('option', { value: 'keep' }, L('Manter o que eu já tenho com o mesmo nome')), h('option', { value: 'replace' }, L('Substituir pelo do pacote')));
-  const m = modal({ title: L('Importar "{0}"', pkg.name), wide: true, body: h('div.form', null,
-    h('p.muted', { style: { margin: 0 } }, [pkg.description, L('Exportado do Llama Studio {0} em {1}.', pkg.app || '?', new Date(pkg.at).toLocaleString(LOCALE))].filter(Boolean).join(' · ')),
-    h('div.field', null, h('label', null, L('O que importar')), list),
-    conflicts.length ? h('div.field', null, h('label', null, L('Já existe aqui: {0}{1}', conflicts.slice(0, 6).join(', '), conflicts.length > 6 ? '...' : '')), pol) : null,
-    secBox),
-  foot: [h('button.btn', { onclick: () => m.close() }, L('Cancelar')), h('button.btn.primary', { onclick: async (e) => {
-    const sel = Object.keys(checks).filter((k) => checks[k].checked);
-    if (!sel.length) { toast(L('Escolha ao menos uma parte.')); return; }
-    e.currentTarget.disabled = true;
-    const overwrite = pol.value === 'replace';
-    const done = [];
-    const merge = (cur, items, same) => {
-      let n = 0;
-      for (const it of items || []) {
-        const i = cur.findIndex((x) => same(x, it));
-        if (i < 0) { cur.push({ ...it }); n++; } else if (overwrite) { cur[i] = { ...cur[i], ...it, id: cur[i].id }; n++; }
-      }
-      return n;
-    };
-    try {
+    return { id: p, label: p === 'settings' ? label[p] : label[p] + ' (' + count[p] + ')', description, selected: p !== 'settings' };
+  });
+  const locations = { headers: L('cabeçalho'), env: L('variável'), args: L('argumento') };
+  const secrets = (pkg.mcp?.secrets || []).map((x) => {
+    const placeholder = x.key.replace(/^\d+:/, '');
+    return { id: [x.server, x.where, x.key].join(':'), server: x.server, label: (locations[x.where] || L('endereço')) + ' ' + placeholder, placeholder };
+  });
+  modal({ title: L('Importar "{0}"', pkg.name), wide: true, editor: {
+    type: 'share', parts, partsLabel: L('O que importar'), cancel: L('Cancelar'), submit: L('Importar'),
+    summary: [pkg.description, L('Exportado do Llama Studio {0} em {1}.', pkg.app || '?', new Date(pkg.at).toLocaleString(LOCALE))].filter(Boolean).join(' · '),
+    conflicts: conflicts.length ? L('Já existe aqui: {0}{1}', conflicts.slice(0, 6).join(', '), conflicts.length > 6 ? '...' : '') : '',
+    policies: [['keep', L('Manter o que eu já tenho com o mesmo nome')], ['replace', L('Substituir pelo do pacote')]],
+    secrets, secretsLabel: L('Segredos dos conectores'),
+    secretsHint: L('O pacote não traz tokens nem chaves. Preencha os seus; o que ficar em branco deixa o conector desligado até você completar.'),
+    error: (err) => toast(L('Não consegui importar: ') + err.message, 'err'),
+    async save({ parts: sel, policy, secrets: secretValues }, close) {
+      const overwrite = policy === 'replace';
+      const done = [];
+      const merge = (cur, items, same) => {
+        let n = 0;
+        for (const it of items || []) {
+          const i = cur.findIndex((x) => same(x, it));
+          if (i < 0) { cur.push({ ...it }); n++; } else if (overwrite) { cur[i] = { ...cur[i], ...it, id: cur[i].id }; n++; }
+        }
+        return n;
+      };
       if (sel.includes('settings')) { const keepTheme = S.settings.theme; S.settings = { ...S.settings, ...pkg.settings, tools: { ...S.settings.tools, ...(pkg.settings.tools || {}) }, theme: keepTheme }; store.set('settings', S.settings); done.push(L('configurações')); }
       if (sel.includes('personas')) { done.push(L('{0} personalidade(s)', merge(S.personas, pkg.personas, (a, b) => a.id === b.id || a.name === b.name))); savePersonas(); }
       if (sel.includes('tags')) { done.push(L('{0} etiqueta(s)', merge(S.tags, pkg.tags, (a, b) => a.name === b.name))); saveTags(); }
@@ -214,7 +195,9 @@ async function importDialog(path) {
       const srv = sel.filter((x) => ['skills', 'mcp', 'models', 'signatures', 'arrumar'].includes(x));
       let r = {};
       if (srv.length) {
-        const vals = {}; for (const [k, inp] of Object.entries(secretInputs)) if (inp.value.trim()) vals[k] = inp.value.trim();
+        const vals = sel.includes('mcp')
+          ? Object.fromEntries(Object.entries(secretValues).map(([key, value]) => [key, value.trim()]).filter(([, value]) => value))
+          : {};
         r = await api('/api/share/apply', { data: pkg, parts: srv, overwrite, secrets: vals });
         if (r.skills) done.push(L('{0} habilidade(s)', r.skills.added));
         if (r.mcp) done.push(L('{0} conector(es)', r.mcp.added));
@@ -222,7 +205,7 @@ async function importDialog(path) {
         if (r.signatures) done.push(L('{0} assinatura(s)', r.signatures.added));
         if (r.arrumar) done.push(L('{0} regra(s) de pastas', r.arrumar.added));
       }
-      m.close();
+      close();
       await Promise.all([loadSkills(), loadMcp(), loadModels()].map((p) => p.catch?.(() => {})));
       applyTheme(); renderConvList(); updatePickers(); if (S.view === 'settings') renderSettings();
       const warn = [
@@ -230,9 +213,11 @@ async function importDialog(path) {
         r.models?.missing?.length ? L('Modelos que não estão no seu PC: {0}. Baixe pelo Hugging Face e importe de novo.', r.models.missing.join(', ')) : '',
         ...(r.notes || []),
       ].filter(Boolean);
-      modal({ title: L('Importado'), body: h('div.form', null, h('p', { style: { margin: 0 } }, L('Entrou: ') + (done.join(', ') || L('nada novo')) + '.'), ...warn.map((w) => h('p.muted', { style: { margin: 0 } }, w))), foot: [] });
-    } catch (err) { toast(L('Não consegui importar: ') + err.message, 'err'); e.currentTarget.disabled = false; }
-  } }, L('Importar'))] });
+      modal({ title: L('Importado'), editor: {
+        type: 'utilityReport', summary: L('Entrou: ') + (done.join(', ') || L('nada novo')) + '.', notes: warn,
+      } });
+    },
+  } });
 }
 
 /* ------------------------------------------------------------ arrumar pastas */
@@ -297,10 +282,20 @@ async function arrPreview(r) {
   let p;
   try { p = await api('/api/arrumar/plan', { rule: r }); } catch (e) { toast(e.message, 'err'); return; }
   const rel = (x) => String(x).replace(r.src.replace(/[\\/]+$/, ''), '…');
-  const m = modal({ title: L('Prévia: {0}', r.name), wide: true, body: h('div.form', null,
-    h('p.muted', { style: { margin: 0 } }, p.count ? L('{0} arquivo(s) seriam movidos agora.', p.count) : L('Nada para mover agora.')),
-    p.count ? h('div.arr-moves', null, p.moves.map(([a, b]) => h('div', null, h('span', null, basename(a)), h('span.muted', null, ' → '), h('code', null, rel(b).replace(/[\\/][^\\/]*$/, '')))), p.count > p.moves.length ? h('div.muted', null, L('... e mais {0}', p.count - p.moves.length)) : null) : null),
-  foot: [h('button.btn', { onclick: () => m.close() }, L('Fechar')), p.count ? h('button.btn.primary', { onclick: async () => { const x = await api('/api/arrumar/apply', { rule: r }); m.close(); toast(L('{0} arquivo(s) movidos{1}. Dá para desfazer em Últimas execuções.', x.moves.length, x.errors.length ? L(', {0} erro(s)', x.errors.length) : '')); drawArr(); } }, L('Mover {0}', p.count)) : null] });
+  modal({ title: L('Prévia: {0}', r.name), wide: true, editor: {
+    type: 'utilityReport',
+    summary: p.count ? L('{0} arquivo(s) seriam movidos agora.', p.count) : L('Nada para mover agora.'),
+    moves: (p.moves || []).map(([source, destination]) => ({ id: source, name: basename(source), destination: rel(destination).replace(/[\\/][^\\/]*$/, '') })),
+    notes: p.count > p.moves?.length ? [L('... e mais {0}', p.count - p.moves.length)] : [],
+    closeLabel: L('Fechar'),
+    action: p.count ? { label: L('Mover {0}', p.count), primary: true, async run(close) {
+      const x = await api('/api/arrumar/apply', { rule: r });
+      close();
+      toast(L('{0} arquivo(s) movidos{1}. Dá para desfazer em Últimas execuções.', x.moves.length, x.errors.length ? L(', {0} erro(s)', x.errors.length) : ''));
+      drawArr();
+    } } : null,
+    error: (err) => toast(err.message, 'err'),
+  } });
 }
 function arrEdit(r, rules, saveRules) {
   const isNew = !r;

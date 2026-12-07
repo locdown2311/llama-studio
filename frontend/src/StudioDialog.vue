@@ -16,9 +16,11 @@ import RobotEmailAccounts from './RobotEmailAccounts.vue';
 import RobotTelegram from './RobotTelegram.vue';
 import PathPicker from './PathPicker.vue';
 import GitCommitEditor from './GitCommitEditor.vue';
+import SharePackage from './SharePackage.vue';
+import UtilityReport from './UtilityReport.vue';
 
 defineProps({ model: { type: Object, required: true }, state: { type: Object, required: true } });
-const editors = { persona: PersonaEditor, captions: CaptionEditor, post: PostEditor, schedule: ScheduleEditor, packages: SandboxPackages, form: DialogForm, list: DialogList, project: ProjectEditor, manual: ProjectManual, model: ModelProfileEditor, skill: SkillEditor, robot: RobotEditor, email: RobotEmailAccounts, telegram: RobotTelegram, path: PathPicker, gitCommit: GitCommitEditor };
+const editors = { persona: PersonaEditor, captions: CaptionEditor, post: PostEditor, schedule: ScheduleEditor, packages: SandboxPackages, form: DialogForm, list: DialogList, project: ProjectEditor, manual: ProjectManual, model: ModelProfileEditor, skill: SkillEditor, robot: RobotEditor, email: RobotEmailAccounts, telegram: RobotTelegram, path: PathPicker, gitCommit: GitCommitEditor, share: SharePackage, utilityReport: UtilityReport };
 </script>
 
 <template>
