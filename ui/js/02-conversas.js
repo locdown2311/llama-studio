@@ -710,204 +710,71 @@ function renderConvList() {
 
 /** Criar ou configurar um projeto. */
 
-async function editProject(p) {
+function editProject(p) {
   const isNew = !p;
-
-  const name = h("input.input", {
-    value: p?.name || "",
-    placeholder: L("Ex.: Decompilar dll"),
-  });
-
-  const dir = h("input.input.mono", {
-    value: p?.dir || "",
-    placeholder: L("Pasta onde as conversas do projeto trabalham"),
-  });
-
-  const instr = h("textarea.textarea", {
-    rows: 5,
-    value: p?.instructions || "",
-    placeholder: L(
-      "Contexto que vale para todas as conversas do projeto. Ex.: o alvo é o arquivo app.dll; registre os achados em notas.md."
-    ),
-  });
-
-  const persona = h(
-    "select.select",
-    null,
-    h("option", { value: "" }, L("Nenhuma (usa a padrão)")),
-    allPersonas().map((x) => h("option", { value: x.id }, x.plugin ? `${x.name} (${x.plugin})` : x.name))
-  );
-
-  persona.value = p?.personaId || "";
-
-  const kbEd = kbEditor(p);
-
-  const browse = h(
-    "button.btn",
-    {
-      type: "button",
-      onclick: async () => {
-        const r = await pickPath({
-          title: L("Pasta do projeto"),
-          mode: "dir",
-          start: dir.value || S.info.workspace,
-        });
-        if (r) {
-          dir.value = r;
-          if (!name.value.trim()) name.value = basename(r);
-        }
+  modal({
+    title: isNew ? L('Novo projeto') : L('Projeto: {0}', p.name),
+    editor: {
+      type: 'project', error: (error) => toast(error.message, 'err'),
+      initial: {
+        name: p?.name || '', dir: p?.dir || '', instructions: p?.instructions || '', personaId: p?.personaId || '',
+        kb: { on: !!p?.kb?.on, dir: p?.kb?.dir !== false, paths: [...(p?.kb?.paths || [])] },
       },
+      personas: [['', L('Nenhuma (usa a padrão)')], ...allPersonas().map((entry) => [entry.id, entry.plugin ? entry.name + ' (' + entry.plugin + ')' : entry.name])],
+      labels: {
+        name: L('Nome'), nameExample: L('Ex.: Decompilar dll'),
+        folder: L('Pasta do projeto'), folderExample: L('Pasta onde as conversas do projeto trabalham'),
+        folderHint: L('Todas as conversas do projeto leem e escrevem aqui.'), browse: L('Procurar'),
+        instructions: L('Instruções do projeto'), instructionsExample: L('Contexto que vale para todas as conversas do projeto. Ex.: o alvo é o arquivo app.dll; registre os achados em notas.md.'),
+        persona: L('Personalidade das conversas novas'), remove: L('Apagar projeto'), cancel: L('Cancelar'),
+        save: isNew ? L('Criar projeto') : L('Salvar'),
+      },
+      knowledge: knowledgeProjectSettings(p),
+      async browse(start) {
+        const path = await pickPath({ title: L('Pasta do projeto'), mode: 'dir', start: start || S.info.workspace });
+        return path ? { path, name: basename(path) } : null;
+      },
+      async save(draft, close) {
+        const name = draft.name.trim();
+        const path = draft.dir.trim().replace(/^"|"$/g, '');
+        if (!name) throw new Error(L('Dê um nome ao projeto.'));
+        if (!path) throw new Error(L('Escolha a pasta do projeto.'));
+        const status = await api('/api/stat', { path }).catch(() => ({}));
+        if (!status.exists || !status.dir) throw new Error(L('Essa pasta não existe.'));
+        const values = { name, dir: status.path, instructions: draft.instructions.trim(), personaId: draft.personaId || null,
+          kb: { on: draft.kb.on, dir: draft.kb.dir, paths: [...draft.kb.paths] } };
+        if (p) {
+          Object.assign(p, values);
+          saveProjects();
+          close();
+          renderConvList();
+          renderChatTitle();
+          syncWsRoot(true);
+          toast(L('Projeto salvo'));
+        } else {
+          const created = { ...values, id: uid(), createdAt: Date.now(), open: true };
+          S.projects.push(created);
+          saveProjects();
+          close();
+          newConv(created.id);
+          setView('chat');
+          toast(L('Projeto "{0}" criado', name));
+        }
+        return true;
+      },
+      remove: p ? async () => {
+        const n = S.convs.filter((conv) => conv.projectId === p.id).length;
+        const note = n ? L('As {0} conversas dele continuam, como conversas avulsas.', n) : '';
+        if (!await confirmBox(L('Apagar o projeto "{0}"? {1} A pasta não é apagada.', p.name, note), L('Apagar projeto'), true)) return false;
+        for (const conv of S.convs) if (conv.projectId === p.id) conv.projectId = null;
+        S.projects = S.projects.filter((entry) => entry.id !== p.id);
+        saveProjects();
+        saveConvs();
+        renderConvList();
+        renderChat();
+        return true;
+      } : null,
     },
-    L("Procurar")
-  );
-
-  let m;
-
-  const save = async () => {
-    const n = name.value.trim();
-    const d = dir.value.trim().replace(/^"|"$/g, "");
-
-    if (!n) {
-      toast(L("Dê um nome ao projeto."), "err");
-      return;
-    }
-
-    if (!d) {
-      toast(L("Escolha a pasta do projeto."), "err");
-      return;
-    }
-
-    const st = await api("/api/stat", { path: d }).catch(() => ({}));
-
-    if (!st.exists || !st.dir) {
-      toast(L("Essa pasta não existe."), "err");
-      return;
-    }
-
-    if (isNew) {
-      const np = {
-        id: uid(),
-        name: n,
-        dir: st.path,
-        instructions: instr.value.trim(),
-        personaId: persona.value || null,
-        kb: kbEd.read(),
-        createdAt: Date.now(),
-        open: true,
-      };
-
-      S.projects.push(np);
-      saveProjects();
-      m.close();
-
-      newConv(np.id);
-      setView("chat");
-
-      toast(L('Projeto "{0}" criado', n));
-    } else {
-      Object.assign(p, {
-        name: n,
-        dir: st.path,
-        instructions: instr.value.trim(),
-        personaId: persona.value || null,
-        kb: kbEd.read(),
-      });
-
-      saveProjects();
-      m.close();
-      renderConvList();
-      renderChatTitle();
-      syncWsRoot(true);
-
-      toast(L("Projeto salvo"));
-    }
-  };
-
-  m = modal({
-    title: isNew ? L("Novo projeto") : L("Projeto: {0}", p.name),
-
-    body: h(
-      "div.form",
-      null,
-
-      h("div.field", null, h("label", null, L("Nome")), name),
-
-      h(
-        "div.field",
-        null,
-        h("label", null, L("Pasta do projeto")),
-        h("div.inline", null, dir, browse),
-        h(
-          "small",
-          null,
-          L("Todas as conversas do projeto leem e escrevem aqui.")
-        )
-      ),
-
-      h("div.field", null, h("label", null, L("Instruções do projeto")), instr),
-
-      h(
-        "div.field",
-        null,
-        h("label", null, L("Personalidade das conversas novas")),
-        persona
-      ),
-
-      h("div.field", null, h("label", null, L("Base de conhecimento")), kbEd.el)
-    ),
-
-    foot: [
-      !isNew
-        ? h(
-            "button.btn.danger",
-            {
-              style: { marginRight: "auto" },
-              onclick: async () => {
-                const n = S.convs.filter((c) => c.projectId === p.id).length;
-
-                if (
-                  !(await confirmBox(
-                    L(
-                      'Apagar o projeto "{0}"? {1} A pasta não é apagada.',
-                      p.name,
-                      n
-                        ? L(
-                            "As {0} conversas dele continuam, como conversas avulsas.",
-                            n
-                          )
-                        : ""
-                    ),
-                    L("Apagar projeto"),
-                    true
-                  ))
-                )
-                  return;
-
-                S.convs.forEach((c) => {
-                  if (c.projectId === p.id) c.projectId = null;
-                });
-
-                S.projects = S.projects.filter((x) => x.id !== p.id);
-
-                saveProjects();
-                saveConvs();
-                m.close();
-                renderConvList();
-                renderChat();
-              },
-            },
-            L("Apagar projeto")
-          )
-        : null,
-
-      h("button.btn", { onclick: () => m.close() }, L("Cancelar")),
-
-      h(
-        "button.btn.primary",
-        { onclick: save },
-        isNew ? L("Criar projeto") : L("Salvar")
-      ),
-    ],
   });
 }
 

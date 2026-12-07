@@ -89,29 +89,43 @@ async function notebookTool(conv, a) {
   }
 }
 async function editCard(conv, card) {
-  const key = nbKey(conv); const nb = await nbLoad(key, conv);
-  const title = h('input.input', { value: card?.title || '', placeholder: L('Ex.: verifica a licença') });
-  const kind = h('input.input', { value: card?.kind || '', placeholder: L('função, endereço, string...'), list: 'nb-kinds' });
-  const addr = h('input.input.mono', { value: card?.addr || '', placeholder: '0x401000' });
-  const status = h('select.select', null, NB_STATUS.map((x) => h('option', { value: x }, L(x)))); status.value = card?.status || 'hipótese';
-  const text = h('textarea.textarea', { rows: 6, value: card?.text || '' });
-  const m = modal({ title: card ? L('Cartão #{0}', card.id) : L('Novo cartão'), body: h('div.form', null,
-    h('datalist#nb-kinds', null, [L('função'), L('endereço'), 'string', 'estrutura', L('hipótese'), 'achado'].map((k) => h('option', { value: k }))),
-    h('div.field', null, h('label', null, L('Título')), title),
-    h('div.row', null, h('div.field', null, h('label', null, L('Tipo')), kind), h('div.field', null, h('label', null, L('Endereço ou local')), addr), h('div.field', null, h('label', null, L('Situação')), status)),
-    h('div.field', null, h('label', null, L('Anotações')), text)),
-  foot: [
-    card ? h('button.btn', { style: { marginRight: 'auto' }, title: L('Abre uma conversa que testa esta hipótese no debugger e atualiza o cartão com a evidência'), onclick: () => { m.close(); testCard(conv, card); } }, ic('play'), L('Testar')) : null,
-    card?.addr ? h('button.btn', { title: L('Guarda os bytes desta função para reconhecê-la em outros binários'), onclick: () => { m.close(); sigDialog(conv, card); } }, ic('braces'), L('Criar assinatura')) : null,
-    h('button.btn', { onclick: () => m.close() }, L('Cancelar')), h('button.btn.primary', { onclick: async () => {
-    if (!title.value.trim()) { toast(L('Dê um título.'), 'err'); return; }
-    const c = card || { id: nb.next++, conv: conv.id };
-    Object.assign(c, { title: title.value.trim(), kind: kind.value.trim(), addr: addr.value.trim(), status: status.value, text: text.value, at: Date.now() });
-    if (!card) nb.cards.push(c);
-    await nbSave(key); m.close();
-  } }, L('Salvar'))] });
-  setTimeout(() => title.focus(), 30);
+  const key = nbKey(conv), nb = await nbLoad(key, conv);
+  formDialog({
+    title: card ? L('Cartão #{0}', card.id) : L('Novo cartão'),
+    values: { title: card?.title || '', kind: card?.kind || '', addr: card?.addr || '', status: card?.status || 'hipótese', text: card?.text || '' },
+    fields: [
+      { key: 'title', label: L('Título'), attrs: { placeholder: L('Ex.: verifica a licença') } },
+      { key: 'kind', label: L('Tipo'), attrs: { placeholder: L('função, endereço, string...') }, suggestions: [L('função'), L('endereço'), 'string', 'estrutura', L('hipótese'), 'achado'] },
+      { key: 'addr', label: L('Endereço ou local'), class: 'mono', attrs: { placeholder: '0x401000' } },
+      { key: 'status', label: L('Situação'), type: 'select', options: NB_STATUS.map((status) => [status, L(status)]) },
+      { key: 'text', label: L('Anotações'), type: 'textarea', attrs: { rows: 6 } },
+    ],
+    actions: [
+      card && { label: L('Testar'), hint: L('Abre uma conversa que testa esta hipótese no debugger e atualiza o cartão com a evidência'), icon: svg('play'), run: () => testCard(conv, card) },
+      card?.addr && { label: L('Criar assinatura'), hint: L('Guarda os bytes desta função para reconhecê-la em outros binários'), icon: svg('braces'), run: () => sigDialog(conv, card) },
+    ].filter(Boolean),
+    async save(draft) {
+      const title = draft.title.trim();
+      if (!title) throw new Error(L('Dê um título.'));
+      const values = { title, kind: draft.kind.trim(), addr: draft.addr.trim(), status: draft.status, text: draft.text, at: Date.now() };
+      const index = card ? nb.cards.findIndex((entry) => entry.id === card.id) : -1;
+      const previous = nb.cards[index];
+      const next = { ...(previous || { id: nb.next++, conv: conv.id }), ...values };
+      if (previous) nb.cards.splice(index, 1, next);
+      else nb.cards.push(next);
+      try { await nbSave(key); return true; }
+      catch (error) {
+        const current = nb.cards.indexOf(next);
+        if (current >= 0) {
+          if (previous) nb.cards.splice(current, 1, previous);
+          else nb.cards.splice(current, 1);
+        }
+        throw error;
+      }
+    },
+  });
 }
+
 function nbExport(conv, nb, kind) {
   let text; let name;
   if (kind === 'x64dbg') {
