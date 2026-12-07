@@ -70,10 +70,10 @@ pub fn run(app: Arc<App>, url: String, start_hidden: bool) {
     let mut ui: Option<Ui> = None;
     let mut tray: Option<TrayIcon> = None;
 
-    let m_open = MenuItem::new(L!("Abrir llama studio", "Open llama studio"), true, None);
-    let m_start = MenuItem::new(L!("Iniciar servidor", "Start server"), true, None);
-    let m_stop = MenuItem::new(L!("Parar servidor", "Stop server"), false, None);
-    let m_quit = MenuItem::new(L!("Sair", "Quit"), true, None);
+    let m_open = MenuItem::new(L!("Abrir llama studio", "Open llama studio", "打开 Llama Studio"), true, None);
+    let m_start = MenuItem::new(L!("Iniciar servidor", "Start server", "启动服务器"), true, None);
+    let m_stop = MenuItem::new(L!("Parar servidor", "Stop server", "停止服务器"), false, None);
+    let m_quit = MenuItem::new(L!("Sair", "Quit", "退出"), true, None);
     let (id_open, id_start, id_stop, id_quit) = (m_open.id().clone(), m_start.id().clone(), m_stop.id().clone(), m_quit.id().clone());
 
     {

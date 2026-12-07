@@ -1140,7 +1140,7 @@ async function stopDictation(cancel) {
   if (!wav) { drawMic(); toast(L('Nada gravado.')); return; }
   VOICE.busy = true; drawMic();
   try {
-    const lang = S.settings.whisperLang ?? (LANG === 'en' ? 'en' : 'pt');
+    const lang = S.settings.whisperLang ?? LANG.split('-')[0];
     const res = await fetch(`/api/dictate?lang=${encodeURIComponent(lang)}&model=${encodeURIComponent(S.settings.dictModel || '')}`, { method: 'POST', headers: { 'x-studio': '1', 'content-type': 'audio/wav' }, body: wav });
     const r = await res.json();
     if (!res.ok || r.error) throw new Error(r.error || res.statusText);

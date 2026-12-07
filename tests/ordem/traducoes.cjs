@@ -5,12 +5,15 @@ const walk = require('acorn-walk');
 
 const ui = path.resolve(__dirname, '../../ui');
 const parse = (file) => acorn.parse(fs.readFileSync(file, 'utf8'), { ecmaVersion: 'latest', locations: true });
-const dictionary = new Map();
-walk.simple(parse(path.join(ui, 'i18n/en.js')), {
-  VariableDeclarator(node) {
-    if (node.id.name !== 'I18N_EN') return;
-    for (const { key, value } of node.init.properties) dictionary.set(key.value, value.value);
-  },
+const catalogs = [['en', 'I18N_EN'], ['zh-CN', 'I18N_ZH_CN']].map(([language, identifier]) => {
+  const dictionary = new Map();
+  walk.simple(parse(path.join(ui, `i18n/${language}.js`)), {
+    VariableDeclarator(node) {
+      if (node.id.name !== identifier) return;
+      for (const { key, value } of node.init.properties) dictionary.set(key.value, value.value);
+    },
+  });
+  return { language, dictionary };
 });
 
 const placeholders = (text) => [...new Set(text.match(/\{\d+\}/g) || [])].sort().join(',');
@@ -23,10 +26,12 @@ for (const file of fs.readdirSync(dir).filter((entry) => entry.endsWith('.js')))
       const [key] = node.arguments;
       if (node.callee.name !== 'L' || key?.type !== 'Literal' || typeof key.value !== 'string') return;
       keys.add(key.value);
-      const translated = dictionary.get(key.value);
       const location = `${file}:${node.loc.start.line}`;
-      if (!translated) problems.push(`${location}: falta tradução para ${JSON.stringify(key.value)}`);
-      else if (placeholders(key.value) !== placeholders(translated)) problems.push(`${location}: parâmetros divergentes em ${JSON.stringify(key.value)}`);
+      for (const { language, dictionary } of catalogs) {
+        const translated = dictionary.get(key.value);
+        if (!translated) problems.push(`${location}: falta tradução em ${language} para ${JSON.stringify(key.value)}`);
+        else if (placeholders(key.value) !== placeholders(translated)) problems.push(`${location}: parâmetros divergentes em ${language} para ${JSON.stringify(key.value)}`);
+      }
     },
   });
 }
