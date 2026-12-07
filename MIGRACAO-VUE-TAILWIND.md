@@ -1,0 +1,43 @@
+# Migração da interface para Vue 3 e Tailwind
+
+## Integrado à main
+
+- [x] Cabeçalho, menus do cabeçalho e caixa de mensagem em modo compacto ([3.3.61, PR #52](https://github.com/locdown2311/llama-studio/pull/52)).
+- [x] Balões do usuário e do assistente, blocos de código e ações das mensagens ([3.3.62, PR #53](https://github.com/locdown2311/llama-studio/pull/53) e [3.3.63, PR #54](https://github.com/locdown2311/llama-studio/pull/54)).
+- [x] Histórico da conversa e indicadores de execução das ferramentas ([3.3.64, PR #55](https://github.com/locdown2311/llama-studio/pull/55)).
+- [x] Navegação lateral e espaço de trabalho ([3.3.65, PR #56](https://github.com/locdown2311/llama-studio/pull/56)).
+- [x] Controles do navegador interno e diffs de checkpoints ([3.3.66, PR #57](https://github.com/locdown2311/llama-studio/pull/57)).
+- [x] Menus da caixa de mensagem, incluindo anexos, modelo, raciocínio, conectores, habilidade, personalidade, aprovação, automático, pasta, menções e medidores ([3.3.67, PR #58](https://github.com/locdown2311/llama-studio/pull/58)).
+- [x] Fila de mensagens, progresso do plano, avisos de limite e de modelo, e faixas de segundo plano, meta, especificação e ramo ([3.3.68, PR #59](https://github.com/locdown2311/llama-studio/pull/59)).
+- [x] Lista de mensagens, estados de erro e aviso, compactação e controles de rolagem ([3.3.69, PR #60](https://github.com/locdown2311/llama-studio/pull/60)).
+- [x] Estrutura das perguntas e respostas completas ([3.3.70, PR #61](https://github.com/locdown2311/llama-studio/pull/61) e [3.3.71, PR #62](https://github.com/locdown2311/llama-studio/pull/62)).
+- [x] Linha do tempo, cartão de ferramenta e seu conteúdo ([3.3.73, PR #64](https://github.com/locdown2311/llama-studio/pull/64), [3.3.74, PR #65](https://github.com/locdown2311/llama-studio/pull/65) e [3.3.75, PR #66](https://github.com/locdown2311/llama-studio/pull/66)).
+- [x] Perguntas do modelo, links da pesquisa e selo do local de execução ([3.3.76, PR #67](https://github.com/locdown2311/llama-studio/pull/67)).
+- [x] Comparação, verificação, espera pela leitura do contexto e cartões de prévia de página e artefato na resposta ([3.3.77, PR #68](https://github.com/locdown2311/llama-studio/pull/68)).
+
+## Tela inicial do chat · 3.3.78
+
+- [x] Boas-vindas e sugestões do modo simples e do modo padrão.
+- [x] Pasta de trabalho, indicação Local/Nuvem e tamanho do raciocínio na tela inicial reativa.
+- [x] Suíte de interface em Chromium com toque emulado a 320 px. Cobertura de sugestões, modo compacto, retorno de foco ao fechar o menu da pasta, modo simples e sincronização do raciocínio.
+
+## Pendências do chat
+
+- [ ] Migrar a lista Primeiros passos da barra lateral e o diálogo de configuração inicial.
+- [ ] Migrar diálogos, confirmações e notificações compartilhados.
+- [ ] Finalizar a prévia de artefatos no espaço de trabalho.
+
+## Telas fora do chat
+
+- [ ] Configurações e Servidor.
+- [ ] Conectores, Plugins, Habilidades, Personalidades e Utilitários.
+- [ ] Robôs, Vídeos e galeria de Artefatos.
+- [ ] Processos, Coordenação, Agenda e Publicação.
+
+## Fechamento
+
+- [ ] Remover as pontes de manipulação manual do DOM que ficarem sem uso.
+- [ ] Consolidar estilos compartilhados e remover regras CSS obsoletas.
+- [ ] Validar no PC e no celular, com atenção a foco, streaming, rolagem e movimento reduzido.
+
+Os componentes ficam em `frontend/src`. O bundle é gerado com `npm --prefix frontend run build`. A suíte de interface roda com `node tests/interface/run.cjs` e usa o Chromium do Playwright.

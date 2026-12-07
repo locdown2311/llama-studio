@@ -92,6 +92,7 @@ async function init() {
     toggleWorkspace: toggleWs,
   });
   initChatComposer();
+  initChatHome();
   initNavigation();
   initWorkspacePanel();
   translateStatic();

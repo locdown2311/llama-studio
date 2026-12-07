@@ -12,6 +12,7 @@ function videosOn() { return S.settings.videos === true; }
 function applyVideosNav() {
   if (navigation) navigation.videos = videosOn();
   if (!videosOn() && S.view === 'videos') setView('chat');
+  renderHomeExtras();
 }
 
 /** Liga ou desliga o app (em Utilitários). Ligar baixa as habilidades oficiais do Remotion. */

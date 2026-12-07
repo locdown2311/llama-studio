@@ -2058,16 +2058,10 @@ function blockSig(b, gsig) {
 }
 
 let renderedConv;
-/** Solta um bloco que saiu da lista: para de medir o tamanho e desmonta as partes Vue dentro dele. */
-function releaseBlock(node) {
-  if (node._sizeWatched) { sizeObs?.unobserve(node); node._sizeWatched = false; }
-  disposeMessageViews(node);
-}
-
 function drawMessageList(box, items, more) {
   // primeira vez: o que o HTML trouxe sai, a lista passa a ser do Vue
   if (!box._vnode) box.replaceChildren();
-  window.StudioChat.renderMessageList(box, { items, more, icons: menuIcons(), release: releaseBlock });
+  window.StudioChat.renderMessageList(box, { items, more, icons: menuIcons() });
 }
 
 // itens prontos dos blocos que não mudaram (pela assinatura): o Vue nem redesenha o componente deles
@@ -2137,8 +2131,7 @@ function renderMessages() {
   const anchor = stick ? null : captureAnchor();
 
   if (!conv || !conv.messages.length) {
-    const prev = box.querySelector(':scope > [data-kind="empty"]');
-    drawMessageList(box, [{ kind: "dom", key: "empty", type: "empty", node: prev?.firstElementChild || renderEmpty() }], null);
+    drawMessageList(box, [homeWelcome()], null);
     drawChatHistory(conv, []);
     coordTick();
     drawActivitySoon();
@@ -2223,29 +2216,26 @@ function applySimple() {
   } catch { /* sem endereço */ }
   document.documentElement.classList.toggle('simple', simpleMode());
   if (typeof renderMessages === 'function' && S.view === 'chat') renderMessages(true);
+  renderHomeExtras();
 }
 
-function renderSimpleEmpty() {
-  const starters = [
+function homeWelcome() {
+  const simple = simpleMode();
+  const starters = simple ? [
     ['mail', L('Escreva um e-mail educado pedindo para remarcar uma reunião para a semana que vem')],
     ['sparkles', L('Explique de um jeito simples, como se eu tivesse 12 anos: o que é inflação?')],
     ['list', L('Me ajude a montar uma lista de compras para uma semana de almoços saudáveis')],
     ['edit', L('Corrija o português deste texto e deixe mais claro: ')],
-  ];
-  return h('div.empty.simple-empty', null,
-    h('div.empty-mark', null, 'L'),
-    h('h2', null, L('Pergunte o que quiser')),
-    h('p', null, L('Escreva do jeito que você falaria com uma pessoa. Se quiser, toque no microfone e fale.')),
-    h('div.starters', null, starters.map(([icon, s]) => h('button.starter', { onclick: () => { setEditorText(s); focusEditor(true); } }, ic(icon in ICONS ? icon : 'chat'), h('span', null, s)))));
-}
-
-function renderEmpty() {
-  if (simpleMode()) return renderSimpleEmpty();
-  // 3.0: só a marca e uma frase; a caixa de mensagem fica no meio da tela e, embaixo dela, a pasta e as ideias
-  return h('div.empty.home-hero', null,
-    h('div.empty-mark', null, 'L'),
-    h('h2', null, L('O llama studio facilita o seu trabalho.')),
-    h('p', null, S.info?.cloud ? L('Peça do seu jeito. Ele planeja, faz e mostra o resultado, na sua nuvem.') : L('Peça do seu jeito. Ele planeja, faz e mostra o resultado, no seu computador.')));
+  ].map(([icon, text]) => ({ icon, text })) : null;
+  return {
+    key: 'empty', kind: 'empty', starters, use: setEditorText,
+    title: simple ? L('Pergunte o que quiser') : L('O llama studio facilita o seu trabalho.'),
+    description: simple
+      ? L('Escreva do jeito que você falaria com uma pessoa. Se quiser, toque no microfone e fale.')
+      : S.info?.cloud
+        ? L('Peça do seu jeito. Ele planeja, faz e mostra o resultado, na sua nuvem.')
+        : L('Peça do seu jeito. Ele planeja, faz e mostra o resultado, no seu computador.'),
+  };
 }
 
 /** Ideias por tipo de trabalho, embaixo da caixa da tela inicial. Tocar num tipo mostra exemplos; tocar num exemplo
@@ -2261,31 +2251,37 @@ const HOME_CATS = () => [
   ['bot', L('Robôs'), null],
 ];
 
-let HOME_CAT = null;
+let chatHome;
+function initChatHome() {
+  chatHome = window.StudioChat.mountChatHome($('#home-extras'), {
+    thinkIndex: THINK_LEN_OPTIONS.findIndex(([key]) => key === thinkLen()),
+    icons: menuIcons(), reasoning: thinkLengthBlock('home'),
+    labels: { back: L('Voltar'), more: L('Mais'), categories: L('Sugestões') },
+    actions: {
+      toggleWorkspace: () => togglePop('#pop-ws-home', wsMenu),
+      closeMenu, scrollMotion, use: setEditorText,
+      editing: () => document.activeElement === editor(),
+      openBots: () => { setView('bots'); botNewDialog(); },
+    },
+  });
+}
+
 function renderHomeExtras() {
-  const box = $('#home-extras');
-  if (!box) return;
-  const empty = !cur()?.messages?.length;
-  box.hidden = !empty || simpleMode();
-  if (box.hidden) { box.replaceChildren(); return; }
-  const proj = projectOf(cur());
-  const folder = proj ? proj.name : usesConversationWorkspace(cur()) ? L('Escolher pasta') : basename(S.ws.path || '') || L('Escolher pasta');
-  const chips = h('div.home-chips', null,
-    h('div.pick-wrap', null,
-      h('button.home-chip#home-ws-btn', { type: 'button', title: S.ws.path || '', onclick: () => togglePop('#pop-ws-home', wsMenu) }, ic('folder'), h('span', null, folder)),
-      h('div#home-ws-host')),
-    h('span.home-chip.static', { title: S.info?.cloud ? L('Rodando na nuvem') : L('Rodando no seu computador') }, ic(S.info?.cloud ? 'cloud' : 'monitor'), h('span', null, S.info?.cloud ? L('Nuvem') : L('Local'))),
-    thinkLengthSlider('home'));
-  const cats = HOME_CATS();
-  const strip = h('div.home-cats', null, ...cats.map(([icon, name, ex]) => h('button.home-cat' + (HOME_CAT === name ? '.on' : ''), { type: 'button', onclick: () => {
-    if (!ex) { setView('bots'); botNewDialog(); return; }
-    HOME_CAT = HOME_CAT === name ? null : name; renderHomeExtras();
-  } }, ic(icon in ICONS ? icon : 'sparkles'), h('span', null, name))));
-  const scroll = (d) => strip.scrollBy({ left: d * 240, behavior: scrollMotion() });
-  const row = h('div.home-cats-row', null, h('button.home-arrow', { type: 'button', 'aria-label': L('Voltar'), onclick: () => scroll(-1) }, ic('chev')), strip, h('button.home-arrow.right', { type: 'button', 'aria-label': L('Mais'), onclick: () => scroll(1) }, ic('chev')));
-  const cat = cats.find((c) => c[1] === HOME_CAT);
-  const examples = cat?.[2] ? h('div.home-examples', null, ...cat[2].map((t) => h('button.home-example', { type: 'button', onclick: () => { setEditorText(t); focusEditor(true); } }, ic('chev'), h('span', null, t)))) : null;
-  box.replaceChildren(chips, row, examples);
+  if (!chatHome) return;
+  const c = cur();
+  if (c?.messages?.length || simpleMode()) {
+    if (menuIsOpen('pop-ws-home')) closePops();
+    chatHome.data = null;
+    return;
+  }
+  const path = S.ws.path || '';
+  const cloud = !!S.info?.cloud;
+  chatHome.data = {
+    path, folder: projectOf(c)?.name || (!usesConversationWorkspace(c) && basename(path)) || L('Escolher pasta'),
+    location: cloud ? L('Nuvem') : L('Local'), locationIcon: cloud ? 'cloud' : 'monitor',
+    locationTitle: cloud ? L('Rodando na nuvem') : L('Rodando no seu computador'),
+    categories: HOME_CATS().map(([icon, name, examples]) => ({ icon, name, examples })),
+  };
 }
 
 function fmtStamp(t) {

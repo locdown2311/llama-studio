@@ -169,6 +169,44 @@ async function run() {
     assert.deepEqual(await page.evaluate(() => [store.get('settings', {}).thinkLen, requestExtras({ think: 'on' }).reasoning_budget_tokens, requestExtras({ think: 'on' })._effort]), ['short', 1024, 'low']);
     console.log('Tamanho do raciocínio sincronizado entre tela inicial, seletor de modelo e Configurações: ok.');
 
+    const home = page.locator('#home-extras');
+    const documents = home.getByRole('button', { name: 'Documentos', exact: true });
+    await page.locator('#input').focus();
+    await documents.tap();
+    const example = home.getByRole('button', { name: 'Resuma este PDF em 10 tópicos:' });
+    await example.waitFor();
+    assert.equal(await documents.getAttribute('aria-pressed'), 'true');
+    await documents.focus();
+    await page.evaluate(() => renderHomeExtras());
+    assert.equal(await documents.getAttribute('aria-pressed'), 'true');
+    assert(await documents.evaluate((button) => document.activeElement === button));
+    await example.tap();
+    assert.match(await page.locator('#input').innerText(), /^Resuma este PDF em 10 tópicos:/);
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'input');
+    const homeWorkspace = page.locator('#home-ws-btn');
+    await homeWorkspace.press('Enter');
+    await home.locator('#pop-ws-home.open').waitFor();
+    await page.waitForFunction(() => !!document.activeElement.closest('#pop-ws-home'));
+    await page.keyboard.press('Escape');
+    assert.equal(await homeWorkspace.getAttribute('aria-expanded'), 'false');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'home-ws-btn');
+
+    const originalSimple = await page.evaluate(() => {
+      const previous = simpleMode();
+      S.settings.simple = true;
+      applySimple();
+      return previous;
+    });
+    const welcome = page.locator('#messages > [data-kind="empty"]');
+    await welcome.getByRole('heading', { name: 'Pergunte o que quiser' }).waitFor();
+    assert.equal(await home.isVisible(), false);
+    await welcome.getByRole('button', { name: /Corrija o português deste texto/ }).tap();
+    assert.match(await page.locator('#input').innerText(), /^Corrija o português/);
+    await page.evaluate((simple) => { S.settings.simple = simple; applySimple(); }, originalSimple);
+    await welcome.getByRole('heading', { name: 'O llama studio facilita o seu trabalho.' }).waitFor();
+    await homeLength.waitFor();
+    console.log('Tela inicial Vue: categorias, rascunho, foco no menu da pasta e alternância do modo simples: ok.');
+
     const localThinking = await page.evaluate(() => {
       const phases = [{ _step: 0 }, { _step: 1 }, { _step: 2, _thinkNext: true }];
       return Object.fromEntries(['eco', 'sand', 'auto', 'on', 'off'].map((think) => [think, phases.map((phase) => {

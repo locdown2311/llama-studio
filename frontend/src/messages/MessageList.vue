@@ -4,28 +4,15 @@ import ErrorBlock from './ErrorBlock.vue';
 import NoticeLine from './NoticeLine.vue';
 import UserTurn from './UserTurn.vue';
 import AssistantTurn from './AssistantTurn.vue';
+import HomeWelcome from './HomeWelcome.vue';
 
 // A lista da conversa. O Vue cuida da ordem e da reconciliação por chave (o início do bloco); cada bloco é um
-// componente (pergunta, resposta, erro, aviso, compactação). Só a tela inicial ainda vem pronta do código antigo,
-// "adotada" por v-adopt. Esta lista é desenhada por render() síncrono: quem chama renderMessages() já encontra o
-// DOM pronto.
-const props = defineProps({
+// componente. Esta lista é desenhada por render() síncrono para quem mede a rolagem logo após renderMessages().
+defineProps({
   items: { type: Array, required: true },
   more: { type: Object, default: null },
   icons: { type: Object, required: true },
-  release: { type: Function, required: true },
 });
-
-const vAdopt = {
-  mounted(el, { value }) { el.replaceChildren(value); },
-  updated(el, { value }) {
-    const old = el.firstElementChild;
-    if (old === value) return;
-    if (old) props.release(old);
-    el.replaceChildren(value);
-  },
-  beforeUnmount(el) { props.release(el); },
-};
 </script>
 
 <template>
@@ -39,6 +26,6 @@ const vAdopt = {
     <NoticeLine v-else-if="item.kind === 'notice'" :block="item" :icons="icons" />
     <UserTurn v-else-if="item.kind === 'user'" :turn="item" :icons="icons" />
     <AssistantTurn v-else-if="item.kind === 'ai'" :turn="item" :icons="icons" />
-    <div v-else v-adopt="item.node" class="msg-block" :data-start="item.start" :data-kind="item.type"></div>
+    <HomeWelcome v-else-if="item.kind === 'empty'" :welcome="item" :icons="icons" />
   </template>
 </template>
