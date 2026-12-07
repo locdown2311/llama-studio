@@ -812,52 +812,36 @@ function botHistoryData(conv) {
 }
 
 function telegramDialog() {
-  const body = h('div.mail-dlg');
-  let timer = null;
-  const draw = async () => {
-    let st;
-    try { st = await api('/api/telegram'); } catch (e) { body.replaceChildren(h('div.mail-err', null, e.message)); return; }
-    clearTimeout(timer);
-    const link = (href, text) => h('a', { href, target: '_blank', rel: 'noopener' }, text);
-    if (!st.connected) {
-      const tok = h('input.input', { type: 'password', placeholder: '123456789:AA…', autocomplete: 'off' });
-      const err = h('div.mail-err');
-      const go = h('button.btn.primary', { type: 'button', onclick: async () => {
-        go.disabled = true; err.textContent = L('Conferindo…');
-        try { await api('/api/telegram/token', { token: tok.value }); tok.value = ''; draw(); }
-        catch (e) { err.textContent = e.message; go.disabled = false; }
-      } }, L('Conectar'));
-      body.replaceChildren(
-        h('p.muted.small', null, L('Os robôs mandam os resultados para o seu Telegram, e você pode pedir coisas a eles de lá. Funciona enquanto o studio está aberto (na bandeja serve).')),
-        h('ol.mail-steps', null,
-          h('li', null, L('No Telegram, abra '), link('https://t.me/BotFather', '@BotFather'), L(', mande /newbot e escolha um nome (ex.: Meus Robôs).')),
-          h('li', null, L('Ele responde com um token (números, dois-pontos e letras). Cole aqui.'))),
-        h('div.field', null, h('label', null, L('Token do bot')), tok), err, h('div.inline', null, go));
-      return;
-    }
-    if (!st.paired) {
-      body.replaceChildren(
-        h('p.small', null, L('Bot @{0} conectado. Falta ligar o seu chat: abra o link abaixo no celular ou no computador e toque em Começar.', st.bot)),
-        h('div.inline', null, h('a.btn.primary', { href: st.link, target: '_blank', rel: 'noopener' }, L('Abrir no Telegram'))),
-        h('small.muted', null, L('O link leva um código só seu: mensagens de qualquer outra pessoa para esse bot são ignoradas.')),
-        h('div.muted.small', null, L('Esperando você tocar em Começar…')),
-        h('div.inline', null, h('button.btn.sm', { type: 'button', onclick: async () => { await api('/api/telegram/remove', {}); draw(); } }, L('Trocar o bot'))));
-      timer = setTimeout(() => { if (document.body.contains(body)) draw(); }, 3000);
-      return;
-    }
-    const out = h('span.muted.small');
-    body.replaceChildren(...[
-      h('p.small', null, L('Conectado: @{0} fala com {1}.', st.bot, st.who || L('você'))),
-      st.error ? h('div.mail-err', null, st.error) : null,
-      h('ul.mail-steps', null,
-        h('li', null, L('Cada robô manda o resultado quando termina (dá para desligar em Editar › Avisos).')),
-        h('li', null, L('Para pedir algo, responda a uma mensagem do robô, ou escreva "Nome: pedido". /robos lista todos.'))),
-      h('div.inline', null,
-        h('button.btn.sm', { type: 'button', onclick: async () => { out.textContent = L('Mandando…'); try { await api('/api/telegram/test', {}); out.textContent = L('Mandei uma mensagem de teste.'); } catch (e) { out.textContent = e.message; } } }, L('Testar')),
-        h('button.btn.sm', { type: 'button', onclick: async () => { if (!(await confirmBox(L('Desligar o Telegram? Os robôs param de mandar mensagens lá.'), L('Desligar'), true))) return; await api('/api/telegram/remove', {}); draw(); } }, L('Desligar')), out)].filter(Boolean));
-  };
-  draw();
-  const m = modal({ title: 'Telegram', body, foot: [h('button.btn', { type: 'button', onclick: () => { clearTimeout(timer); m.close(); } }, L('Fechar'))] });
+  modal({
+    title: 'Telegram',
+    editor: {
+      type: 'telegram',
+      labels: {
+        loading: L('Carregando...'), description: L('Os robôs mandam os resultados para o seu Telegram, e você pode pedir coisas a eles de lá. Funciona enquanto o studio está aberto (na bandeja serve).'),
+        instructionsBefore: L('No Telegram, abra '), instructionsAfter: L(', mande /newbot e escolha um nome (ex.: Meus Robôs).'),
+        instructionsToken: L('Ele responde com um token (números, dois-pontos e letras). Cole aqui.'),
+        token: L('Token do bot'), connect: L('Conectar'), connecting: L('Conferindo…'),
+        open: L('Abrir no Telegram'), linkHint: L('O link leva um código só seu: mensagens de qualquer outra pessoa para esse bot são ignoradas.'),
+        waiting: L('Esperando você tocar em Começar…'), replace: L('Trocar o bot'),
+        notifications: L('Cada robô manda o resultado quando termina (dá para desligar em Editar › Avisos).'),
+        requests: L('Para pedir algo, responda a uma mensagem do robô, ou escreva "Nome: pedido". /robos lista todos.'),
+        test: L('Testar'), testing: L('Mandando…'), testSent: L('Mandei uma mensagem de teste.'), disconnect: L('Desligar'), close: L('Fechar'),
+      },
+      async status(signal) {
+        const status = await api('/api/telegram', undefined, { signal });
+        const description = status.paired ? L('Conectado: @{0} fala com {1}.', status.bot, status.who || L('você'))
+          : L('Bot @{0} conectado. Falta ligar o seu chat: abra o link abaixo no celular ou no computador e toque em Começar.', status.bot);
+        return { ...status, description };
+      },
+      connect: (token, signal) => api('/api/telegram/token', { token }, { signal }),
+      test: (signal) => api('/api/telegram/test', {}, { signal }),
+      async remove(paired, signal) {
+        if (paired && !await confirmBox(L('Desligar o Telegram? Os robôs param de mandar mensagens lá.'), L('Desligar'), true)) return false;
+        await api('/api/telegram/remove', {}, { signal });
+        return true;
+      },
+    },
+  });
 }
 
 /* ---- não lidas: o que o robô postou depois da última vez que você abriu a conversa dele ---- */
@@ -1463,113 +1447,71 @@ async function loadEmailAccounts() {
 // resultados longos que você abriu (continuam abertos quando a tela redesenha)
 
 function emailAccountsDialog(onChange) {
-  let kind = 'gmail';
-  let busy = false;
-  const list = h('div.mail-accs');
-  const form = h('div.form');
-  const changed = () => { drawList(); onChange?.(); };
-  const drawList = () => {
-    const accs = S.emailAccounts || [];
-    list.replaceChildren(...(accs.length ? accs.map((a) => {
-      const st = h('span.muted.small');
-      return h('div.mail-acc', null,
-        h('span.mail-kind', null, a.kind === 'gmail' ? 'Gmail' : a.kind === 'outlook' ? 'Outlook' : 'IMAP'),
-        h('b', null, a.address), st, h('span.spacer'),
-        h('button.btn.sm', { type: 'button', onclick: async (e) => {
-          e.currentTarget.disabled = true; st.textContent = L('testando…');
-          try { const r = await api('/api/email/test', { id: a.id }); st.textContent = L('ok · {0} emails, {1} não lidos', r.exists, r.unseen); }
-          catch (err) { st.textContent = err.message; st.classList.add('err'); }
-          e.target.closest('button').disabled = false;
-        } }, L('Testar')),
-        h('button.icon-btn.sm', { type: 'button', title: L('Remover'), 'aria-label': L('Remover'), html: svg('trash'), onclick: async () => {
-          const used = S.bots.filter((b) => b.when?.kind === 'email' && b.when.account === a.id).map((b) => b.name);
-          if (!(await confirmBox(used.length ? L('Remover {0}? Estes robôs param de acordar por email: {1}.', a.address, used.join(', ')) : L('Remover {0}? A senha ou o login guardados são apagados.', a.address), L('Remover'), true))) return;
-          try { S.emailAccounts = (await api('/api/email/remove', { id: a.id })).accounts; changed(); } catch (err) { toast(err.message, 'err'); }
-        } }));
-    }) : [h('div.muted.small', null, L('Nenhuma conta ainda.'))]));
-  };
-  const row = (label, el, hint) => h('div.field', null, h('label', null, label), el, hint ? h('small', null, hint) : null);
-  const link = (href, text) => h('a', { href, target: '_blank', rel: 'noopener' }, text);
-  const drawForm = () => {
-    const address = h('input.input', { type: 'email', placeholder: kind === 'gmail' ? 'voce@gmail.com' : kind === 'outlook' ? 'voce@outlook.com' : 'voce@provedor.com', autocomplete: 'off' });
-    const err = h('div.mail-err');
-    const go = h('button.btn.primary', { type: 'button' }, kind === 'outlook' ? L('Entrar com a Microsoft') : L('Conectar'));
-    const fail = (m) => { err.textContent = m; busy = false; go.disabled = false; };
-    if (kind === 'gmail') {
-      const pw = h('input.input', { type: 'password', placeholder: 'abcd efgh ijkl mnop', autocomplete: 'new-password' });
-      form.replaceChildren(row(L('Endereço'), address), row(L('Senha de app'), pw),
-        h('ol.mail-steps', null,
-          h('li', null, L('Ligue a verificação em duas etapas na conta Google, se ainda não estiver ligada.')),
-          h('li', null, L('Crie uma senha de app em '), link('https://myaccount.google.com/apppasswords', 'myaccount.google.com/apppasswords'), L(' (nome: Llama Studio) e cole aqui as 16 letras.')),
-          h('li', null, L('No Gmail (web) › Configurações › Encaminhamento e POP/IMAP, confira se o IMAP está ativado.'))),
-        err, h('div.inline', null, go));
-      go.onclick = async () => {
-        if (busy) return; busy = true; go.disabled = true; err.textContent = L('Conectando…');
-        try { S.emailAccounts = (await api('/api/email/add', { kind: 'gmail', address: address.value, password: pw.value })).accounts; pw.value = ''; err.textContent = ''; busy = false; go.disabled = false; address.value = ''; changed(); toast(L('Conta conectada.')); }
-        catch (e) { fail(e.message); }
-      };
-    } else if (kind === 'imap') {
-      const host = h('input.input', { placeholder: 'imap.provedor.com' });
-      const port = h('input.input', { type: 'number', value: 993, style: { maxWidth: '100px' } });
-      const user = h('input.input', { placeholder: L('igual ao endereço'), autocomplete: 'off' });
-      const pw = h('input.input', { type: 'password', autocomplete: 'new-password' });
-      form.replaceChildren(row(L('Endereço'), address), row(L('Servidor IMAP (TLS)'), h('div.inline', null, host, port)), row(L('Usuário'), user), row(L('Senha'), pw), err, h('div.inline', null, go));
-      go.onclick = async () => {
-        if (busy) return; busy = true; go.disabled = true; err.textContent = L('Conectando…');
-        try { S.emailAccounts = (await api('/api/email/add', { kind: 'imap', address: address.value, host: host.value, port: Number(port.value) || 993, user: user.value, password: pw.value })).accounts; pw.value = ''; err.textContent = ''; busy = false; go.disabled = false; changed(); toast(L('Conta conectada.')); }
-        catch (e) { fail(e.message); }
-      };
-    } else {
-      const cid = h('input.input', { value: store.get('msClientId', ''), placeholder: '00000000-0000-0000-0000-000000000000', autocomplete: 'off' });
-      const codeBox = h('div.mail-code');
-      form.replaceChildren(row(L('Endereço'), address), row(L('ID do aplicativo (cliente) no Azure'), cid),
-        h('details.mail-how', null, h('summary', null, L('Como conseguir o ID (uma vez só, grátis)')),
-          h('ol.mail-steps', null,
-            h('li', null, L('Entre em '), link('https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade', L('Azure › Registros de aplicativo')), L(' com a sua conta Microsoft e clique em Novo registro.')),
-            h('li', null, L('Nome: Llama Studio. Tipos de conta: "contas em qualquer diretório organizacional e contas pessoais da Microsoft". Registrar.')),
-            h('li', null, L('Em Autenticação › Adicionar uma plataforma › Aplicativos móveis e da área de trabalho, marque o endereço https://login.microsoftonline.com/common/oauth2/nativeclient e salve.')),
-            h('li', null, L('Ainda em Autenticação, ligue "Permitir fluxos de clientes públicos" e salve.')),
-            h('li', null, L('Em Permissões de API › Adicionar › Microsoft Graph › Delegadas, marque IMAP.AccessAsUser.All e offline_access.')),
-            h('li', null, L('Copie o "ID do aplicativo (cliente)" da Visão geral e cole aqui.')),
-            h('li', null, L('No Outlook.com › Configurações › Email › Encaminhamento e IMAP, ative o IMAP.'))),
-          h('small.muted', null, L('Se o Azure disser que a conta não tem diretório, crie a conta gratuita do Azure com o mesmo login e tente de novo.'))),
-        h('small.muted', null, L('A Microsoft desligou a senha comum no IMAP do Outlook em 2024; por isso o login é pelo site dela. O studio guarda só o token de acesso, no Gerenciador de Credenciais do Windows.')),
-        codeBox, err, h('div.inline', null, go));
-      go.onclick = async () => {
-        if (busy) return; busy = true; go.disabled = true; err.textContent = '';
-        store.set('msClientId', cid.value.trim());
-        let f;
-        try { f = await api('/api/email/outlook/start', { address: address.value, clientId: cid.value }); }
-        catch (e) { fail(e.message); return; }
-        codeBox.replaceChildren(
-          h('div.small', null, L('Abra o site da Microsoft, digite este código e entre com {0}:', address.value)),
-          h('div.mail-code-row', null, h('code.mail-code-big', null, f.code),
-            h('button.btn.sm', { type: 'button', onclick: () => { navigator.clipboard?.writeText(f.code); toast(L('Código copiado.')); } }, ic('copy'), L('Copiar')),
-            h('a.btn.sm.primary', { href: f.url, target: '_blank', rel: 'noopener', onclick: () => navigator.clipboard?.writeText(f.code) }, L('Abrir {0}', f.url.replace(/^https?:\/\//, '')))),
-          h('div.muted.small', null, L('Esperando você entrar…')));
-        const wait = Math.max(3, f.interval || 5) * 1000;
-        const poll = async () => {
-          if (!document.body.contains(codeBox)) return; // fechou a janela
-          try {
-            const r = await api('/api/email/outlook/poll', { flow: f.flow });
-            if (r.status === 'ok') { S.emailAccounts = r.accounts; codeBox.replaceChildren(); err.textContent = ''; busy = false; go.disabled = false; changed(); toast(L('Outlook conectado.')); return; }
-            setTimeout(poll, wait);
-          } catch (e) { codeBox.replaceChildren(); fail(e.message); }
-        };
-        setTimeout(poll, wait);
-      };
-    }
-  };
-  const seg = h('div.seg', null, [['gmail', 'Gmail'], ['outlook', 'Outlook / Hotmail'], ['imap', L('Outro (IMAP)')]].map(([v, l]) => h('button', { type: 'button', class: kind === v ? 'on' : '', onclick: (e) => { if (busy) return; kind = v; seg.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === e.currentTarget)); drawForm(); } }, l)));
-  drawList(); drawForm();
-  loadEmailAccounts().then(drawList);
-  const m = modal({
+  modal({
     title: L('Contas de email'), wide: true,
-    body: h('div.mail-dlg', null,
-      h('p.muted.small', null, L('Os robôs (e o chat, se você ligar Email nas ferramentas) podem listar, ler, marcar e deixar rascunhos de resposta. Nada é enviado sozinho: as respostas ficam nos Rascunhos para você revisar.')),
-      list,
-      h('div.cv-sec-label', null, L('Adicionar conta')), seg, form),
-    foot: [h('button.btn', { type: 'button', onclick: () => m.close() }, L('Fechar'))],
+    editor: {
+      type: 'email', initial: S.emailAccounts || [], clientId: store.get('msClientId', ''),
+      providers: [['gmail', 'Gmail'], ['outlook', 'Outlook / Hotmail'], ['imap', L('Outro (IMAP)')]],
+      providerNames: { gmail: 'Gmail', outlook: 'Outlook', imap: 'IMAP' },
+      addressExamples: { gmail: 'voce@gmail.com', outlook: 'voce@outlook.com', imap: 'voce@provedor.com' },
+      icons: { remove: svg('trash') },
+      labels: {
+        description: L('Os robôs (e o chat, se você ligar Email nas ferramentas) podem listar, ler, marcar e deixar rascunhos de resposta. Nada é enviado sozinho: as respostas ficam nos Rascunhos para você revisar.'),
+        empty: L('Nenhuma conta ainda.'), add: L('Adicionar conta'), test: L('Testar'), testing: L('testando…'), remove: L('Remover'),
+        address: L('Endereço'), host: L('Servidor IMAP (TLS)'), port: L('Porta'), user: L('Usuário'), userHint: L('igual ao endereço'),
+        appPassword: L('Senha de app'), password: L('Senha'), client: L('ID do aplicativo (cliente) no Azure'),
+        clientHelp: L('Como conseguir o ID (uma vez só, grátis)'),
+        outlookHelp: L('Se o Azure disser que a conta não tem diretório, crie a conta gratuita do Azure com o mesmo login e tente de novo.'),
+        outlookSecurity: L('A Microsoft desligou a senha comum no IMAP do Outlook em 2024; por isso o login é pelo site dela. O studio guarda só o token de acesso, no Gerenciador de Credenciais do Windows.'),
+        codeHint: (address) => L('Abra o site da Microsoft, digite este código e entre com {0}:', address),
+        copy: L('Copiar'), open: (url) => L('Abrir {0}', url.replace(/^https?:\/\//, '')),
+        waiting: L('Esperando você entrar…'), microsoft: L('Entrar com a Microsoft'), connect: L('Conectar'), connecting: L('Conectando…'), close: L('Fechar'),
+      },
+      gmailSteps: [
+        [L('Ligue a verificação em duas etapas na conta Google, se ainda não estiver ligada.')],
+        [L('Crie uma senha de app em '), { href: 'https://myaccount.google.com/apppasswords', text: 'myaccount.google.com/apppasswords' }, L(' (nome: Llama Studio) e cole aqui as 16 letras.')],
+        [L('No Gmail (web) › Configurações › Encaminhamento e POP/IMAP, confira se o IMAP está ativado.')],
+      ],
+      outlookSteps: [
+        [L('Entre em '), { href: 'https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade', text: L('Azure › Registros de aplicativo') }, L(' com a sua conta Microsoft e clique em Novo registro.')],
+        [L('Nome: Llama Studio. Tipos de conta: "contas em qualquer diretório organizacional e contas pessoais da Microsoft". Registrar.')],
+        [L('Em Autenticação › Adicionar uma plataforma › Aplicativos móveis e da área de trabalho, marque o endereço https://login.microsoftonline.com/common/oauth2/nativeclient e salve.')],
+        [L('Ainda em Autenticação, ligue "Permitir fluxos de clientes públicos" e salve.')],
+        [L('Em Permissões de API › Adicionar › Microsoft Graph › Delegadas, marque IMAP.AccessAsUser.All e offline_access.')],
+        [L('Copie o "ID do aplicativo (cliente)" da Visão geral e cole aqui.')],
+        [L('No Outlook.com › Configurações › Email › Encaminhamento e IMAP, ative o IMAP.')],
+      ],
+      load: (signal) => api('/api/email/accounts', undefined, { signal }),
+      hydrate(accounts) { S.emailAccounts = accounts; },
+      changed(accounts) { S.emailAccounts = accounts; onChange?.(); },
+      announce: (outlook) => toast(outlook ? L('Outlook conectado.') : L('Conta conectada.')),
+      async copy(code) {
+        try { await navigator.clipboard.writeText(code); toast(L('Código copiado.')); }
+        catch (error) { toast(error.message, 'err'); }
+      },
+      async add(kind, values, signal) {
+        const data = { kind, ...values, address: values.address.trim() };
+        if (kind === 'imap') data.port = Number(values.port) || 993;
+        return (await api('/api/email/add', data, { signal })).accounts;
+      },
+      begin({ address, clientId }, signal) {
+        const id = clientId.trim();
+        store.set('msClientId', id);
+        return api('/api/email/outlook/start', { address: address.trim(), clientId: id }, { signal });
+      },
+      poll: (flow, signal) => api('/api/email/outlook/poll', { flow }, { signal }),
+      async test(id, signal) {
+        const result = await api('/api/email/test', { id }, { signal });
+        return L('ok · {0} emails, {1} não lidos', result.exists, result.unseen);
+      },
+      async remove(account, signal) {
+        const used = S.bots.filter((b) => b.when?.kind === 'email' && b.when.account === account.id).map((b) => b.name);
+        const question = used.length ? L('Remover {0}? Estes robôs param de acordar por email: {1}.', account.address, used.join(', '))
+          : L('Remover {0}? A senha ou o login guardados são apagados.', account.address);
+        if (!await confirmBox(question, L('Remover'), true)) return null;
+        return (await api('/api/email/remove', { id: account.id }, { signal })).accounts;
+      },
+    },
   });
 }
 

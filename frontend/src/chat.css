@@ -94,3 +94,5 @@
 @source './RobotEditor.vue';
 @source './RobotSchedule.vue';
 @source './RobotOptions.vue';
+@source './RobotEmailAccounts.vue';
+@source './RobotTelegram.vue';

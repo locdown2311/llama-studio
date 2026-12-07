@@ -12,9 +12,11 @@ import ProjectManual from './ProjectManual.vue';
 import ModelProfileEditor from './ModelProfileEditor.vue';
 import SkillEditor from './SkillEditor.vue';
 import RobotEditor from './RobotEditor.vue';
+import RobotEmailAccounts from './RobotEmailAccounts.vue';
+import RobotTelegram from './RobotTelegram.vue';
 
 defineProps({ model: { type: Object, required: true }, state: { type: Object, required: true } });
-const editors = { persona: PersonaEditor, captions: CaptionEditor, post: PostEditor, schedule: ScheduleEditor, packages: SandboxPackages, form: DialogForm, list: DialogList, project: ProjectEditor, manual: ProjectManual, model: ModelProfileEditor, skill: SkillEditor, robot: RobotEditor };
+const editors = { persona: PersonaEditor, captions: CaptionEditor, post: PostEditor, schedule: ScheduleEditor, packages: SandboxPackages, form: DialogForm, list: DialogList, project: ProjectEditor, manual: ProjectManual, model: ModelProfileEditor, skill: SkillEditor, robot: RobotEditor, email: RobotEmailAccounts, telegram: RobotTelegram };
 </script>
 
 <template>

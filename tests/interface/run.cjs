@@ -75,6 +75,25 @@ function testBackend() {
         case '/api/skills': return { skills: this.skills };
         case '/api/skills/save': this.savedSkills.push(request); return { id: request.name };
         case '/api/skills/test-tool': this.skillToolTest = request; return { content: 'Ferramenta de teste concluída.', ms: 12, isError: false };
+        case '/api/email/accounts': return this.mailAccounts || [];
+        case '/api/email/add': {
+          const entry = { id: 'mail1', address: request.address, kind: request.kind };
+          this.mailAccounts = [...(this.mailAccounts || []), entry];
+          return { accounts: this.mailAccounts };
+        }
+        case '/api/email/test': return { exists: 4, unseen: 2 };
+        case '/api/email/outlook/start': return { code: 'MOCK-TEST', url: 'https://login.teste', interval: 1, flow: request.address };
+        case '/api/email/outlook/poll': {
+          const entry = { id: 'mail2', address: request.flow, kind: 'outlook' };
+          this.mailAccounts = [...(this.mailAccounts || []), entry];
+          return { status: 'ok', accounts: this.mailAccounts };
+        }
+        case '/api/telegram': {
+          if (!this.telegramChecks) return { connected: false };
+          return { connected: true, paired: this.telegramChecks++ > 1, bot: 'robo_teste', who: 'Usuário de teste', link: 'https://t.me/robo_teste' };
+        }
+        case '/api/telegram/token': this.telegramChecks = 1; return {};
+        case '/api/telegram/test': this.telegramTested = true; return {};
         case '/api/mcp': return { servers: this.connectors };
         case '/api/mcp/upsert': {
           const connector = { name: request.name, status: 'connected', kind: request.config.url ? 'http' : 'stdio', config: request.config, tools: [] };
@@ -207,6 +226,7 @@ async function run() {
           '/api/ws/git/action', '/api/ws/import-file', '/api/skills/save', '/api/skills/test-tool', '/api/mcp/hide', '/api/artifacts/rename', '/api/llama/config',
           '/api/videos/captions-save',
           '/api/backup/settings', '/api/sandbox/settings', '/api/config', '/api/mcp/upsert', '/api/stat',
+          '/api/email/add', '/api/email/outlook/start', '/api/email/outlook/poll',
         ].includes(pathname);
         const response = backend.response(pathname, searchParams, hasJson || (pathname === '/api/models' && route.request().method() === 'POST') ? route.request().postDataJSON() : undefined);
         if (/\/(llama|engines|models|hf)/.test(pathname)) setupTrace.push([pathname, response]);
@@ -1900,6 +1920,33 @@ async function run() {
     assert.deepEqual(robot.when, { kind: 'watch', checks: [{ type: 'folder', target: 'C:/teste/entrada', pattern: '' }] });
     assert(robot.groups.includes('read'));
     assert.equal(robot.tgTag, '#arquivo, #pdf');
+    await page.evaluate(() => emailAccountsDialog());
+    const mailAddress = dialog.getByLabel('Endereço', { exact: true });
+    await mailAddress.fill('teste@gmail.com');
+    await dialog.getByLabel('Senha de app', { exact: true }).fill('credencial-simulada');
+    await dialog.getByRole('button', { name: 'Conectar', exact: true }).tap();
+    const gmail = dialog.locator('.mail-acc').filter({ hasText: 'teste@gmail.com' });
+    await gmail.waitFor();
+    assert.equal(await dialog.getByLabel('Senha de app', { exact: true }).inputValue(), '');
+    await gmail.getByRole('button', { name: 'Testar', exact: true }).tap();
+    await gmail.getByText('ok · 4 emails, 2 não lidos', { exact: true }).waitFor();
+    await dialog.getByRole('button', { name: 'Outlook / Hotmail', exact: true }).tap();
+    await mailAddress.fill('teste@outlook.com');
+    await dialog.getByLabel('ID do aplicativo (cliente) no Azure', { exact: true }).fill('cliente-simulado');
+    await dialog.getByRole('button', { name: 'Entrar com a Microsoft', exact: true }).tap();
+    await dialog.getByText('MOCK-TEST', { exact: true }).waitFor();
+    await dialog.locator('.mail-acc').filter({ hasText: 'teste@outlook.com' }).waitFor();
+    await dialog.getByRole('button', { name: 'Fechar', exact: true }).last().tap();
+    await page.evaluate(() => telegramDialog());
+    await dialog.getByLabel('Token do bot', { exact: true }).fill('token-simulado');
+    await dialog.getByRole('button', { name: 'Conectar', exact: true }).tap();
+    await dialog.getByRole('link', { name: 'Abrir no Telegram', exact: true }).waitFor();
+    await dialog.getByText('Conectado: @robo_teste fala com Usuário de teste.', { exact: true }).waitFor();
+    await dialog.getByRole('button', { name: 'Testar', exact: true }).tap();
+    await dialog.getByText('Mandei uma mensagem de teste.', { exact: true }).waitFor();
+    assert(backend.telegramTested);
+    await dialog.getByRole('button', { name: 'Fechar', exact: true }).last().tap();
+    assert.deepEqual(errors, []);
     assert.deepEqual(errors, []);
     console.log('Vídeos em Vue: prévia preservada durante render, rascunho e seleção de mídia: ok.');
   } finally { await browser.close(); }

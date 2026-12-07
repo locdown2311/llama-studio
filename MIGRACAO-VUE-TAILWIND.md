@@ -104,6 +104,10 @@
 - [x] Editor de Robôs em Vue, incluindo gatilhos, agrupamento de ferramentas, regras, limites, avisos e encaminhamentos.
 - [x] Teste a 320 px com preservação do gatilho de pasta, validação das regras implícitas e normalização das palavras-chave.
 
+## Lote de contas dos Robôs · 3.3.88
+
+- [x] Diálogos reativos de contas de e-mail, incluindo Gmail, IMAP e Outlook, e de conexão e pareamento do Telegram.
+
 ## Pendências das demais telas
 
 - [ ] Migrar o conteúdo dos diálogos de edição que ainda usam campos antigos.
