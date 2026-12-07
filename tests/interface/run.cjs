@@ -197,11 +197,6 @@ async function run() {
     await page.locator('#pick-model').tap();
     assert.equal(await modelLength.getAttribute('aria-valuetext'), 'Curto');
     await page.locator('#pick-model').tap();
-    await page.locator('.msg-user summary[aria-label="Ações da mensagem"]').tap();
-    await page.locator('.msg-user').getByRole('button', { name: 'Editar', exact: true }).tap();
-    assert.equal(await editor.innerText(), 'Olá, teste de primeiro envio');
-    console.log('Primeiro envio, configuração recomendada e edição móvel: ok.');
-
     await page.locator('#side-btn').focus();
     await page.keyboard.press('Tab');
     assert.equal(await page.evaluate(() => !!document.activeElement.closest('#side')), false);
@@ -211,6 +206,46 @@ async function run() {
     assert(await page.evaluate(() => !!document.activeElement.closest('#side')));
     await page.keyboard.press('Escape');
     assert.equal(await page.evaluate(() => document.activeElement.id), 'side-btn');
+
+    for (const width of [320, 390, 640]) {
+      await page.setViewportSize({ width, height: 520 });
+      const headerCenters = await page.evaluate(() => [$('#side-btn'), ...$$('.head-btns .square-btn:not([hidden])')]
+        .map((button) => { const rect = button.getBoundingClientRect(); return rect.top + rect.height / 2; }));
+      assert(Math.max(...headerCenters) - Math.min(...headerCenters) <= 1, `${width}px: ${headerCenters}`);
+      for (const [trigger, menu, item] of [
+        ['#conv-menu-btn', '#pop-conv', 'Renomear'],
+        ['#export-btn', '#pop-export', 'Salvar como PDF'],
+      ]) {
+        await page.locator(trigger).tap();
+        await page.locator(menu).getByRole('button', { name: item, exact: false }).waitFor();
+        assert.equal(await page.locator(trigger).getAttribute('aria-expanded'), 'true');
+        const bounds = await page.locator(menu).boundingBox();
+        assert(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width && bounds.y + bounds.height <= 520);
+        await page.keyboard.press('Escape');
+        await page.locator(menu).waitFor({ state: 'hidden' });
+        assert.equal(await page.locator(trigger).getAttribute('aria-expanded'), 'false');
+        assert.equal(await page.evaluate(() => `#${document.activeElement.id}`), trigger);
+      }
+    }
+
+    await page.setViewportSize({ width: 390, height: 740 });
+    const composer = page.locator('#composer');
+    const compactComposer = await composer.boundingBox();
+    await editor.tap();
+    await editor.fill('Primeira linha do rascunho\nSegunda linha do rascunho\nTerceira linha do rascunho');
+    const expandedComposer = await composer.boundingBox();
+    assert(expandedComposer.height - compactComposer.height >= 30);
+    await page.locator('#chat-title').tap();
+    assert((await composer.boundingBox()).height <= compactComposer.height + 1);
+    await editor.tap();
+    assert.match(await editor.innerText(), /Terceira linha do rascunho/);
+    assert((await composer.boundingBox()).height >= expandedComposer.height - 1);
+    console.log('Cabeçalho móvel, bordas dos menus e redução do editor ao sair do foco: ok.');
+
+    await page.locator('.msg-user summary[aria-label="Ações da mensagem"]').tap();
+    await page.locator('.msg-user').getByRole('button', { name: 'Editar', exact: true }).tap();
+    assert.equal(await editor.innerText(), 'Olá, teste de primeiro envio');
+    console.log('Primeiro envio, configuração recomendada e edição móvel: ok.');
 
     await page.evaluate(() => {
       setEditorText('umaPalavraMuitoLonga'.repeat(12));
@@ -243,6 +278,16 @@ async function run() {
     }
     await page.setViewportSize({ width: 390, height: 740 });
     await page.evaluate(() => closeDrawers());
+    await page.locator('#chat-title').tap();
+    const mobileToolbar = await page.evaluate(() => ({
+      height: $('#composer').offsetHeight,
+      centers: ['#plus-btn', '#pick-model', '#more-btn', '#nim-meter', '#ctx-meter', '#mic', '#send'].map((id) => {
+        const rect = $(id).getBoundingClientRect();
+        return rect.top + rect.height / 2;
+      }),
+    }));
+    assert(mobileToolbar.height <= 100, JSON.stringify(mobileToolbar));
+    assert(Math.max(...mobileToolbar.centers) - Math.min(...mobileToolbar.centers) <= 1, JSON.stringify(mobileToolbar));
     await page.locator('#nim-meter').tap();
     await page.locator('#pop-limits.open').waitFor();
     await page.locator('#nim-meter').tap();

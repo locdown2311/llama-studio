@@ -147,7 +147,16 @@ async function init() {
   $('#more-btn').addEventListener('click', () => togglePop('#bar-more', updatePickers));
   document.addEventListener('keydown', (e) => {
     if (e.defaultPrevented || $('#app').inert) return;
-    if (e.key === 'Escape' && running(cur()) && S.view === 'chat' && !mention) stop();
+    if (e.key === 'Escape' && S.view === 'chat') {
+      const headerMenu = $('.head-btns .popover.open');
+      if (headerMenu) {
+        e.preventDefault();
+        closePops();
+        $(`button[aria-controls="${headerMenu.id}"]`)?.focus();
+        return;
+      }
+      if (running(cur()) && !mention) stop();
+    }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault(); if (MQ_SIDE.matches && !S.sideDrawer) toggleSide(true);
       $('#search').focus(); $('#search').select();

@@ -192,7 +192,9 @@ function chooseMention(i) {
 /* ------------------------------------------------------------ barra inferior */
 function closePops() {
   $$('.popover').forEach((p) => p.classList.remove('open'));
-  $('#more-btn').setAttribute('aria-expanded', 'false');
+  for (const button of $$('button[aria-controls="pop-conv"], button[aria-controls="pop-export"], #more-btn')) {
+    button.setAttribute('aria-expanded', 'false');
+  }
 }
 function togglePop(id, fill) {
   const pop = $(id);
@@ -202,7 +204,7 @@ function togglePop(id, fill) {
   if (wasOpen) return;
   fill();
   pop.classList.add('open');
-  if (id === '#bar-more') $('#more-btn').setAttribute('aria-expanded', 'true');
+  $(`button[aria-controls="${pop.id}"]`)?.setAttribute('aria-expanded', 'true');
   if (fromComposerMenu && pop.closest('.bar')) pop.querySelector('button:not([disabled])')?.focus();
 }
 document.addEventListener('mousedown', (e) => {
