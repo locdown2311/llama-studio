@@ -45,6 +45,9 @@
 @source "./ServerPage.vue";
 @source "./ServerConfig.vue";
 @source "./ServerCatalog.vue";
+@source "./BotMemory.vue";
+@source "./BotDetails.vue";
+@source "./BotsPage.vue";
 @source "./WorkspacePanel.vue";
 @source "./WorkspaceFileTree.vue";
 @source "./WorkspacePreview.vue";
