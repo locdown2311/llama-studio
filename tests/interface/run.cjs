@@ -417,6 +417,26 @@ async function run() {
     console.log('Modos de raciocínio local no início, na execução e na retomada: ok.');
 
     const editor = page.getByRole('textbox', { name: 'Mensagem' });
+    const goalSuggestion = page.getByRole('option', { name: /Meta: trabalhar até alcançar um objetivo/ });
+    const newGoal = page.getByRole('dialog', { name: 'Nova meta' });
+    for (const activate of [
+      () => goalSuggestion.click(),
+      () => goalSuggestion.tap(),
+      () => goalSuggestion.dispatchEvent('click'),
+      () => editor.press('Enter'),
+    ]) {
+      await editor.fill('');
+      await editor.pressSequentially('/meta');
+      await goalSuggestion.waitFor();
+      await activate();
+      await newGoal.getByRole('textbox', { name: 'Objetivo' }).waitFor();
+      assert.equal((await editor.innerText()).trim(), '');
+      await newGoal.getByRole('button', { name: 'Cancelar' }).tap();
+      await newGoal.waitFor({ state: 'hidden' });
+    }
+    assert.equal(backend.requests, 0);
+    console.log('Sugestão /meta por clique, toque, ativação direta e teclado: ok.');
+
     await editor.fill('Olá, teste de primeiro envio');
     await page.locator('#send').tap();
     assert.equal(await editor.innerText(), 'Olá, teste de primeiro envio');

@@ -251,7 +251,11 @@ function initChatComposer() {
       },
       keyup: saveRange,
       mouseup: saveRange,
-      blur: () => { saveRange(); setTimeout(closeMention, 150); },
+      blur: () => {
+        saveRange();
+        const openMention = mention;
+        setTimeout(() => { if (mention === openMention) closeMention(); }, 150);
+      },
       paste: pasteIntoEditor,
       drop: (e) => e.preventDefault(),
     },
