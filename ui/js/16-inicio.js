@@ -191,7 +191,7 @@ async function init() {
   setupMcpPage();
 
   try {
-    S.info = await api('/api/state');
+    S.info = observeState(await api('/api/state'));
     document.documentElement.classList.toggle('cloud', !!S.info.cloud);
     applySimple();
     // idioma: o programa guarda o escolhido (instalador ou menu); a interface segue, e o programa aprende o da interface
@@ -210,7 +210,7 @@ async function init() {
   // conversas que ficaram vazias há mais de uma hora saem da lista (menos a aberta)
   if (!EXECUTOR) {
     const old = S.convs.filter((c) => c.id !== S.curId && !c.messages?.length && !c.bg && !c.goal && Date.now() - (c.createdAt || 0) > 3600000);
-    if (old.length) { S.convs = S.convs.filter((c) => !old.includes(c)); saveConvs(); }
+    if (old.length) { S.convs = observeState(S.convs.filter((c) => !old.includes(c))); saveConvs(); }
   }
   renderConvList();
   renderChat();

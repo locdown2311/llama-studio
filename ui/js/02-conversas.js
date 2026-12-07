@@ -160,7 +160,7 @@ function newConv(projectId) {
 
   const id = !proj && !cur() && draftWorkspaceId ? draftWorkspaceId : uid();
   draftWorkspaceId = undefined;
-  const c = {
+  const c = observeConversation({
     id,
     title: L("Nova tarefa"),
     messages: [],
@@ -174,7 +174,7 @@ function newConv(projectId) {
     think: S.draftThink || undefined,
     plan: S.draftPlan || undefined,
     autoLevel: S.draftAuto || undefined,
-  };
+  });
 
   if (proj) {
     proj.open = true;
@@ -202,7 +202,7 @@ function newConv(projectId) {
 function dropIfEmpty(keepId) {
   const c = S.convs.find((x) => x.id === S.curId);
   if (!c || c.id === keepId || c.messages.length || S.runs.has(c.id) || c.bg || c.goal) return;
-  S.convs = S.convs.filter((x) => x !== c);
+  S.convs = observeState(S.convs.filter((x) => x !== c));
 }
 
 function selectConv(id) {
@@ -247,7 +247,7 @@ async function deleteConv(c) {
   S.runs.get(c.id)?.abort();
   forkCleanup(c);
 
-  S.convs = S.convs.filter((x) => x.id !== c.id);
+  S.convs = observeState(S.convs.filter((x) => x.id !== c.id));
 
   if (S.curId === c.id) S.curId = S.convs[0]?.id || null;
 
@@ -1351,48 +1351,54 @@ function renderChat() {
     drawNotebook();
 
 
-  // iniciar polling do status NIM
-
-  maybeStartNimPoll();
 }
 
 /* --- contador do NVIDIA NIM no rodapé do cartão da conversa --- */
 // Só aparece quando a conversa aberta roda num provedor NIM. O servidor é quem segura a fila (src/nim.rs);
 // aqui é só o mostrador: pedidos na janela de 60 s, e quanto falta para abrir vaga quando enche.
-const NIM = { timer: 0, data: null, at: 0 };
+const requestLimits = observeState({ sample: null, now: Date.now() });
 
 // O medidor vale para toda conversa numa API: com limite configurado (o NIM vem com 40/min), com o limite que
 // a própria API informa nos cabeçalhos, ou só contando os pedidos do último minuto.
 function limitApi() { return mainApiForChat() || null; }
-function isNimModel() { return !!limitApi(); }
-
-function maybeStartNimPoll() {
-  if (!chatComposer) return;
-  if (S.view !== "chat" || !isNimModel()) { stopNimPoll(); chatComposer.requests = null; if (composerNotices) composerNotices.limit = null; return; }
-  if (NIM.timer) { drawNimMeter(); return; }
-  updateNimStatusChat();
-  // de segundo em segundo: redesenha a contagem regressiva; consulta o servidor a cada 3 s (1 s com resposta em curso)
-  NIM.timer = setInterval(() => {
-    if (S.view !== "chat" || !isNimModel()) return maybeStartNimPoll();
-    const every = S.runs.size || NIM.data?.wait_secs || NIM.data?.waiting ? 1000 : 3000;
-    if (Date.now() - NIM.at >= every - 50) updateNimStatusChat(); else drawNimMeter();
-  }, 1000);
-}
-
-function stopNimPoll() { clearInterval(NIM.timer); NIM.timer = 0; }
-
-async function updateNimStatusChat() {
-  NIM.at = Date.now();
-  const a = limitApi();
-  try { NIM.data = await api("/api/limit-status?id=" + encodeURIComponent(a?.id || "")); NIM.api = a; } catch { /* servidor fora: mantém o último */ }
-  drawNimMeter();
+function initLimitPolling() {
+  const { watchState } = window.StudioChat;
+  watchState(() => S.view === 'chat' ? limitApi()?.id : null, (id, previous, cleanup) => {
+    requestLimits.sample = null;
+    if (!id) return;
+    const controller = new AbortController();
+    let pending = false;
+    let requestedAt = 0;
+    const tick = async () => {
+      requestLimits.now = Date.now();
+      const last = requestLimits.sample?.data;
+      const every = running(cur()) || last?.wait_secs || last?.waiting ? 1000 : 3000;
+      if (pending || requestLimits.now - requestedAt < every - 50) return;
+      pending = true;
+      requestedAt = requestLimits.now;
+      try {
+        const data = await api('/api/limit-status?id=' + encodeURIComponent(id), undefined, { signal: controller.signal });
+        if (!controller.signal.aborted && limitApi()?.id === id) requestLimits.sample = { id, data, at: requestedAt };
+      } catch { /* mantém a última leitura deste provedor */ }
+      finally { pending = false; }
+    };
+    const timer = setInterval(tick, 1000);
+    cleanup(() => { controller.abort(); clearInterval(timer); });
+    tick();
+  }, { immediate: true });
+  watchState(limitModel, (model) => {
+    composerNotices.limit = requestLimitNotice(model);
+    refreshMenu('pop-limits');
+  }, { immediate: true });
 }
 
 /** Tudo o que se sabe do limite agora, num formato só (o medidor, o painel e o aviso leem daqui). */
-function limitModel() {
-  const d = NIM.data; const a = limitApi();
-  if (!d || !a || NIM.api?.id !== a.id) return null;
-  const age = Math.floor((Date.now() - NIM.at) / 1000);
+const limitModel = window.StudioChat.deriveLocalized(() => {
+  const sample = requestLimits.sample;
+  const a = limitApi();
+  if (S.view !== 'chat' || !a || sample?.id !== a.id) return null;
+  const d = sample.data;
+  const age = Math.max(0, Math.floor((requestLimits.now - sample.at) / 1000));
   const left = (n) => Math.max(0, (n || 0) - age);
   const seen = d.seen || {};
   const hdr = seen.api || null;
@@ -1429,30 +1435,29 @@ function limitModel() {
   m.waiting = d.waiting || 0;
   m.level = m.dayOut || m.wait > 0 ? "full" : m.refused?.wait ? "refused" : m.pct >= 80 ? "hi" : m.pct >= 50 ? "mid" : "lo";
   return m;
-}
+});
 const limNum = (n) => (n >= 1e6 ? L("{0} mi", (n / 1e6).toFixed(1).replace(/\.0$/, "")) : n >= 1e3 ? L("{0} mil", Math.round(n / 1e3)) : String(n));
 const limWait = (s) => (s >= 3600 ? L("{0} h", Math.round(s / 360) / 10) : s >= 60 ? L("{0} min", Math.round(s / 60)) : L("{0} s", s));
 
-function drawNimMeter() {
-  if (!chatComposer) return;
+function requestMeter() {
   const m = limitModel();
-  if (!m) { chatComposer.requests = null; if (composerNotices) composerNotices.limit = null; return; }
+  if (!m) return null;
   // anel: quanto da janela já foi usado (sem limite conhecido, fica vazio e mostra só o contador)
   const txt = m.dayOut ? L("limite do dia") : m.wait ? L("vaga em {0}s", m.wait) : m.refused?.wait ? L("429 · {0}s", m.refused.wait) : m.max ? `${m.used}/${m.max}` : L("{0}/min", m.min);
-  chatComposer.requests = {
+  return {
     level: m.level, label: L("Pedidos"), text: txt, percent: m.max ? m.pct : 0,
     title: L("Limite de pedidos de {0}: {1}", m.name, m.rows.map((x) => x.k + " " + x.v).join("; ")),
   };
-  refreshMenu('pop-limits');
-  // aviso acima da caixa de texto: só quando importa
-  if (composerNotices) {
-    const msg = m.dayOut ? L("Os pedidos do dia em {0} acabaram. Até a meia-noite UTC as mensagens vão para outra API ou para o modelo local.", m.name)
-      : m.wait ? (m.waiting ? L("Na fila de {0}: {1} pedido(s) esperando; vaga em {2} s. Eles saem sozinhos.", m.name, m.waiting, m.wait) : L("Limite por minuto de {0} atingido: o próximo pedido espera {1} s.", m.name, m.wait))
-      : m.refused?.wait ? L("{0} recusou o último pedido (erro 429). O studio espera {1} e tenta de novo.", m.name, limWait(m.refused.wait))
-      : m.pct >= 80 && m.max ? L("Perto do limite de {0}: {1}/{2}{3}. Os próximos pedidos podem esperar alguns segundos.", m.name, m.used, m.max, m.win === 'day' ? L(" hoje") : m.win === 'min' ? L(" por minuto") : "")
-      : "";
-    composerNotices.limit = msg ? { level: m.level, text: msg } : null;
-  }
+}
+
+function requestLimitNotice(m) {
+  if (!m) return null;
+  const msg = m.dayOut ? L("Os pedidos do dia em {0} acabaram. Até a meia-noite UTC as mensagens vão para outra API ou para o modelo local.", m.name)
+    : m.wait ? (m.waiting ? L("Na fila de {0}: {1} pedido(s) esperando; vaga em {2} s. Eles saem sozinhos.", m.name, m.waiting, m.wait) : L("Limite por minuto de {0} atingido: o próximo pedido espera {1} s.", m.name, m.wait))
+    : m.refused?.wait ? L("{0} recusou o último pedido (erro 429). O studio espera {1} e tenta de novo.", m.name, limWait(m.refused.wait))
+    : m.pct >= 80 && m.max ? L("Perto do limite de {0}: {1}/{2}{3}. Os próximos pedidos podem esperar alguns segundos.", m.name, m.used, m.max, m.win === 'day' ? L(" hoje") : m.win === 'min' ? L(" por minuto") : "")
+    : "";
+  return msg ? { level: m.level, text: msg } : null;
 }
 
 function limitsMenu() {
@@ -2710,7 +2715,7 @@ function forkConv(conv, idx) {
   const copy = JSON.parse(JSON.stringify(conv.messages.slice(0, upto + 1).map(strip)));
   const base = Object.fromEntries(Object.entries(conv).filter(([k]) => !k.startsWith('_') && k !== 'messages'));
   const n = S.convs.filter((c) => c.forkOf?.id === conv.id).length + 1;
-  const c = {
+  const c = observeConversation({
     ...JSON.parse(JSON.stringify(base)),
     id: uid(),
     title: L('{0} (ramo {1})', String(conv.title || L('Conversa')).replace(/ \((ramo|branch) \d+\)$/, ''), n),
@@ -2718,7 +2723,7 @@ function forkConv(conv, idx) {
     createdAt: Date.now(),
     updatedAt: Date.now(),
     forkOf: { id: conv.id, at: upto, title: conv.title },
-  };
+  });
   delete c.pinned;
   delete c.forkWs;
   if (usesConversationWorkspace(conv)) c.workspace = wsOf(conv);

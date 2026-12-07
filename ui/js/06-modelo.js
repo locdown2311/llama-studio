@@ -231,11 +231,12 @@ function ctxBreakdown(system, ctxText, catalog, tools, meta, conv) {
 function ctxUsage(conv) {
   const nCtx = ctxLimit(conv);
   if (!conv) return { used: 0, nCtx, exact: false };
+  const settled = !running(conv);
   const m = conv.ctx;
   const est = (from) => Math.ceil(JSON.stringify(conv.messages.slice(from).map((x) => [x.content, x.tool_calls])).length * tokR(conv));
   if (m && m.cut === (conv.compactCut || 0) && m.n <= conv.messages.length) {
     const extra = m.n < conv.messages.length ? est(m.n) : 0;
-    return { used: m.tokens + extra, nCtx, exact: !extra };
+    return { used: m.tokens + extra, nCtx, exact: !extra && settled };
   }
   if (!conv.messages.length) return { used: 0, nCtx, exact: false };
   return { used: estimateTokens(conv, '', []) + (conv.ctxSys || 0), nCtx, exact: false };
@@ -243,14 +244,13 @@ function ctxUsage(conv) {
 
 function fmtK(n) { return n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1).replace('.', ',') + 'k' : String(n); }
 
-function drawCtxMeter() {
-  if (!chatComposer) return;
+function contextMeter() {
   const c = cur();
   const { used, nCtx, exact } = ctxUsage(c);
   const at = Number(S.settings.compactAt) || 75;
   const pct = nCtx ? Math.min(100, used / nCtx * 100) : 0;
   const lvl = pct >= at ? 'hi' : pct >= at * 0.75 ? 'mid' : 'lo';
-  chatComposer.context = nCtx ? {
+  return nCtx ? {
     level: lvl, label: L('Contexto'), percent: pct,
     text: used ? (exact ? '' : '~') + Math.round(pct) + '%' : '0%',
     title: L('Contexto: {0} de {1} tokens ({2}%){3}. Clique para detalhes.', used.toLocaleString(LOCALE), nCtx.toLocaleString(LOCALE), pct.toFixed(0), exact ? '' : L(', estimado')),

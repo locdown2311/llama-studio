@@ -237,8 +237,8 @@ async function uiPoll(force) {
         UI.srv[k] = it;
         CONV_SAVED.set(id, JSON.stringify(it.v));
         const i = S.convs.findIndex((c) => c.id === id);
-        if (i >= 0) S.convs[i] = Object.assign(it.v, Object.fromEntries(Object.entries(S.convs[i]).filter(([f]) => f.startsWith('_'))));
-        else S.convs.push(it.v);
+        if (i >= 0) S.convs[i] = observeConversation(Object.assign(it.v, Object.fromEntries(Object.entries(S.convs[i]).filter(([f]) => f.startsWith('_')))));
+        else S.convs.push(observeConversation(it.v));
         list = true;
         if (id === S.curId) open = true;
       } else if (k !== 'convOrder' && k !== 'cur') {
@@ -560,12 +560,18 @@ document.addEventListener('click', (e) => {
 const TOOL_GROUPS = ['read', 'write', 'edit', 'shell', 'code', 'web', 'browser', 'computer', 'history', 'toolsearch', 'explore', 'ask', 'todo', 'notebook', 'interface', 'video', 'kb', 'peers', 'memory', 'schedule', 'artifact', 'coord', 'email', 'monitor', 'image', 'image_ai'];
 const CONV_SAVED = new Map(); // id -> JSON da última versão gravada
 const DEFAULT_SETTINGS = { systemPrompt: '', temperature: '', topP: '', maxTokens: '', maxSteps: 40, approval: 'writes', auditor: false, auditMax: 'baixo', auditMcp: false, auditPolicy: '', theme: 'light', showThinking: true, vision: 'auto', explorerSteps: 20, maxConcurrentExplorers: 0, autoCompact: true, compactAt: 75, compactMode: 'meio', lazyLoad: true, autoRoute: true, autoLevel: 'equilibrado', autoSkill: 'ask', projMap: false, projSummary: false, tools: Object.fromEntries(TOOL_GROUPS.map((g) => [g, g !== 'interface' && g !== 'email' && g !== 'monitor' && g !== 'image' && g !== 'image_ai'])) };
-const S = {
+const observeState = window.StudioChat.observeState;
+function observeConversation(conversation) {
+  conversation.messages = observeState(conversation.messages);
+  return observeState(conversation);
+}
+
+const S = observeState({
   view: 'chat',
-  convs: loadConvs(),
+  convs: observeState(loadConvs().map(observeConversation)),
   curId: store.get('cur', null),
   sel: { skills: [], mcp: [], builtin: true, ...store.get('sel', {}) },
-  settings: (() => { const s = { ...DEFAULT_SETTINGS, ...store.get('settings', {}) }; s.tools = { ...DEFAULT_SETTINGS.tools, ...(s.tools || {}) }; return s; })(),
+  settings: (() => { const s = { ...DEFAULT_SETTINGS, ...store.get('settings', {}) }; s.tools = { ...DEFAULT_SETTINGS.tools, ...(s.tools || {}) }; return observeState(s); })(),
   vision: false,
   routeMisses: store.get('rotas', []),
   nCtx: 0,
@@ -576,18 +582,19 @@ const S = {
   tagFilter: store.get('tagFilter', null),
   draftPersona: undefined,
   draftModel: undefined,
-  models: { models: [], active: null, found: [] },
-  runs: new Map(), // id da conversa -> AbortController
+  models: observeState({ models: [], active: null, found: [] }),
+  runs: observeState(new Map()), // id da conversa -> AbortController
+  stoppingRuns: observeState(new WeakSet()),
   waiting: new Set(), // conversas esperando permissão
   approvals: new Map(),
   openTools: new Set(),
   skills: [],
   mcp: [],
-  info: {},
+  info: observeState({}),
   health: { status: 'unknown' },
   model: '',
   ws: { path: '', expanded: new Set(store.get('wsExpanded', [])), fresh: new Set(), cache: new Map(), selected: null },
-};
+});
 
 function running(c) { return !!c && S.runs.has(c.id); }
 function cur() { return S.convs.find((c) => c.id === S.curId) || null; }
