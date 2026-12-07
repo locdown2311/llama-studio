@@ -994,10 +994,10 @@ async function run() {
     await list.locator(':scope > .notice-line', { hasText: 'Aviso no meio da conversa' }).waitFor();
     await list.locator(':scope > .err-box button', { hasText: 'Tentar de novo' }).waitFor();
     const kept = await page.evaluate(() => {
-      const answer = document.querySelector('#messages > .msg-block[data-kind="ai"]').firstElementChild;
+      const answer = document.querySelector('#messages > [data-kind="ai"] .md');
       const question = document.querySelector('#messages > [data-kind="user"]');
       renderMessages(false);
-      return [document.querySelector('#messages > .msg-block[data-kind="ai"]').firstElementChild === answer,
+      return [document.querySelector('#messages > [data-kind="ai"] .md') === answer,
         document.querySelector('#messages > [data-kind="user"]') === question];
     });
     assert.deepEqual(kept, [true, true], 'o redesenho completo reaproveita a resposta e a pergunta');
@@ -1020,6 +1020,36 @@ async function run() {
     assert.equal(await list.locator(':scope > .err-box button').count(), 0, 'sem "Tentar de novo" enquanto roda');
     await page.evaluate(() => { S.runs.delete(cur().id); renderMessages(false); });
     console.log('Lista Vue da conversa: blocos reaproveitados, anteriores sem pular, erro, aviso e compactação: ok.');
+
+    // Resposta em Vue: turno com ferramentas recolhido em "Concluído · N passos", abre e fecha, sugestões
+    await page.evaluate(() => {
+      const c = newConv();
+      const call = (id) => ({ id, type: 'function', function: { name: 'read_file', arguments: JSON.stringify({ path: id + '.md' }) } });
+      const t0 = Date.now() - 5000;
+      c.messages.push(
+        { role: 'user', content: 'Leia os dois arquivos.', ts: t0 },
+        { role: 'assistant', content: '', tool_calls: [call('a1'), call('a2')], t0 },
+        { role: 'tool', tool_call_id: 'a1', name: 'read_file', status: 'ok', content: 'um' },
+        { role: 'tool', tool_call_id: 'a2', name: 'read_file', status: 'ok', content: 'dois' },
+        { role: 'assistant', content: 'Os dois arquivos foram lidos.', t1: Date.now(), followups: ['Resuma os dois'] },
+      );
+      S.settings.collapseTurns = true;
+      renderChat();
+    });
+    const turn = page.locator('#messages > [data-kind="ai"]').last();
+    const turnSum = turn.locator('.turn-sum');
+    await turnSum.waitFor();
+    assert.match(await turnSum.textContent(), /2 passos/);
+    assert.equal(await turnSum.getAttribute('aria-expanded'), 'false');
+    assert.equal(await turn.locator('.tl').count(), 0);
+    await turn.locator('[data-chat-bubble="assistant"] .md', { hasText: 'Os dois arquivos foram lidos.' }).waitFor();
+    await turn.locator('.followup', { hasText: 'Resuma os dois' }).waitFor();
+    await turnSum.click();
+    await turn.locator('.tl .tl-item').nth(1).waitFor({ state: 'attached' });
+    assert.equal(await turn.locator('.turn-sum').getAttribute('aria-expanded'), 'true');
+    await turn.locator('.turn-sum').click();
+    await page.waitForFunction(() => !document.querySelector('#messages > [data-kind="ai"]:last-child .tl'));
+    console.log('Resposta Vue: passos recolhidos, abrir e fechar, resposta final e sugestões: ok.');
 
     await page.evaluate(() => {
       const c = newConv();

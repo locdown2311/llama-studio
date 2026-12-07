@@ -1256,7 +1256,7 @@ body.tree-dragging, body.tree-dragging * { cursor: grabbing !important; user-sel
 .tl-more { width: 100%; border: 0; background: none; font: inherit; font-size: 12.5px; color: var(--muted); cursor: pointer; align-items: center; text-align: left; }
 .tl-more .tl-node { margin-top: 0; }
 .tl-more:hover { color: var(--accent); }
-.tl + [data-chat-bubble="assistant"] > .md { margin-top: 4px; padding-top: 12px; border-top: 1px dashed var(--line); }
+.tl-host + [data-chat-bubble="assistant"] > .md { margin-top: 4px; padding-top: 12px; border-top: 1px dashed var(--line); }
 @media (prefers-reduced-motion: reduce) { .tl-node::after { animation: none !important; } }
 .tl .tool-ico { display: none; }
 .tool.flash .tool-card, .msg.flash .ai-card { animation: flash 1.4s ease-out; }
@@ -2803,7 +2803,7 @@ details.verify.v-clean .verify-acts { margin: 4px 0 0 22px; gap: 14px; font-size
   .clean .md, .clean .tl-item.k-say .tl-body { font-size: 15px; line-height: 1.55; }
   .clean .bubble { font-size: 15px; max-width: 88%; padding: 8px 12px; }
   .clean .msg-user .stamp { display: none; }
-  .clean .tl + [data-chat-bubble="assistant"] > .md { border-top: 0; padding-top: 6px; }
+  .clean .tl-host + [data-chat-bubble="assistant"] > .md { border-top: 0; padding-top: 6px; }
   /* passos: verbo e resumo; sem tempo nem seta */
   .clean .grp-head { padding: 8px 10px; font-size: 12.5px; }
   .clean .grp-body { padding: 2px 4px 4px; }

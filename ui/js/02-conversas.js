@@ -2076,9 +2076,6 @@ function blockSig(b, gsig) {
 }
 
 let renderedConv;
-/** Bloco da lista (pergunta ou resposta) já no documento: o nó adotado dentro do .msg-block. */
-const blockNode = (wrap) => (wrap?.classList.contains("msg-block") ? wrap.firstElementChild : wrap);
-
 /** Solta um bloco que saiu da lista: para de medir o tamanho e desmonta as partes Vue dentro dele. */
 function releaseBlock(node) {
   if (node._sizeWatched) { sizeObs?.unobserve(node); node._sizeWatched = false; }
@@ -2088,8 +2085,23 @@ function releaseBlock(node) {
 function drawMessageList(box, items, more) {
   // primeira vez: o que o HTML trouxe sai, a lista passa a ser do Vue
   if (!box._vnode) box.replaceChildren();
-  window.StudioChat.renderMessageList(box, { items, more, icons: menuIcons(), release: releaseBlock });
+  window.StudioChat.renderMessageList(box, { items, more, icons: menuIcons(), release: releaseBlock, place: placeLegacy });
 }
+
+/** Põe (ou atualiza no lugar) um pedaço ainda feito pelo código antigo dentro de um elemento do Vue: o primeiro
+ *  desenho adota o nó; os seguintes fazem morph, então nada é recriado (streaming, seleção, prévias). */
+function placeLegacy(host, node) {
+  const old = host.firstElementChild;
+  if (old === node) return;
+  if (!node) { if (old) { releaseBlock(old); old.remove(); } return; }
+  if (!old) host.append(unfreeze(node));
+  else morph(old, node);
+}
+
+// itens prontos dos blocos que não mudaram (pela assinatura): o Vue nem redesenha o componente deles
+const ITEM_CACHE = new Map();
+// blocos que precisam ser refeitos mesmo com a mesma assinatura (ex.: abrir um subagente no meio da conversa)
+const ITEM_STALE = new Set();
 
 /** Erro e aviso viram dados para os componentes Vue (ErrorBlock e NoticeLine). */
 function errorItem(b, conv, isLast) {
@@ -2134,7 +2146,10 @@ function compactItem(conv) {
   };
 }
 
-function renderMessages(onlyLast) {
+/** A última resposta que está na lista (pode haver um erro ou aviso depois dela). */
+const lastAiTurn = (box) => [...box.querySelectorAll(':scope > [data-kind="ai"]')].at(-1);
+
+function renderMessages() {
   const box = $("#messages");
 
   if (!box) return; 
@@ -2145,7 +2160,7 @@ function renderMessages(onlyLast) {
   // descia, e qualquer evento (aprovação, fim da resposta, configuração) tirava você do ponto em que estava lendo
   const switched = renderedConv !== (conv && conv.id);
   renderedConv = conv && conv.id;
-  if (switched) followBottom = true;
+  if (switched) { followBottom = true; ITEM_CACHE.clear(); }
   const stick = switched || pinned();
   const anchor = stick ? null : captureAnchor();
 
@@ -2164,69 +2179,33 @@ function renderMessages(onlyLast) {
   const shown = Math.min(all.length, MSG_WINDOW.get(conv.id) || MSG_PAGE);
   const blocks = all.slice(all.length - shown);
   const hidden = all.length - blocks.length;
-  const lastBlock = blocks[blocks.length - 1];
-  const lastWrap = box.querySelector(':scope > .msg-block:last-of-type');
 
-  // o marcador de compactação não é bloco: conta só os blocos, senão tudo seria recriado a cada quadro
+  const more = hidden ? {
+    label: L("Mostrar {0} anteriores", Math.min(hidden, MSG_PAGE)),
+    allLabel: hidden > MSG_PAGE ? L("todas ({0})", hidden) : "",
+    showMore: () => {
+      // mantém o que estava na tela no mesmo lugar depois de pôr os de cima
+      const before = box.scrollHeight - box.scrollTop;
+      MSG_WINDOW.set(conv.id, shown + MSG_PAGE);
+      renderMessages();
+      box.scrollTop = box.scrollHeight - before;
+    },
+    showAll: () => { MSG_WINDOW.set(conv.id, all.length); renderMessages(); box.scrollTop = 0; },
+  } : null;
 
-  if (
-    onlyLast &&
-    lastBlock.type === "ai" &&
-    box.lastElementChild === lastWrap &&
-    lastWrap?.dataset.start == lastBlock.start &&
-    box.querySelectorAll(":scope > [data-start]").length === blocks.length
-  ) {
-    const lastEl = blockNode(lastWrap);
-    // rolagem interna (raciocínio, código) sobrevive à troca do bloco; no fim, segue o texto
+  // rolagem interna do raciocínio da última resposta: no fim, segue o texto; mais acima, fica onde está
+  const lastAi = lastAiTurn(box);
+  const inner = new Map(lastAi ? $$(".think-body", lastAi).map((e) => [e.dataset.key, e.scrollHeight - e.scrollTop - e.clientHeight < 24]) : []);
 
-    const inner = new Map(
-      $$(".think-body", lastEl).map((e) => [
-        e.dataset.key,
-        e.scrollHeight - e.scrollTop - e.clientHeight < 24,
-      ])
-    );
-
-    // atualiza no lugar (sem trocar os elementos): cliques, seleção e rolagem continuam funcionando
-
-    FREEZE_OK = true;
-    FROZEN_PEND = [];
-    let now = lastEl;
-    try {
-      now = morph(lastEl, renderBlock(lastBlock, conv, true));
-      // só elementos que estão de fato no documento entram no cache (o morph reaproveita os antigos)
-      for (const p of FROZEN_PEND) {
-        const els = [...now.querySelectorAll(`.tl-item[data-fz="${p.key}"]`)];
-        if (els.length) FROZEN.set(p.m, { sig: p.sig, els });
-      }
-    } finally { FREEZE_OK = false; FROZEN_PEND = []; }
-
-    for (const e of $$(".think-body", now))
-      if (inner.get(e.dataset.key) !== false) e.scrollTop = e.scrollHeight;
-
-  } else {
-    // redesenho completo: blocos que não mudaram são reaproveitados (mesmo elemento, sem recriar o markdown e os
-    // cartões); só o último bloco e os que mudaram são refeitos. O Vue casa os blocos pela chave: os que ficam no
-    // lugar nem saem do documento, então prévias (iframes) não recarregam e a rolagem não pula.
-    const old = new Map();
-    for (const w of box.querySelectorAll(":scope > .msg-block[data-start]")) old.set(w.dataset.start, blockNode(w));
-    const gsig = globalSig(conv);
-    const items = [];
-    const more = hidden ? {
-      label: L("Mostrar {0} anteriores", Math.min(hidden, MSG_PAGE)),
-      allLabel: hidden > MSG_PAGE ? L("todas ({0})", hidden) : "",
-      showMore: () => {
-        // mantém o que estava na tela no mesmo lugar depois de pôr os de cima
-        const before = box.scrollHeight - box.scrollTop;
-        MSG_WINDOW.set(conv.id, shown + MSG_PAGE);
-        renderMessages(false);
-        box.scrollTop = box.scrollHeight - before;
-      },
-      showAll: () => { MSG_WINDOW.set(conv.id, all.length); renderMessages(false); box.scrollTop = 0; },
-    } : null;
-
-    const cut = conv.compactCut || 0;
-    let marked = false;
-
+  const gsig = globalSig(conv);
+  const items = [];
+  const cut = conv.compactCut || 0;
+  let marked = false;
+  const live = running(conv);
+  // a resposta que está chegando: passos de mensagens já concluídas ficam "congelados" (o mesmo nó, sem refazer)
+  FREEZE_OK = live;
+  FROZEN_PEND = [];
+  try {
     blocks.forEach((b, i) => {
       if (cut && !marked && b.start >= cut) {
         marked = true;
@@ -2235,25 +2214,28 @@ function renderMessages(onlyLast) {
       const isLast = i === blocks.length - 1;
       if (b.type === "error") { items.push(errorItem(b, conv, isLast)); return; }
       if (b.type === "notice") { items.push(noticeItem(b, conv)); return; }
-      if (b.type === "user") { items.push(userItem(b.msgs[0], b.start, conv)); return; }
-      const sig = isLast ? null : blockSig(b, gsig);
-      const prev = old.get(String(b.start));
-      let node;
-      if (sig && prev && prev._sig === sig) node = prev;
-      else if (isLast && prev && !switched) {
-        // o bloco que está rodando (ou o último) é atualizado no lugar: prévias não recarregam, a seleção e o que
-        // está aberto ficam, e nada pisca
-        node = morph(prev, renderBlock(b, conv, true));
-        node._sig = null;
-      } else {
-        node = unfreeze(renderBlock(b, conv, isLast));
-        node._sig = sig;
-      }
-      items.push({ kind: "dom", key: "b" + b.start, start: b.start, type: b.type, node });
+      const id = conv.id + ":" + b.start;
+      const sig = isLast || ITEM_STALE.delete(b.start) ? null : blockSig(b, gsig);
+      const hit = sig && ITEM_CACHE.get(id);
+      if (hit && hit.sig === sig) { items.push(hit.item); return; }
+      const item = b.type === "user" ? userItem(b.msgs[0], b.start, conv) : aiItem(b, conv, isLast);
+      if (sig) ITEM_CACHE.set(id, { sig, item }); else ITEM_CACHE.delete(id);
+      items.push(item);
     });
 
     drawMessageList(box, items, more);
-  }
+
+    // só elementos que estão de fato no documento entram no cache (o morph reaproveita os antigos)
+    const tail = lastAiTurn(box);
+    for (const p of FROZEN_PEND) {
+      const els = tail ? [...tail.querySelectorAll(`.tl-item[data-fz="${p.key}"]`)] : [];
+      if (els.length) FROZEN.set(p.m, { sig: p.sig, els });
+    }
+  } finally { FREEZE_OK = false; FROZEN_PEND = []; }
+  if (ITEM_CACHE.size > 400) ITEM_CACHE.clear();
+
+  const tail = lastAiTurn(box);
+  if (tail) for (const e of $$(".think-body", tail)) if (inner.get(e.dataset.key) !== false) e.scrollTop = e.scrollHeight;
 
   if (stick) toBottom();
   else { restoreAnchor(anchor); scrollAnchor = captureAnchor(); drawToEnd(); }
@@ -2535,10 +2517,6 @@ function runOnChip(res) {
   );
 }
 
-function renderBlock(b, conv, isLast) {
-  return renderAI(b, conv, isLast);
-}
-
 function userBubblePart(p) {
   if (p.t === "text") return { text: p.v };
   if (p.t === "br") return { text: "\n" };
@@ -2735,7 +2713,8 @@ function upgradeChatCodeBlocks(root) {
   });
 }
 
-function renderAI(b, conv, isLast) {
+/** Uma resposta da conversa como dados para o componente AssistantTurn; a linha do tempo ainda é DOM (v-patch). */
+function aiItem(b, conv, isLast) {
   const live = isLast && running(conv);
 
   const results = new Map(
@@ -2770,23 +2749,20 @@ function renderAI(b, conv, isLast) {
 
   const aborted = !live && b.aborted;
 
-  const card = h("div.ai-card");
-
+  let status = null;
   if (!live && t0 && t1 && t1 - t0 > 1500) {
-    card.append(
-      h(
-        "div.ai-status",
-        null,
-        h("span", null, L("Duração")),
-        h("b", null, fmtMs(t1 - t0)),
-        last?.tps ? h("span.muted", null, `${last.tps.toFixed(1)} tok/s`) : null,
-        // monitor: primeiro sinal da primeira resposta do bloco, cortes por limite e repetições
-        (() => { const f = b.msgs.find((m) => m.role === "assistant" && m.ttft); return f ? h("span.muted", { title: L("Tempo até o primeiro sinal do modelo") }, L("1º sinal {0}", fmtMs(f.ttft))) : null; })(),
-        b.msgs.some((m) => m.role === "assistant" && m.finish === "length") ? h("span.warn-chip", { title: L("O modelo bateu no limite de tokens da resposta (ou do contexto): o texto ou a chamada de ferramenta podem ter ficado pela metade. Aumente o máximo de tokens ou compacte a conversa.") }, ic("alert"), L("resposta cortada")) : null,
-        b.msgs.some((m) => m.looped) ? h("span.warn-chip", { title: L("O raciocínio repetiu o mesmo trecho e o studio cortou.") }, ic("refresh"), L("repetição cortada")) : null,
-        cacheInfo(b)
-      )
-    );
+    // monitor: primeiro sinal da primeira resposta do bloco, cortes por limite e repetições
+    const f = b.msgs.find((m) => m.role === "assistant" && m.ttft);
+    const warnings = [];
+    if (b.msgs.some((m) => m.role === "assistant" && m.finish === "length"))
+      warnings.push({ icon: "alert", text: L("resposta cortada"), title: L("O modelo bateu no limite de tokens da resposta (ou do contexto): o texto ou a chamada de ferramenta podem ter ficado pela metade. Aumente o máximo de tokens ou compacte a conversa.") });
+    if (b.msgs.some((m) => m.looped)) warnings.push({ icon: "refresh", text: L("repetição cortada"), title: L("O raciocínio repetiu o mesmo trecho e o studio cortou.") });
+    status = {
+      durationLabel: L("Duração"), duration: fmtMs(t1 - t0),
+      tps: last?.tps ? `${last.tps.toFixed(1)} tok/s` : "",
+      first: f ? { title: L("Tempo até o primeiro sinal do modelo"), text: L("1º sinal {0}", fmtMs(f.ttft)) } : null,
+      warnings, cache: cacheData(b),
+    };
   }
 
   // linha do tempo: raciocínio, falas intermediárias e ferramentas num trilho só;
@@ -2982,6 +2958,8 @@ function renderAI(b, conv, isLast) {
   // arquivos") que abre ao clicar; o que importa (a resposta) fica em destaque
   const openKey = "tl-open-" + b.start;
   const errN = toolMsgs.filter((m) => m.status === "error").length;
+  let summary = null;
+  let collapsed = false;
   if (!live && toolCount && finalResponse && S.settings.collapseTurns !== false && !S.openTools.has(openKey) && steps.length > 1) {
     const dur = t0 && t1 && t1 - t0 > 1500 ? fmtMs(t1 - t0) : "";
     const bits = [
@@ -2990,24 +2968,16 @@ function renderAI(b, conv, isLast) {
       writes ? (writes === 1 ? L("1 arquivo alterado") : L("{0} arquivos alterados", writes)) : "",
       errN ? (errN === 1 ? L("1 erro") : L("{0} erros", errN)) : "",
     ].filter(Boolean);
-    card.append(
-      h(
-        "button.turn-sum" + (errN ? ".has-err" : ""),
-        { type: "button", title: L("Ver os passos"), onclick: () => { S.openTools.add(openKey); renderMessages(false); } },
-        h("span.turn-sum-ico", { html: svg("check") }),
-        h("span", null, bits.join(" · ")),
-        h("span.turn-sum-chev", { html: svg("down") })
-      )
-    );
+    summary = { open: false, err: !!errN, title: L("Ver os passos"), text: bits.join(" · "), toggle: () => { S.openTools.add(openKey); renderMessages(false); } };
     steps.length = 0;
     // a linha já diz a duração e os arquivos: sem a linha "Duração" (se não tiver aviso) e sem o rodapé
-    const stEl = card.querySelector(".ai-status");
-    if (stEl && !stEl.querySelector(".warn-chip")) stEl.remove();
-    card._collapsed = true;
+    if (status && !status.warnings.length) status = null;
+    collapsed = true;
   } else if (!live && toolCount && finalResponse && S.openTools.has(openKey) && steps.length > 1) {
-    card.append(h("button.turn-sum.open", { type: "button", onclick: () => { S.openTools.delete(openKey); renderMessages(false); } }, h("span.turn-sum-ico", { html: svg("list") }), h("span", null, L("Recolher os passos")), h("span.turn-sum-chev", { html: svg("up") })));
+    summary = { open: true, err: false, title: "", text: L("Recolher os passos"), toggle: () => { S.openTools.delete(openKey); renderMessages(false); } };
   }
 
+  let timeline = null;
   if (steps.length) {
     const tl = h("div.tl" + (live ? ".live" : ""));
 
@@ -3034,7 +3004,7 @@ function renderAI(b, conv, isLast) {
     if (cleanUI()) groupSteps(steps.slice(hideN), b, live).forEach((x) => tl.append(x));
     else steps.slice(hideN).forEach((x) => tl.append(x));
 
-    card.append(tl);
+    timeline = tl;
   }
 
   if (finalResponse) {
@@ -3042,90 +3012,36 @@ function renderAI(b, conv, isLast) {
     // miniatura no canto da resposta, como no Claude; clicar abre todas
     const imgs = S.settings.answerThumbs !== false ? turnImages(assistants, results, conv) : [];
     if (imgs.length) finalResponse.images = imgs;
-    card.append(messageView("assistant", { content: finalResponse }));
   }
 
-  if (
-    !live &&
-    !assistants.some(
-      (m) => splitThink(m.content).text.trim() || m.tool_calls?.length
-    )
-  )
-    card.append(h("div.muted", null, L("Execução interrompida.")));
+  const interrupted = !live && !assistants.some((m) => splitThink(m.content).text.trim() || m.tool_calls?.length);
 
   // o rastro de ferramentas já mostra cada chamada: o rodapé só aparece quando arquivos mudaram
-  if (!live && toolCount && writes && !card._collapsed) {
-    const parts = [];
-
-    if (reads)
-      parts.push(
-        h(
-          "span",
-          null,
-          `${reads} ${reads === 1 ? L("leitura") : L("leituras")}`
-        )
-      );
-
-    if (writes)
-      parts.push(
-        h(
-          "span",
-          null,
-          `${writes} ${
-            writes === 1
-              ? L("alteração de arquivo")
-              : L("alterações de arquivo")
-          }`
-        )
-      );
-
-    card.append(h("div.ai-foot", null, parts));
-  }
+  const foot = !live && toolCount && writes && !collapsed ? [
+    reads ? `${reads} ${reads === 1 ? L("leitura") : L("leituras")}` : "",
+    `${writes} ${writes === 1 ? L("alteração de arquivo") : L("alterações de arquivo")}`,
+  ].filter(Boolean) : null;
 
   const finalText = assistants
     .map((m) => splitThink(m.content).text)
     .filter((t) => t.trim())
     .join("\n\n");
 
-  return h(
-    "div.msg.msg-ai",
-    { dataset: { start: b.start } },
-
-    (() => {
-      const pp = personaOf(conv);
-      return h(
-        "div.ai-head",
-        null,
-        h(
-          "div.ai-avatar",
-          {
-            style: pp
-              ? { background: pp.color, color: "#fff", borderColor: pp.color }
-              : null,
-          },
-          pp ? (pp.name[0] || "L").toUpperCase() : "L"
-        ),
-        h("span.ai-name", null, pp ? pp.name : "llama"),
-        h("span.stamp", null, fmtStamp(t0))
-      );
-    })(),
-
-    rateLimitWait ? h("div.rate-limit-bar", null, L("Rate limit NIM")) : null,
-
-    card,
-
-    !live ? abPanel(conv, b) : null,
-
-    !live ? verifyPanel(conv, b) : null,
-
+  const pp = personaOf(conv);
+  return {
+    kind: "ai", key: "b" + b.start, start: b.start,
+    head: { color: pp?.color || "", initial: pp ? (pp.name[0] || "L").toUpperCase() : "L", name: pp ? pp.name : "llama", stamp: fmtStamp(t0) },
+    rateLimit: rateLimitWait ? L("Rate limit NIM") : "",
+    status, summary, timeline, final: finalResponse,
+    interrupted: interrupted ? L("Execução interrompida.") : "",
+    foot,
+    ab: !live ? abPanel(conv, b) : null,
+    verify: !live ? verifyPanel(conv, b) : null,
     // sugestões de continuação: só na última resposta, com a conversa parada
-    !live && last?.followups?.length && conv.messages.at(-1) === last && !running(conv)
-      ? h("div.followups", null, last.followups.map((t) =>
-          h("button.followup", { type: "button", title: L("Enviar este pedido"), onclick: () => useFollowup(conv, t) }, ic("arrow-right"), h("span", null, t))))
-      : null,
-
-    !live ? assistantMessageActions(conv, b, last, { isLast, toolCount, finalText }) : null
-  );
+    followups: !live && last?.followups?.length && conv.messages.at(-1) === last && !running(conv)
+      ? last.followups.map((t) => ({ text: t, title: L("Enviar este pedido"), run: () => useFollowup(conv, t) })) : null,
+    actions: !live ? assistantMessageActions(conv, b, last, { isLast, toolCount, finalText }) : null,
+  };
 }
 
 function assistantMessageActions(conv, b, last, { isLast, toolCount, finalText }) {
@@ -3173,7 +3089,7 @@ function assistantMessageActions(conv, b, last, { isLast, toolCount, finalText }
       });
     }));
   }
-  return messageView('actions', { actions });
+  return { actions };
 }
 
 function tlItem(kind, icon, content) {
@@ -3682,12 +3598,12 @@ function renderTool(tc, res, live) {
           s._open = !s._open;
           // scheduleRender só morfiza o último bloco; este cartão pode estar no meio da conversa
           const c = cur();
-          const blk = row.closest("[data-start]");
-          const b = c && blk && blocksOf(c).find((x) => String(x.start) === blk.dataset.start);
-          if (!b) return scheduleRender();
+          const blk = row.closest('#messages > [data-start]');
+          if (!c || !blk) return scheduleRender();
           const ms = $("#messages");
           const top = ms.scrollTop;
-          morph(blk, renderBlock(b, c, false));
+          ITEM_STALE.add(Number(blk.dataset.start));
+          renderMessages();
           ms.scrollTop = top;
         };
 
@@ -4105,14 +4021,15 @@ function forkConv(conv, idx) {
 
 /** Quanto do contexto o llama-server reaproveitou do cache nesta resposta (o resto ele releu). Abaixo de ~80%
  *  em conversa longa, algo mudou no começo do prompt (prompt de sistema, ferramentas) e cada passo fica lento. */
-function cacheInfo(b) {
+function cacheData(b) {
   let p = 0, c = 0;
   for (const m of b.msgs) if (m.role === 'assistant' && m.promptN != null) { p += m.promptN; c += m.cacheN || 0; }
   if (p + c < 2000) return null;
   const pct = Math.round((c / (p + c)) * 100);
-  return h('span.muted' + (pct < 80 ? '.cache-low' : ''), {
+  return {
+    low: pct < 80, text: L('cache {0}%', pct),
     title: L('Contexto: {0} tokens reaproveitados do cache e {1} lidos de novo nesta resposta. Quanto mais perto de 100%, mais rápido cada passo começa.', c.toLocaleString(LOCALE), p.toLocaleString(LOCALE)),
-  }, L('cache {0}%', pct));
+  };
 }
 
 /* ============================================================ visual limpo
