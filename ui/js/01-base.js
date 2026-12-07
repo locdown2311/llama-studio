@@ -391,6 +391,12 @@ function modal({ title, body, foot, wide, onClose, mountContent, confirmation, p
   return dialog;
 }
 
+function formDialog({ title, wide, onClose, ...form }) {
+  return modal({ title, wide, onClose, editor: {
+    type: 'form', cancel: L('Cancelar'), submit: L('Salvar'), error: (error) => toast(error.message, 'err'), ...form,
+  } });
+}
+
 function confirmBox(text, okLabel = L('Confirmar'), danger = false) {
   return new Promise((resolve) => {
     let accepted = false;

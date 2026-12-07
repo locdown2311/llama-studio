@@ -70,7 +70,6 @@
 @source './SettingsBackup.vue';
 @source './SettingsUpdates.vue';
 @source './SettingsWorkflows.vue';
-@source './WorkflowEditor.vue';
 @source './SettingsCloud.vue';
 @source './SettingsSandbox.vue';
 @source './SettingsApi.vue';
@@ -83,3 +82,5 @@
 @source './SettingsNotices.vue';
 @source './ImageAiFields.vue';
 @source './SandboxPackages.vue';
+@source './DialogForm.vue';
+@source './DialogList.vue';

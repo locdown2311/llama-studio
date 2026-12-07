@@ -29,7 +29,7 @@ const { busy, act } = useBusyAction();
       <div class="srv-head">
         <div class="srv-ico" aria-hidden="true" v-html="item.icon"></div>
         <div class="srv-main">
-          <div class="srv-name">{{ item.name }}
+          <div class="srv-name"><span class="tw:min-w-0 tw:truncate">{{ item.name }}</span>
             <span v-for="tag in item.tags" :key="tag.text" class="tag" :title="tag.title">{{ tag.text }}</span>
           </div>
           <div class="srv-cmd" :title="item.command">{{ item.command }}</div>
@@ -62,3 +62,20 @@ const { busy, act } = useBusyAction();
     </article>
   </div>
 </template>
+
+<style scoped>
+@media (max-width: 640px) {
+  .srv-head {
+    display: grid;
+    grid-template-areas: "icon main main" "status actions toggle";
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 8px;
+  }
+  .srv-ico { grid-area: icon; }
+  .srv-main { grid-area: main; }
+  .srv-name { flex-wrap: wrap; }
+  .srv-status { grid-area: status; }
+  .srv-actions { grid-area: actions; justify-content: end; flex-wrap: wrap; }
+  .srv-head > .switch { grid-area: toggle; }
+}
+</style>

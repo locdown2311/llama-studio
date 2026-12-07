@@ -999,21 +999,23 @@ async function usePrompt(p) {
   const vars = promptVars(p.text);
   let text = p.text;
   if (vars.length) {
-    const vals = await new Promise((resolve) => {
-      let done = false;
-      const inputs = vars.map((v) => h('input.input', { value: v.def, placeholder: v.def || v.name }));
-      const ok = () => { done = true; m.close(); resolve(inputs.map((i) => i.value.trim())); };
-      inputs.forEach((i, k) => i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); if (k + 1 < inputs.length) inputs[k + 1].focus(); else ok(); } }));
-      const m = modal({
-        title: p.title,
-        body: h('div.form', null, vars.map((v, k) => h('div.field', null, h('label', null, v.name), inputs[k]))),
-        foot: [h('button.btn', { onclick: () => m.close() }, L('Cancelar')), h('button.btn.primary', { onclick: ok }, L('Usar'))],
-        onClose: () => { if (!done) resolve(null); },
+    const filled = await new Promise((resolve) => {
+      let accepted = false;
+      formDialog({
+        title: p.title, submit: L('Usar'), focusNext: true,
+        fields: vars.map((variable, i) => ({ key: String(i), label: variable.name, attrs: { placeholder: variable.def || variable.name } })),
+        values: Object.fromEntries(vars.map((variable, i) => [String(i), variable.def])),
+        save(values, close) {
+          accepted = true;
+          close();
+          resolve(Object.fromEntries(vars.map((variable, i) => [variable.name, values[i].trim() || variable.def])));
+          return true;
+        },
+        onClose: () => { if (!accepted) resolve(null); },
       });
     });
-    if (!vals) return;
-    const by = Object.fromEntries(vars.map((v, k) => [v.name, vals[k] || v.def]));
-    text = text.replace(PROMPT_VAR, (_, n) => by[n.trim()] ?? '');
+    if (!filled) return;
+    text = text.replace(PROMPT_VAR, (_, name) => filled[name.trim()] ?? '');
   }
   if (!editor().textContent.trim()) setEditorText(text);
   else { focusEditor(true); document.execCommand('insertText', false, text); }
@@ -1021,54 +1023,62 @@ async function usePrompt(p) {
 }
 
 function editPrompt(p, onDone) {
-  const isNew = !p || !p.id;
-  p = p ? { ...p } : { id: '', title: '', text: '' };
-  const title = h('input.input', { value: p.title, placeholder: L('Ex.: Corte de live') });
-  const slug = h('input.input.mono', { value: p.id, placeholder: 'corte-live' });
-  const text = h('textarea.input', { rows: 12, value: p.text, placeholder: L('O texto do prompt. Campos a preencher: {{arquivo}} ou {{duração=45 a 60}} (com valor padrão).') });
-  title.addEventListener('input', () => { if (!slug.dataset.touched && isNew) slug.value = promptSlug(title.value); });
-  slug.addEventListener('input', () => { slug.dataset.touched = '1'; });
-  const m = modal({
+  const isNew = !p?.id;
+  formDialog({
     title: isNew ? L('Novo prompt') : L('Editar prompt'), wide: true,
-    body: h('div.form', null,
-      h('div.field', null, h('label', null, L('Nome')), title),
-      h('div.field', null, h('label', null, L('Atalho (digite / e o atalho no começo da mensagem)')), slug),
-      h('div.field', null, h('label', null, L('Texto')), text),
-      h('small.muted', null, L('Campos entre chaves duplas viram um formulário ao usar: {{jogo}}, {{arquivo}}, {{duração=45 a 60}}.'))),
-    foot: [h('button.btn', { onclick: () => m.close() }, L('Cancelar')), h('button.btn.primary', { onclick: () => {
-      const id = promptSlug(slug.value || title.value);
-      if (!id || !text.value.trim()) { toast(L('Dê um nome e escreva o texto.'), 'err'); return; }
-      if (PROMPTS.some((x) => x.id === id && x.id !== p.id)) { toast(L('Já existe um prompt com o atalho /{0}.', id), 'err'); return; }
-      const item = { id, title: title.value.trim() || id, text: text.value.trim() };
+    hint: L('Campos entre chaves duplas viram um formulário ao usar: {{jogo}}, {{arquivo}}, {{duração=45 a 60}}.'),
+    values: { title: p?.title || '', slug: p?.id || '', text: p?.text || '' },
+    fields: [
+      { key: 'title', label: L('Nome'), attrs: { placeholder: L('Ex.: Corte de live') }, update(values, touched) {
+        if (isNew && !touched.has('slug')) values.slug = promptSlug(values.title);
+      } },
+      { key: 'slug', label: L('Atalho (digite / e o atalho no começo da mensagem)'), class: 'mono', attrs: { placeholder: 'corte-live' } },
+      { key: 'text', label: L('Texto'), type: 'textarea', attrs: { rows: 12, placeholder: L('O texto do prompt. Campos a preencher: {{arquivo}} ou {{duração=45 a 60}} (com valor padrão).') } },
+    ],
+    save(values) {
+      const id = promptSlug(values.slug || values.title);
+      const text = values.text.trim();
+      if (!id || !text) throw new Error(L('Dê um nome e escreva o texto.'));
+      if (PROMPTS.some((x) => x.id === id && x.id !== p?.id)) throw new Error(L('Já existe um prompt com o atalho /{0}.', id));
+      const item = { id, title: values.title.trim() || id, text };
       const i = isNew ? -1 : PROMPTS.findIndex((x) => x.id === p.id);
-      if (i >= 0) PROMPTS[i] = item; else PROMPTS.unshift(item);
-      savePrompts(); m.close(); toast(L('Prompt salvo: /{0}', id)); onDone?.();
-    } }, L('Salvar'))],
+      if (i >= 0) PROMPTS[i] = item;
+      else PROMPTS.unshift(item);
+      savePrompts();
+      toast(L('Prompt salvo: /{0}', id));
+      onDone?.();
+      return true;
+    },
   });
 }
 
 function managePrompts() {
-  const list = h('div.prompt-list');
+  const state = window.StudioChat.settingsItem({ items: [] });
   const draw = () => {
-    list.innerHTML = '';
-    if (!PROMPTS.length) list.append(h('div.muted', null, L('Nenhum prompt salvo.')));
-    for (const p of PROMPTS) {
-      list.append(h('div.prompt-row', null,
-        h('div.pr-main', null, h('b', null, p.title), h('code', null, '/' + p.id), h('small.muted', null, p.text.replace(/\s+/g, ' ').slice(0, 140))),
-        h('button.btn.sm', { onclick: () => { m.close(); usePrompt(p); } }, L('Usar')),
-        h('button.icon-btn.sm', { title: L('Editar'), 'aria-label': L('Editar'), html: svg('edit'), onclick: () => editPrompt(p, draw) }),
-        h('button.icon-btn.sm', { title: L('Apagar'), 'aria-label': L('Apagar'), html: svg('trash'), onclick: async () => {
-          if (!(await confirmBox(L('Apagar o prompt "{0}"?', p.title), L('Apagar'), true))) return;
-          PROMPTS = PROMPTS.filter((x) => x !== p); savePrompts(); draw();
-        } })));
-    }
+    state.items = PROMPTS.map((p) => ({
+      id: p.id, title: p.title, code: '/' + p.id, description: p.text.replace(/\s+/g, ' ').slice(0, 140),
+      actions: [
+        { label: L('Usar'), run: (close) => { close(); usePrompt(p); } },
+        { label: L('Editar'), icon: svg('edit'), run: () => editPrompt(p, draw) },
+        { label: L('Apagar'), icon: svg('trash'), async run() {
+          if (!await confirmBox(L('Apagar o prompt "{0}"?', p.title), L('Apagar'), true)) return;
+          PROMPTS = PROMPTS.filter((entry) => entry !== p);
+          savePrompts();
+          draw();
+        } },
+      ],
+    }));
   };
-  const m = modal({
-    title: L('Prompts salvos'), wide: true,
-    body: h('div', null, h('p.muted.small', null, L('Digite / no começo da mensagem para usar um prompt. Campos {{assim}} viram um formulário.')), list),
-    foot: [h('button.btn', { onclick: () => editPrompt(null, draw) }, ic('plus'), L('Novo prompt')), h('span.spacer'), h('button.btn', { onclick: () => m.close() }, L('Fechar'))],
-  });
   draw();
+  modal({
+    title: L('Prompts salvos'), wide: true,
+    editor: {
+      type: 'list', state, listClass: 'prompt-list', rowClass: 'prompt-row',
+      description: L('Digite / no começo da mensagem para usar um prompt. Campos {{assim}} viram um formulário.'),
+      empty: L('Nenhum prompt salvo.'), closeLabel: L('Fechar'), createLabel: L('Novo prompt'), createIcon: svg('plus'),
+      create: () => editPrompt(null, draw),
+    },
+  });
 }
 
 /* ------------------------------------------------------------ ditado por voz */

@@ -73,6 +73,11 @@ function testBackend() {
         case '/api/skills': return { skills: this.skills };
         case '/api/skills/save': this.savedSkills.push(request); return { id: request.name };
         case '/api/mcp': return { servers: this.connectors };
+        case '/api/mcp/upsert': {
+          const connector = { name: request.name, status: 'connected', kind: request.config.url ? 'http' : 'stdio', config: request.config, tools: [] };
+          this.connectors = this.connectors.filter((entry) => entry.name !== request.oldName && entry.name !== request.name).concat(connector);
+          return { servers: this.connectors };
+        }
         case '/api/mcp/hide':
           this.connectors.find((server) => server.name === request.name).hidden = request.hidden;
           return { servers: this.connectors };
@@ -197,7 +202,7 @@ async function run() {
         const hasJson = pathname.startsWith('/api/publicar/') || [
           '/api/ws/git/action', '/api/ws/import-file', '/api/skills/save', '/api/mcp/hide', '/api/artifacts/rename', '/api/llama/config',
           '/api/videos/captions-save',
-          '/api/backup/settings', '/api/sandbox/settings', '/api/config',
+          '/api/backup/settings', '/api/sandbox/settings', '/api/config', '/api/mcp/upsert',
         ].includes(pathname);
         const response = backend.response(pathname, searchParams, hasJson ? route.request().postDataJSON() : undefined);
         if (/\/(llama|engines|models|hf)/.test(pathname)) setupTrace.push([pathname, response]);
@@ -1644,6 +1649,43 @@ async function run() {
     assert.equal(await page.locator('#set-tools').getByLabel('Chave usada (API externa)', { exact: true }).inputValue(), 'p1');
     await imageSettings.getByRole('button', { name: 'Desligada', exact: true }).tap();
     await page.locator('#set-tools').getByLabel('Chave usada (API externa)', { exact: true }).waitFor({ state: 'detached' });
+
+    await page.evaluate(() => { setView('chat'); manageTags(); });
+    await dialog.getByRole('button', { name: 'Nova etiqueta', exact: true }).tap();
+    await dialog.getByLabel('Nome', { exact: true }).fill('Etiqueta Vue');
+    await dialog.getByRole('button', { name: 'Criar', exact: true }).tap();
+    await dialog.getByText('Etiqueta Vue', { exact: true }).waitFor();
+    await dialog.getByRole('button', { name: 'Fechar', exact: true }).last().tap();
+    await page.evaluate(() => managePrompts());
+    await dialog.getByRole('button', { name: 'Novo prompt', exact: true }).tap();
+    await dialog.getByLabel('Nome', { exact: true }).fill('Prompt Vue');
+    assert.equal(await dialog.getByLabel('Atalho (digite / e o atalho no começo da mensagem)', { exact: true }).inputValue(), 'prompt-vue');
+    await dialog.getByLabel('Texto', { exact: true }).fill('Leia {{arquivo}} e cite {{referência=README}}.');
+    await dialog.getByRole('button', { name: 'Salvar', exact: true }).tap();
+    await dialog.locator('.prompt-row').filter({ hasText: 'Prompt Vue' }).getByRole('button', { name: 'Usar', exact: true }).tap();
+    const promptFile = dialog.getByLabel('arquivo', { exact: true });
+    await promptFile.fill('notas.md');
+    await promptFile.press('Enter');
+    const promptReference = dialog.getByLabel('referência', { exact: true });
+    assert(await promptReference.evaluate((input) => input === document.activeElement));
+    await promptReference.press('Enter');
+    await dialog.waitFor({ state: 'hidden' });
+    assert.match(await page.locator('#input').textContent(), /Leia notas\.md e cite README\./);
+    await page.evaluate(() => { setEditorText(''); updateSendBtn(); setView('mcp'); });
+    await connectors.getByRole('button', { name: 'Adicionar conector', exact: true }).tap();
+    await dialog.getByLabel('Nome', { exact: true }).fill('Conector Vue');
+    await dialog.getByRole('button', { name: 'Remoto (URL)', exact: true }).tap();
+    await dialog.getByLabel('URL', { exact: true }).fill('https://mcp.teste/');
+    await dialog.getByRole('button', { name: 'Local (comando)', exact: true }).tap();
+    await dialog.getByRole('button', { name: 'Remoto (URL)', exact: true }).tap();
+    assert.equal(await dialog.getByLabel('URL', { exact: true }).inputValue(), 'https://mcp.teste/');
+    await dialog.getByRole('button', { name: 'Adicionar e conectar', exact: true }).tap();
+    const newConnector = connectors.locator('.srv-name').filter({ hasText: 'Conector Vue' });
+    await newConnector.waitFor().catch(async (cause) => {
+      const layout = await newConnector.evaluate((el) => ({ width: el.getBoundingClientRect().width, height: el.getBoundingClientRect().height, view: S.view }));
+      throw new Error(`Nome do conector fora do layout: ${JSON.stringify(layout)}`, { cause });
+    });
+    assert.equal(backend.connectors.find(({ name }) => name === 'Conector Vue')?.config.url, 'https://mcp.teste/');
 
     await page.evaluate(() => setView('publicar'));
     const publish = page.locator('#view-publicar .page[data-v-app]');
