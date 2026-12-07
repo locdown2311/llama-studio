@@ -1,7 +1,9 @@
 # llama studio (Rust): como compilar
 
-No Windows, com o Rust instalado (https://rustup.rs):
+No Windows, com Rust e Node.js 24 instalados, execute na raiz do repositório.
 
+    npm ci --prefix frontend
+    npm run build --prefix frontend
     cargo build --release
 
 Copie `target\release\llama-studio.exe` para `llama\llama-studio\`. No toolchain GNU

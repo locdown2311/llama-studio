@@ -1628,242 +1628,83 @@ function renameConv(c, row) {
 
 function renderChatTitle() {
   const c = cur();
-
-  $("#chat-title").textContent = c ? c.title : L("Nova tarefa");
-
-  document.title =
-    c && c.messages.length
-      ? L("{0} - llama studio", c.title)
-      : L("llama studio");
-
-  const sub = $("#chat-sub");
-  sub.innerHTML = "";
-
-  // cabeçalho: só onde a conversa está (projeto ou pasta); os controles ficam na barra de baixo
-
-  const chip = (cls, title, onclick, ...kids) =>
-    h("button.hchip" + cls, { title, onclick }, ...kids);
-
+  const details = [];
   const proj = projectOf(c);
-
-  if (proj)
-    sub.append(
-      chip(
-        ".hc-proj",
-        L("Projeto · {0}", proj.dir),
-        (e) => {
-          e.stopPropagation();
-          editProject(proj);
-        },
-        ic("folder"),
-        h("span.t", null, proj.name),
-
-        basename(proj.dir) &&
-          basename(proj.dir).toLowerCase() !== proj.name.toLowerCase()
-          ? h("span.dim", null, basename(proj.dir))
-          : null
-      )
-    );
-
-  // ramo: de onde veio (clicar abre a original, se ainda existir)
-  if (c?.forkOf) {
-    const orig = S.convs.find((x) => x.id === c.forkOf.id);
-    sub.append(
-      chip(
-        ".hc-fork",
-        orig ? L("Abrir a conversa original") : L("A conversa original foi apagada"),
-        () => orig && selectConv(orig.id),
-        ic("branch"),
-        h("span.t", null, L("ramo de {0}", orig ? orig.title : c.forkOf.title || "?"))
-      )
-    );
+  if (proj) {
+    const folder = basename(proj.dir);
+    details.push({
+      id: 'project', className: 'hchip hc-proj', icon: svg('folder'),
+      title: L('Projeto · {0}', proj.dir), label: proj.name,
+      secondary: folder.toLowerCase() !== proj.name.toLowerCase() ? folder : '',
+      action: () => editProject(proj),
+    });
   }
-
-  // personalidade, modelo, habilidades e conectores ficam só na barra de baixo
-
-  if (c?.compactions)
-    sub.append(
-      h(
-        "span.hnote",
-        {
-          title: L("O começo da conversa foi resumido para caber no contexto"),
-        },
-        ic("archive"),
-        L("compactada {0}x", c.compactions)
-      )
-    );
+  if (c?.forkOf) {
+    const original = S.convs.find((x) => x.id === c.forkOf.id);
+    details.push({
+      id: 'fork', className: 'hchip hc-fork', icon: svg('branch'),
+      title: original ? L('Abrir a conversa original') : L('A conversa original foi apagada'),
+      label: L('ramo de {0}', original ? original.title : c.forkOf.title || '?'),
+      action: original ? () => selectConv(original.id) : null,
+    });
+  }
+  if (c?.compactions) {
+    details.push({
+      id: 'compact', className: 'hnote', icon: svg('archive'),
+      title: L('O começo da conversa foi resumido para caber no contexto'),
+      label: L('compactada {0}x', c.compactions),
+    });
+  }
+  chatHeader.setConversation(c ? c.title : L('Nova tarefa'), details);
+  document.title = c?.messages.length ? L('{0} - llama studio', c.title) : L('llama studio');
 }
 
-function fillConvMenu() {
-  const pop = $("#pop-conv");
-  pop.innerHTML = "";
-
+function conversationHeaderMenu() {
   const c = cur();
+  if (!c) return { heading: L('Nenhuma conversa aberta.'), items: [] };
 
-  if (!c) {
-    pop.append(h("div.pop-empty", null, L("Nenhuma conversa aberta.")));
-    return;
+  const items = [
+    { id: 'rename', icon: svg('edit'), label: L('Renomear'), action: async () => {
+      const title = await promptBox(L('Renomear conversa'), L('Título'), c.title, L('Renomear'));
+      if (!title) return;
+      c.title = title;
+      c.titled = true;
+      saveConvs();
+      renderConvList();
+      renderChatTitle();
+    } },
+    { id: 'markdown', icon: svg('download'), label: L('Exportar como Markdown'), action: () => exportConv(c) },
+  ];
+  if (S.settings.tools.ask) {
+    items.push({
+      id: 'questions', icon: svg('chat'), label: L('Perguntas com sugestões'),
+      detail: c.noAsk ? L('Desligadas nesta conversa') : L('Ligadas: o modelo pergunta quando a escolha é sua'),
+      action: () => {
+        c.noAsk = !c.noAsk;
+        saveConvs();
+        toast(c.noAsk ? L('Nesta conversa o modelo decide sem perguntar') : L('Nesta conversa o modelo pode perguntar com sugestões'));
+      },
+    });
   }
-
-  pop.append(
-    h(
-      "button.menu-item",
-      {
-        onclick: async () => {
-          closePops();
-          const t = await promptBox(
-            L("Renomear conversa"),
-            L("Título"),
-            c.title,
-            L("Renomear")
-          );
-          if (t) {
-            c.title = t;
-            c.titled = true;
-            saveConvs();
-            renderConvList();
-            renderChatTitle();
-          }
-        },
+  items.push(
+    { id: 'fork', icon: svg('branch'), label: L('Ramificar conversa'), action: () => forkConv(c, c.messages.length - 1) },
+    { id: 'comparisons', icon: svg('scale'), label: L('Placar das comparações'), action: showAbStats },
+    { id: 'compact', icon: svg('archive'), label: L('Compactar agora'), action: () => compactNow(c) },
+    { id: 'manual', icon: svg('book'), label: L('Manual do projeto'), action: () => manualDialog(c) },
+    { id: 'skill', icon: svg('sparkles'), label: L('Criar habilidade desta conversa'), action: () => skillFromConv(c) },
+    { id: 'map', icon: svg('folder'), label: L('Mapa da pasta (pré-leitura)'), action: () => showMap(c) },
+    {
+      id: 'approval', icon: svg('check'),
+      label: c.autoApprove ? L('Voltar a pedir confirmação') : L('Permitir ferramentas sem perguntar'),
+      action: () => {
+        c.autoApprove = !c.autoApprove;
+        saveConvs();
+        toast(c.autoApprove ? L('Ferramentas liberadas nesta conversa') : L('Confirmação reativada'));
       },
-      ic("edit"),
-      L("Renomear")
-    ),
-
-    h(
-      "button.menu-item",
-      {
-        onclick: () => {
-          closePops();
-          exportConv(c);
-        },
-      },
-      ic("download"),
-      L("Exportar como Markdown")
-    ),
-
-    S.settings.tools.ask
-      ? h(
-          "button.menu-item",
-          {
-            onclick: () => {
-              closePops();
-              c.noAsk = !c.noAsk;
-              saveConvs();
-              toast(c.noAsk ? L("Nesta conversa o modelo decide sem perguntar") : L("Nesta conversa o modelo pode perguntar com sugestões"));
-            },
-          },
-          ic("chat"),
-          h("span.mi-main", null, L("Perguntas com sugestões"), h("span.mi-sub", null, c.noAsk ? L("Desligadas nesta conversa") : L("Ligadas: o modelo pergunta quando a escolha é sua")))
-        )
-      : "",
-
-    h(
-      "button.menu-item",
-      {
-        onclick: () => {
-          closePops();
-          forkConv(c, c.messages.length - 1);
-        },
-      },
-      ic("branch"),
-      L("Ramificar conversa")
-    ),
-
-    h(
-      "button.menu-item",
-      {
-        onclick: () => {
-          closePops();
-          showAbStats();
-        },
-      },
-      ic("scale"),
-      L("Placar das comparações")
-    ),
-
-    h(
-      "button.menu-item",
-      {
-        onclick: () => {
-          closePops();
-          compactNow(c);
-        },
-      },
-      ic("archive"),
-      L("Compactar agora")
-    ),
-
-    h(
-      "button.menu-item",
-      {
-        onclick: () => {
-          closePops();
-          manualDialog(c);
-        },
-      },
-      ic("book"),
-      L("Manual do projeto")
-    ),
-
-    h(
-      "button.menu-item",
-      {
-        onclick: () => {
-          closePops();
-          skillFromConv(c);
-        },
-      },
-      ic("sparkles"),
-      L("Criar habilidade desta conversa")
-    ),
-
-    h(
-      "button.menu-item",
-      {
-        onclick: () => {
-          closePops();
-          showMap(c);
-        },
-      },
-      ic("folder"),
-      L("Mapa da pasta (pré-leitura)")
-    ),
-
-    h(
-      "button.menu-item",
-      {
-        onclick: () => {
-          closePops();
-          c.autoApprove = !c.autoApprove;
-          saveConvs();
-          toast(
-            c.autoApprove
-              ? L("Ferramentas liberadas nesta conversa")
-              : L("Confirmação reativada")
-          );
-        },
-      },
-      ic("check"),
-      c.autoApprove
-        ? L("Voltar a pedir confirmação")
-        : L("Permitir ferramentas sem perguntar")
-    ),
-
-    h("div.menu-sep"),
-
-    h(
-      "button.menu-item.danger",
-      {
-        onclick: () => {
-          closePops();
-          deleteConv(c);
-        },
-      },
-      ic("trash"),
-      L("Apagar conversa")
-    )
+    },
+    { id: 'delete', icon: svg('trash'), label: L('Apagar conversa'), danger: true, action: () => deleteConv(c) },
   );
+  return { items };
 }
 
 /* ------------------------------------------------------------ ouvir e avaliar */
@@ -1908,16 +1749,43 @@ function printConv(c) {
   setTimeout(() => { try { f.contentWindow.focus(); f.contentWindow.print(); } catch (e) { toast(e.message, 'err'); } setTimeout(() => f.remove(), 60000); }, 300);
 }
 
-function fillExportPop() {
-  const pop = $('#pop-export'); pop.innerHTML = '';
+function exportHeaderMenu() {
   const c = cur();
-  if (!c?.messages.length) { pop.append(h('div.pop-head', null, L('A tarefa ainda está vazia.'))); return; }
-  const item = (icon, t, sub, fn) => h('button.menu-item', { onclick: () => { closePops(); fn(); } }, ic(icon), h('span.mi-main', null, t, h('span.mi-sub', null, sub)));
-  pop.append(h('div.pop-head', null, L('Exportar a tarefa')),
-    item('file', L('Salvar como PDF'), L('Abre a janela de impressão: escolha "Salvar como PDF"'), () => printConv(c)),
-    item('download', L('Salvar como Markdown'), L('Um arquivo .md na pasta de trabalho'), () => exportConv(c)),
-    item('globe', L('Salvar como página'), L('Um arquivo .html que abre em qualquer navegador'), () => api('/api/export', { name: c.title, text: convHtml(c), ws: wsOf(c), ext: 'html' }).then((r) => { toast(L('Tarefa salva em ') + r.path); api('/api/reveal', { path: r.path, ws: wsOf(c) }).catch(() => {}); }).catch((e) => toast(e.message, 'err'))),
-    item('copy', L('Copiar tudo'), L('O texto da tarefa inteira'), () => navigator.clipboard.writeText(c.messages.filter((m) => m.role === 'user' || m.role === 'assistant').map((m) => (m.role === 'user' ? L('Você') : 'llama') + ':\n' + (m.role === 'user' ? userContent(m) : splitThink(String(m.content || '')).text)).join('\n\n')).then(() => toast(L('Copiado')))));
+  if (!c?.messages.length) return { heading: L('A tarefa ainda está vazia.'), items: [] };
+  return {
+    heading: L('Exportar a tarefa'),
+    items: [
+      {
+        id: 'pdf', icon: svg('file'), label: L('Salvar como PDF'),
+        detail: L('Abre a janela de impressão: escolha "Salvar como PDF"'), action: () => printConv(c),
+      },
+      {
+        id: 'markdown', icon: svg('download'), label: L('Salvar como Markdown'),
+        detail: L('Um arquivo .md na pasta de trabalho'), action: () => exportConv(c),
+      },
+      {
+        id: 'html', icon: svg('globe'), label: L('Salvar como página'),
+        detail: L('Um arquivo .html que abre em qualquer navegador'),
+        action: async () => {
+          try {
+            const result = await api('/api/export', { name: c.title, text: convHtml(c), ws: wsOf(c), ext: 'html' });
+            toast(L('Tarefa salva em ') + result.path);
+            api('/api/reveal', { path: result.path, ws: wsOf(c) }).catch(() => {});
+          } catch (e) { toast(e.message, 'err'); }
+        },
+      },
+      {
+        id: 'copy', icon: svg('copy'), label: L('Copiar tudo'), detail: L('O texto da tarefa inteira'),
+        action: async () => {
+          const text = c.messages.filter((m) => m.role === 'user' || m.role === 'assistant')
+            .map((m) => (m.role === 'user' ? L('Você') : 'llama') + ':\n' +
+              (m.role === 'user' ? userContent(m) : splitThink(String(m.content || '')).text)).join('\n\n');
+          await navigator.clipboard.writeText(text);
+          toast(L('Copiado'));
+        },
+      },
+    ],
+  };
 }
 
 function exportConv(c) {
@@ -2374,9 +2242,8 @@ function limitApi() { return mainApiForChat() || null; }
 function isNimModel() { return !!limitApi(); }
 
 function maybeStartNimPoll() {
-  const el = $("#nim-meter");
-  if (!el) return;
-  if (S.view !== "chat" || !isNimModel()) { stopNimPoll(); el.hidden = true; $("#lim-warn") && ($("#lim-warn").hidden = true); return; }
+  if (!chatComposer) return;
+  if (S.view !== "chat" || !isNimModel()) { stopNimPoll(); chatComposer.requests = null; $("#lim-warn").hidden = true; return; }
   if (NIM.timer) { drawNimMeter(); return; }
   updateNimStatusChat();
   // de segundo em segundo: redesenha a contagem regressiva; consulta o servidor a cada 3 s (1 s com resposta em curso)
@@ -2442,19 +2309,16 @@ const limNum = (n) => (n >= 1e6 ? L("{0} mi", (n / 1e6).toFixed(1).replace(/\.0$
 const limWait = (s) => (s >= 3600 ? L("{0} h", Math.round(s / 360) / 10) : s >= 60 ? L("{0} min", Math.round(s / 60)) : L("{0} s", s));
 
 function drawNimMeter() {
-  const el = $("#nim-meter");
-  if (!el) return;
+  if (!chatComposer) return;
   const m = limitModel();
   const warn = $("#lim-warn");
-  if (!m) { el.hidden = true; if (warn) warn.hidden = true; return; }
-  el.hidden = false;
-  el.className = "lim-chip " + m.level;
+  if (!m) { chatComposer.requests = null; if (warn) warn.hidden = true; return; }
   // anel: quanto da janela já foi usado (sem limite conhecido, fica vazio e mostra só o contador)
-  const r = 6, C = 2 * Math.PI * r, f = m.max ? (m.pct / 100) * C : 0;
   const txt = m.dayOut ? L("limite do dia") : m.wait ? L("vaga em {0}s", m.wait) : m.refused?.wait ? L("429 · {0}s", m.refused.wait) : m.max ? `${m.used}/${m.max}` : L("{0}/min", m.min);
-  el.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="${r}" class="lr-bg"/><circle cx="8" cy="8" r="${r}" class="lr-fg" stroke-dasharray="${f.toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 8 8)"/></svg><span><span class="meter-label">${esc(L("Pedidos"))}</span>${esc(txt)}</span>`;
-  el.title = L("Limite de pedidos de {0}: {1}", m.name, m.rows.map((x) => x.k + " " + x.v).join("; "));
-  el.setAttribute("aria-label", el.title);
+  chatComposer.requests = {
+    level: m.level, label: L("Pedidos"), text: txt, percent: m.max ? m.pct : 0,
+    title: L("Limite de pedidos de {0}: {1}", m.name, m.rows.map((x) => x.k + " " + x.v).join("; ")),
+  };
   if ($("#pop-limits")?.classList.contains("open")) fillLimitsPop();
   // aviso acima da caixa de texto: só quando importa
   if (warn) {
@@ -2914,8 +2778,7 @@ function waitTicker() {
 /** Anel em volta do botão de parar: enche enquanto o llama-server lê o prompt. */
 
 function sendRing() {
-  const send = $("#send");
-  if (!send) return;
+  if (!chatComposer) return;
 
   const c = cur();
   const live = c && running(c);
@@ -2933,11 +2796,8 @@ function sendRing() {
 
   const pp = waiting ? promptProgress(last) : null;
 
-  send.classList.toggle("ring", !!waiting);
-
-  send.classList.toggle("ring-indet", !!waiting && !pp);
-
-  send.style.setProperty("--p", pp ? Math.round(pp.frac * 100) + "%" : "0%");
+  chatComposer.ring = { waiting: !!waiting, indeterminate: !!waiting && !pp };
+  chatComposer.progress = pp ? Math.round(pp.frac * 100) + "%" : "0%";
 }
 
 /** Onde o subagente rodou: numa API externa (qual, modelo e tokens) ou no modelo local. */

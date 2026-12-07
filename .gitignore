@@ -2,6 +2,7 @@
 *.exe
 /dist
 node_modules/
+/ui/components/
 
 # registros de testes locais
 *.log

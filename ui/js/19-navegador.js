@@ -6,7 +6,7 @@
    teclado do usuário vão direto para a página e o agente fica bloqueado até
    devolver. */
 
-const NAV = { open: false, mode: 'page', takeover: false, url: '', vw: 0, vh: 0, shotAt: 0, stream: '', streaming: false, streamFail: 0, revision: 0 };
+const NAV = { open: false, mode: store.get('navMode', 'live') === 'page' ? 'page' : 'live', takeover: false, url: '', vw: 0, vh: 0, shotAt: 0, stream: '', streaming: false, streamFail: 0, revision: 0 };
 
 /** Ao vivo de verdade: o <img> recebe a transmissão MJPEG do navegador do agente (um quadro a cada mudança
  *  da página). Só fica ligada com a aba visível; se falhar, volta para a captura a cada 2,5 s por 1 minuto. */
@@ -121,7 +121,7 @@ function navRevealWs() {
 async function navToggle(open) {
   if (navClosing) return;
   NAV.open = open === undefined ? !(NAV.open && S.wsTab === 'browser' && $('#ws').offsetWidth > 0) : !!open;
-  $('#browser-btn')?.classList.toggle('on', NAV.open);
+  chatHeader?.setBrowserOpen(NAV.open);
   if (NAV.open) {
     navPlace();
     if (S.wsTab !== 'browser') navPrevTab = S.wsTab || 'files';
@@ -149,7 +149,7 @@ let navTimer = 0;
 function navOnShow() {
   if (navClosing) return;
   navPlace();
-  if (!NAV.open) { NAV.open = true; $('#browser-btn')?.classList.add('on'); }
+  if (!NAV.open) { NAV.open = true; chatHeader?.setBrowserOpen(true); }
   navShow();
   navRefresh(true);
   clearInterval(navTimer);
@@ -330,13 +330,3 @@ function navAfterTool(name, revision = NAV.revision) {
   if (name === 'browser_navigate' && !(NAV.open && S.wsTab === 'browser')) navToggle(true);
   else if (NAV.open) { navRefresh(true); if (NAV.mode === 'live') navRefreshShot(); }
 }
-
-// botão no cabeçalho da conversa
-(function navInit() {
-  const b = $('#browser-btn');
-  if (!b) return;
-  b.innerHTML = svg('globe');
-  b.addEventListener('click', () => navToggle());
-  // padrão: Ao vivo, que mostra o navegador que o modelo controla (cliques, campos preenchidos, login)
-  NAV.mode = store.get('navMode', 'live') === 'page' ? 'page' : 'live';
-})();

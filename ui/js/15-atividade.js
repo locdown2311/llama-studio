@@ -204,8 +204,7 @@ function markVisibleHistory() {
 }
 
 function drawChatHistory(conv, blocks) {
-  const button = $('#chat-history-btn');
-  button.hidden = !blocks.length;
+  chatHeader?.setHasHistory(blocks.length > 0);
   const turns = blocks.filter((block) => block.type === 'user').map(({ start, msgs: [msg] }) => {
     const text = plainOf(msg).replace(/\s+/g, ' ').trim() || L('Mensagem');
     return { start, text: clipText(text, 180), time: msg.ts };
@@ -226,26 +225,22 @@ function drawChatHistory(conv, blocks) {
 }
 
 function initChatHistory() {
-  const title = L('Histórico da conversa');
-  const button = $('#chat-history-btn');
-  button.title = title;
-  button.setAttribute('aria-label', title);
-  button.append(ic('history'));
-  $('#chat-history-rail').setAttribute('aria-label', title);
+  $('#chat-history-rail').setAttribute('aria-label', L('Histórico da conversa'));
   const transcript = $('#messages');
   transcript.addEventListener('scroll', markVisibleHistory, { passive: true });
   new ResizeObserver(markVisibleHistory).observe(transcript);
-  button.addEventListener('click', () => {
-    if (historyDialog || !cur()?.messages.length) return;
-    const turns = h('div.chat-history-turns', null, historyTurns.map(({ start, text, time }) =>
-      h('button.chat-history-turn', { type: 'button', onclick: () => jumpTo(start) },
-        h('span', null, text), time ? h('small', null, fmtStamp(time)) : null)));
-    const activity = h('div#chat-history-activity');
-    const technical = h('details.chat-history-details', null, h('summary', null, L('Etapas e alterações')), activity);
-    technical.addEventListener('toggle', () => { if (technical.open) drawActivity(); });
-    historyDialog = modal({ title, body: h('div.chat-history-body', null, turns, technical), onClose: () => { historyDialog = null; } });
-    historyDialog.el.classList.add('chat-history-dialog');
-  });
+}
+
+function openChatHistory() {
+  if (historyDialog || !cur()?.messages.length) return;
+  const turns = h('div.chat-history-turns', null, historyTurns.map(({ start, text, time }) =>
+    h('button.chat-history-turn', { type: 'button', onclick: () => jumpTo(start) },
+      h('span', null, text), time ? h('small', null, fmtStamp(time)) : null)));
+  const activity = h('div#chat-history-activity');
+  const technical = h('details.chat-history-details', null, h('summary', null, L('Etapas e alterações')), activity);
+  technical.addEventListener('toggle', () => { if (technical.open) drawActivity(); });
+  historyDialog = modal({ title: L('Histórico da conversa'), body: h('div.chat-history-body', null, turns, technical), onClose: () => { historyDialog = null; } });
+  historyDialog.el.classList.add('chat-history-dialog');
 }
 
 const ACT_FILTERS = [['all', L('Tudo')], ['tools', L('Ferramentas')], ['err', L('Erros')], ['reread', L('Releituras')]];
@@ -371,8 +366,7 @@ function applyLayout() {
   const hid = narrow ? !S.wsDrawer : store.get('wsHidden', false);
   $('#ws').classList.toggle('hidden', hid);
   const autoHid = !narrow && document.body.classList.contains('conv-empty') && !document.body.classList.contains('ws-force');
-  $('#toggle-ws').classList.toggle('on', !hid && !autoHid);
-  $('#toggle-ws').setAttribute('aria-expanded', String(!hid && !autoHid));
+  chatHeader?.setWorkspaceOpen(!hid && !autoHid);
   $('#side-btn').setAttribute('aria-expanded', String(S.sideDrawer));
   // no computador a barra pode ficar recolhida (botão no topo dela; o de menu traz de volta)
   document.body.classList.toggle('side-collapsed', !MQ_SIDE.matches && store.get('sideCollapsed', false));

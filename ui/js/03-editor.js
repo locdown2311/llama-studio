@@ -190,11 +190,77 @@ function chooseMention(i) {
 }
 
 /* ------------------------------------------------------------ barra inferior */
-function closePops() {
-  $$('.popover').forEach((p) => p.classList.remove('open'));
-  for (const button of $$('button[aria-controls="pop-conv"], button[aria-controls="pop-export"], #more-btn')) {
-    button.setAttribute('aria-expanded', 'false');
+let chatComposer;
+
+function initChatComposer() {
+  chatComposer = window.StudioChat.mountChatComposer($('#composer'), {
+    initialSend: { icon: svg('send'), title: L('Enviar (Enter)') },
+    labels: {
+      editor: L('Mensagem'), placeholder: L('Pergunte algo ou peça uma tarefa'), insert: L('Inserir'),
+      options: L('Opções da conversa'), dropTitle: L('Solte para referenciar'),
+      dropHelp: L('O arquivo não é enviado. Entra na mensagem como uma etiqueta com o caminho completo.'),
+    },
+    icons: { insert: svg('plus'), options: svg('sliders'), mic: svg('mic'), caret: svg('chev', 'caret'), drop: svg('pin') },
+    editorEvents: {
+      keydown: editorKeyDown,
+      input: (e) => {
+        const ed = e.currentTarget;
+        if (!ed.textContent.trim() && !ed.querySelector('.pill')) ed.innerHTML = '';
+        saveRange(); checkMention(); updatePickers(); updateSendBtn();
+      },
+      keyup: saveRange,
+      mouseup: saveRange,
+      blur: () => { saveRange(); setTimeout(closeMention, 150); },
+      paste: pasteIntoEditor,
+      drop: (e) => e.preventDefault(),
+    },
+    actions: {
+      insert: () => togglePop('#pop-plus', fillPlusPop),
+      model: () => togglePop('#pop-model', fillModelPop),
+      skills: () => togglePop('#pop-skills', fillSkillsPop),
+      mcp: () => togglePop('#pop-mcp', fillMcpPop),
+      ws: () => togglePop('#pop-ws', fillWsPop),
+      context: () => togglePop('#pop-ctx', fillCtxPop),
+      requests: () => togglePop('#pop-limits', fillLimitsPop),
+      approve: () => togglePop('#pop-approve', fillApprovePop),
+      persona: () => togglePop('#pop-persona', fillPersonaPop),
+      auto: () => togglePop('#pop-auto', fillAutoPop),
+      plan: togglePlan,
+      options: () => togglePop('#bar-more', updatePickers),
+      mic: () => VOICE.on ? stopDictation() : startDictation(),
+      send: () => send(),
+    },
+  });
+  initDictation();
+}
+
+function editorKeyDown(e) {
+  if (e.isComposing) return;
+  if (mention && $('#pop-mention').classList.contains('open') && mention.items.length) {
+    if (e.key === 'ArrowDown') { e.preventDefault(); mention.index = (mention.index + 1) % mention.items.length; drawMention(); return; }
+    if (e.key === 'ArrowUp') { e.preventDefault(); mention.index = (mention.index - 1 + mention.items.length) % mention.items.length; drawMention(); return; }
+    if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); chooseMention(mention.index); return; }
+    if (e.key === 'Escape') { e.preventDefault(); closeMention(); return; }
   }
+  if (e.key !== 'Enter') return;
+  e.preventDefault();
+  if (e.shiftKey) document.execCommand('insertLineBreak');
+  else send(e.ctrlKey || e.metaKey);
+}
+
+function pasteIntoEditor(e) {
+  e.preventDefault();
+  const imgs = [...(e.clipboardData?.items || [])].filter((i) => i.kind === 'file' && i.type.startsWith('image/')).map((i) => i.getAsFile()).filter(Boolean);
+  if (imgs.length) { saveRange(); imgs.forEach(pasteImage); return; }
+  if (e.clipboardData?.files?.length) { saveRange(); handleDrop(e.clipboardData); return; }
+  const text = e.clipboardData?.getData('text/plain');
+  if (text) document.execCommand('insertText', false, text);
+}
+
+function closePops() {
+  $$('.popover:not(#chat-header .popover, #bar-more)').forEach((p) => p.classList.remove('open'));
+  if (chatComposer) chatComposer.optionsOpen = false;
+  chatHeader?.closeMenu();
 }
 function togglePop(id, fill) {
   const pop = $(id);
@@ -203,8 +269,11 @@ function togglePop(id, fill) {
   closePops();
   if (wasOpen) return;
   fill();
+  if (id === '#bar-more') {
+    chatComposer.optionsOpen = true;
+    return;
+  }
   pop.classList.add('open');
-  $(`button[aria-controls="${pop.id}"]`)?.setAttribute('aria-expanded', 'true');
   if (fromComposerMenu && pop.closest('.bar')) pop.querySelector('button:not([disabled])')?.focus();
 }
 document.addEventListener('mousedown', (e) => {
@@ -221,19 +290,17 @@ function renderComposer() {
 }
 
 function updateSendBtn() {
-  const send = $('#send');
   const busy = running(cur());
   // respondendo + texto na caixa: o botão enfileira (Esc continua parando)
   const queueMode = busy && !editorEmpty();
-  send.innerHTML = svg(queueMode ? 'list' : busy ? 'stop' : 'send');
-  send.classList.toggle('stop', busy && !queueMode);
-  sendRing();
-  send.classList.toggle('queue', queueMode);
+  const stopMode = busy && !queueMode;
   // já pediu para parar e ainda não parou: o próximo clique força
-  const stopping = busy && !queueMode && !!S.runs.get(cur()?.id)?.stopAt;
-  send.classList.toggle('stopping', stopping);
-  send.title = queueMode ? L('Pôr na fila (Enter) · Esc para parar a resposta') : stopping ? L('Parando... clique de novo para forçar a parada') : busy ? L('Parar (Esc)') : L('Enviar (Enter)');
-  send.setAttribute('aria-label', send.title);
+  const stopping = stopMode && !!S.runs.get(cur()?.id)?.stopAt;
+  chatComposer.send = {
+    icon: svg(queueMode ? 'list' : busy ? 'stop' : 'send'), stop: stopMode, queue: queueMode, stopping,
+    title: queueMode ? L('Pôr na fila (Enter) · Esc para parar a resposta') : stopping ? L('Parando... clique de novo para forçar a parada') : busy ? L('Parar (Esc)') : L('Enviar (Enter)'),
+  };
+  sendRing();
   drawChatReadiness();
 }
 
@@ -279,62 +346,72 @@ function updatePickers() {
   const nSk = new Set([...act.skills, ...pills.filter((p) => p.kind === 'skill').map((p) => p.id)]).size;
   const nMcp = new Set([...act.mcp, ...pills.filter((p) => p.kind === 'mcp').map((p) => p.id)]).size;
 
-  const pm = $('#pick-model'); pm.innerHTML = '';
   const want = convModel(c);
   const pending = want && S.models.active && want.id !== S.models.active;
-  // para APIs remotas, mostra o status real (online/offline) em vez do llama-server
   const isRemote = want?.model?.startsWith('remote:');
-  const remoteApi = isRemote ? (S.info.apis || []).find((a) => a.id === want.model.slice(7)) : null;
-  const dot = pending ? 'idle' : isRemote ? (remoteApi?.online === true ? 'ok' : remoteApi?.online === false ? 'err' : 'idle') : ({ ok: 'ok', loading: 'busy', offline: 'err' }[S.health.status] || '');
+  const remoteApi = isRemote ? apiById(want.model.slice(7)) : null;
+  const dot = pending ? 'idle' : isRemote
+    ? (remoteApi?.online === true ? 'ok' : remoteApi?.online === false ? 'err' : 'idle')
+    : ({ ok: 'ok', loading: 'busy', offline: 'err' }[S.health.status] || 'idle');
   const label = want ? want.name : S.model ? shortModel(S.model) : (S.health.status === 'loading' ? 'carregando...' : 'llama-server');
-  pm.append(h('span.dot.' + dot), h('b', null, label.replace(/[-_.](I?Q\d[\w]*|BF16|F16|F32)$/i, '')), h('span', { html: svg('chev', 'caret'), style: { display: 'contents' } }));
-  maybeStartNimPoll();
-  pm.title = pending ? L('{0}: será carregado no lugar de {1} quando você enviar', want.name, modelById(S.models.active)?.name || L('o atual')) : (want?.model || S.model || S.info.llamaUrl || '');
-  pm.querySelector('.caret').style.transform = 'rotate(90deg)';
-
-  const iconBtn = (el, icon, title, on, badge, color, label) => {
-    el.innerHTML = ''; el.classList.add('icon-only'); el.classList.toggle('on', !!on);
-    el.style.setProperty('--on', color || '');
-    el.append(icon);
-    if (badge) el.append(h('span.badge', null, String(badge)));
-    if (label) el.append(h('span.bar-label', null, label));
-    el.title = title; el.setAttribute('aria-label', title);
+  chatComposer.model = {
+    dot,
+    label: label.replace(/[-_.](I?Q\d[\w]*|BF16|F16|F32)$/i, ''),
+    title: pending ? L('{0}: será carregado no lugar de {1} quando você enviar', want.name, modelById(S.models.active)?.name || L('o atual')) : (want?.model || S.model || S.info.llamaUrl || ''),
   };
+  maybeStartNimPoll();
+
   const pers = personaOf(c);
-  iconBtn($('#pick-persona'), pers ? h('span.p-ava', { style: { background: pers.color } }, (pers.name[0] || '?').toUpperCase()) : ic('user'),
-    pers ? L('Personalidade: {0}', pers.name) : L('Personalidade: nenhuma'), !!pers, 0, pers?.color, pers ? pers.name : L('Personalidade'));
   const ap = approvalOf(c);
   const canChangeApproval = !(c && typeof botOf === 'function' && botOf(c));
-  const ab = $('#pick-approve');
-  const shortcut = $('#approval-shortcut');
   const apLabel = APPROVE_OPTS().find((o) => o[0] === ap)?.[1] || ap;
   const apIcon = ap === 'never' ? 'zap' : ap === 'all' ? 'unlock' : 'shield';
   const apTitle = L('Aprovação: {0}\nQuando o studio pede sua permissão nesta tarefa', apLabel);
-  ab.hidden = !canChangeApproval;
-  shortcut.hidden = !canChangeApproval || (ap === 'writes' && !simpleMode());
-  iconBtn(ab, ic(apIcon), apTitle, ap !== 'writes', 0, null, L('Aprovação: {0}', apLabel));
-  iconBtn(shortcut, ic(apIcon), apTitle, ap !== 'writes', 0, ap === 'never' ? 'var(--warn)' : null);
   const al = autoLevelOf(c);
-  iconBtn($('#pick-auto'), ic(al === 'desligado' ? 'ban' : 'signpost'), L('Recursos automáticos: {0}', AUTO_LEVELS.find((o) => o[0] === al)[1]), al !== 'equilibrado', 0, al === 'desligado' ? 'var(--muted)' : al === 'liberal' ? '#d99a1e' : 'var(--accent)', L('Automático'));
   const pl = planOf(c);
-  iconBtn($('#pick-plan'), ic('list'), pl ? L('Modo plano: ligado (o modelo só investiga e propõe)') : L('Modo plano: desligado'), pl, 0, '#0e9f8a', L('Modo plano'));
   const skNames = act.skills.map((id) => S.skills.find((k) => k.id === id)?.name || id);
-  iconBtn($('#pick-skills'), ic('sparkles'), nSk ? L('Habilidades: {0}', skNames.join(', ') || nSk) : L('Habilidades: nenhuma'), nSk > 0, nSk, 'var(--skill)', L('Habilidades'));
-  iconBtn($('#pick-mcp'), ic('plug'), nMcp ? L('Conectores: {0}', act.mcp.join(', ') || nMcp) : L('Conectores: nenhum'), nMcp > 0, nMcp, 'var(--mcp)', L('Conectores'));
   const proj = projectOf(c);
   const wsLabel = usesConversationWorkspace(c) ? L('Pasta da conversa') : L('Espaço de trabalho');
-  iconBtn($('#pick-ws'), ic('folder'), proj ? L('Projeto: {0}\n{1}', proj.name, S.ws.path) : L('Espaço de trabalho: {0}', S.ws.path || '...'), !!proj, 0, '#b07a14', proj ? proj.name : wsLabel);
-  drawMoreBtn();
+  const approval = {
+    id: 'approve', icon: svg(apIcon), title: apTitle, label: L('Aprovação: {0}', apLabel),
+    on: ap !== 'writes', hidden: !canChangeApproval,
+  };
+  chatComposer.approvalShortcut = canChangeApproval && (ap !== 'writes' || simpleMode())
+    ? { ...approval, color: ap === 'never' ? 'var(--warn)' : null }
+    : null;
+  const options = [
+    approval,
+    {
+      id: 'persona', icon: svg('user'), avatar: pers ? (pers.name[0] || '?').toUpperCase() : null,
+      title: pers ? L('Personalidade: {0}', pers.name) : L('Personalidade: nenhuma'),
+      label: pers ? pers.name : L('Personalidade'), on: !!pers, color: pers?.color,
+    },
+    {
+      id: 'plan', icon: svg('list'), title: pl ? L('Modo plano: ligado (o modelo só investiga e propõe)') : L('Modo plano: desligado'),
+      label: L('Modo plano'), on: pl, color: '#0e9f8a',
+    },
+    {
+      id: 'auto', icon: svg(al === 'desligado' ? 'ban' : 'signpost'),
+      title: L('Recursos automáticos: {0}', AUTO_LEVELS.find((o) => o[0] === al)[1]),
+      label: L('Automático'), on: al !== 'equilibrado',
+      color: al === 'desligado' ? 'var(--muted)' : al === 'liberal' ? '#d99a1e' : 'var(--accent)',
+    },
+    {
+      id: 'skills', icon: svg('sparkles'), title: nSk ? L('Habilidades: {0}', skNames.join(', ') || nSk) : L('Habilidades: nenhuma'),
+      label: L('Habilidades'), on: nSk > 0, badge: nSk, color: 'var(--skill)',
+    },
+    {
+      id: 'mcp', icon: svg('plug'), title: nMcp ? L('Conectores: {0}', act.mcp.join(', ') || nMcp) : L('Conectores: nenhum'),
+      label: L('Conectores'), on: nMcp > 0, badge: nMcp, color: 'var(--mcp)',
+    },
+    {
+      id: 'ws', icon: svg('folder'), title: proj ? L('Projeto: {0}\n{1}', proj.name, S.ws.path) : L('Espaço de trabalho: {0}', S.ws.path || '...'),
+      label: proj ? proj.name : wsLabel, on: !!proj, color: '#b07a14',
+    },
+  ];
+  chatComposer.options = options;
+  chatComposer.activeOptions = options.filter((option) => option.on && !option.hidden).length;
   drawChatReadiness();
-}
-
-/** Ajustes da conversa ficam no menu, com um indicador das opções ativas. */
-function drawMoreBtn() {
-  const b = $('#more-btn'), tray = $('#bar-more');
-  const n = tray.querySelectorAll('.bar-btn.on:not([hidden])').length;
-  b.replaceChildren(ic('sliders'), ...(n ? [h('span.more-n', { 'aria-hidden': 'true' }, String(n))] : []));
-  b.title = L('Opções da conversa');
-  b.setAttribute('aria-label', b.title);
 }
 
 function checkRow({ checked, title, desc, extra, disabled, onchange }) {
@@ -945,23 +1022,17 @@ function managePrompts() {
 const VOICE = { on: false, busy: false, ctx: null, stream: null, node: null, chunks: [], rate: 48000, t0: 0, timer: 0 };
 
 function initDictation() {
-  const b = $('#mic');
-  if (!b) return;
-  b.innerHTML = svg('mic');
   drawMic();
-  b.addEventListener('click', () => (VOICE.on ? stopDictation() : startDictation()));
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && VOICE.on) stopDictation(true); });
 }
 
 function drawMic() {
-  const b = $('#mic');
-  if (!b) return;
-  b.classList.toggle('rec', VOICE.on);
-  b.classList.toggle('busy', VOICE.busy);
-  b.disabled = VOICE.busy;
   const secs = VOICE.on ? Math.round((Date.now() - VOICE.t0) / 1000) : 0;
-  b.title = VOICE.busy ? L('Transcrevendo...') : VOICE.on ? L('Gravando ({0}s): clique para parar e transcrever, Esc para cancelar', secs) : L('Ditar por voz (transcrito no seu PC com o Whisper)');
-  b.setAttribute('aria-label', b.title);
+  chatComposer.mic = {
+    recording: VOICE.on,
+    busy: VOICE.busy,
+    title: VOICE.busy ? L('Transcrevendo...') : VOICE.on ? L('Gravando ({0}s): clique para parar e transcrever, Esc para cancelar', secs) : L('Ditar por voz (transcrito no seu PC com o Whisper)'),
+  };
 }
 
 async function startDictation() {
