@@ -4,6 +4,9 @@
 @source "./ChatHeader.vue";
 @source "./HeaderMenu.vue";
 @source "./ChatComposer.vue";
+@source "./ComposerMenu.vue";
+@source "./MentionMenu.vue";
+@source "./menu";
 @source "./UserBubble.vue";
 @source "./AssistantBubble.vue";
 @source "./ChatCodeBlock.vue";

@@ -4122,4 +4122,6 @@ const I18N_EN = {
   "({0} quadros da gravação apagados depois de olhados.)": "({0} recording frames deleted after being looked at.)",
   "Abrir no painel de arquivos": "Open in the files panel",
   "Visualizar aqui": "View here",
+  "Personalidade": "Personality",
+  "Pasta de trabalho": "Working folder",
 };

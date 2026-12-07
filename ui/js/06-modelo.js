@@ -15,19 +15,15 @@ function approvalOf(c) {
   if (c?.autoApprove) return 'never';
   return c?.approval || S.settings.approval || 'writes';
 }
-function fillApprovePop() {
-  const pop = $('#pop-approve'); pop.innerHTML = '';
+function approveMenu() {
   const c = cur(); const curv = approvalOf(c);
-  pop.append(h('div.pop-head', null, h('span', null, L('Aprovação nesta tarefa'))));
-  for (const [v, l, d] of APPROVE_OPTS()) {
-    pop.append(h('button.menu-item' + (v === curv ? '.on' : ''), { onclick: () => {
-      closePops();
-      if (!c) return;
-      c.approval = v; if (v !== 'never') c.autoApprove = false;
-      saveConvs(); updatePickers();
-    } }, ic(v === 'never' ? 'zap' in ICONS ? 'zap' : 'circle' : v === 'all' ? 'unlock' : 'shield'), h('span.mi-main', null, l, h('span.mi-sub', null, d)), v === curv ? ic('check') : null));
-  }
-  pop.append(h('div.pop-foot.muted.small', null, L('O padrão das tarefas novas fica em Configurações › Segurança.')));
+  return { label: L('Aprovação'), blocks: [
+    { type: 'head', text: L('Aprovação nesta tarefa') },
+    ...APPROVE_OPTS().map(([v, l, d]) => ({ type: 'item', key: v, selected: v === curv, label: l, sub: d,
+      icon: v === 'never' ? ('zap' in ICONS ? 'zap' : 'circle') : v === 'all' ? 'unlock' : 'shield',
+      run: () => { if (!c) return; c.approval = v; if (v !== 'never') c.autoApprove = false; saveConvs(); updatePickers(); } })),
+    { type: 'foot', text: L('O padrão das tarefas novas fica em Configurações › Segurança.') },
+  ] };
 }
 
 const THINK_OPTS = [
@@ -109,6 +105,13 @@ function setThinkLen(value) {
   return true;
 }
 
+/** O mesmo controle num menu Vue: muda o tamanho e redesenha o menu aberto. */
+function thinkLengthBlock(place, menuKey) {
+  return { type: 'slider', id: 'think-length-' + place, label: L('Tamanho do raciocínio'), title: L('Vale para todas as conversas.'),
+    options: THINK_LEN_OPTIONS.map(([, label]) => label), value: THINK_LEN_OPTIONS.findIndex(([key]) => key === thinkLen()),
+    run: (i) => { setThinkLen(THINK_LEN_OPTIONS[i][0]); refreshMenu(menuKey); } };
+}
+
 function thinkLengthSlider(place) {
   const id = 'think-length-' + place;
   const input = h('input', { id, type: 'range', min: 0, max: THINK_LEN_OPTIONS.length - 1, step: 1 });
@@ -150,16 +153,14 @@ function requestExtras(conv) {
   if (conv._slot != null) x.id_slot = conv._slot;
   return x;
 }
-function fillThinkPop() {
-  const pop = $('#pop-think'); pop.innerHTML = '';
+function thinkMenu() {
   const cur0 = thinkOf(cur());
-  pop.append(h('div.pop-head', null, h('span', null, L('Raciocínio nesta conversa'))));
-  for (const [v, l, d] of THINK_OPTS) {
-    pop.append(h('button.menu-item' + (v === cur0 ? '.sel' : ''), { onclick: () => {
-      const c = cur(); if (c) { c.think = v; saveConvs(); } else S.draftThink = v;
-      closePops(); updatePickers();
-    } }, ic(v === 'off' ? 'zap' in ICONS ? 'zap' : 'send' : 'brain'), h('span.mi-main', null, l, h('span.mi-sub', null, d)), v === cur0 ? ic('check') : null));
-  }
+  return { label: L('Raciocínio'), blocks: [
+    { type: 'head', text: L('Raciocínio nesta conversa') },
+    ...THINK_OPTS.map(([v, l, d]) => ({ type: 'item', key: v, selected: v === cur0, label: l, sub: d,
+      icon: v === 'off' ? ('zap' in ICONS ? 'zap' : 'send') : 'brain',
+      run: () => { const c = cur(); if (c) { c.think = v; saveConvs(); } else S.draftThink = v; updatePickers(); } })),
+  ] };
 }
 
 /* ============================================================ cache de cada conversa (slots do llama-server) */
@@ -278,31 +279,31 @@ function drawCtxMeter() {
   } : null;
 }
 
-function fillCtxPop() {
-  const pop = $('#pop-ctx'); pop.innerHTML = '';
-  const add = (...xs) => pop.append(...xs.filter(Boolean));
+function ctxMenu() {
   const c = cur();
   const { used, nCtx, exact } = ctxUsage(c);
   const at = Number(S.settings.compactAt) || 75;
   const pct = nCtx ? used / nCtx * 100 : 0;
   const sys = c?.ctxSys || 0;
-  const row = (k, v) => h('div.ctx-row', null, h('span', null, k), h('b', null, v));
-  const bar = h('div.ctx-bar', null, h('i', { style: { width: Math.min(100, pct) + '%' } }), h('em', { style: { left: at + '%' }, title: L('Compactação automática') }));
-  bar.classList.add(pct >= at ? 'hi' : pct >= at * 0.75 ? 'mid' : 'lo');
-  add(
-    h('div.pop-title', null, L('Contexto da conversa')),
-    bar,
-    row(L('Em uso'), L('{0}{1} tokens ({2}%)', exact ? '' : '~', used.toLocaleString(LOCALE), pct.toFixed(0))),
-    row(L('Limite do modelo'), nCtx.toLocaleString(LOCALE)),
-    sys ? row(L('Instruções e ferramentas'), '~' + sys.toLocaleString(LOCALE)) : null,
-    c?.ctxParts?.length ? h('div.ctx-parts', null, c.ctxParts.slice(0, 7).map(([k, n]) => h('div.ctx-row.sub', null, h('span', null, k), h('b', null, '~' + n.toLocaleString(LOCALE))))) : null,
-    row(L('Compacta sozinho em'), S.settings.autoCompact ? `${at}% (${Math.round(nCtx * at / 100).toLocaleString(LOCALE)})` : 'desligado'),
-    c?.compactions ? row(L('Compactações feitas'), String(c.compactions)) : null,
-    c?.cacheLast ? row(L('Último pedido: do cache'), c.cacheLast.cache.toLocaleString(LOCALE)) : null,
-    c?.cacheLast ? row(L('Último pedido: lido de novo'), c.cacheLast.read.toLocaleString(LOCALE)) : null,
-    c?.cacheLast?.why ? h('div.ctx-why', null, L('Releu {0} tokens{1} porque {2}.', c.cacheLast.read.toLocaleString(LOCALE), c.cacheLast.ms ? L(' em {0}s', Math.round(c.cacheLast.ms / 1000)) : '', c.cacheLast.why)) : null,
-    h('div.ctx-note', null, exact ? L('Medido pelo llama-server na última resposta.') : L('Estimativa: a medida exata chega com a próxima resposta.')),
-    h('button.btn.sm', { disabled: !c || !c.messages.length, onclick: () => { closePops(); compactNow(c); } }, ic('archive'), L('Compactar agora')));
+  const n = (x) => x.toLocaleString(LOCALE);
+  return { label: L('Contexto da conversa'), blocks: [
+    { type: 'title', text: L('Contexto da conversa') },
+    { type: 'context', pct, at, atLabel: L('Compactação automática'), level: pct >= at ? 'hi' : pct >= at * 0.75 ? 'mid' : 'lo',
+      rows: [
+        [L('Em uso'), L('{0}{1} tokens ({2}%)', exact ? '' : '~', n(used), pct.toFixed(0))],
+        [L('Limite do modelo'), n(nCtx)],
+        ...(sys ? [[L('Instruções e ferramentas'), '~' + n(sys)]] : []),
+      ],
+      parts: (c?.ctxParts || []).slice(0, 7).map(([k, v]) => [k, '~' + n(v)]),
+      after: [
+        [L('Compacta sozinho em'), S.settings.autoCompact ? `${at}% (${n(Math.round(nCtx * at / 100))})` : 'desligado'],
+        ...(c?.compactions ? [[L('Compactações feitas'), String(c.compactions)]] : []),
+        ...(c?.cacheLast ? [[L('Último pedido: do cache'), n(c.cacheLast.cache)], [L('Último pedido: lido de novo'), n(c.cacheLast.read)]] : []),
+      ],
+      why: c?.cacheLast?.why ? L('Releu {0} tokens{1} porque {2}.', n(c.cacheLast.read), c.cacheLast.ms ? L(' em {0}s', Math.round(c.cacheLast.ms / 1000)) : '', c.cacheLast.why) : '',
+      note: exact ? L('Medido pelo llama-server na última resposta.') : L('Estimativa: a medida exata chega com a próxima resposta.'),
+      compact: { label: L('Compactar agora'), disabled: !c || !c.messages.length, run: () => compactNow(c) } },
+  ] };
 }
 
 

@@ -151,43 +151,20 @@ function checkMention() {
 }
 
 function drawMention() {
-  const pop = $('#pop-mention');
-  pop.innerHTML = '';
-  pop.classList.add('open');
-  if (mention.slash) {
-    pop.append(h('div.pop-head', null, h('span', null, L('Prompts salvos')), h('button.btn.sm', { onmousedown: (e) => { e.preventDefault(); closeMention(); managePrompts(); } }, L('Gerenciar'))));
-    if (!mention.items.length) { pop.append(h('div.pop-empty', null, L('Nenhum prompt com esse nome. Salve um pela mensagem enviada (Salvar como prompt) ou em Gerenciar.'))); return; }
-  } else {
-    if (!mention.items.length) { pop.append(h('div.pop-empty', null, L('Nada encontrado: habilidades, conectores, arquivos e conversas aparecem aqui.'))); return; }
-    pop.append(h('div.pop-head', null, h('span', null, L('Inserir na mensagem'))));
-  }
-  mention.items.forEach((it, i) => {
-    const kindLbl = { skill: L('habilidade'), mcp: L('conector'), file: L('arquivo'), conv: L('conversa'), prompt: '/' + it.id }[it.kind];
-    pop.append(h('button.menu-item' + (i === mention.index ? '.hl' : ''), { onmousedown: (e) => { e.preventDefault(); chooseMention(i); } },
-      ic(it.kind === 'prompt' ? 'bookmark' : it.kind === 'skill' ? 'sparkles' : it.kind === 'mcp' ? 'plug' : it.kind === 'conv' ? 'chat' : it.dir ? 'folder' : ftype(it.name).icon),
-      h('span.mi-main', null, h('b', null, it.name), it.desc ? h('span.mi-sub', null, it.desc) : null),
-      h('span.kind.' + it.kind, null, kindLbl)));
-  });
+  const KIND = { skill: L('habilidade'), mcp: L('conector'), file: L('arquivo'), conv: L('conversa') };
+  chatComposer.mention = {
+    index: mention.index,
+    head: mention.slash ? L('Prompts salvos') : mention.items.length ? L('Inserir na mensagem') : '',
+    manage: mention.slash ? L('Gerenciar') : '',
+    empty: mention.slash ? L('Nenhum prompt com esse nome. Salve um pela mensagem enviada (Salvar como prompt) ou em Gerenciar.') : L('Nada encontrado: habilidades, conectores, arquivos e conversas aparecem aqui.'),
+    items: mention.items.map((it) => ({
+      kind: it.kind, name: it.name, desc: it.desc || '', kindLabel: it.kind === 'prompt' ? '/' + it.id : KIND[it.kind],
+      icon: it.kind === 'prompt' ? 'bookmark' : it.kind === 'skill' ? 'sparkles' : it.kind === 'mcp' ? 'plug' : it.kind === 'conv' ? 'chat' : it.dir ? 'folder' : ftype(it.name).icon,
+    })),
+  };
 }
 
-function closeMention() { mention = null; $('#pop-mention').classList.remove('open'); }
-
-function chooseMention(i) {
-  const it = mention?.items[i];
-  if (!it) return;
-  const { node, start, end } = mention;
-  const r = document.createRange();
-  r.setStart(node, Math.max(0, start)); r.setEnd(node, end);
-  r.deleteContents();
-  savedRange = r;
-  closeMention();
-  if (it.kind === 'prompt') { usePrompt(it.prompt); return; }
-  if (it.kind === 'file') {
-    const ref = { id: uid(), name: it.name, path: it.path, dir: it.dir, status: 'ok' };
-    S.refs.push(ref);
-    insertPill({ kind: 'file', name: it.name, ref: ref.id });
-  } else insertPill({ kind: it.kind, id: it.id, name: it.name });
-}
+function closeMention() { mention = null; if (chatComposer) chatComposer.mention = null; }
 
 /* ------------------------------------------------------------ barra inferior */
 let chatComposer;
@@ -200,7 +177,7 @@ function initChatComposer() {
       options: L('Opções da conversa'), dropTitle: L('Solte para referenciar'),
       dropHelp: L('O arquivo não é enviado. Entra na mensagem como uma etiqueta com o caminho completo.'),
     },
-    icons: { insert: svg('plus'), options: svg('sliders'), mic: svg('mic'), caret: svg('chev', 'caret'), drop: svg('pin') },
+    icons: { ...menuIcons(), insert: svg('plus'), options: svg('sliders'), mic: svg('mic'), caret: svg('chev', 'caret'), drop: svg('pin') },
     editorEvents: {
       keydown: editorKeyDown,
       input: (e) => {
@@ -215,16 +192,19 @@ function initChatComposer() {
       drop: (e) => e.preventDefault(),
     },
     actions: {
-      insert: () => togglePop('#pop-plus', fillPlusPop),
-      model: () => togglePop('#pop-model', fillModelPop),
-      skills: () => togglePop('#pop-skills', fillSkillsPop),
-      mcp: () => togglePop('#pop-mcp', fillMcpPop),
-      ws: () => togglePop('#pop-ws', fillWsPop),
-      context: () => togglePop('#pop-ctx', fillCtxPop),
-      requests: () => togglePop('#pop-limits', fillLimitsPop),
-      approve: () => togglePop('#pop-approve', fillApprovePop),
-      persona: () => togglePop('#pop-persona', fillPersonaPop),
-      auto: () => togglePop('#pop-auto', fillAutoPop),
+      insert: () => togglePop('#pop-plus', plusMenu),
+      model: () => togglePop('#pop-model', modelMenu),
+      skills: () => togglePop('#pop-skills', skillsMenu),
+      mcp: () => togglePop('#pop-mcp', mcpMenu),
+      ws: () => togglePop('#pop-ws', wsMenu),
+      context: () => togglePop('#pop-ctx', ctxMenu),
+      requests: () => togglePop('#pop-limits', limitsMenu),
+      approve: () => togglePop('#pop-approve', approveMenu),
+      persona: () => togglePop('#pop-persona', personaMenu),
+      auto: () => togglePop('#pop-auto', autoMenu),
+      closeMenu,
+      chooseMention: (i) => chooseMention(i),
+      manageMention: () => { closeMention(); managePrompts(); },
       plan: togglePlan,
       options: () => togglePop('#bar-more', updatePickers),
       mic: () => VOICE.on ? stopDictation() : startDictation(),
@@ -236,7 +216,7 @@ function initChatComposer() {
 
 function editorKeyDown(e) {
   if (e.isComposing) return;
-  if (mention && $('#pop-mention').classList.contains('open') && mention.items.length) {
+  if (mention && chatComposer?.mention && mention.items.length) {
     if (e.key === 'ArrowDown') { e.preventDefault(); mention.index = (mention.index + 1) % mention.items.length; drawMention(); return; }
     if (e.key === 'ArrowUp') { e.preventDefault(); mention.index = (mention.index - 1 + mention.items.length) % mention.items.length; drawMention(); return; }
     if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); chooseMention(mention.index); return; }
@@ -257,26 +237,63 @@ function pasteIntoEditor(e) {
   if (text) document.execCommand('insertText', false, text);
 }
 
+/* Menus da caixa de mensagem (Vue): cada função *Menu() devolve a descrição do menu (blocos) e o componente
+   ComposerMenu desenha, cuida do teclado (setas, Home/End, Esc), do foco e da altura. Um aberto por vez. */
+const MENU_TRIGGER = {
+  'pop-plus': 'plus-btn', 'pop-model': 'pick-model', 'pop-think': 'pick-model', 'pop-approve': 'approval-shortcut',
+  'pop-persona': 'pick-persona', 'pop-auto': 'pick-auto', 'pop-skills': 'pick-skills', 'pop-mcp': 'pick-mcp',
+  'pop-ws': 'pick-ws', 'pop-limits': 'nim-meter', 'pop-ctx': 'ctx-meter', 'pop-ws-home': 'home-ws-btn',
+};
+let menuOpen = null; // { key, build, host }
+let MENU_ICONS = null;
+function menuIcons() { return MENU_ICONS ||= Object.fromEntries(Object.keys(ICONS).map((k) => [k, svg(k)])); }
+function menuHost(key) {
+  if (key !== 'pop-ws-home') return chatComposer;
+  const el = $('#home-ws-host');
+  if (!el) return null;
+  return el._menu ||= window.StudioChat.mountMenuPopover(el, { id: key, icons: menuIcons(), down: true, onClose: closeMenu });
+}
+function menuSpec(out) { return Array.isArray(out) ? { blocks: out.filter(Boolean) } : { ...out, blocks: out.blocks.filter(Boolean) }; }
 function closePops() {
-  $$('.popover:not(#chat-header .popover, #bar-more)').forEach((p) => p.classList.remove('open'));
-  if (chatComposer) chatComposer.optionsOpen = false;
+  if (chatComposer) { chatComposer.optionsOpen = false; chatComposer.menu = null; }
+  if (menuOpen?.host && menuOpen.host !== chatComposer) menuOpen.host.menu = null;
+  menuOpen = null;
   chatHeader?.closeMenu();
 }
-function togglePop(id, fill) {
-  const pop = $(id);
-  const wasOpen = pop.classList.contains('open');
-  const fromComposerMenu = document.activeElement?.closest('.bar .popover');
+/** Fechado pelo próprio menu (Esc, item escolhido, Tab para fora): o foco volta ao botão que abriu, se ficou no menu. */
+function closeMenu({ restore } = {}) {
+  const trigger = (menuOpen?.host?.menu || chatComposer?.menu)?.trigger;
+  const inMenu = !!document.activeElement?.closest('.popover') || document.activeElement === document.body;
   closePops();
-  if (wasOpen) return;
-  fill();
-  if (id === '#bar-more') {
-    chatComposer.optionsOpen = true;
+  if (!restore || !inMenu) return;
+  const t = trigger && $('#' + trigger);
+  (t && t.offsetParent !== null && !t.closest('[inert]') ? t : $('#more-btn'))?.focus();
+}
+/** O menu aberto, se for este (sem o #). */
+function menuIsOpen(key) { return menuOpen?.key === key; }
+/** Redesenha o menu aberto com os dados de agora (marcou uma caixa, chegou status novo...). */
+function refreshMenu(key) {
+  if (!menuIsOpen(key)) return;
+  menuOpen.host.menu = { ...menuOpen.host.menu, ...menuSpec(menuOpen.build()), focus: false };
+}
+function togglePop(id, build) {
+  const key = id.replace(/^#/, '');
+  if (key === 'bar-more') {
+    const was = chatComposer.optionsOpen;
+    closePops();
+    if (!was) { build(); chatComposer.optionsOpen = true; }
     return;
   }
-  pop.classList.add('open');
-  if (fromComposerMenu && pop.closest('.bar')) pop.querySelector('button:not([disabled])')?.focus();
+  const host = menuHost(key);
+  const wasOpen = menuOpen?.key === key;
+  // aberto pelo teclado (ou de dentro de outro menu): o foco vai para o primeiro item
+  const keyboard = !!document.activeElement?.matches?.(':focus-visible') || !!document.activeElement?.closest('.bar .popover');
+  closePops();
+  if (wasOpen || !host) return;
+  menuOpen = { key, build, host };
+  host.menu = { id: key, trigger: MENU_TRIGGER[key] || null, focus: keyboard, ...menuSpec(build()) };
 }
-document.addEventListener('mousedown', (e) => {
+document.addEventListener('pointerdown', (e) => {
   if (!e.target.closest('.pick-wrap') && !e.target.closest('#pop-mention')) closePops();
 });
 
@@ -414,47 +431,34 @@ function updatePickers() {
   drawChatReadiness();
 }
 
-function checkRow({ checked, title, desc, extra, disabled, onchange }) {
-  const input = h('input', { type: 'checkbox', checked, disabled });
-  input.addEventListener('change', () => onchange(input.checked));
-  return h('label.opt', null, input, h('span.check', { html: svg('check') }),
-    h('span.opt-main', null, h('span.opt-title', null, title, extra), desc ? h('span.opt-desc', null, desc) : null));
+function skillsMenu() {
+  const pick = (ids) => { S.sel.skills = ids; saveSel(); updatePickers(); renderChatTitle(); refreshMenu('pop-skills'); };
+  return { cls: 'pop-skills', label: L('Habilidades'), blocks: [
+    { type: 'head', text: L('Habilidades ativas em todas as mensagens'), action: S.sel.skills.length ? { label: L('Limpar'), keep: true, run: () => pick([]) } : null },
+    S.skills.length ? null : { type: 'empty', text: L('Nenhuma habilidade ainda. Crie ou importe no menu Habilidades.') },
+    ...S.skills.map((s) => ({ type: 'check', key: 's:' + s.id, checked: S.sel.skills.includes(s.id), title: s.name, desc: s.description,
+      run: (on) => pick(on ? [...new Set([...S.sel.skills, s.id])] : S.sel.skills.filter((x) => x !== s.id)) })),
+    { type: 'foot', icon: 'gear', label: L('Gerenciar habilidades'), run: () => setView('skills') },
+  ] };
 }
 
-function fillSkillsPop() {
-  const pop = $('#pop-skills'); pop.className = 'popover pop-skills'; pop.innerHTML = '';
-  pop.append(h('div.pop-head', null, h('span', null, L('Habilidades ativas em todas as mensagens')), S.sel.skills.length ? h('button', { onclick: () => { S.sel.skills = []; saveSel(); fillSkillsPop(); updatePickers(); renderChatTitle(); } }, L('Limpar')) : null));
-  if (!S.skills.length) pop.append(h('div.pop-empty', null, L('Nenhuma habilidade ainda. Crie ou importe no menu Habilidades.')));
-  for (const s of S.skills) {
-    pop.append(checkRow({
-      checked: S.sel.skills.includes(s.id), title: s.name, desc: s.description,
-      onchange: (on) => { S.sel.skills = on ? [...new Set([...S.sel.skills, s.id])] : S.sel.skills.filter((x) => x !== s.id); saveSel(); updatePickers(); renderChatTitle(); },
-    }));
-  }
-  pop.append(h('div.pop-foot', null, h('button.btn.ghost.sm.wide', { onclick: () => { closePops(); setView('skills'); } }, ic('gear'), L('Gerenciar habilidades'))));
-}
-
-function fillMcpPop() {
-  const pop = $('#pop-mcp');
-  pop.classList.add('pop-mcp');
-  pop.replaceChildren();
-  pop.append(h('div.pop-head', null, h('span', null, L('Ferramentas disponíveis ao modelo'))));
+function mcpMenu() {
   const on = enabledGroups();
   const groupNames = on.map((g) => TOOL_INFO[g]?.short || TOOL_INFO[g]?.title || g);
-  pop.append(h('button.menu-item', { onclick: () => { closePops(); openSettings('tools'); } },
-    ic('wrench'), h('span.mi-main', null, L('Ferramentas internas: {0} de {1} ativas', on.length, TOOL_GROUPS.length), h('span.mi-sub', null, groupNames.join(', ') || 'nenhuma')), h('span.tag', null, L('Configurar'))));
-  pop.append(h('div.menu-sep'));
-  if (!S.mcp.length) pop.append(h('div.pop-empty', null, L('Nenhum conector MCP configurado.')));
-  for (const s of S.mcp) {
-    const st = statusInfo(s.status);
-    pop.append(checkRow({
-      checked: S.sel.mcp.includes(s.name), title: s.name,
-      extra: h('span', { style: { display: 'flex', alignItems: 'center', gap: '6px', marginLeft: 'auto', fontSize: '12px', color: 'var(--muted)', fontWeight: 400 } }, h('span.dot.' + st.dot), s.status === 'connected' ? L('{0} ferramentas', s.tools.length) : st.label),
-      desc: s.error || s.tools.slice(0, 6).map((t) => t.name).join(', '),
-      onchange: (on) => { S.sel.mcp = on ? [...new Set([...S.sel.mcp, s.name])] : S.sel.mcp.filter((x) => x !== s.name); saveSel(); updatePickers(); renderChatTitle(); },
-    }));
-  }
-  pop.append(h('div.pop-foot', null, h('button.btn.ghost.sm.wide', { onclick: () => { closePops(); setView('mcp'); } }, ic('gear'), L('Gerenciar conectores'))));
+  return { cls: 'pop-mcp', label: L('Conectores'), blocks: [
+    { type: 'head', text: L('Ferramentas disponíveis ao modelo') },
+    { type: 'item', icon: 'wrench', label: L('Ferramentas internas: {0} de {1} ativas', on.length, TOOL_GROUPS.length), sub: groupNames.join(', ') || 'nenhuma', tag: L('Configurar'), run: () => openSettings('tools') },
+    { type: 'sep' },
+    S.mcp.length ? null : { type: 'empty', text: L('Nenhum conector MCP configurado.') },
+    ...S.mcp.map((s) => {
+      const st = statusInfo(s.status);
+      return { type: 'check', key: 'm:' + s.name, checked: S.sel.mcp.includes(s.name), title: s.name,
+        status: { dot: st.dot, text: s.status === 'connected' ? L('{0} ferramentas', s.tools.length) : st.label },
+        desc: s.error || s.tools.slice(0, 6).map((t) => t.name).join(', '),
+        run: (on) => { S.sel.mcp = on ? [...new Set([...S.sel.mcp, s.name])] : S.sel.mcp.filter((x) => x !== s.name); saveSel(); updatePickers(); renderChatTitle(); refreshMenu('pop-mcp'); } };
+    }),
+    { type: 'foot', icon: 'gear', label: L('Gerenciar conectores'), run: () => setView('mcp') },
+  ] };
 }
 
 function modelById(id) { return S.models.models.find((m) => m.id === id) || null; }
@@ -558,49 +562,48 @@ function chooseModel(id) {
   if (id !== S.models.active && !S.runs.size) activateModel(id).catch((e) => toast(e.message, 'err'));
 }
 
-function fillModelPop() {
-  const pop = $('#pop-model'); pop.innerHTML = '';
-  const top = pop.closest('.bar').getBoundingClientRect().top - (window.visualViewport?.offsetTop || 0);
-  pop.style.maxHeight = `${Math.min(430, Math.max(80, top - 16))}px`;
+function modelMenu() {
   const st = { ok: L('Pronto'), loading: L('Carregando o modelo'), offline: L('Desligado ou inacessível') }[S.health.status] || L('Verificando');
   const want = convModel(cur());
-  pop.append(thinkLengthSlider('model'), h('div.pop-head', null, h('span', null, L('Modelo desta conversa'))));
   const effort = THINK_OPTS.find(([value]) => value === thinkOf(cur()))?.[1];
-  pop.append(h('button.menu-item', { onclick: () => togglePop('#pop-think', fillThinkPop) },
-    ic('brain'), h('span.mi-main', null, L('Raciocínio'), h('span.mi-sub', null, effort)), ic('chev')),
-    h('div.menu-sep'));
-  if (!S.models.models.length) pop.append(h('div.pop-path', null, S.model || L('Nenhum modelo cadastrado')));
-  for (const m of S.models.models) {
-    const loaded = m.id === S.models.active;
-    pop.append(h('button.menu-item.model-item' + (want?.id === m.id ? '.sel' : ''), { onclick: () => { closePops(); chooseModel(m.id); } },
-      h('span.dot.' + (loaded ? ({ ok: 'ok', loading: 'busy', offline: 'err' }[S.health.status] || '') : 'idle')),
-      h('span.mi-main', null, m.name, h('span.mi-sub', null, loaded ? L('{0} · contexto {1}', st, fmtK(m.context)) : L('contexto {0} · troca ao escolher', fmtK(m.context)))),
-      want?.id === m.id ? ic('check') : null));
-  }
-  pop.append(...[h('div.menu-sep'),
-    h('div.mi-note', null, L('Só um modelo fica carregado por vez. Cada modelo lembra as habilidades, conectores e ferramentas que estavam marcados com ele.')),
-    S.llama && !S.llama.running && S.health.status === 'offline' ? h('button.menu-item', { onclick: () => { closePops(); startLlama(); } }, ic('play'), L('Iniciar o servidor')) : null,
-    S.llama?.running ? h('button.menu-item', { onclick: () => { closePops(); stopLlama(); } }, ic('stop'), L('Parar o servidor')) : null,
-    h('button.menu-item', { onclick: () => { closePops(); setView('server'); } }, ic('server'), L('Gerenciar modelos e servidor'))].filter(Boolean));
+  return { label: L('Modelo'), blocks: [
+    thinkLengthBlock('model', 'pop-model'),
+    { type: 'head', text: L('Modelo desta conversa') },
+    { type: 'item', icon: 'brain', label: L('Raciocínio'), sub: effort, chev: true, keep: true, run: () => togglePop('#pop-think', thinkMenu) },
+    { type: 'sep' },
+    S.models.models.length ? null : { type: 'path', text: S.model || L('Nenhum modelo cadastrado') },
+    ...S.models.models.map((m) => {
+      const loaded = m.id === S.models.active;
+      return { type: 'item', key: 'm:' + m.id, cls: 'model-item', selected: want?.id === m.id,
+        dot: loaded ? ({ ok: 'ok', loading: 'busy', offline: 'err' }[S.health.status] || '') : 'idle', label: m.name,
+        sub: loaded ? L('{0} · contexto {1}', st, fmtK(m.context)) : L('contexto {0} · troca ao escolher', fmtK(m.context)),
+        run: () => chooseModel(m.id) };
+    }),
+    { type: 'sep' },
+    { type: 'note', text: L('Só um modelo fica carregado por vez. Cada modelo lembra as habilidades, conectores e ferramentas que estavam marcados com ele.') },
+    S.llama && !S.llama.running && S.health.status === 'offline' ? { type: 'item', icon: 'play', label: L('Iniciar o servidor'), run: () => startLlama() } : null,
+    S.llama?.running ? { type: 'item', icon: 'stop', label: L('Parar o servidor'), run: () => stopLlama() } : null,
+    { type: 'item', icon: 'server', label: L('Gerenciar modelos e servidor'), run: () => setView('server') },
+  ] };
 }
 
-function fillWsPop(target = '#pop-ws') {
-  const pop = $(target); pop.innerHTML = '';
+function wsMenu() {
   const c = cur();
   const proj = projectOf(c);
   const label = usesConversationWorkspace(c) ? L('Pasta da conversa') : L('Espaço de trabalho');
-  pop.append(h('div.pop-head', null, h('span', null, proj ? L('Pasta do projeto {0}', proj.name) : label)), h('div.pop-path', null, S.ws.path));
-  if (proj) pop.append(h('button.menu-item', { onclick: () => { closePops(); editProject(proj); } }, ic('gear'), L('Configurar o projeto')));
-  for (const p of proj ? [] : (S.info.recentWorkspaces || []).filter((x) => x !== S.ws.path).slice(0, 5)) {
-    pop.append(h('button.menu-item', { onclick: () => { closePops(); setWorkspace(p); } }, ic('folder'), h('span.mi-main', null, basename(p), h('span.mi-sub', null, p))));
-  }
-  pop.append(h('div.menu-sep'),
-    h('button.menu-item', { onclick: () => { closePops(); chooseWorkspace(); } }, ic('folderOpen'), L('Escolher outra pasta...')),
-    h('button.menu-item', { onclick: () => { closePops(); api('/api/reveal', { path: '.', ws: S.ws.path }); } }, ic('external'), L('Abrir no Explorer')),
-    h('button.menu-item', { onclick: () => { closePops(); toggleWs(); } }, ic('panel'), $('#ws').classList.contains('hidden') ? L('Mostrar painel de arquivos') : L('Ocultar painel de arquivos')));
-  if (S.info.conversationWorkspaces && c && !proj && !c.forkWs && !usesConversationWorkspace(c)) {
-    pop.append(h('button.menu-item', { onclick: () => { closePops(); useConversationWorkspace(c); } }, ic('folder'), L('Usar a pasta da conversa')));
-  }
+  return { label: L('Pasta de trabalho'), blocks: [
+    { type: 'head', text: proj ? L('Pasta do projeto {0}', proj.name) : label },
+    { type: 'path', text: S.ws.path },
+    proj ? { type: 'item', icon: 'gear', label: L('Configurar o projeto'), run: () => editProject(proj) } : null,
+    ...(proj ? [] : (S.info.recentWorkspaces || []).filter((x) => x !== S.ws.path).slice(0, 5))
+      .map((p) => ({ type: 'item', key: 'w:' + p, icon: 'folder', label: basename(p), sub: p, run: () => setWorkspace(p) })),
+    { type: 'sep' },
+    { type: 'item', icon: 'folderOpen', label: L('Escolher outra pasta...'), run: () => chooseWorkspace() },
+    { type: 'item', icon: 'external', label: L('Abrir no Explorer'), run: () => api('/api/reveal', { path: '.', ws: S.ws.path }) },
+    { type: 'item', icon: 'panel', label: $('#ws').classList.contains('hidden') ? L('Mostrar painel de arquivos') : L('Ocultar painel de arquivos'), run: () => toggleWs() },
+    S.info.conversationWorkspaces && c && !proj && !c.forkWs && !usesConversationWorkspace(c)
+      ? { type: 'item', icon: 'folder', label: L('Usar a pasta da conversa'), run: () => useConversationWorkspace(c) } : null,
+  ] };
 }
 
 /** Envia arquivos deste aparelho para a pasta "anexos" do espaço de trabalho (do PC ou da nuvem) e põe a
@@ -633,22 +636,26 @@ function pickUpload(accept) {
 /** Na nuvem móvel, o menu de arquivos prioriza anexos do aparelho. */
 function compactBar() { return !!S.info?.cloud && matchMedia('(max-width: 640px)').matches; }
 
-function fillPlusPop() {
-  const pop = $('#pop-plus'); pop.innerHTML = '';
-  pop.append(h('div.pop-head', null, h('span', null, L('Inserir na mensagem'))),
-    h('button.menu-item', { onclick: () => { closePops(); pickUpload(); } }, ic('paperclip'), h('span.mi-main', null, L('Enviar arquivos'), h('span.mi-sub', null, HUB ? L('Deste aparelho para a pasta anexos do studio') : L('Copia para a pasta anexos do espaço de trabalho')))),
-    h('button.menu-item', { onclick: () => { closePops(); pickUpload('image/*'); } }, ic('image'), h('span.mi-main', null, L('Foto ou imagem'), h('span.mi-sub', null, L('Da galeria ou da câmera')))),
-    compactBar() ? '' : h('button.menu-item', { onclick: async () => {
-      closePops();
+function plusMenu() {
+  const compact = compactBar();
+  return { label: L('Inserir na mensagem'), blocks: [
+    { type: 'head', text: L('Inserir na mensagem') },
+    { type: 'item', icon: 'paperclip', label: L('Enviar arquivos'), sub: HUB ? L('Deste aparelho para a pasta anexos do studio') : L('Copia para a pasta anexos do espaço de trabalho'), run: () => pickUpload() },
+    { type: 'item', icon: 'image', label: L('Foto ou imagem'), sub: L('Da galeria ou da câmera'), run: () => pickUpload('image/*') },
+    compact ? null : { type: 'item', icon: 'pin', label: L('Arquivo ou pasta do computador'), sub: L('Entra o caminho completo, sem enviar o arquivo'), run: async () => {
       const p = await pickPath({ title: L('Referenciar arquivo ou pasta'), mode: 'any', start: S.ws.path });
       if (p) { const st = await api('/api/stat', { path: p, ws: S.ws.path }); addRef({ name: basename(p), path: st.path, dir: st.dir }); }
-    } }, ic('pin'), h('span.mi-main', null, L('Arquivo ou pasta do computador'), h('span.mi-sub', null, L('Entra o caminho completo, sem enviar o arquivo')))),
-    h('button.menu-item', { onclick: () => { closePops(); focusEditor(); document.execCommand('insertText', false, '@'); checkMention(); } }, ic('sparkles'), h('span.mi-main', null, L('Habilidade ou conector'), h('span.mi-sub', null, L('O mesmo que digitar @')))),
-    h('button.menu-item', { onclick: () => { closePops(); if (editor().textContent.trim()) { managePrompts(); return; } focusEditor(); document.execCommand('insertText', false, '/'); checkMention(); } }, ic('bookmark'), h('span.mi-main', null, L('Prompt salvo'), h('span.mi-sub', null, L('O mesmo que digitar / no começo da mensagem')))),
-    ...(compactBar() ? [] : [
-      h('div.menu-sep'),
-      h('button.menu-item', { onclick: () => { closePops(); setView('skills'); } }, ic('download'), L('Importar habilidades')),
-      h('button.menu-item', { onclick: () => { closePops(); setView('mcp'); } }, ic('plus'), L('Adicionar conector MCP'))]));
+    } },
+    { type: 'item', icon: 'sparkles', label: L('Habilidade ou conector'), sub: L('O mesmo que digitar @'), run: () => { focusEditor(); document.execCommand('insertText', false, '@'); checkMention(); } },
+    { type: 'item', icon: 'bookmark', label: L('Prompt salvo'), sub: L('O mesmo que digitar / no começo da mensagem'), run: () => {
+      if (editor().textContent.trim()) { managePrompts(); return; }
+      focusEditor(); document.execCommand('insertText', false, '/'); checkMention();
+    } },
+    ...(compact ? [] : [
+      { type: 'sep' },
+      { type: 'item', icon: 'download', label: L('Importar habilidades'), run: () => setView('skills') },
+      { type: 'item', icon: 'plus', label: L('Adicionar conector MCP'), run: () => setView('mcp') }]),
+  ] };
 }
 
 /* ------------------------------------------------------------ arquivos arrastados */

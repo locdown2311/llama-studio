@@ -384,7 +384,7 @@ let mcpPoll = null;
 async function loadMcp() {
   try { S.mcp = (await api('/api/mcp')).servers; } catch { S.mcp = []; }
   updatePickers();
-  if ($('#pop-mcp').classList.contains('open')) fillMcpPop();
+  refreshMenu('pop-mcp');
   if (S.view === 'mcp') drawMcpList();
   clearTimeout(mcpPoll);
   if (S.mcp.some((s) => s.status === 'connecting')) mcpPoll = setTimeout(loadMcp, 1500);
