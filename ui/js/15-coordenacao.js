@@ -132,43 +132,41 @@ function coordResume(c) {
 
 /** Começar uma coordenação sem decorar a sintaxe. */
 function coordNewDialog() {
-  const goal = h('textarea.textarea', { rows: 4, placeholder: L('Ex.: Implementar o parser de BRES, renderizar a primeira malha e cobrir com testes') });
-  const check = h('input.input', { placeholder: L('Opcional, ex.: cargo test') });
-  const rounds = h('input.input', { type: 'number', min: 0, max: 1000, placeholder: L('sem limite'), style: { maxWidth: '110px' } });
-  const iso = h('input', { type: 'checkbox', checked: S.settings.coordIsolate === true });
-  const appr = h('input', { type: 'checkbox', checked: S.settings.coordApprove === true });
-  const here = h('input', { type: 'checkbox' });
-  // quem coordena: o modelo da conversa nova (escolha um bom de planejamento; ele só planeja e lê relatórios)
-  const def = convModel(null)?.id;
-  const model = h('select.input', null, ...S.models.models.map((x) => h('option', { value: x.id, selected: x.id === def }, x.name || x.model)));
-  const row = (label, el, hint) => h('div.field', null, h('label', null, label), el, hint ? h('small', null, hint) : null);
-  const m = modal({
-    title: L('Nova coordenação'),
-    body: h('div.form', null,
-      row(L('Objetivo'), goal, L('O coordenador planeja e delega; quanto mais claro o critério de pronto, melhor.')),
-      row(L('Modelo do coordenador'), model, L('Ele só planeja, delega e lê relatórios: vale um modelo bom de raciocínio. Os trabalhadores usam a equipe de exploradores.')),
-      row(L('Comando de conferência'), check, L('Precisa terminar sem erro para a coordenação contar como pronta.')),
-      row(L('Limite de rodadas'), rounds),
-      h('label.kb-on', null, iso, h('span', null, L('Cada implementação numa cópia própria do repositório (git)'))),
-      h('label.kb-on', null, appr, h('span', null, L('Só aplicar as mudanças na minha pasta depois que eu aprovar'))),
-      h('label.kb-on', null, here, h('span', null, L('Rodar nesta tela (em vez de segundo plano)'))),
-      h('p.muted.small', null, L('Pasta: {0} · trabalhadores: a equipe de exploradores · revisor: a API do auditor.', S.ws?.path || ''))),
-    foot: [
-      h('button.btn', { type: 'button', onclick: () => m.close() }, L('Cancelar')),
-      h('button.btn.primary', { type: 'button', onclick: async () => {
-        const text = goal.value.trim();
-        if (!text) { goal.focus(); return; }
-        m.close();
-        const c = newConv();
-        if (model.value) c.modelId = model.value;
-        setView('chat'); selectConv(c.id);
-        const g = { text, check: check.value.trim(), here: here.checked, max: goalClamp(rounds.value === '' ? GOAL_MAX : Number(rounds.value)), isolate: iso.checked || appr.checked, approve: appr.checked };
-        const item = coordStart(c, g);
-        await submit(c, item);
-      } }, L('Começar')),
+  const models = S.models.models;
+  const current = convModel(null)?.id;
+  const modelId = models.some((model) => model.id === current) ? current : models[0]?.id || '';
+  formDialog({
+    title: L('Nova coordenação'), submit: L('Começar'),
+    values: { goal: '', modelId, check: '', rounds: '', isolate: S.settings.coordIsolate === true, approve: S.settings.coordApprove === true, here: false },
+    fields: [
+      { key: 'goal', label: L('Objetivo'), type: 'textarea', hint: L('O coordenador planeja e delega; quanto mais claro o critério de pronto, melhor.'),
+        attrs: { rows: 4, required: true, placeholder: L('Ex.: Implementar o parser de BRES, renderizar a primeira malha e cobrir com testes') } },
+      { key: 'modelId', label: L('Modelo do coordenador'), type: 'select', options: models.map((model) => [model.id, model.name || model.model]),
+        hint: L('Ele só planeja, delega e lê relatórios: vale um modelo bom de raciocínio. Os trabalhadores usam a equipe de exploradores.') },
+      { key: 'check', label: L('Comando de conferência'), hint: L('Precisa terminar sem erro para a coordenação contar como pronta.'),
+        attrs: { placeholder: L('Opcional, ex.: cargo test') } },
+      { key: 'rounds', label: L('Limite de rodadas'), type: 'number', attrs: { min: 0, max: 1000, placeholder: L('sem limite') } },
+      { key: 'isolate', type: 'checkbox', label: L('Cada implementação numa cópia própria do repositório (git)') },
+      { key: 'approve', type: 'checkbox', label: L('Só aplicar as mudanças na minha pasta depois que eu aprovar') },
+      { key: 'here', type: 'checkbox', label: L('Rodar nesta tela (em vez de segundo plano)') },
     ],
+    hint: L('Pasta: {0} · trabalhadores: a equipe de exploradores · revisor: a API do auditor.', S.ws?.path || ''),
+    async save(values, close) {
+      const text = values.goal.trim();
+      if (!text) return false;
+      const goal = {
+        text, check: values.check.trim(), here: values.here,
+        max: goalClamp(values.rounds === '' ? GOAL_MAX : Number(values.rounds)),
+        isolate: values.isolate || values.approve, approve: values.approve,
+      };
+      close();
+      const conversation = newConv();
+      if (values.modelId) conversation.modelId = values.modelId;
+      setView('chat'); selectConv(conversation.id);
+      await submit(conversation, coordStart(conversation, goal));
+      return true;
+    },
   });
-  setTimeout(() => goal.focus(), 30);
 }
 
 /** Painel de uma meta (sem equipe): objetivo, rodada, etapas, o que o juiz disse em cada rodada e a última fala. */

@@ -23,6 +23,8 @@ import ModelBenchmark from './ModelBenchmark.vue';
 import ServerUpdate from './ServerUpdate.vue';
 import PluginCatalog from './PluginCatalog.vue';
 import PluginPermissions from './PluginPermissions.vue';
+import CoordinationTaskDialog from './CoordinationTaskDialog.vue';
+import CoordinationChanges from './CoordinationChanges.vue';
 
 defineProps({ model: { type: Object, required: true }, state: { type: Object, required: true } });
 const editors = {
@@ -32,6 +34,7 @@ const editors = {
   path: PathPicker, gitCommit: GitCommitEditor, share: SharePackage, utilityReport: UtilityReport,
   modelCatalog: ModelCatalog, modelBenchmark: ModelBenchmark, serverUpdate: ServerUpdate,
   pluginCatalog: PluginCatalog, pluginPermissions: PluginPermissions,
+  coordinationTask: CoordinationTaskDialog, coordinationChanges: CoordinationChanges,
 };
 </script>
 

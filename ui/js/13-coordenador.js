@@ -509,13 +509,6 @@ function coordinationTaskActions(conv, t) {
   return list;
 }
 
-function coordCardActs(conv, task) {
-  const actions = coordinationTaskActions(conv, task);
-  return actions.length ? h('div.cv-acts', null, ...actions.map((action) => h('button.icon-btn.sm', {
-    type: 'button', title: action.label, 'aria-label': action.label, html: action.icon, onclick: action.run,
-  }))) : null;
-}
-
 function coordAct(conv, x) {
   if (conv.bg && !EXECUTOR) api('/api/jobs/answer', { coordAct: { ...x, conv: conv.id } }).catch(() => {});
   coordActApply(conv, x);
@@ -555,33 +548,25 @@ function coordMsgDialog(conv, t) {
   });
 }
 
-/** Detalhe de uma tarefa: pedido, cada tentativa (quem, passos, relatório) e a revisão. */
-/* Detalhe de uma tarefa: primeiro o que importa (situação, resultado, veredito da revisão), depois o pedido e os
-   recados, e por fim cada tentativa como um bloco fechado com o resumo dos passos ("12 passos · 5 leituras · 2
-   edições"); o passo a passo, em português, fica a um clique. Atualiza sozinho enquanto a tarefa roda. */
-const COORD_MODAL_OPEN = new Set();
-let COORD_MODAL_DRAW = null;
-/** Recria o conteúdo do modal da tarefa preservando a rolagem: a do corpo e a de cada lista
-   de passos (`.cv-steps`, uma por tentativa). Sem isso, o redesenho de 1,5 s enquanto a tarefa
-   roda jogava a lista de passos de volta para o começo. */
-function coordRebuild(box, conv, t) {
-  const body = box.closest('.modal-body');
-  const keepScroll = body?.scrollTop;
-  const keepSteps = [...box.querySelectorAll('.cv-steps')].map((el) => el.scrollTop);
-  box.replaceChildren(...coordTaskBody(conv, t).filter(Boolean));
-  if (keepScroll != null && body) body.scrollTop = keepScroll;
-  [...box.querySelectorAll('.cv-steps')].forEach((el, i) => { if (keepSteps[i] != null) el.scrollTop = keepSteps[i]; });
-}
+/* O conteúdo e as ações acompanham a tarefa atual, inclusive quando o executor troca
+   a cópia local da conversa por uma atualização recebida em segundo plano. */
+const COORD_TASK_PREFERENCES = new Map();
 
-function coordTaskModal(conv, t) {
-  const box = h('div.cv-modal');
-  const draw = () => coordRebuild(box, conv, t);
-  draw();
-  let timer = null;
-  COORD_MODAL_DRAW = draw;
-  const m = modal({ title: `${t.id} · ${t.title}`, wide: true, body: box, foot: coordCardActs(conv, t), onClose: () => { clearInterval(timer); if (COORD_MODAL_DRAW === draw) COORD_MODAL_DRAW = null; } });
-  // enquanto roda, os passos e o relatório chegam: redesenha (o que você abriu continua aberto)
-  timer = setInterval(() => { if (!m.el.isConnected) return clearInterval(timer); if (t.status === 'rodando' || running(conv)) draw(); }, 1500);
+function coordTaskModal(conv, task) {
+  const key = conv.id + ':' + task.id;
+  if (!COORD_TASK_PREFERENCES.has(key)) COORD_TASK_PREFERENCES.set(key, { open: {}, drafts: { mail: '', fix: '' } });
+  modal({ title: task.id + ' · ' + task.title, wide: true, editor: {
+    type: 'coordinationTask', preferences: COORD_TASK_PREFERENCES.get(key),
+    renderMarkdown: (text) => ({ html: md(text), describeCode: describeAssistantCode }),
+    labels: {
+      result: L('Resultado'), evidence: L('Evidência'), detail: L('Pedido'), mail: L('Recados'),
+      attempts: L('Tentativas'), more: L('mostrar tudo'), less: L('mostrar menos'),
+    },
+    snapshot() {
+      const current = S.convs.find((entry) => entry.id === conv.id) || conv;
+      return coordTaskSnapshot(current, coordFind(current, task.id) || task);
+    },
+  } });
 }
 
 function coordStepCounts(steps) {
@@ -600,67 +585,60 @@ function coordStepCounts(steps) {
   return [c.n === 1 ? L('1 passo') : L('{0} passos', c.n), p('read', '1 leitura', '{0} leituras'), p('edit', '1 edição', '{0} edições'), p('cmd', '1 comando', '{0} comandos'), p('web', '1 página', '{0} páginas'), p('msg', '1 recado', '{0} recados'), p('err', '1 erro', '{0} erros')].filter(Boolean).join(' · ');
 }
 
-function coordTaskBody(conv, t) {
-  const ss = coordSubs(conv).get(t.id) || [];
-  const isRev = (s) => s.kind === L('Revisão') || /-rev/.test(String(s.tool_call_id || ''));
-  const work = ss.filter((s) => !isRev(s));
-  const revs = ss.filter(isRev);
-  const last = work.filter((s) => s.content).at(-1);
-  const rev = revs.filter((s) => s.content).at(-1);
-  const t0 = ss[0]?.t0, t1 = ss.at(-1)?.t1 || (t.status === 'rodando' ? Date.now() : ss.at(-1)?.t0);
-  const keyOpen = (k) => COORD_MODAL_OPEN.has(t.id + ':' + k);
-  const det = (k, cls, summary, ...kids) => h('details.' + cls, { open: keyOpen(k), ontoggle: (e) => { const id = t.id + ':' + k; if (e.target.open) COORD_MODAL_OPEN.add(id); else COORD_MODAL_OPEN.delete(id); } }, h('summary', null, ...[].concat(summary)), ...kids);
-  const status = h('span.cv-pill.s-' + t.status, null, L(COORD_STATUS[t.status] || t.status));
-  const verdict = rev ? (/(?:VEREDITO|VERDICT):\s*(?:REPROVADO|REJECTED)/i.test(rev.content) ? 'bad' : /(?:VEREDITO|VERDICT):\s*(?:APROVADO|APPROVED)/i.test(rev.content) ? 'ok' : '') : '';
-  const clipMd = (k, text, max = 1400) => {
-    const s = String(text || '').trim();
-    if (s.length <= max) return h('div.md', { html: md(s) });
-    return keyOpen(k)
-      ? h('div', null, h('div.md', { html: md(s) }), h('button.link.small', { type: 'button', onclick: () => { COORD_MODAL_OPEN.delete(t.id + ':' + k); coordRedraw(); } }, L('mostrar menos')))
-      : h('div', null, h('div.md.cv-clip', { html: md(s.slice(0, max) + '…') }), h('button.link.small', { type: 'button', onclick: () => { COORD_MODAL_OPEN.add(t.id + ':' + k); coordRedraw(); } }, L('mostrar tudo')));
-  };
-  const coordRedraw = () => { const b = document.querySelector('.modal .cv-modal'); if (b) coordRebuild(b, conv, t); };
-  const mail = (conv.coord.mail || []).filter((x) => x.from === t.id || x.to === t.id || x.from === t.id + '-rev');
-  const nowSub = work.find((s) => s.status === 'running') || revs.find((s) => s.status === 'running');
-  const stepRow = (st) => h('div.cv-step-row.s-' + st.status, { title: st.name },
-    h('span.cv-step-ico', { html: svg(st.status === 'running' ? 'loader' : st.status === 'error' ? 'alert' : 'check', st.status === 'running' ? 'spin' : '') }),
-    h('span.cv-step-verb', null, toolVerb(st.name) || st.name),
-    h('span.cv-step-sum', null, cleanSummary(st.name, st.summary || '')));
-  return [
-    // situação
-    h('div.cv-sum', null, status,
-      h('span.cv-role', null, L({ pesquisar: 'pesquisa', implementar: 'implementa', testar: 'testa', revisar: 'revisa' }[t.role] || t.role)),
-      t.by ? h('span', null, t.by) : null,
-      t0 ? h('span', null, coordDur((t1 || Date.now()) - t0)) : null,
-      (t.tries || 0) > 1 ? h('span', null, L('{0} tentativas', t.tries)) : null,
-      t.deps?.length ? h('span', null, L('depois de {0}', t.deps.join(', '))) : null),
-    t.files?.length ? h('div.cv-end-files', null, ...t.files.map((f) => h('span.kb-file', { title: f }, f))) : null,
-    t.why && t.status !== 'feita' ? h('div.cv-rev.bad', null, h('span', { html: svg('alert') }), t.why) : null,
-    nowSub ? h('div.cv-now', null, h('span', { html: svg('loader', 'spin') }), h('span', null, `${nowSub.kind || ''} · ${(nowSub._sub || nowSub.sub || []).at(-1)?.name ? (toolVerb((nowSub._sub || nowSub.sub).at(-1).name) || (nowSub._sub || nowSub.sub).at(-1).name) + ' ' + cleanSummary('', (nowSub._sub || nowSub.sub).at(-1).summary || '') : nowSub.doing || L('pensando')}`)) : null,
-    t.merged?.length ? h('div.cv-rev.ok', null, h('span', { html: svg('check') }), L('Trazido para a sua pasta: {0}', t.merged.join(', '))) : null,
-    t.pending ? h('div.cv-rev', null, h('span', { html: svg('clock' in ICONS ? 'clock' : 'alert') }), L('Esperando você aplicar (cartão final da Equipe): {0}', t.pending.files.join(', '))) : null,
-    // resultado e revisão
-    last ? h('div.cv-sec', null, h('div.cv-sec-label', null, L('Resultado')), clipMd('res', last.content)) : null,
-    rev ? h('div.cv-sec.cv-verdict' + (verdict ? '.v-' + verdict : ''), null,
-      h('div.cv-sec-label', null, verdict === 'ok' ? L('Revisão: aprovado') : verdict === 'bad' ? L('Revisão: reprovado') : L('Revisão'), rev.runOn ? h('span.muted', null, ' · ' + teamBy(rev)) : null),
-      clipMd('rev', rev.content, 600)) : null,
-    t.shots?.length ? h('div.cv-sec', null, h('div.cv-sec-label', null, L('Evidência')), coordShots(conv, t, 8)) : null,
-    coordCommentBox(conv, t),
-    // pedido e recados
-    det('ped', 'cv-sec.cv-fold', [h('span.cv-sec-label', null, L('Pedido')), h('span.muted.cv-fold-sum', null, clipText(String(t.detail || '').replace(/\s+/g, ' '), 140))], h('div.md', { html: md(t.detail || '') })),
-    mail.length ? det('mail', 'cv-sec.cv-fold', [h('span.cv-sec-label', null, L('Recados')), h('span.muted.cv-fold-sum', null, String(mail.length))],
-      ...mail.map((x) => h('div.cv-mrow', null, h('span.cv-id', null, x.from === 'usuario' ? L('você') : x.from), h('span.muted', null, '→ ' + (x.to === 'todos' ? L('todos') : x.to)), h('span', null, x.text)))) : null,
-    // tentativas
-    ss.length ? h('div.cv-sec-label.cv-tries-label', null, L('Tentativas')) : null,
-    ...ss.map((s, i) => {
-      const steps = s._sub || s.sub || [];
-      return det('try' + i, 'cv-try' + (s.status === 'running' ? '.live' : s.status === 'error' ? '.err' : ''),
-        [h('span.cv-step-ico', { html: svg(s.status === 'running' ? 'loader' : s.status === 'error' ? 'alert' : 'check', s.status === 'running' ? 'spin' : '') }),
-          h('b', null, s.kind || ''), h('span.muted', null, [s.runOn ? teamBy(s) : '', s.t0 ? coordDur((s.t1 || Date.now()) - s.t0) : '', steps.length ? coordStepCounts(steps) : ''].filter(Boolean).join(' · '))],
-        steps.length ? h('div.cv-steps', null, ...steps.map(stepRow)) : null,
-        s.content && s !== last && s !== rev ? h('div.cv-try-rep', null, clipMd('rep' + i, s.content, 800)) : null);
+function coordTaskSnapshot(conv, task) {
+  const subs = coordSubs(conv).get(task.id) || [];
+  const isReview = (sub) => sub.kind === L('Revisão') || /-rev/.test(String(sub.tool_call_id || ''));
+  const work = subs.filter((sub) => !isReview(sub));
+  const reviews = subs.filter(isReview);
+  const result = work.findLast((sub) => sub.content);
+  const review = reviews.findLast((sub) => sub.content);
+  const start = subs[0]?.t0;
+  const end = subs.at(-1)?.t1 || (task.status === 'rodando' ? Date.now() : subs.at(-1)?.t0);
+  const verdict = /(?:VEREDITO|VERDICT):\s*(?:REPROVADO|REJECTED)/i.test(review?.content) ? 'bad'
+    : /(?:VEREDITO|VERDICT):\s*(?:APROVADO|APPROVED)/i.test(review?.content) ? 'ok' : '';
+  const current = work.find((sub) => sub.status === 'running') || reviews.find((sub) => sub.status === 'running');
+  const currentStep = (current?._sub || current?.sub || []).at(-1);
+  const icon = (status) => svg(status === 'running' ? 'loader' : status === 'error' ? 'alert' : 'check', status === 'running' ? 'spin' : '');
+  const verb = (name) => toolVerb(name) || name;
+  const text = (value) => String(value || '').trim();
+  const detail = String(task.detail || '');
+  return {
+    status: task.status, statusLabel: L(COORD_STATUS[task.status] || task.status),
+    role: L({ pesquisar: 'pesquisa', implementar: 'implementa', testar: 'testa', revisar: 'revisa' }[task.role] || task.role),
+    meta: [task.by, start && coordDur((end || Date.now()) - start), task.tries > 1 && L('{0} tentativas', task.tries),
+      task.deps?.length && L('depois de {0}', task.deps.join(', '))].filter(Boolean),
+    files: task.files || [],
+    notices: [
+      task.why && task.status !== 'feita' && { id: 'error', class: 'cv-rev bad', icon: svg('alert'), text: task.why },
+      current && { id: 'current', class: 'cv-now', icon: icon('running'), text: [current.kind,
+        currentStep?.name ? verb(currentStep.name) + ' ' + cleanSummary('', currentStep.summary || '') : current.doing || L('pensando'),
+      ].filter(Boolean).join(' · ') },
+      task.merged?.length && { id: 'merged', class: 'cv-rev ok', icon: svg('check'), text: L('Trazido para a sua pasta: {0}', task.merged.join(', ')) },
+      task.pending && { id: 'pending', class: 'cv-rev', icon: svg('clock' in ICONS ? 'clock' : 'alert'),
+        text: L('Esperando você aplicar (cartão final da Equipe): {0}', (task.pending.files || []).join(', ')) },
+    ].filter(Boolean),
+    result: text(result?.content),
+    review: review ? {
+      verdict, label: verdict === 'ok' ? L('Revisão: aprovado') : verdict === 'bad' ? L('Revisão: reprovado') : L('Revisão'),
+      author: review.runOn ? teamBy(review) : '', text: text(review.content),
+    } : null,
+    shots: coordinationShots(conv, task, 8),
+    comment: coordinationComment(conv, task),
+    detail, detailPreview: clipText(detail.replace(/\s+/g, ' '), 140),
+    mail: (conv.coord?.mail || []).filter((item) => item.from === task.id || item.to === task.id || item.from === task.id + '-rev')
+      .map((item) => ({ from: item.from === 'usuario' ? L('você') : item.from, to: item.to === 'todos' ? L('todos') : item.to, text: item.text })),
+    attempts: subs.map((sub, index) => {
+      const id = 'attempt-' + (sub.id || sub.t0 || sub.tool_call_id || '') + '-' + index;
+      const steps = sub._sub || sub.sub || [];
+      return {
+        id, class: sub.status === 'running' ? 'live' : sub.status === 'error' ? 'err' : '', icon: icon(sub.status), title: sub.kind,
+        summary: [sub.runOn ? teamBy(sub) : '', sub.t0 ? coordDur((sub.t1 || Date.now()) - sub.t0) : '', steps.length ? coordStepCounts(steps) : ''].filter(Boolean).join(' · '),
+        steps: steps.map((step) => ({ name: step.name, status: step.status, icon: icon(step.status), verb: verb(step.name), summary: cleanSummary(step.name, step.summary || '') })),
+        report: sub !== result && sub !== review ? text(sub.content) : '', reportKey: 'report-' + id,
+      };
     }),
-  ];
+    actions: coordinationTaskActions(conv, task),
+  };
 }
 
 /* ============================================================ equipe: mensagens entre trabalhadores
@@ -846,14 +824,21 @@ async function coordApply(conv, accept) {
   }
 }
 
-async function coordShowDiff(conv) {
-  const list = (conv.coord?.tasks || []).filter((t) => t.pending);
-  const parts = [];
-  for (const t of list) {
-    const r = await api('/api/tools/call', { name: 'read_file', arguments: { path: t.pending.patch, limit: 4000 }, ws: t.pending.top, allow: [t.pending.dir] }).catch((e) => ({ content: e.message }));
-    parts.push(`## [${t.id}] ${t.title}\n\n\`\`\`diff\n${String(r.content || '').replace(/^\s*\d+\t/gm, '')}\n\`\`\``);
-  }
-  modal({ title: L('Mudanças esperando você'), wide: true, body: h('div.md', { html: md(parts.join('\n\n')) }) });
+function coordShowDiff(conv) {
+  const items = (conv.coord?.tasks || []).filter((task) => task.pending)
+    .map((task) => ({ id: task.id, title: task.title, source: { ...task.pending } }));
+  modal({ title: L('Mudanças esperando você'), wide: true, editor: {
+    type: 'coordinationChanges', items, closeLabel: L('Fechar'),
+    empty: L('Nenhuma mudança esperando você.'), loading: L('Lendo mudanças...'), retry: L('Tentar novamente'),
+    async read(source, signal) {
+      const result = await api('/api/tools/call', {
+        name: 'read_file', arguments: { path: source.patch, limit: 4000 }, ws: source.top, allow: [source.dir],
+      }, { signal });
+      if (result.isError) throw new Error(result.content || L('Não consegui ler as mudanças.'));
+      const text = String(result.content || '').replace(/^\s*\d+\t/gm, '');
+      return { html: codeHTML(text, 'diff', { title: 'diff' }), describeCode: describeAssistantCode };
+    },
+  } });
 }
 
 function coordinationResult(conv) {
@@ -962,7 +947,6 @@ function coordinationShots(conv, task, max) {
         if (!S.imgData.has(path)) S.imgData.set(path, null);
         if (S.view === 'coord') coordPageSoon();
         else drawCoordView();
-        COORD_MODAL_DRAW?.();
       });
     }
     return { path, src, title: basename(path) };
@@ -971,31 +955,17 @@ function coordinationShots(conv, task, max) {
   return items.map((item) => ({ ...item, open: () => imgGallery(ready, Math.max(0, ready.indexOf(item))) }));
 }
 
-function coordShots(conv, task, max) {
-  return h('div.cv-shots', { onclick: (event) => event.stopPropagation() }, coordinationShots(conv, task, max).map((item) => item.src
-    ? h('img.cv-shot', { src: item.src, alt: '', title: item.title, onclick: item.open })
-    : h('span.cv-shot.wait', { title: item.title })));
-}
-
-/* ---- comentar no cartão ----
-   Rodando: o comentário chega ao trabalhador no próximo passo. Terminada: a tarefa volta para a fila com o seu
-   comentário como correção (e o coordenador fica sabendo). */
-const COORD_COMMENT_TA = new Map();
-function coordCommentBox(conv, t) {
-  if (conv.coord?.status !== 'active' || !['rodando', 'feita', 'reprovada', 'falhou', 'bloqueada', 'cancelada'].includes(t.status)) return null;
-  const now = t.status === 'rodando';
-  // o detalhe redesenha a cada 1,5 s enquanto roda: o campo é o mesmo elemento, para não perder o que você digita
-  const key = conv.id + ':' + t.id + ':' + (now ? 'c' : 'f');
-  let ta = COORD_COMMENT_TA.get(key);
-  if (!ta) { ta = h('textarea.textarea.cv-comment', { rows: 2, placeholder: now ? L('Comentário para quem está fazendo (chega no próximo passo)') : L('O que corrigir? A tarefa volta para a fila com isso') }); COORD_COMMENT_TA.set(key, ta); }
-  const send = () => {
-    const v = ta.value.trim();
-    if (!v) return;
-    coordAct(conv, { act: now ? 'mail' : 'fix', task: t.id, text: v });
-    ta.value = '';
-    toast(now ? L('Comentário entregue a {0}.', t.id) : L('{0} volta para a fila com a sua correção.', t.id));
+/* Rodando, o comentário chega ao trabalhador. Terminada, a tarefa volta à fila. */
+function coordinationComment(conv, task) {
+  if (conv.coord?.status !== 'active' || !['rodando', 'feita', 'reprovada', 'falhou', 'bloqueada', 'cancelada'].includes(task.status)) return null;
+  const running = task.status === 'rodando';
+  return {
+    id: running ? 'mail' : 'fix', label: running ? L('Comentar') : L('Pedir correção'),
+    placeholder: running ? L('Comentário para quem está fazendo (chega no próximo passo)') : L('O que corrigir? A tarefa volta para a fila com isso'),
+    submit: running ? L('Mandar') : L('Corrigir'), icon: svg(running ? 'chat' : 'refresh' in ICONS ? 'refresh' : 'undo'),
+    run(text) {
+      coordAct(conv, { act: running ? 'mail' : 'fix', task: task.id, text });
+      toast(running ? L('Comentário entregue a {0}.', task.id) : L('{0} volta para a fila com a sua correção.', task.id));
+    },
   };
-  ta.onkeydown = (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); } };
-  return h('div.cv-sec', null, h('div.cv-sec-label', null, now ? L('Comentar') : L('Pedir correção')),
-    h('div.cv-comment-row', null, ta, h('button.btn.sm' + (now ? '' : '.primary'), { type: 'button', onclick: send }, ic(now ? 'chat' : 'refresh' in ICONS ? 'refresh' : 'undo'), now ? L('Mandar') : L('Corrigir'))));
 }
