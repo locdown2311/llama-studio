@@ -86,13 +86,17 @@
 - [x] Formulários de nova meta, conectores MCP e regras de pastas em Vue, com rascunhos preservados ao trocar o tipo de conector.
 - [x] Nome e ações dos conectores em duas linhas em telas estreitas.
 
-## Lote de projetos · 3.3.84
+## Lote integrado no PR #84 · 3.3.84
 
 - [x] Edição de projetos, fontes da base de conhecimento, manual e cartões do caderno em Vue.
 
-## Lote de perfis de modelo · 3.3.85
+## Lote de perfis de modelo do PR #85 · 3.3.85
 
 - [x] Editor de perfis locais em Vue, com sliders e edição de argumentos em controles visuais ou texto.
+
+## Lote de Habilidades · 3.3.86
+
+- [x] Editor de Habilidades e ferramentas em Vue, com parâmetros, código, edição JSON e resultado de teste reativos.
 
 ## Pendências das demais telas
 

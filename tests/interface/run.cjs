@@ -74,6 +74,7 @@ function testBackend() {
         case '/api/models/activate': ready = true; return { state: 'ready', config: {} };
         case '/api/skills': return { skills: this.skills };
         case '/api/skills/save': this.savedSkills.push(request); return { id: request.name };
+        case '/api/skills/test-tool': this.skillToolTest = request; return { content: 'Ferramenta de teste concluída.', ms: 12, isError: false };
         case '/api/mcp': return { servers: this.connectors };
         case '/api/mcp/upsert': {
           const connector = { name: request.name, status: 'connected', kind: request.config.url ? 'http' : 'stdio', config: request.config, tools: [] };
@@ -203,7 +204,7 @@ async function run() {
       if (pathname.startsWith('/api/')) {
         if (pathname === '/api/engines' && searchParams.has('check') && pendingSetupCatalog) await pendingSetupCatalog;
         const hasJson = pathname.startsWith('/api/publicar/') || [
-          '/api/ws/git/action', '/api/ws/import-file', '/api/skills/save', '/api/mcp/hide', '/api/artifacts/rename', '/api/llama/config',
+          '/api/ws/git/action', '/api/ws/import-file', '/api/skills/save', '/api/skills/test-tool', '/api/mcp/hide', '/api/artifacts/rename', '/api/llama/config',
           '/api/videos/captions-save',
           '/api/backup/settings', '/api/sandbox/settings', '/api/config', '/api/mcp/upsert', '/api/stat',
         ].includes(pathname);
@@ -1853,6 +1854,30 @@ async function run() {
     await dialog.getByRole('button', { name: 'Salvar', exact: true }).tap();
     await dialog.waitFor({ state: 'hidden' });
     assert(await page.evaluate(async () => (await nbLoad(nbKey(cur()), cur())).cards.some((card) => card.title === 'Nota no caderno em Vue')));
+    await page.evaluate(() => { setView('skills'); editSkill(null); });
+    await dialog.getByLabel('Nome', { exact: true }).fill('habilidade-vue');
+    await dialog.getByLabel('Instruções (Markdown)', { exact: true }).fill('# Procedimento\n\nConfira o resultado.');
+    await dialog.getByRole('button', { name: 'Script Node', exact: true }).tap();
+    await dialog.getByLabel('Nome da ferramenta', { exact: true }).fill('resumir');
+    const script = dialog.getByLabel('Script', { exact: true });
+    await script.fill('console.log("teste");');
+    await dialog.getByRole('button', { name: 'Editar como JSON', exact: true }).tap();
+    const toolJson = dialog.getByLabel('tools.json', { exact: true });
+    const definition = JSON.parse(await toolJson.inputValue());
+    assert.equal(definition[0].script, 'scripts/resumir.js');
+    definition[0].description = 'Ferramenta revisada em JSON';
+    await toolJson.fill(JSON.stringify(definition));
+    await dialog.getByRole('button', { name: 'Voltar ao editor visual', exact: true }).tap();
+    assert.equal(await script.inputValue(), 'console.log("teste");');
+    await dialog.locator('.stools-test summary').tap();
+    await dialog.getByLabel('entrada', { exact: true }).fill('amostra');
+    await dialog.getByRole('button', { name: 'Salvar e testar', exact: true }).tap();
+    await dialog.getByRole('status').filter({ hasText: 'Ferramenta de teste concluída.' }).waitFor();
+    assert.deepEqual(backend.skillToolTest.args, { entrada: 'amostra' });
+    assert.equal(backend.savedSkills.at(-1).scripts['scripts/resumir.js'], 'console.log("teste");');
+    await dialog.getByRole('button', { name: 'Criar habilidade', exact: true }).tap();
+    await dialog.waitFor({ state: 'hidden' });
+    assert.equal(backend.savedSkills.at(-1).id, 'habilidade-vue');
     assert.deepEqual(errors, []);
     console.log('Vídeos em Vue: prévia preservada durante render, rascunho e seleção de mídia: ok.');
   } finally { await browser.close(); }

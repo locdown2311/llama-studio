@@ -10,9 +10,10 @@ import DialogList from './DialogList.vue';
 import ProjectEditor from './ProjectEditor.vue';
 import ProjectManual from './ProjectManual.vue';
 import ModelProfileEditor from './ModelProfileEditor.vue';
+import SkillEditor from './SkillEditor.vue';
 
 defineProps({ model: { type: Object, required: true }, state: { type: Object, required: true } });
-const editors = { persona: PersonaEditor, captions: CaptionEditor, post: PostEditor, schedule: ScheduleEditor, packages: SandboxPackages, form: DialogForm, list: DialogList, project: ProjectEditor, manual: ProjectManual, model: ModelProfileEditor };
+const editors = { persona: PersonaEditor, captions: CaptionEditor, post: PostEditor, schedule: ScheduleEditor, packages: SandboxPackages, form: DialogForm, list: DialogList, project: ProjectEditor, manual: ProjectManual, model: ModelProfileEditor, skill: SkillEditor };
 </script>
 
 <template>
