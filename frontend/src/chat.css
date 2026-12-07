@@ -103,3 +103,6 @@
 @source './ModelCatalog.vue';
 @source './ModelBenchmark.vue';
 @source './ServerUpdate.vue';
+@source './PluginRuns.vue';
+@source './PluginPermissions.vue';
+@source './PluginCatalog.vue';
