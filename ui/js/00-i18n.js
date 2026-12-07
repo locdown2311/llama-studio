@@ -4,7 +4,7 @@
 /* O texto em português é a própria chave: L('Salvar') devolve 'Save' em inglês.
    Variáveis entram como {0}, {1}...: L('Lendo {0} de {1}', a, b).
    (L e não t: muito código usa t como variável local, ex.: tags.map((t) => ...).)
-   Os catálogos opcionais usam o inglês como fallback. */
+   O catálogo compartilhado usa o inglês como fallback. */
 const STUDIO_LANGUAGES = [['pt', 'Português (Brasil)'], ['en', 'English'], ['zh-CN', '简体中文']];
 const normalizeStudioLanguage = (value, fallback = 'en') => {
   const tag = String(value || '').toLowerCase();
@@ -21,14 +21,13 @@ const LANG = (() => {
   return normalizeStudioLanguage(navigator.language);
 })();
 const LOCALE = { pt: 'pt-BR', en: 'en-US', 'zh-CN': 'zh-CN' }[LANG];
-const ENGLISH = typeof I18N_EN === 'object' ? I18N_EN : null;
-const DICT = LANG === 'zh-CN' && typeof I18N_ZH_CN === 'object' ? I18N_ZH_CN : ENGLISH;
+const MESSAGES = typeof STUDIO_MESSAGES === 'object' ? STUDIO_MESSAGES : {};
 document.documentElement.lang = LANG === 'pt' ? 'pt-BR' : LANG;
 
 function studioTranslation(key) {
-  if (LANG === 'pt') return key;
-  if (DICT && Object.hasOwn(DICT, key) && DICT[key]) return DICT[key];
-  return ENGLISH && Object.hasOwn(ENGLISH, key) ? ENGLISH[key] || key : key;
+  if (LANG === 'pt' || !Object.hasOwn(MESSAGES, key)) return key;
+  const translations = MESSAGES[key];
+  return translations[LANG] || translations.en || key;
 }
 
 function L(s, ...args) {
