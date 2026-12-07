@@ -28,6 +28,8 @@ function testBackend() {
     processJobs: [],
     serverConfig: { BindHost: '127.0.0.1', Port: 1235 },
     serverLog: [],
+    videos: { projects: [], jobs: [], skills: true },
+    videoMedia: [],
     workspaceDirectories: null,
     notebookCards: [],
     browserCloses: 0,
@@ -63,7 +65,9 @@ function testBackend() {
         case '/api/context': return { text: '' };
         case '/api/tools': return { tools: [], meta: {}, catalog: '' };
         case '/api/backup': return { settings: { folder: '', everyHours: 0, keep: 10 }, detected: [], backups: [] };
-        case '/api/videos': return { projects: [], jobs: [], skills: true };
+        case '/api/videos': return this.videos;
+        case '/api/videos/compositions': return { compositions: ['Video', 'Corte'] };
+        case '/api/videos/media': return { files: this.videoMedia, whisperInstalled: true, whisperModels: ['base', 'small'] };
         case '/api/limit-status': return { limited: true, max: 40, used: 12 };
         case '/api/ws/list': return { items: this.workspaceDirectories?.[query.get('path')] ?? [{ name: 'relatorio.md', rel: 'relatorio.md', path: 'C:/teste/relatorio.md', size: 12 }] };
         case '/api/notebook': return { cards: this.notebookCards, migrated: true };
@@ -1581,6 +1585,36 @@ async function run() {
     assert.equal(backend.serverConfig.Port, 1239);
     assert.deepEqual(errors, []);
     console.log('Servidor em Vue: modelos, log incremental, rascunho e gravação do formulário: ok.');
+
+    backend.videos = {
+      node: true, skills: ['remotion'], studio: { project: 'teste', port: 3874, ready: true },
+      projects: [{ id: 'teste', path: 'C:/teste/video', ready: true, renders: [] }],
+      jobs: [{ id: 'render-teste', kind: 'render', project: 'teste', out: 'video.mp4', progress: 0.2 }],
+    };
+    backend.videoMedia = [{ file: 'public/audio.wav', kind: 'audio', size: 100, duration: 2 }];
+    await page.route('http://studio.test:3874/', (route) => route.fulfill({ contentType: 'text/html', body: '<p>Prévia de teste</p>' }));
+    await page.evaluate(async () => { VID.data = null; setView('videos'); });
+    const videos = page.locator('#vid-body[data-v-app]');
+    const videoFrame = videos.locator('#vid-frame');
+    await videoFrame.waitFor();
+    await videoFrame.evaluate((frame) => { window.videoFrame = frame; });
+    await videos.getByText('Renderizando video.mp4... 20%').waitFor();
+    backend.videos.jobs[0].progress = 0.8;
+    await videos.getByText('Renderizando video.mp4... 80%').waitFor();
+    assert(await videoFrame.evaluate((frame) => frame === window.videoFrame));
+    await videos.getByRole('button', { name: 'Novo projeto', exact: true }).tap();
+    const videoName = videos.getByRole('textbox', { name: /Nome do vídeo/ });
+    await videoName.fill('Rascunho de vídeo');
+    await page.evaluate(() => drawVideos());
+    assert.equal(await videoName.inputValue(), 'Rascunho de vídeo');
+    await videoName.press('Escape');
+    await videoName.waitFor({ state: 'hidden' });
+    await videos.getByRole('button', { name: 'audio.wav', exact: true }).tap();
+    assert((await videos.locator('.vid-stage audio').getAttribute('src')).includes('audio.wav'));
+    await videos.getByRole('button', { name: 'Voltar à prévia', exact: true }).tap();
+    await videoFrame.waitFor();
+    assert.deepEqual(errors, []);
+    console.log('Vídeos em Vue: prévia preservada durante render, rascunho e seleção de mídia: ok.');
   } finally { await browser.close(); }
 }
 

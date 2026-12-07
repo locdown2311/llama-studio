@@ -38,8 +38,36 @@ async function loadVideos() {
   if (!VID.data.error && !S.skills.some((s) => s.id === EDITOR_SKILL)) loadSkills().catch(() => {});
 }
 
+let videosPage;
+
 async function renderVideos() {
-  if (!VID.data) { $('#vid-body').innerHTML = ''; $('#vid-body').append(h('div.muted', null, L('Carregando...'))); await loadVideos(); }
+  const host = $('#vid-body');
+  if (!host) return;
+  videosPage ||= window.StudioChat.mountVideosPage(host, {
+    labels: {
+      title: L('Vídeos'), project: L('Projeto de vídeo'), new: L('Novo projeto'), composition: L('Composição'), loading: L('Carregando...'),
+      empty: L('Crie um projeto. O studio monta um projeto do Remotion em branco; depois, numa conversa ligada a ele, você pede o vídeo (ou envia gravações para editar) e acompanha na prévia.'),
+      noRenders: L('Nenhum vídeo renderizado ainda. Escolha a composição na barra e clique em Renderizar MP4.'),
+      form: { name: L('Nome do vídeo (ex.: abertura do canal)'), create: L('Criar') },
+      stage: {
+        download: L('Baixar'), reload: L('Recarregar'), openExternal: L('Abrir no navegador'), preview: L('Prévia do Remotion Studio'),
+        log: L('Ver o que o Remotion está fazendo'),
+        loadingHelp: L('A primeira vez empacota o projeto e pode levar um ou dois minutos; projetos com muita mídia em public/ demoram mais.'),
+      },
+      media: {
+        media: L('Mídia'), mediaHelp: L('Vídeos, áudios e imagens em public/ para o vídeo usar. O modelo pode olhar os quadros e gerar legendas.'),
+        add: L('Adicionar'), captions: L('Legendas:'), model: L('Modelo de fala do Whisper'), language: L('Idioma da fala'),
+        languages: [['', L('detectar idioma')], ['pt', 'português'], ['en', 'english'], ['es', 'español']],
+        installWhisper: L('na primeira vez baixa o Whisper e o modelo escolhido'), watch: L('Assistir no palco'),
+        captionTag: L('legendas'), downloadCaptions: L('Baixar as legendas (.srt)'),
+        noMedia: L('Nada em public/ ainda. Adicione gravações, músicas, logos ou fotos que o vídeo deve usar.'),
+      },
+    },
+    icons: { add: svg('plus'), download: svg('download'), film: svg('film'), refresh: svg('refresh'), external: svg('external') },
+    actions: { select: selectVideoProject, create: createVideoProject },
+  });
+  if (!VID.data) { videosPage.loading = true; await loadVideos(); }
+  videosPage.loading = false;
   drawVideos();
   pollVideos();
 }
@@ -47,224 +75,237 @@ async function renderVideos() {
 function pollVideos() {
   clearTimeout(VID.poll);
   if (S.view !== 'videos') return;
-  const sd = VID.data?.studio;
-  const busy = VID.data?.jobs?.some((j) => !j.done) || (sd && !sd.ready && !sd.error);
+  const studio = VID.data?.studio;
+  const busy = VID.data?.jobs?.some((job) => !job.done) || (studio && !studio.ready && !studio.error);
   VID.poll = setTimeout(async () => {
     if (S.view !== 'videos') return;
-    const before = JSON.stringify(VID.data?.jobs || []);
-    const sShape = (x) => JSON.stringify(x ? [x.project, x.port, x.ready, x.error] : null);
-    const sBefore = sShape(VID.data?.studio);
+    const captions = new Set((VID.data?.jobs || []).filter((job) => job.kind === 'captions' && !job.done).map(videoJobKey));
     await loadVideos();
-    // prévia: mudou de estado (pronta, erro) = redesenha; só andou o log = troca só o texto
-    if (sShape(VID.data?.studio) !== sBefore) { drawVideos(true); pollVideos(); return; }
-    studioProgress();
-    // redesenha só quando algo mudou; se só andou o progresso, troca só os cartões dos trabalhos
-    // (redesenhar tudo recarregava a prévia e as miniaturas a cada 1,2 s: a tela piscava em branco)
-    const shape = (js) => JSON.stringify((js || []).map((j) => [j.kind, j.project, j.out, j.started, j.done]));
-    const jobsBox = $('#vid-body .vid-jobs');
-    const p = vidProject(VID.sel);
-    if (jobsBox && p && shape(JSON.parse(before)) === shape(VID.data?.jobs)) {
-      if (JSON.stringify(VID.data?.jobs || []) !== before) jobsBox.replaceChildren(...jobCards(p, VID.data));
-    } else if (JSON.stringify(VID.data?.jobs || []) !== before) {
-      if ((VID.data?.jobs || []).some((j) => j.kind === 'captions' && j.done) && /"kind":"captions",[^}]*"done":false/.test(before)) delete VID.media[VID.sel];
-      drawVideos(true);
+    if (S.view !== 'videos') return;
+    for (const job of VID.data?.jobs || []) {
+      if (job.kind === 'captions' && job.done && captions.has(videoJobKey(job))) delete VID.media[job.project];
     }
+    drawVideos();
     pollVideos();
   }, busy ? 1200 : 6000);
 }
 
-function vidProject(id) { return (VID.data?.projects || []).find((p) => p.id === id); }
+function vidProject(id) { return (VID.data?.projects || []).find((project) => project.id === id); }
+function videoJobKey(job) { return job.id || [job.project, job.kind, job.out, job.started].join(':'); }
 
-/* Layout de editor: barra no topo (projeto e ações), palco grande (prévia do Remotion Studio ou o vídeo escolhido)
-   e um painel lateral que rola sozinho (trabalhos, vídeos renderizados, mídia). Em tela estreita vira uma coluna. */
-function drawVideos(keepPreview) {
-  const box = $('#vid-body');
-  const d = VID.data || {};
-  // o palco (prévia do Remotion Studio ou vídeo assistido) fica no lugar se vai mostrar a mesma coisa:
-  // tirar um iframe ou um <video> do documento e pôr de volta recarrega (e pisca em branco)
-  const oldWork = box.querySelector(':scope > .vid-work');
-  const oldStage = oldWork?.querySelector(':scope > .vid-stage');
-  const sideTop = $('.vid-side')?.scrollTop || 0;
-  for (const n of [...box.childNodes]) if (n !== oldWork) n.remove();
-  const add = (el) => (oldWork ? box.insertBefore(el, oldWork) : box.append(el));
-  const creating = (d.jobs || []).filter((j) => j.kind === 'create' && !j.done);
-  const failed = (d.jobs || []).filter((j) => j.kind === 'create' && j.done && !j.ok);
-  const p = vidProject(VID.sel) || (d.projects || [])[0];
-  if (p && VID.sel !== p.id) VID.sel = p.id;
-
-  // criar projeto (na barra, ou no meio da tela quando ainda não há nenhum)
-  const name = h('input.input', { placeholder: L('Nome do vídeo (ex.: abertura do canal)'), maxlength: 60 });
-  const create = h('button.btn.primary', { type: 'button', disabled: !d.node, onclick: async () => {
-    if (!name.value.trim()) { name.focus(); return; }
-    create.disabled = true;
-    try { const r = await api('/api/videos/create', { name: name.value.trim() }); VID.sel = r.id; store.set('vidSel', r.id); VID.newOpen = false; toast(L('Criando "{0}"... (baixa o modelo e instala as dependências, alguns minutos na primeira vez)', r.id)); await loadVideos(); drawVideos(); pollVideos(); }
-    catch (e) { toast(e.message, 'err'); create.disabled = false; }
-  } }, ic('plus'), L('Criar'));
-  name.addEventListener('keydown', (e) => { if (e.key === 'Enter') create.click(); if (e.key === 'Escape') { VID.newOpen = false; drawVideos(true); } });
-  const newForm = h('div.vid-new', null, name, create);
-
-  const top = h('div.vid-top', null, h('h1.vid-title', null, L('Vídeos')));
-  if ((d.projects || []).length || creating.length) {
-    const sel = h('select.select.vid-proj', { title: p ? p.path : '' },
-      (d.projects || []).map((x) => h('option', { value: x.id }, x.id + (d.studio?.project === x.id ? ' · ' + L('prévia') : ''))),
-      creating.map((j) => h('option', { value: '', disabled: true }, `${j.project} · ${L('criando...')}`)));
-    if (p) sel.value = p.id;
-    sel.addEventListener('change', () => { if (!sel.value) return; VID.sel = sel.value; VID.watch = null; store.set('vidSel', sel.value); drawVideos(); });
-    top.append(sel, h('button.icon-btn', { type: 'button', title: L('Novo projeto'), 'aria-label': L('Novo projeto'), html: svg('plus'), onclick: () => { VID.newOpen = !VID.newOpen; drawVideos(true); if (VID.newOpen) setTimeout(() => $('.vid-top .vid-new input')?.focus()); } }));
-    if (VID.newOpen) top.append(newForm);
-  }
-  if (p) top.append(...projectActions(p, d));
-  add(top);
-
-  // avisos em uma linha cada
-  const warn = (icon, ...kids) => add(h('div.vid-warn', null, ic(icon), ...kids));
-  if (d.error) warn('alert', d.error);
-  if (!d.node) warn('alert', h('span', null, L('O Node.js não foi encontrado neste PC. O Remotion precisa do Node 18 ou mais novo (nodejs.org) e do Git para criar projetos. Depois de instalar, reabra o studio.')));
-  if (!d.skills?.length) warn('sparkles', h('span', null, L('As habilidades do Remotion não estão instaladas: sem elas o modelo escreve vídeos piores.')),
-    h('button.btn.sm', { onclick: async (e) => { e.target.disabled = true; try { const r = await api('/api/videos/skills', {}); toast(L('{0} habilidades do Remotion instaladas', r.installed)); loadSkills().catch(() => {}); await loadVideos(); drawVideos(); } catch (er) { toast(er.message, 'err'); e.target.disabled = false; } } }, L('Instalar')));
-  for (const j of failed) warn('alert', h('div', null, h('b', null, L('Não consegui criar "{0}"', j.project)), h('pre.vid-log', null, j.tail)));
-  if (p && VID.compErr[p.id]) warn('alert', h('span', null, L('Não consegui listar as composições: {0}', VID.compErr[p.id])),
-    h('button.btn.sm', { onclick: () => { delete VID.comps[p.id]; delete VID.compErr[p.id]; drawVideos(true); } }, L('Tentar de novo')));
-  if (p && !p.ready) warn('alert', h('span', null, L('As dependências deste projeto não estão instaladas. Rode "npm install" na pasta dele (pela conversa do projeto, por exemplo).')));
-
-  if (!p) {
-    oldWork?.remove();
-    box.append(h('div.vid-empty', null, ic('film'),
-      h('p', null, L('Crie um projeto. O studio monta um projeto do Remotion em branco; depois, numa conversa ligada a ele, você pede o vídeo (ou envia gravações para editar) e acompanha na prévia.')),
-      creating.length ? h('div.muted', null, L('Criando "{0}"...', creating[0].project)) : newForm));
-    return;
-  }
-  const side = h('div.vid-side', null, h('div.vid-jobs', null, ...jobCards(p, d)), rendersSection(p), mediaSection(p));
-  const key = stageKey(p, d);
-  if (oldStage && oldStage.dataset.key === key) {
-    for (const c of [...oldWork.children]) if (c !== oldStage) c.remove();
-    oldWork.append(side);
-  } else {
-    oldWork?.remove();
-    const st = stage(p, d);
-    st.dataset.key = key;
-    box.append(h('div.vid-work', null, st, side));
-  }
-  side.scrollTop = sideTop;
+function selectVideoProject(id) {
+  if (!id || VID.sel === id) return;
+  VID.sel = id;
+  VID.watch = null;
+  store.set('vidSel', id);
+  drawVideos();
 }
 
-/** Ações do projeto, na barra: conversa, prévia, composição + renderizar, apagar. */
-function projectActions(p, d) {
-  const live = d.studio?.project === p.id;
-  const rendering = (d.jobs || []).some((j) => j.project === p.id && j.kind === 'render' && !j.done);
-  // composições: o CLI do Remotion lista (demora uns segundos na primeira vez)
-  const comps = VID.comps[p.id];
-  const sel = h('select.select.vid-comp', { disabled: !comps?.length, title: L('Composição') }, (comps || []).map((c) => h('option', { value: c }, c)));
-  if (comps?.includes(VID.comp?.[p.id])) sel.value = VID.comp[p.id];
-  else if (comps?.includes('Video')) sel.value = 'Video';
-  sel.addEventListener('change', () => { (VID.comp ||= {})[p.id] = sel.value; });
-  // undefined = ainda não pediu; null = pedindo (não pede de novo a cada atualização da página)
-  if (comps === undefined && p.ready) {
-    VID.comps[p.id] = null;
-    api('/api/videos/compositions?id=' + encodeURIComponent(p.id)).then((r) => { VID.comps[p.id] = r.compositions; if (S.view === 'videos' && VID.sel === p.id) drawVideos(true); })
-      .catch((e) => { VID.comps[p.id] = []; VID.compErr[p.id] = e.message; if (S.view === 'videos' && VID.sel === p.id) drawVideos(true); });
-  }
-  const preview = h('button.btn' + (live ? '' : '.primary'), { type: 'button', disabled: !p.ready || VID.busy, onclick: async () => {
-    VID.busy = true; preview.disabled = true;
-    try {
-      if (live) await api('/api/videos/studio', { action: 'stop' });
-      else { VID.watch = null; await api('/api/videos/studio', { id: p.id }); }
-      await loadVideos();
-    } catch (e) { toast(e.message, 'err'); }
-    VID.busy = false; drawVideos(); pollVideos();
-  } }, ic(live ? 'stop' : 'play'), live ? L('Fechar prévia') : L('Abrir prévia'));
-  const render = h('button.btn', { type: 'button', disabled: !p.ready || !comps?.length || rendering, title: comps === null ? L('Listando as composições...') : '', onclick: async () => {
-    try { await api('/api/videos/render', { id: p.id, comp: sel.value }); await loadVideos(); drawVideos(true); pollVideos(); } catch (e) { toast(e.message, 'err'); }
-  } }, ic('download'), L('Renderizar MP4'));
-  // vários cortes: todos em fila (um depois do outro); as miniaturas ficam de fora
-  const all = comps?.length > 1 ? h('button.btn', { type: 'button', disabled: !p.ready || rendering, title: L('Renderiza todas as composições, uma depois da outra (as miniaturas ficam de fora)'), onclick: async () => {
-    try { const r = await api('/api/videos/render-all', { id: p.id, comps }); toast(L('{0} vídeo(s) na fila', r.jobs.length)); await loadVideos(); drawVideos(true); pollVideos(); } catch (e) { toast(e.message, 'err'); }
-  } }, ic('layers'), L('Renderizar todos')) : null;
-  const chat = h('button.btn', { type: 'button', onclick: () => videoChat(p) }, ic('chat'), L('Conversa do projeto'));
-  const del = h('button.icon-btn', { type: 'button', title: L('Apagar projeto'), 'aria-label': L('Apagar projeto'), html: svg('trash'), onclick: async () => {
-    if (!(await confirmBox(L('Apagar o projeto "{0}" e os vídeos dele? Não dá para desfazer.', p.id), L('Apagar'), true))) return;
-    try { await api('/api/videos/delete', { id: p.id }); VID.sel = null; VID.watch = null; await loadVideos(); drawVideos(); } catch (e) { toast(e.message, 'err'); }
-  } });
-  return [chat, preview, h('span.spacer'), h('span.vid-render', null, sel, render, all), del];
+async function createVideoProject(name) {
+  try {
+    const { id } = await api('/api/videos/create', { name });
+    VID.sel = id;
+    store.set('vidSel', id);
+    videosPage.newOpen = false;
+    toast(L('Criando "{0}"... (baixa o modelo e instala as dependências, alguns minutos na primeira vez)', id));
+    await refreshVideoData();
+  } catch (error) { toast(error.message, 'err'); }
 }
 
-/** O que o palco mostra; mesma chave = o palco atual fica como está. */
-function stageKey(p, d) {
-  const live = d.studio?.project === p.id;
-  const w = VID.watch?.project === p.id ? VID.watch : null;
-  if (w) return `watch:${p.id}:${w.from}:${w.file}:${live}`;
-  if (live) return `live:${p.id}:${d.studio.port}:${d.studio.ready ? 'r' : d.studio.error ? 'e' : 's'}`;
-  return `idle:${p.id}:${!!p.ready}`;
+function videoAction(id, label, icon, run, extra) {
+  return { id, label, icon: svg(icon), run, ...extra };
 }
 
-/** O palco: o vídeo escolhido no painel, ou a prévia ao vivo do Remotion Studio, ou um convite para abri-la. */
-function stage(p, d) {
-  const live = d.studio?.project === p.id;
-  const w = VID.watch?.project === p.id ? VID.watch : null;
-  if (w) {
-    const url = w.from === 'public' ? mediaUrl(p.id, w.file) : `/api/videos/file?id=${encodeURIComponent(p.id)}&f=${encodeURIComponent(w.file)}`;
-    const media = /\.(png|jpe?g|gif|webp|svg)$/i.test(w.file) ? h('img', { src: url, alt: w.file }) : /\.(mp3|wav|m4a|aac|ogg|flac|opus)$/i.test(w.file) ? h('audio', { src: url, controls: true }) : h('video', { src: url, controls: true, autoplay: true });
-    return h('div.vid-stage.watch', null,
-      h('div.vid-stage-bar', null, h('b', null, w.file), h('span.spacer'), h('a.btn.sm', { href: url + (w.from === 'public' ? '&dl=1' : ''), download: w.file.split('/').pop() }, ic('download'), L('Baixar')),
-        h('button.btn.sm', { type: 'button', onclick: () => { VID.watch = null; drawVideos(); } }, ic('x'), live ? L('Voltar à prévia') : L('Fechar'))),
-      h('div.vid-stage-media', null, media));
-  }
-  if (live && d.studio.error) {
-    return h('div.vid-stage.idle', null, h('div.vid-stage-empty.vid-start', null, ic('alert'),
-      h('p', null, h('b', null, L('A prévia não abriu.')), ' ', d.studio.error),
-      d.studio.log ? h('pre.vid-start-log', null, d.studio.log.trim().split('\n').slice(-30).join('\n')) : null,
-      h('div.row', null,
-        h('button.btn.primary', { type: 'button', onclick: async () => { try { await api('/api/videos/studio', { action: 'stop' }); await api('/api/videos/studio', { id: p.id }); await loadVideos(); drawVideos(); pollVideos(); } catch (e) { toast(e.message, 'err'); } } }, ic('refresh' in ICONS ? 'refresh' : 'play'), L('Tentar de novo')),
-        h('button.btn', { type: 'button', onclick: () => videoChat(p, L('A prévia do Remotion Studio não abre. Erro: {0}\n\nFim do log:\n```\n{1}\n```\nDescubra a causa (rode video_check) e corrija.', d.studio.error, (d.studio.log || '').trim().split('\n').slice(-40).join('\n'))) }, ic('chat'), L('Pedir para o agente corrigir')))));
-  }
-  if (live && !d.studio.ready) {
-    return h('div.vid-stage.idle', null, h('div.vid-stage-empty.vid-start', null, h('span.vid-spin', { html: svg('loader', 'spin') }),
-      h('p', null, h('b#vid-start-phase', null, (d.studio.phase || L('Abrindo a prévia')) + '...'), ' ', h('span#vid-start-secs.muted', null, d.studio.secs ? fmtMs(d.studio.secs * 1000) : '')),
-      h('small.muted', null, L('A primeira vez empacota o projeto e pode levar um ou dois minutos; projetos com muita mídia em public/ demoram mais.')),
-      h('details.vid-start-more', null, h('summary', null, L('Ver o que o Remotion está fazendo')), h('pre.vid-start-log#vid-start-log', null, (d.studio.log || '').trim().split('\n').slice(-30).join('\n')))));
-  }
-  if (live) {
-    // aberto por outro aparelho da rede: o Remotion escuta em todas as interfaces, então usa o mesmo endereço
-    const host = /^(127\.|localhost$|\[?::1\]?$)/.test(location.hostname) ? '127.0.0.1' : location.hostname;
-    const src = `http://${host}:${d.studio.port}/`;
-    const frame = h('iframe#vid-frame', { src, allow: 'autoplay; fullscreen; clipboard-write', title: L('Prévia do Remotion Studio') });
-    return h('div.vid-stage', null, frame,
-      h('div.vid-preview-foot', null, h('small.muted', null, L('Remotion Studio na porta {0}. Atualiza sozinho quando o agente edita os arquivos.', d.studio.port)),
-        h('button.link.small', { type: 'button', onclick: () => { const f = $('#vid-frame'); if (f) f.src = src; } }, ic('refresh' in ICONS ? 'refresh' : 'play'), L('Recarregar')),
-        h('a.small', { href: src, target: '_blank', rel: 'noopener' }, ic('external'), L('Abrir no navegador'))));
-  }
-  return h('div.vid-stage.idle', null, h('div.vid-stage-empty', null, ic('play'),
-    h('p', null, L('A prévia está fechada. Abra para ver o vídeo ao vivo enquanto o modelo edita, ou escolha um vídeo no painel ao lado para assistir.')),
-    h('button.btn.primary', { type: 'button', disabled: !p.ready, onclick: () => $('.vid-top .btn.primary')?.click() }, ic('play'), L('Abrir prévia'))));
-}
-
-function jobCards(p, d) {
-  return (d.jobs || []).filter((j) => j.project === p.id && (j.kind === 'render' || j.kind === 'captions')).map((j) => {
-    const pct = Math.round((j.progress || 0) * 100);
-    return h('div.vid-job' + (j.done ? (j.ok ? '.ok' : '.err') : ''), null,
-      h('div.vid-job-head', null, h('b', null, j.kind === 'captions'
-        ? (j.done ? (j.ok ? L('Legendas prontas: {0}', j.out) : L('As legendas falharam')) : L('Gerando legendas... {0}%', pct))
-        : (j.done ? (j.ok ? L('Renderizado: {0}', j.out) : L('O render falhou')) : !j.progress && !String(j.tail || '').trim() ? L('Na fila: {0}', j.out) : L('Renderizando {0}... {1}%', j.out, pct)))),
-      j.done ? null : h('div.vid-bar', null, h('i', { style: { width: pct + '%' } })),
-      j.done && !j.ok && j.err ? h('div.small', null, j.err) : null,
-      !j.done || (!j.ok && !j.err) ? h('pre.vid-log', null, j.tail) : null);
+function drawVideos() {
+  if (!videosPage) return;
+  const data = VID.data || {};
+  const projects = data.projects || [];
+  const jobs = data.jobs || [];
+  const creating = jobs.filter((job) => job.kind === 'create' && !job.done);
+  const project = vidProject(VID.sel) || projects[0];
+  if (project && VID.sel !== project.id && !creating.some((job) => job.project === VID.sel)) VID.sel = project.id;
+  const warning = (id, icon, text, extra) => ({ id, text, icon: svg(icon), ...extra });
+  const warnings = [
+    data.error && warning('error', 'alert', data.error),
+    !data.node && warning('node', 'alert', L('O Node.js não foi encontrado neste PC. O Remotion precisa do Node 18 ou mais novo (nodejs.org) e do Git para criar projetos. Depois de instalar, reabra o studio.')),
+    !data.skills?.length && warning('skills', 'sparkles', L('As habilidades do Remotion não estão instaladas: sem elas o modelo escreve vídeos piores.'), {
+      actions: [videoAction('install', L('Instalar'), 'download', installVideoSkills, { class: 'btn sm' })],
+    }),
+    ...jobs.filter((job) => job.kind === 'create' && job.done && !job.ok).map((job) =>
+      warning(videoJobKey(job), 'alert', L('Não consegui criar "{0}"', job.project), { log: job.tail })),
+    project && VID.compErr[project.id] && warning('comp', 'alert', L('Não consegui listar as composições: {0}', VID.compErr[project.id]), {
+      actions: [videoAction('retry', L('Tentar de novo'), 'refresh', () => {
+        delete VID.comps[project.id]; delete VID.compErr[project.id]; drawVideos();
+      }, { class: 'btn sm' })],
+    }),
+    project && !project.ready && warning('dependencies', 'alert', L('As dependências deste projeto não estão instaladas. Rode "npm install" na pasta dele (pela conversa do projeto, por exemplo).')),
+  ].filter(Boolean);
+  Object.assign(videosPage, {
+    hasNode: !!data.node, warnings,
+    projects: projects.map(({ id }) => ({ id, label: id + (data.studio?.project === id ? ' · ' + L('prévia') : '') })),
+    creating: creating.map((job) => ({ id: videoJobKey(job), label: L('Criando "{0}"...', job.project) })),
+    project: project ? videoProjectData(project, data) : null, stage: project ? videoStageData(project, data) : null,
+    jobs: project ? jobs.filter((job) => job.project === project.id && ['render', 'captions'].includes(job.kind)).map(videoJobData) : [],
+    renders: project ? renderVideoItems(project) : [], media: project ? videoMediaData(project) : null,
   });
+  drawUpload();
 }
 
-/** Vídeos renderizados: lista compacta; clicar abre no palco. */
-function rendersSection(p) {
-  const box = h('div.vid-sec', null, h('div.vid-sec-head', null, h('h3.sec-title', null, L('Vídeos')), h('small.muted', null, p.renders.length ? String(p.renders.length) : '')));
-  if (!p.renders.length) { box.append(h('div.muted.small', null, L('Nenhum vídeo renderizado ainda. Escolha a composição na barra e clique em Renderizar MP4.'))); return box; }
-  box.append(h('div.vid-rows', null, p.renders.slice(0, 30).map((r) => {
-    const url = `/api/videos/file?id=${encodeURIComponent(p.id)}&f=${encodeURIComponent(r.file)}`;
-    const on = VID.watch?.project === p.id && VID.watch.file === r.file;
-    const thumb = /\.(png|gif)$/i.test(r.file) ? h('img', { src: url, alt: '', loading: 'lazy' }) : h('video', { src: url + '#t=1', preload: 'metadata', muted: true });
-    return h('div.vid-row' + (on ? '.on' : ''), { title: L('Assistir no palco'), onclick: (e) => { if (e.target.closest('a')) return; VID.watch = { project: p.id, file: r.file, from: 'out' }; drawVideos(true); } },
-      h('div.vm-thumb', null, thumb),
-      h('div.vm-main', null, h('b', null, r.file), h('small.muted', null, `${fmtBytes(r.size)} · ${new Date(r.mtime * 1000).toLocaleString(LOCALE, { dateStyle: 'short', timeStyle: 'short' })}`)),
-      h('a.icon-btn.sm', { href: url, download: r.file, title: L('Baixar'), 'aria-label': L('Baixar'), html: svg('download') }));
-  })));
-  return box;
+async function refreshVideoData() {
+  await loadVideos();
+  if (S.view !== 'videos') return;
+  drawVideos();
+  pollVideos();
+}
+
+async function installVideoSkills() {
+  try {
+    const result = await api('/api/videos/skills', {});
+    toast(L('{0} habilidades do Remotion instaladas', result.installed));
+    loadSkills().catch(() => {});
+    await refreshVideoData();
+  } catch (error) { toast(error.message, 'err'); }
+}
+
+function videoProjectData(project, data) {
+  const live = data.studio?.project === project.id;
+  const rendering = (data.jobs || []).some((job) => job.project === project.id && job.kind === 'render' && !job.done);
+  const available = VID.comps[project.id];
+  const compositions = available || [];
+  if (available === undefined && project.ready) {
+    VID.comps[project.id] = null;
+    api('/api/videos/compositions?id=' + encodeURIComponent(project.id)).then((result) => {
+      VID.comps[project.id] = result.compositions || [];
+      if (S.view === 'videos') drawVideos();
+    }).catch((error) => {
+      VID.comps[project.id] = [];
+      VID.compErr[project.id] = error.message;
+      if (S.view === 'videos') drawVideos();
+    });
+  }
+  const chosen = VID.comp?.[project.id];
+  const composition = compositions.includes(chosen) ? chosen : compositions.includes('Video') ? 'Video' : compositions[0];
+  return {
+    id: project.id, path: project.path, compositions, composition,
+    setComposition(value) { (VID.comp ||= {})[project.id] = value; drawVideos(); },
+    actions: [
+      videoAction('chat', L('Conversa do projeto'), 'chat', () => videoChat(project)),
+      videoAction('preview', live ? L('Fechar prévia') : L('Abrir prévia'), live ? 'stop' : 'play', () => toggleVideoPreview(project, live),
+        { class: live ? 'btn' : 'btn primary', disabled: !project.ready || VID.busy }),
+    ],
+    renders: [
+      videoAction('render', L('Renderizar MP4'), 'download', () => renderVideoProject(project, composition),
+        { disabled: !project.ready || !compositions.length || rendering, title: available === null ? L('Listando as composições...') : '' }),
+      compositions.length > 1 && videoAction('all', L('Renderizar todos'), 'layers', () => renderVideoProject(project, compositions),
+        { disabled: !project.ready || rendering, title: L('Renderiza todas as composições, uma depois da outra (as miniaturas ficam de fora)') }),
+    ].filter(Boolean),
+    destructive: [videoAction('delete', L('Apagar projeto'), 'trash', () => deleteVideoProject(project), { class: 'icon-btn', iconOnly: true })],
+  };
+}
+
+async function toggleVideoPreview(project, live, restart = false) {
+  if (VID.busy) return;
+  VID.busy = true;
+  drawVideos();
+  try {
+    if (live || restart) await api('/api/videos/studio', { action: 'stop' });
+    if (!live || restart) {
+      VID.watch = null;
+      await api('/api/videos/studio', { id: project.id });
+    }
+    await refreshVideoData();
+  } catch (error) { toast(error.message, 'err'); }
+  finally { VID.busy = false; if (S.view === 'videos') drawVideos(); }
+}
+
+async function renderVideoProject(project, composition) {
+  const all = Array.isArray(composition);
+  try {
+    const result = await api(all ? '/api/videos/render-all' : '/api/videos/render',
+      all ? { id: project.id, comps: composition } : { id: project.id, comp: composition });
+    if (all) toast(L('{0} vídeo(s) na fila', result.jobs.length));
+    await refreshVideoData();
+  } catch (error) { toast(error.message, 'err'); }
+}
+
+async function deleteVideoProject(project) {
+  if (!(await confirmBox(L('Apagar o projeto "{0}" e os vídeos dele? Não dá para desfazer.', project.id), L('Apagar'), true))) return;
+  try {
+    await api('/api/videos/delete', { id: project.id });
+    VID.sel = null; VID.watch = null;
+    await refreshVideoData();
+  } catch (error) { toast(error.message, 'err'); }
+}
+function videoStageData(project, data) {
+  const studio = data.studio?.project === project.id ? data.studio : null;
+  const watch = VID.watch?.project === project.id ? VID.watch : null;
+  if (watch) {
+    const url = watch.from === 'public' ? mediaUrl(project.id, watch.file) : renderVideoUrl(project.id, watch.file);
+    return {
+      mode: 'watch', key: ['watch', project.id, watch.from, watch.file].join(':'), file: watch.file, name: watch.file.split('/').pop(),
+      url, download: url + (watch.from === 'public' ? '&dl=1' : ''),
+      media: /\.(png|jpe?g|gif|webp|svg)$/i.test(watch.file) ? 'image' : /\.(mp3|wav|m4a|aac|ogg|flac|opus)$/i.test(watch.file) ? 'audio' : 'video',
+      actions: [videoAction('close', studio ? L('Voltar à prévia') : L('Fechar'), 'x', () => { VID.watch = null; drawVideos(); }, { class: 'btn sm' })],
+    };
+  }
+  if (!studio) return {
+    mode: 'idle', key: 'idle:' + project.id, icon: svg('play'),
+    detail: L('A prévia está fechada. Abra para ver o vídeo ao vivo enquanto o modelo edita, ou escolha um vídeo no painel ao lado para assistir.'),
+    actions: [videoAction('preview', L('Abrir prévia'), 'play', () => toggleVideoPreview(project, false),
+      { class: 'btn primary', disabled: !project.ready || VID.busy })],
+  };
+  const log = (studio.log || '').trim().split('\n');
+  if (studio.error) return {
+    mode: 'error', key: 'error:' + project.id, icon: svg('alert'), title: L('A prévia não abriu.'), detail: studio.error, log: log.slice(-30).join('\n'),
+    actions: [
+      videoAction('retry', L('Tentar de novo'), 'refresh', () => toggleVideoPreview(project, true, true), { class: 'btn primary', disabled: VID.busy }),
+      videoAction('fix', L('Pedir para o agente corrigir'), 'chat', () => videoChat(project, L('A prévia do Remotion Studio não abre. Erro: {0}\n\nFim do log:\n~~~\n{1}\n~~~\nDescubra a causa (rode video_check) e corrija.', studio.error, log.slice(-40).join('\n')))),
+    ],
+  };
+  if (!studio.ready) return {
+    mode: 'loading', key: 'loading:' + project.id, icon: svg('loader', 'spin'), title: (studio.phase || L('Abrindo a prévia')) + '...',
+    detail: studio.secs ? fmtMs(studio.secs * 1000) : '', log: log.slice(-30).join('\n'),
+  };
+  const host = /^(127\.|localhost$|\[?::1\]?$)/.test(location.hostname) ? '127.0.0.1' : location.hostname;
+  return {
+    mode: 'live', key: ['live', project.id, studio.port].join(':'),
+    url: 'http://' + host + ':' + studio.port + '/',
+    detail: L('Remotion Studio na porta {0}. Atualiza sozinho quando o agente edita os arquivos.', studio.port),
+  };
+}
+
+function videoJobData(job) {
+  const percent = Math.min(100, Math.max(0, Math.round((job.progress || 0) * 100)));
+  const label = job.kind === 'captions'
+    ? job.done ? job.ok ? L('Legendas prontas: {0}', job.out) : L('As legendas falharam') : L('Gerando legendas... {0}%', percent)
+    : job.done ? job.ok ? L('Renderizado: {0}', job.out) : L('O render falhou')
+      : !job.progress && !String(job.tail || '').trim() ? L('Na fila: {0}', job.out) : L('Renderizando {0}... {1}%', job.out, percent);
+  return {
+    id: videoJobKey(job), label, class: job.done ? job.ok ? 'ok' : 'err' : '', progress: job.done ? null : percent,
+    error: job.done && !job.ok ? job.err : '', log: !job.done || (!job.ok && !job.err) ? job.tail : '',
+  };
+}
+
+function renderVideoUrl(id, file) {
+  return '/api/videos/file?id=' + encodeURIComponent(id) + '&f=' + encodeURIComponent(file);
+}
+
+function watchVideo(project, file, from) {
+  VID.watch = { project: project.id, file, from };
+  drawVideos();
+}
+
+function renderVideoItems(project) {
+  return (project.renders || []).slice(0, 30).map((item) => {
+    const url = renderVideoUrl(project.id, item.file);
+    const image = /\.(png|gif)$/i.test(item.file);
+    return {
+      path: item.file, url, image, thumb: image ? url : url + '#t=1',
+      selected: VID.watch?.project === project.id && VID.watch.file === item.file,
+      detail: fmtBytes(item.size) + ' · ' + new Date(item.mtime * 1000).toLocaleString(LOCALE, { dateStyle: 'short', timeStyle: 'short' }),
+      watch: () => watchVideo(project, item.file, 'out'),
+    };
+  });
 }
 
 /** Conversa ligada ao projeto: um projeto do studio com a pasta do vídeo, a habilidade do Remotion e a nota. */
@@ -533,73 +574,82 @@ function mediaUrl(id, file, dl) {
 
 /** Envia arquivos para public/ (direto para o disco, sem limite de tamanho), com progresso. */
 function uploadMedia(p, files) {
+  if (VID.up) return;
   const list = [...files];
   const one = (f) => new Promise((ok, fail) => {
     const x = new XMLHttpRequest();
     x.open('POST', `/api/videos/upload?id=${encodeURIComponent(p.id)}&name=${encodeURIComponent(f.name)}`);
     x.setRequestHeader('X-Studio', '1');
-    x.upload.onprogress = (e) => { if (e.lengthComputable) { VID.up = { name: f.name, pct: Math.round(e.loaded / e.total * 100) }; drawUpload(); } };
+    x.upload.onprogress = (e) => { if (e.lengthComputable) { VID.up = { project: p.id, name: f.name, pct: Math.round(e.loaded / e.total * 100) }; drawUpload(); } };
     x.onload = () => (x.status < 300 ? ok() : fail(new Error((() => { try { return JSON.parse(x.responseText).error; } catch { return 'HTTP ' + x.status; } })())));
     x.onerror = () => fail(new Error(L('Falha ao enviar {0}', f.name)));
     x.send(f);
   });
   (async () => {
     for (const f of list) {
-      VID.up = { name: f.name, pct: 0 }; drawUpload();
+      VID.up = { project: p.id, name: f.name, pct: 0 }; drawUpload();
       try { await one(f); } catch (e) { toast(e.message, 'err'); }
     }
     VID.up = null; delete VID.media[p.id];
-    if (S.view === 'videos') drawVideos(true);
+    if (S.view === 'videos') drawVideos();
   })();
 }
 function drawUpload() {
-  const el = $('#vid-up'); if (!el) return;
-  el.hidden = !VID.up;
-  if (VID.up) el.innerHTML = '', el.append(h('small.muted', null, L('Enviando {0}... {1}%', VID.up.name, VID.up.pct)), h('div.vid-bar', null, h('i', { style: { width: VID.up.pct + '%' } })));
+  if (!videosPage) return;
+  const upload = VID.up;
+  videosPage.upload = upload && videosPage.project?.id === upload.project
+    ? { text: L('Enviando {0}... {1}%', upload.name, upload.pct), percent: upload.pct } : null;
 }
 
-function mediaSection(p) {
-  const box = h('div.vid-sec.vid-media');
-  const m = VID.media[p.id];
-  if (m === undefined && p.ready) {
-    VID.media[p.id] = null;
-    api('/api/videos/media', { id: p.id }).then((r) => { VID.media[p.id] = r; if (S.view === 'videos' && VID.sel === p.id) drawVideos(true); })
-      .catch(() => { VID.media[p.id] = { files: [] }; });
+function videoMediaData(project) {
+  const media = VID.media[project.id];
+  if (media === undefined && project.ready) {
+    VID.media[project.id] = null;
+    api('/api/videos/media', { id: project.id }).then((result) => {
+      VID.media[project.id] = result;
+      if (S.view === 'videos') drawVideos();
+    }).catch(() => {
+      VID.media[project.id] = { files: [] };
+      if (S.view === 'videos') drawVideos();
+    });
   }
-  const input = h('input', { type: 'file', multiple: true, accept: 'video/*,audio/*,image/*', hidden: true, onchange: () => { if (input.files.length) uploadMedia(p, input.files); input.value = ''; } });
-  const model = h('select.select.sm', { title: L('Modelo de fala do Whisper') }, (m?.whisperModels || ['base', 'small', 'medium', 'large-v3-turbo']).map((x) => h('option', { value: x }, WHISPER_LABEL[x] + (m?.models?.includes(x) ? ' ✓' : ''))));
-  model.value = S.settings.whisperModel || 'small';
-  model.addEventListener('change', () => { S.settings.whisperModel = model.value; store.set('settings', S.settings); });
-  const lang = h('select.select.sm', { title: L('Idioma da fala') }, [['', L('detectar idioma')], ['pt', 'português'], ['en', 'english'], ['es', 'español']].map(([v, t]) => h('option', { value: v }, t)));
-  lang.value = S.settings.whisperLang ?? 'pt';
-  lang.addEventListener('change', () => { S.settings.whisperLang = lang.value; store.set('settings', S.settings); });
-  const busy = (VID.data?.jobs || []).some((j) => j.kind === 'captions' && !j.done);
-  box.append(h('div.vid-sec-head', null, h('h3.sec-title', { title: L('Vídeos, áudios e imagens em public/ para o vídeo usar. O modelo pode olhar os quadros e gerar legendas.') }, L('Mídia')),
-    h('span.spacer'), h('button.btn.sm', { type: 'button', disabled: !p.ready, onclick: () => input.click() }, ic('plus'), L('Adicionar')), input));
-  box.append(h('div#vid-up', { hidden: !VID.up }));
-  setTimeout(drawUpload);
-  if (m?.files?.length) {
-    box.append(h('div.vid-media-opts', null, h('small.muted', null, L('Legendas:')), model, lang,
-      m.whisperInstalled ? null : h('small.muted', null, L('na primeira vez baixa o Whisper e o modelo escolhido'))));
-    box.append(h('div.vid-media-list', null, m.files.map((f) => {
-      const av = f.kind === 'video' || f.kind === 'audio';
-      const thumb = f.kind === 'image' ? h('img', { src: mediaUrl(p.id, f.file), alt: '', loading: 'lazy' })
-        : f.kind === 'video' ? h('video', { src: mediaUrl(p.id, f.file) + '#t=1', preload: 'metadata', muted: true })
-        : h('span.vm-ico', { html: svg(f.kind === 'audio' ? 'mic' : 'file') });
-      const on = VID.watch?.project === p.id && VID.watch.file === f.file;
-      return h('div.vid-media-item' + (on ? '.on' : ''), null, h('div.vm-thumb', { title: L('Assistir no palco'), onclick: () => { VID.watch = { project: p.id, file: f.file, from: 'public' }; drawVideos(true); } }, thumb),
-        h('div.vm-main', null, h('b', { title: f.file }, f.file.replace(/^public\//, '')),
-          h('small.muted', null, [fmtBytes(f.size), f.duration ? fmtDur(f.duration) : ''].filter(Boolean).join(' · '))),
-        h('div.vm-acts', null,
-        f.captions ? h('a.tag.ok', { href: mediaUrl(p.id, f.captions.replace(/\.json$/, '.srt'), true), title: L('Baixar as legendas (.srt)') }, L('legendas')) : null,
-        f.captions ? h('button.icon-btn.sm', { type: 'button', title: L('Corrigir a legenda'), 'aria-label': L('Corrigir a legenda'), html: svg('edit'), onclick: () => editCaptions(p, f.file) }) : null,
-        av ? h('button.btn.sm', { type: 'button', disabled: busy, title: L('Transcrever a fala com o Whisper (no seu PC)'), onclick: async () => {
-          try { await api('/api/videos/captions', { id: p.id, file: f.file, model: model.value, lang: lang.value }); await loadVideos(); drawVideos(true); pollVideos(); }
-          catch (e) { toast(e.message, 'err'); }
-        } }, ic('captions'), f.captions ? L('Refazer legendas') : L('Gerar legendas')) : null));
-    })));
-  } else if (m) box.append(h('div.muted.small', null, L('Nada em public/ ainda. Adicione gravações, músicas, logos ou fotos que o vídeo deve usar.')));
-  return box;
+  const active = (VID.data?.jobs || []).some((job) => job.kind === 'captions' && !job.done);
+  const model = S.settings.whisperModel || 'small';
+  const language = S.settings.whisperLang ?? 'pt';
+  function set(key, value) {
+    S.settings[key] = value;
+    store.set('settings', S.settings);
+    drawVideos();
+  }
+  return {
+    ready: project.ready, loaded: !!media, whisperInstalled: !!media?.whisperInstalled, model, language,
+    models: (media?.whisperModels || ['base', 'small', 'medium', 'large-v3-turbo']).map((id) =>
+      [id, (WHISPER_LABEL[id] || id) + (media?.models?.includes(id) ? ' ✓' : '')]),
+    setModel: (value) => set('whisperModel', value), setLanguage: (value) => set('whisperLang', value),
+    add: (files) => uploadMedia(project, files),
+    items: (media?.files || []).map((item) => ({
+      path: item.file, name: item.file.replace(/^public\//, ''), kind: item.kind,
+      src: mediaUrl(project.id, item.file) + (item.kind === 'video' ? '#t=1' : ''),
+      icon: svg(item.kind === 'audio' ? 'mic' : 'file'),
+      selected: VID.watch?.project === project.id && VID.watch.file === item.file,
+      detail: [fmtBytes(item.size), item.duration ? fmtDur(item.duration) : ''].filter(Boolean).join(' · '),
+      watch: () => watchVideo(project, item.file, 'public'),
+      captions: item.captions ? mediaUrl(project.id, item.captions.replace(/\.json$/, '.srt'), true) : '',
+      actions: [
+        item.captions && videoAction('edit', L('Corrigir a legenda'), 'edit', () => editCaptions(project, item.file),
+          { class: 'icon-btn sm', iconOnly: true }),
+        ['video', 'audio'].includes(item.kind) && videoAction('captions', item.captions ? L('Refazer legendas') : L('Gerar legendas'), 'captions',
+          () => generateProjectCaptions(project.id, item.file, model, language), {
+            disabled: active, class: 'btn sm', title: L('Transcrever a fala com o Whisper (no seu PC)'),
+          }),
+      ].filter(Boolean),
+    })),
+  };
+}
+
+async function generateProjectCaptions(id, file, model, language) {
+  try { await api('/api/videos/captions', { id, file, model, lang: language }); await refreshVideoData(); }
+  catch (error) { toast(error.message, 'err'); }
 }
 
 /* ------------------------------------------------------------ ferramentas: video_look e video_captions */
@@ -857,7 +907,7 @@ async function editCaptions(p, file) {
       const ta = h('textarea.input.cap-text' + (x.text !== x.orig ? '.changed' : ''), { rows: 1, value: x.text });
       ta.addEventListener('input', () => { x.text = ta.value; ta.classList.toggle('changed', x.text.trim() !== x.orig.trim()); upd(); });
       const play = h('button.icon-btn.sm', { type: 'button', title: L('Ouvir este trecho no palco'), 'aria-label': L('Ouvir'), html: svg('play'), onclick: () => {
-        VID.watch = { project: p.id, file, from: 'public' }; drawVideos(true);
+        VID.watch = { project: p.id, file, from: 'public' }; drawVideos();
         setTimeout(() => { const v = $('.vid-stage-media video, .vid-stage-media audio'); if (v) { v.currentTime = x.from; v.play().catch(() => {}); } }, 150);
       } });
       list.append(h('div.cap-row', null, h('code.cap-time', null, fmtDur(x.from)), ta, play));
@@ -881,13 +931,4 @@ async function editCaptions(p, file) {
     foot: [count, h('span.spacer'), h('button.btn', { type: 'button', onclick: () => m.close() }, L('Cancelar')), save],
   });
   draw();
-}
-
-/** Prévia subindo: atualiza só a fase, o tempo e o log (sem redesenhar o palco). */
-function studioProgress() {
-  const sd = VID.data?.studio;
-  if (!sd || sd.ready || sd.error) return;
-  const ph = $('#vid-start-phase'); if (ph) ph.textContent = (sd.phase || L('Abrindo a prévia')) + '...';
-  const sc = $('#vid-start-secs'); if (sc) sc.textContent = sd.secs ? fmtMs(sd.secs * 1000) : '';
-  const lg = $('#vid-start-log'); if (lg) lg.textContent = (sd.log || '').trim().split('\n').slice(-30).join('\n');
 }

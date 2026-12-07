@@ -38,6 +38,7 @@ import CoordinationBoard from './CoordinationBoard.vue';
 import ServerPage from './ServerPage.vue';
 import BotsPage from './BotsPage.vue';
 import BotTemplates from './BotTemplates.vue';
+import VideosPage from './VideosPage.vue';
 import './chat.css';
 
 export function mountChatHeader(element, { title, ...props }) {
@@ -225,6 +226,15 @@ export function mountServerPage(element, props) {
 export function mountBotsPage(element, props) {
   const state = shallowReactive({ actions: [], notices: [], bots: [], selected: null, templates: null, quietFrom: '', quietTo: '' });
   createApp(BotsPage, { ...props, state }).mount(element);
+  return state;
+}
+
+export function mountVideosPage(element, props) {
+  const state = shallowReactive({
+    projects: [], creating: [], warnings: [], jobs: [], renders: [], project: null, stage: null, media: null,
+    upload: null, loading: false, hasNode: false, newOpen: false,
+  });
+  createApp(VideosPage, { ...props, state }).mount(element);
   return state;
 }
 

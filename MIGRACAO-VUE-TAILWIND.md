@@ -41,14 +41,18 @@
 
 - [x] Servidor, com catálogo de motores e modelos, downloads, log incremental, limite NIM e formulário de configuração.
 
-## Próximo lote
+## Lote integrado no PR #74
 
 - [x] Tela de Robôs, com modelos, seleção, arraste, pedidos, resultados, histórico e caderno.
+
+## Lote de Vídeos
+
+- [x] Tela de Vídeos, com projetos, renderização, prévia, mídia e legendas.
+- [x] Validação da prévia durante a renderização e da preservação do rascunho entre atualizações.
 
 ## Pendências das demais telas
 
 - [ ] Conteúdo dos formulários de Configurações.
-- [ ] Vídeos.
 - [ ] Migrar o conteúdo dos diálogos de edição que ainda usam campos antigos.
 
 ## Fechamento
