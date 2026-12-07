@@ -27,16 +27,20 @@
 - [x] Galeria de Artefatos, Personalidades, Habilidades, Conectores, Agenda e Publicação.
 - [x] Navegação e busca de Configurações, incluindo o seletor móvel.
 
-## Próximo lote
+## Lote integrado no PR #71
 
 - [x] Catálogo e gerenciamento de Plugins e lojas, incluindo filtros e detalhes.
 - [x] Utilitários, níveis dos programas, apps opcionais, regras de pastas e histórico de execuções.
+
+## Próximo lote
+
+- [x] Processos em quadro e lista, com atualização de cartões e detalhes preservados.
+- [x] Coordenação e metas, com painel da equipe reaproveitado na conversa.
 
 ## Pendências das demais telas
 
 - [ ] Conteúdo dos formulários de Configurações e Servidor.
 - [ ] Robôs e Vídeos.
-- [ ] Processos e Coordenação.
 - [ ] Migrar o conteúdo dos diálogos de edição que ainda usam campos antigos.
 
 ## Fechamento

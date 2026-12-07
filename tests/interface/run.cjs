@@ -25,6 +25,7 @@ function testBackend() {
     artifacts: [],
     publication: [],
     plugins: [],
+    processJobs: [],
     workspaceDirectories: null,
     notebookCards: [],
     browserCloses: 0,
@@ -50,6 +51,7 @@ function testBackend() {
           this.connectors.find((server) => server.name === request.name).hidden = request.hidden;
           return { servers: this.connectors };
         case '/api/plugins': return { plugins: this.plugins, markets: [], commands: [], agents: [], events: {} };
+        case '/api/jobs': return { jobs: this.processJobs, executor: true };
         case '/api/bins': return { dir: 'C:/teste/bin', items: [{ id: 'ripgrep', name: 'ripgrep', cmd: 'rg', repo: 'BurntSushi/ripgrep', source: 'studio', version: '14.1.1' }] };
         case '/api/arrumar': return { rules: [{ id: 'prints', name: 'Organizar capturas', src: 'C:/Capturas', dest: 'Guardadas' }], runs: [] };
         case '/api/context': return { text: '' };
@@ -1526,6 +1528,37 @@ async function run() {
     await cacheOption.locator('xpath=../..').tap();
     assert.deepEqual(errors, []);
     console.log('Artefatos, Personalidades, Habilidades, Conectores, Agenda, Configurações, Publicação, Plugins e Utilitários em Vue: ok.');
+
+    backend.processJobs = [{ id: 'teste', conv: 'processo-teste', title: 'Tarefa de revisão', state: 'running', created: Date.now(), progress: 'Preparando' }];
+    await page.evaluate(() => setView('procs'));
+    const processes = page.locator('#view-procs .page[data-v-app]');
+    await processes.locator('.kb-card').getByText('Tarefa de revisão', { exact: true }).waitFor();
+    await processes.getByRole('button', { name: 'Lista', exact: true }).tap();
+    const process = processes.locator('.proc-row').filter({ hasText: 'Tarefa de revisão' });
+    await process.getByText(/Preparando/).waitFor();
+    await process.evaluate((row) => { window.processRow = row; });
+    backend.processJobs[0].progress = 'Conferindo dados';
+    await page.evaluate(() => renderProcsPage());
+    await process.getByText(/Conferindo dados/).waitFor();
+    assert(await process.evaluate((row) => row === window.processRow));
+
+    await page.evaluate(() => {
+      const conv = newConv();
+      conv.title = 'Equipe de teste';
+      conv.coord = { text: 'Revisar entregas', status: 'active', at: Date.now(),
+        tasks: [{ id: 'E1', title: 'Conferir arquivo', role: 'revisar', status: 'fila' }] };
+      S.coordSel = conv.id;
+      setView('coord');
+    });
+    const coordination = page.locator('#view-coord .page[data-v-app]');
+    const task = coordination.locator('.cv-card').filter({ hasText: 'Conferir arquivo' });
+    await task.waitFor();
+    await page.evaluate(() => { cur().coord.tasks[0].status = 'feita'; renderCoordPage(); });
+    await coordination.locator('.cv-col.c-done .cv-card').getByText('Conferir arquivo', { exact: true }).waitFor();
+    await page.evaluate(() => { setView('chat'); setCoordChatView(true); });
+    await page.locator('#coord-view .cv-col.c-done .cv-card').getByText('Conferir arquivo', { exact: true }).waitFor();
+    assert.deepEqual(errors, []);
+    console.log('Processos e Coordenação em Vue: quadro, lista, atualização de cartões e painel no chat: ok.');
   } finally { await browser.close(); }
 }
 

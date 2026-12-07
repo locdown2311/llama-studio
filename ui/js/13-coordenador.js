@@ -375,132 +375,128 @@ function coordLastWord(conv) {
 
 function drawCoordView(conv = cur(), box = $('#coord-view')) {
   if (!box || !conv?.coord || box.hidden) return;
+  window.StudioChat.renderCoordinationBoard(box, coordinationData(conv));
+}
+
+function coordinationAction(id, label, icon, run, extra) {
+  return { id, label, icon: svg(icon), run, ...extra };
+}
+
+function coordinationData(conv) {
   const co = conv.coord;
   const tasks = co.tasks || [];
   const subs = coordSubs(conv);
-  const n = (st) => tasks.filter((t) => st.includes(t.status)).length;
-  const done = n(['feita']), bad = n(['reprovada', 'falhou', 'bloqueada', 'cancelada']), runN = n(['rodando']);
+  const done = tasks.filter((task) => task.status === 'feita').length;
+  const badStates = ['reprovada', 'falhou', 'bloqueada', 'cancelada'];
+  const bad = tasks.filter((task) => badStates.includes(task.status)).length;
+  const runningCount = tasks.filter((task) => task.status === 'rodando').length;
   const live = running(conv) || !!conv.bg;
-  const apis = new Set(); for (const ss of subs.values()) for (const s of ss) if (s.status === 'running' && s.runOn?.api) apis.add(s.runOn.api);
-  const [pk, ptext] = coordPhase(conv);
+  const apis = new Set([...subs.values()].flat().filter((step) => step.status === 'running' && step.runOn?.api).map((step) => step.runOn.api));
+  const [phase, text] = coordPhase(conv);
   const word = coordLastWord(conv);
-  const g = conv.goal;
-
-  // faixa do coordenador: o que ele está fazendo, a última decisão e o parar (substitui as barras de baixo)
-  const strip = h('div.cv-boss.p-' + pk, null,
-    h('span.cv-ico', { html: svg(live && pk !== 'idle' ? 'loader' : 'users', live && pk !== 'idle' ? 'spin' : '') }),
-    h('div.cv-boss-main', null,
-      h('div', null, h('b', null, L('Coordenador')), ' · ', h('span', null, ptext), g ? h('span.muted', null, ' · ' + L('rodada {0}', (g.round || 0) + 1)) : null),
-      word ? h('div.cv-boss-word', { title: word }, word) : null),
-    h('span.spacer'),
-    co.status === 'active' && g?.status === 'active' ? h('button.btn.sm', { type: 'button', onclick: (e) => goalStopBtn(conv, e.currentTarget) }, ic('stop'), L('Parar')) : null);
-
-  const head = h('div.cv-head', null,
-    h('div.cv-title', null, h('span.cv-ico', { html: svg('layers') }), h('b', { title: co.text }, co.text || conv.title)),
-    h('div.cv-bar', null, h('i', { style: { width: (tasks.length ? Math.round(done * 100 / tasks.length) : 0) + '%' } })),
-    h('div.cv-stats', null,
-      h('span', null, L('{0} de {1} feitas', done, tasks.length)),
-      runN ? h('span.run', null, L('{0} rodando', runN)) : null,
-      bad ? h('span.bad', null, L('{0} com problema', bad)) : null,
-      apis.size ? h('span', null, L('APIs: {0}', [...apis].join(', '))) : null,
-      co.isolate ? h('span', { title: L('Cada implementação trabalha numa cópia própria do repositório (git worktree)') }, L('cópias isoladas')) : null,
-      h('span.spacer'),
-      h('span.muted', null, coordDur((co.endedAt || Date.now()) - co.at))),
-    strip);
-
-  if (!tasks.length) {
-    box.replaceChildren(head, coordMailBox(conv));
-    return;
-  }
-
-  const cols = [
+  const goal = conv.goal;
+  const stats = [
+    { id: 'done', text: L('{0} de {1} feitas', done, tasks.length) },
+    runningCount && { id: 'running', class: 'run', text: L('{0} rodando', runningCount) },
+    bad && { id: 'problems', class: 'bad', text: L('{0} com problema', bad) },
+    apis.size && { id: 'apis', text: L('APIs: {0}', [...apis].join(', ')) },
+    co.isolate && { id: 'isolate', text: L('cópias isoladas'), title: L('Cada implementação trabalha numa cópia própria do repositório (git worktree)') },
+  ].filter(Boolean);
+  const columns = tasks.length ? [
     ['fila', L('Na fila'), ['fila']],
     ['run', L('Trabalhando'), ['rodando']],
     ['done', L('Feitas'), ['feita']],
-    ['bad', L('Com problema'), ['reprovada', 'falhou', 'bloqueada', 'cancelada']],
-  ].filter(([k, , st]) => k !== 'bad' || tasks.some((t) => st.includes(t.status))); // coluna de problema só quando há
-  const depLabel = (t) => (t.deps || []).map((d) => { const x = coordFind(conv, d); return x?.status === 'feita' ? null : `${d} (${L(COORD_STATUS[x?.status] || 'na fila')})`; }).filter(Boolean);
-  const card = (t, compact) => {
-    const ss = subs.get(t.id) || [];
-    const s = ss.filter((x) => x.status === 'running').at(-1) || ss.at(-1);
-    const steps = s?._sub || s?.sub || [];
-    const now = t.status === 'rodando' && s?.status === 'running';
-    const reviews = ss.filter((x) => x.kind === L('Revisão') && x.status !== 'running');
-    const rej = t.role === 'implementar' && (t.tries || 0) > 1;
-    const waits = t.status === 'fila' ? depLabel(t) : [];
-    const acts = coordCardActs(conv, t);
-    if (compact) return h('div.cv-card.compact.r-' + t.role, { onclick: () => coordTaskModal(conv, t) },
-      h('div.cv-top', null, h('span.cv-id', null, t.id), h('b', { title: t.title }, t.title),
-        t.role === 'implementar' && reviews.length ? h('span.cv-okmark', { html: svg('check'), title: L('revisado por {0}', reviews.at(-1).runOn?.api || '') }) : null,
-        t.shots?.length ? h('span.cv-okmark', { html: svg('image' in ICONS ? 'image' : 'eye' in ICONS ? 'eye' : 'file'), title: L('{0} captura(s) de evidência', t.shots.length) }) : null,
-        s?.t0 ? h('span.muted.cv-dur', null, coordDur((s.t1 || Date.now()) - (ss[0]?.t0 || s.t0))) : null), acts);
-    return h('div.cv-card.r-' + t.role + (now ? '.live' : '') + '.s-' + t.status, { onclick: () => coordTaskModal(conv, t) },
-      h('div.cv-top', null, h('span.cv-id', null, t.id), h('b', { title: t.title }, t.title)),
-      h('div.cv-meta', null,
-        h('span.cv-role', null, L({ pesquisar: 'pesquisa', implementar: 'implementa', testar: 'testa', revisar: 'revisa' }[t.role])),
-        now && s.kind ? h('span.cv-kind', null, s.kind) : null,
-        s?.runOn?.api ? h('span.cv-api', { title: teamBy(s) }, s.runOn.api) : null,
-        now && s.steps ? h('span', null, L('passo {0}', s.steps)) : null,
-        s?.t0 ? h('span', null, coordDur((now ? Date.now() : s.t1 || Date.now()) - s.t0)) : null),
-      now ? h('div.cv-log', null, ...steps.slice(-3).map((x, i, a) => h('div.cv-step' + (i === a.length - 1 ? '.cur' : ''), null,
-        h('span', { html: svg(x.status === 'running' ? 'loader' : x.status === 'error' ? 'alert' : 'check', x.status === 'running' ? 'spin' : '') }),
-        h('span', null, (x.name || '') + (x.summary ? ' · ' + x.summary : '')))),
-        !steps.length ? h('div.cv-step.cur', null, h('span', { html: svg('loader', 'spin') }), h('span', null, s.doing || L('pensando'))) : null) : null,
-      t.status === 'fila' ? h('div.cv-sub', null, waits.length ? L('esperando {0}', waits.join(', ')) : coordQueueWhy(conv, t)) : null,
-      now && t.wt ? h('div.cv-sub', null, L('numa cópia própria do repositório')) : null,
-      t.files?.length ? h('div.kb-files', null, t.files.slice(0, 3).map((f) => h('span.kb-file', null, basename(f))), t.files.length > 3 ? h('span.kb-file', null, '+' + (t.files.length - 3)) : null) : null,
-      t.status === 'feita' && t.role === 'implementar' && reviews.length ? h('div.cv-rev.ok', null, h('span', { html: svg('check') }), L('revisado por {0}', reviews.at(-1).runOn?.api || '') + (rej ? ' · ' + L('após correção') : '')) : null,
-      t.why && t.status !== 'feita' ? h('div.cv-rev.bad', null, h('span', { html: svg('alert') }), t.why) : null,
-      t.shots?.length ? coordShots(conv, t, 3) : null,
-      t.area ? h('div.cv-sub', null, L('área: {0}', t.area)) : null,
-      acts);
+    ['bad', L('Com problema'), badStates],
+  ].filter(([id]) => id !== 'bad' || bad).map(([id, title, states]) => ({
+    id, title, tasks: tasks.filter((task) => states.includes(task.status)).map((task) => coordinationTask(conv, task, subs.get(task.id) || [], id === 'done')),
+  })) : [];
+  const busy = live && phase !== 'idle';
+  return {
+    id: conv.id, title: co.text || conv.title, icon: svg('layers'), stats,
+    duration: coordDur((co.endedAt || Date.now()) - co.at),
+    progress: (tasks.length ? Math.round(done * 100 / tasks.length) : 0) + '%',
+    boss: {
+      phase, text, word, title: L('Coordenador'), icon: svg(busy ? 'loader' : 'users', busy ? 'spin' : ''),
+      round: goal ? L('rodada {0}', (goal.round || 0) + 1) : '',
+      actions: co.status === 'active' && goal?.status === 'active'
+        ? [coordinationAction('stop', L('Parar'), 'stop', (button) => goalStopBtn(conv, button))] : [],
+    },
+    columns, layout: columns.map(({ id }) => id === 'done' ? 'minmax(0, .8fr)' : 'minmax(0, 1fr)').join(' '),
+    result: tasks.length ? coordinationResult(conv) : null, mail: coordinationMail(conv),
   };
-  const grid = h('div.cv-cols', { style: { gridTemplateColumns: cols.map(([k]) => k === 'done' ? 'minmax(0, .8fr)' : 'minmax(0, 1fr)').join(' ') } }, ...cols.map(([k, title, st]) => {
-    const list = tasks.filter((t) => st.includes(t.status));
-    return h('div.cv-col.c-' + k, null, h('h3', null, title, h('span.proc-n', null, String(list.length))), ...list.map((t) => card(t, k === 'done')));
-  }));
-  box.replaceChildren(...[head, coordEndCard(conv), grid, coordMailBox(conv)].filter(Boolean));
 }
 
-/** Recados: cartões com quem mandou (cor do papel), para quem e quando; duas linhas, clique abre e continua aberto
-    (o painel redesenha a cada segundo, então o "aberto" fica guardado aqui). Os seus em destaque. */
-const COORD_MAIL_OPEN = new Set();
-function coordMailBox(conv) {
-  const co = conv.coord;
-  const mail = (co.mail || []).filter((x) => !(x.from === 'usuario' && x.to === 'coordenador')).slice(-15).reverse();
-  if (!mail.length && co.status !== 'active') return h('span');
-  const task = (id) => coordFind(conv, String(id).replace(/-rev$/, ''));
-  const name = (id) => { if (id === 'usuario') return L('você'); if (id === 'todos') return L('todos'); if (id === 'coordenador') return L('coordenador'); const t = task(id); return t ? t.title : id; };
-  const bubble = (x) => {
-    const k = x.at + '|' + x.from + '|' + x.to;
-    const me = x.from === 'usuario';
-    const t = task(x.from);
-    const long = String(x.text).length > 160 || String(x.text).split('\n').length > 2;
-    const el = h('div.cv-msg' + (me ? '.me' : '') + (COORD_MAIL_OPEN.has(k) ? '.open' : '') + (long ? '.long' : ''), {
-      onclick: () => { if (!long) return; if (COORD_MAIL_OPEN.has(k)) COORD_MAIL_OPEN.delete(k); else COORD_MAIL_OPEN.add(k); el.classList.toggle('open', COORD_MAIL_OPEN.has(k)); const mo = el.querySelector('.cv-more'); if (mo) mo.textContent = COORD_MAIL_OPEN.has(k) ? L('mostrar menos') : L('mostrar mais'); },
-    },
-      h('span.cv-av' + (t ? '.r-' + t.role : ''), { title: me ? L('você') : x.from }, me ? L('eu') : String(x.from).replace(/-rev$/, '')),
-      h('div.cv-bub', null,
-        h('div.cv-msg-head', null,
-          h('b.cv-who', { title: name(x.from) }, me ? L('você') : `${name(x.from)}${/-rev$/.test(x.from) ? ' · ' + L('revisão') : ''}`),
-          h('span.cv-to', null, h('span', null, '→'), x.to === 'todos' ? L('todos') : x.to === 'coordenador' ? L('coordenador') : `${x.to} · ${name(x.to)}`),
-          h('span.spacer'),
-          h('span.cv-when', null, fmtStamp(x.at))),
-        h('div.cv-msg-text', null, x.text),
-        long ? h('span.cv-more', null, COORD_MAIL_OPEN.has(k) ? L('mostrar menos') : L('mostrar mais')) : null));
-    return el;
+function coordinationTask(conv, task, subs, compact) {
+  const step = subs.filter((item) => item.status === 'running').at(-1) || subs.at(-1);
+  const now = task.status === 'rodando' && step?.status === 'running';
+  const reviews = subs.filter((item) => item.kind === L('Revisão') && item.status !== 'running');
+  const reviewed = task.role === 'implementar' && reviews.length ? L('revisado por {0}', reviews.at(-1).runOn?.api || '') : '';
+  const duration = step?.t0 ? coordDur((now ? Date.now() : step.t1 || Date.now()) - (compact ? subs[0]?.t0 || step.t0 : step.t0)) : '';
+  const waits = (task.deps || []).map((id) => {
+    const dependency = coordFind(conv, id);
+    return dependency?.status === 'feita' ? null : id + ' (' + L(COORD_STATUS[dependency?.status] || 'na fila') + ')';
+  }).filter(Boolean);
+  const meta = [
+    { id: 'role', class: 'cv-role', label: L({ pesquisar: 'pesquisa', implementar: 'implementa', testar: 'testa', revisar: 'revisa' }[task.role]) },
+    now && step.kind && { id: 'kind', class: 'cv-kind', label: step.kind },
+    step?.runOn?.api && { id: 'api', class: 'cv-api', title: teamBy(step), label: step.runOn.api },
+    now && step.steps && { id: 'steps', label: L('passo {0}', step.steps) },
+    duration && { id: 'duration', label: duration },
+  ].filter(Boolean);
+  const logs = now ? (step._sub || step.sub || []).slice(-3) : [];
+  const steps = now ? logs.length ? logs.map((item, index) => ({
+    id: item.id || index, current: index === logs.length - 1,
+    icon: svg(item.status === 'running' ? 'loader' : item.status === 'error' ? 'alert' : 'check', item.status === 'running' ? 'spin' : ''),
+    text: [item.name, item.summary].filter(Boolean).join(' · '),
+  })) : [{ id: 'current', current: true, icon: svg('loader', 'spin'), text: step.doing || L('pensando') }] : [];
+  return {
+    id: task.id, title: task.title, status: task.status, role: task.role, live: now, compact, duration, meta, steps,
+    files: (task.files || []).map(basename), shots: !compact && task.shots?.length ? coordinationShots(conv, task, 3) : [],
+    notes: [
+      task.status === 'fila' && { id: 'queue', label: waits.length ? L('esperando {0}', waits.join(', ')) : coordQueueWhy(conv, task) },
+      now && task.wt && { id: 'copy', label: L('numa cópia própria do repositório') },
+      task.area && { id: 'area', label: L('área: {0}', task.area) },
+    ].filter(Boolean),
+    marks: [
+      reviewed && { title: reviewed, icon: svg('check') },
+      task.shots?.length && { title: L('{0} captura(s) de evidência', task.shots.length), icon: svg('image' in ICONS ? 'image' : 'file') },
+    ].filter(Boolean),
+    review: task.status === 'feita' && reviewed ? { class: 'ok', icon: svg('check'), text: reviewed + ((task.tries || 0) > 1 ? ' · ' + L('após correção') : '') }
+      : task.why && task.status !== 'feita' ? { class: 'bad', icon: svg('alert'), text: task.why } : null,
+    actions: coordinationTaskActions(conv, task), open: () => coordTaskModal(conv, task),
   };
-  return h('div.cv-mail', null, h('h3', null, L('Recados da equipe'), h('span.proc-n', null, String(mail.length))),
-    ...(mail.length ? mail.map(bubble)
-      : [h('p.muted.small', { style: { margin: 0 } }, L('Nenhum recado até agora. O que você escrever na caixa de mensagem enquanto a equipe trabalha chega a todos.'))]));
+}
+
+function coordinationMail(conv) {
+  const co = conv.coord;
+  const mail = (co.mail || []).filter((item) => !(item.from === 'usuario' && item.to === 'coordenador')).slice(-15).reverse();
+  if (!mail.length && co.status !== 'active') return null;
+  const task = (id) => coordFind(conv, String(id).replace(/-rev$/, ''));
+  const name = (id) => ({ usuario: L('você'), todos: L('todos'), coordenador: L('coordenador') })[id] || task(id)?.title || id;
+  return {
+    title: L('Recados da equipe'), more: L('mostrar mais'), less: L('mostrar menos'),
+    empty: L('Nenhum recado até agora. O que você escrever na caixa de mensagem enquanto a equipe trabalha chega a todos.'),
+    items: mail.map((item) => {
+      const from = task(item.from);
+      const me = item.from === 'usuario';
+      const text = String(item.text || '');
+      return {
+        id: [item.at, item.from, item.to, text].join('|'), me, role: from ? 'r-' + from.role : '',
+        long: text.length > 160 || text.split('\n').length > 2, text,
+        initial: me ? L('eu') : String(item.from).replace(/-rev$/, ''),
+        from: name(item.from) + (/-rev$/.test(item.from) ? ' · ' + L('revisão') : ''),
+        to: ['todos', 'coordenador'].includes(item.to) ? name(item.to) : item.to + ' · ' + name(item.to), when: fmtStamp(item.at),
+      };
+    }),
+  };
 }
 
 /* ---- ações nos cartões ----
    Na fila: passar na frente, editar o pedido, cancelar. Trabalhando: recado só para ele, cancelar.
    Com problema ou feita: refazer. Em segundo plano, a ação vai pelo canal das permissões até o executor. */
-function coordCardActs(conv, t) {
-  if (conv.coord?.status !== 'active') return null;
-  const b = (icon, title, fn) => h('button.icon-btn.sm', { type: 'button', title, onclick: (e) => { e.stopPropagation(); fn(); } }, ic(icon));
+function coordinationTaskActions(conv, t) {
+  if (conv.coord?.status !== 'active') return [];
+  const b = (icon, title, fn) => coordinationAction(title, title, icon, fn, { iconOnly: true, class: 'icon-btn sm' });
   const list = [];
   if (t.status === 'fila') {
     list.push(b('arrow-up' in ICONS ? 'arrow-up' : 'up', L('Passar na frente'), () => coordAct(conv, { act: 'front', task: t.id })));
@@ -510,7 +506,14 @@ function coordCardActs(conv, t) {
     list.push(b('chat', L('Recado só para este trabalhador'), () => coordMsgDialog(conv, t)));
     list.push(b('stop', L('Cancelar'), () => coordAct(conv, { act: 'cancel', task: t.id })));
   } else list.push(b('refresh' in ICONS ? 'refresh' : 'undo', L('Refazer'), () => coordAct(conv, { act: 'redo', task: t.id })));
-  return h('div.cv-acts', null, ...list);
+  return list;
+}
+
+function coordCardActs(conv, task) {
+  const actions = coordinationTaskActions(conv, task);
+  return actions.length ? h('div.cv-acts', null, ...actions.map((action) => h('button.icon-btn.sm', {
+    type: 'button', title: action.label, 'aria-label': action.label, html: action.icon, onclick: action.run,
+  }))) : null;
 }
 
 function coordAct(conv, x) {
@@ -852,40 +855,51 @@ async function coordShowDiff(conv) {
   modal({ title: L('Mudanças esperando você'), wide: true, body: h('div.md', { html: md(parts.join('\n\n')) }) });
 }
 
-function coordEndCard(conv) {
+function coordinationResult(conv) {
   const co = conv.coord;
   const tasks = co.tasks || [];
-  const g = conv.goal;
+  const goal = conv.goal;
   const ended = co.status !== 'active';
-  const pend = tasks.filter((t) => t.pending);
-  const idle = !running(conv) && !conv.bg && tasks.length && !tasks.some((t) => ['fila', 'rodando'].includes(t.status));
-  if (!ended && !pend.length && !idle) return null;
-  const done = tasks.filter((t) => t.status === 'feita');
-  const bad = tasks.filter((t) => ['reprovada', 'falhou', 'bloqueada', 'cancelada'].includes(t.status));
-  const files = [...new Set(tasks.flatMap((t) => t.merged || []))];
-  const pfiles = [...new Set(pend.flatMap((t) => t.pending.files))];
-  const st = g?.status;
-  const title = !ended ? L('Rodada terminada') : st === 'done' ? L('Coordenação concluída') : st === 'stuck' ? L('Parou sem avanço') : st === 'limit' ? L('Chegou ao limite de rodadas') : st === 'review' ? L('Terminou: confira o resultado') : L('Coordenação parada');
-  const ok = ended && st === 'done' && !bad.length;
+  const pending = tasks.filter((task) => task.pending);
+  const idle = !running(conv) && !conv.bg && tasks.length && !tasks.some((task) => ['fila', 'rodando'].includes(task.status));
+  if (!ended && !pending.length && !idle) return null;
+  const done = tasks.filter((task) => task.status === 'feita');
+  const bad = tasks.filter((task) => ['reprovada', 'falhou', 'bloqueada', 'cancelada'].includes(task.status));
+  const files = (paths) => [...new Set(paths)].map((path) => ({ path, name: basename(path) }));
+  const changed = files(tasks.flatMap((task) => task.merged || []));
+  const queuedFiles = files(pending.flatMap((task) => task.pending.files));
+  const status = goal?.status;
+  const title = ended ? ({
+    done: L('Coordenação concluída'), stuck: L('Parou sem avanço'), limit: L('Chegou ao limite de rodadas'),
+    review: L('Terminou: confira o resultado'),
+  })[status] || L('Coordenação parada') : L('Rodada terminada');
+  const good = ended && status === 'done' && !bad.length;
+  const warn = !!bad.length || (ended && status !== 'done');
   const word = coordLastWord(conv);
   const busy = COORD_APPLYING.has(conv.id);
-  return h('div.cv-end' + (ok ? '.ok' : bad.length || (ended && st !== 'done') ? '.warn' : ''), null,
-    h('div.cv-end-head', null,
-      h('span.cv-ico', { html: svg(ok ? 'check' : bad.length || (ended && st !== 'done') ? 'alert' : 'flag' in ICONS ? 'flag' : 'check') }),
-      h('b', null, title),
-      h('span.muted', null, [L('{0} feitas', done.length), bad.length ? L('{0} com problema', bad.length) : '', g?.round ? L('{0} rodadas', g.round + 1) : '', coordDur((co.endedAt || Date.now()) - co.at)].filter(Boolean).join(' · '))),
-    ended && g?.why && st !== 'done' ? h('div.cv-end-why', null, g.why) : null,
-    word ? h('details.cv-end-sum', null, h('summary', null, clipText(word, 220)), word.length > 220 ? h('div.md', { html: md(word) }) : null) : null,
-    bad.length ? h('div.cv-end-list', null, ...bad.map((t) => h('div.cv-end-bad', { onclick: () => coordTaskModal(conv, t) }, h('span.cv-id', null, t.id), h('span', null, t.title), h('span.muted', null, ' · ' + L(COORD_STATUS[t.status] || t.status) + (t.why ? ': ' + clipText(t.why, 120) : ''))))) : null,
-    files.length ? h('div.cv-end-files', null, h('span.muted', null, L('Alterados na sua pasta:')), ...files.slice(0, 12).map((f) => h('span.kb-file', { title: f }, basename(f))), files.length > 12 ? h('span.kb-file', null, '+' + (files.length - 12)) : null) : null,
-    pend.length ? h('div.cv-end-pend', null,
-      h('div', null, h('b', null, L('{0} mudança(s) esperando você', pend.length)), h('span.muted', null, ' · ' + L('{0} arquivo(s), revisadas pela equipe e ainda fora da sua pasta', pfiles.length))),
-      h('div.cv-end-files', null, ...pfiles.slice(0, 12).map((f) => h('span.kb-file', { title: f }, basename(f))), pfiles.length > 12 ? h('span.kb-file', null, '+' + (pfiles.length - 12)) : null),
-      h('div.row', null,
-        h('button.btn.primary.sm', { type: 'button', disabled: busy || running(conv), onclick: () => coordApply(conv, true) }, ic('check'), busy ? L('Aplicando...') : L('Aplicar na minha pasta')),
-        h('button.btn.sm', { type: 'button', disabled: busy, onclick: () => coordShowDiff(conv) }, ic('eye' in ICONS ? 'eye' : 'file'), L('Ver mudanças')),
-        h('button.btn.sm.danger', { type: 'button', disabled: busy || running(conv), onclick: () => { if (confirm(L('Descartar as mudanças da equipe? As cópias serão apagadas.'))) coordApply(conv, false); } }, ic('trash'), L('Descartar')))) : null,
-    co.applied && !pend.length ? h('div.cv-end-why', null, co.applied.accept ? L('Aplicado na sua pasta em {0}.', fmtStamp(co.applied.at)) : L('Descartado em {0}.', fmtStamp(co.applied.at))) : null);
+  const disabled = busy || running(conv);
+  const applied = co.applied && !pending.length
+    ? co.applied.accept ? L('Aplicado na sua pasta em {0}.', fmtStamp(co.applied.at)) : L('Descartado em {0}.', fmtStamp(co.applied.at)) : '';
+  return {
+    title, class: good ? 'ok' : warn ? 'warn' : '', icon: svg(good ? 'check' : warn ? 'alert' : 'flag' in ICONS ? 'flag' : 'check'),
+    summary: [L('{0} feitas', done.length), bad.length ? L('{0} com problema', bad.length) : '',
+      goal?.round ? L('{0} rodadas', goal.round + 1) : '', coordDur((co.endedAt || Date.now()) - co.at)].filter(Boolean).join(' · '),
+    why: ended && status !== 'done' ? goal?.why : '', word: clipText(word, 220), html: word.length > 220 ? md(word) : '',
+    issues: bad.map((task) => ({ id: task.id, title: task.title, open: () => coordTaskModal(conv, task),
+      detail: ' · ' + L(COORD_STATUS[task.status] || task.status) + (task.why ? ': ' + clipText(task.why, 120) : '') })),
+    files: changed, filesLabel: L('Alterados na sua pasta:'), applied,
+    pending: pending.length ? {
+      title: L('{0} mudança(s) esperando você', pending.length), text: L('{0} arquivo(s), revisadas pela equipe e ainda fora da sua pasta', queuedFiles.length),
+      files: queuedFiles,
+      actions: [
+        coordinationAction('apply', busy ? L('Aplicando...') : L('Aplicar na minha pasta'), 'check', () => coordApply(conv, true), { class: 'btn primary sm', disabled }),
+        coordinationAction('see', L('Ver mudanças'), 'eye' in ICONS ? 'eye' : 'file', () => coordShowDiff(conv), { disabled: busy }),
+        coordinationAction('discard', L('Descartar'), 'trash', async () => {
+          if (await confirmBox(L('Descartar as mudanças da equipe? As cópias serão apagadas.'), L('Descartar'), true)) await coordApply(conv, false);
+        }, { class: 'btn danger sm', disabled }),
+      ],
+    } : null,
+  };
 }
 
 /** Cópia temporária com as mudanças que esperam aprovação (para a conferência da meta). */
@@ -936,18 +950,30 @@ function coordAreaMemory(conv, t) {
 
 /* ---- evidência ---- capturas que o testador tirou, no cartão e no detalhe; clicar abre o visualizador */
 const COORD_SHOT_LOADING = new Set();
-function coordShots(conv, t, max) {
+function coordinationShots(conv, task, max) {
   const ws = wsOf(conv);
-  const items = (t.shots || []).slice(-max).map((p) => {
-    const d = S.imgData.get(p);
-    // uma carga por imagem (loadImg devolve na hora enquanto carrega: redesenhar daí virava um laço)
-    if (d === undefined && !COORD_SHOT_LOADING.has(p)) { COORD_SHOT_LOADING.add(p); loadImg(p, ws).catch(() => {}).finally(() => { COORD_SHOT_LOADING.delete(p); if (!S.imgData.has(p)) S.imgData.set(p, null); if (S.view === 'coord') coordPageSoon(); else drawCoordView(); COORD_MODAL_DRAW?.(); }); }
-    return { p, d };
+  const items = (task.shots || []).slice(-max).map((path) => {
+    const src = S.imgData.get(path);
+    if (src === undefined && !COORD_SHOT_LOADING.has(path)) {
+      COORD_SHOT_LOADING.add(path);
+      loadImg(path, ws).catch(() => {}).finally(() => {
+        COORD_SHOT_LOADING.delete(path);
+        if (!S.imgData.has(path)) S.imgData.set(path, null);
+        if (S.view === 'coord') coordPageSoon();
+        else drawCoordView();
+        COORD_MODAL_DRAW?.();
+      });
+    }
+    return { path, src, title: basename(path) };
   });
-  const ready = items.filter((x) => x.d);
-  return h('div.cv-shots', { onclick: (e) => e.stopPropagation() }, ...items.map(({ p, d }) => d
-    ? h('img.cv-shot', { src: d, alt: '', title: basename(p), onclick: () => imgGallery(ready.map((x) => ({ src: x.d, path: x.p, title: basename(x.p) })), Math.max(0, ready.findIndex((x) => x.p === p))) })
-    : h('span.cv-shot.wait', { title: basename(p) })));
+  const ready = items.filter(({ src }) => src);
+  return items.map((item) => ({ ...item, open: () => imgGallery(ready, Math.max(0, ready.indexOf(item))) }));
+}
+
+function coordShots(conv, task, max) {
+  return h('div.cv-shots', { onclick: (event) => event.stopPropagation() }, coordinationShots(conv, task, max).map((item) => item.src
+    ? h('img.cv-shot', { src: item.src, alt: '', title: item.title, onclick: item.open })
+    : h('span.cv-shot.wait', { title: item.title })));
 }
 
 /* ---- comentar no cartão ----

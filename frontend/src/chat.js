@@ -32,6 +32,9 @@ import PublishPage from './PublishPage.vue';
 import PluginsPage from './PluginsPage.vue';
 import AddonsPage from './AddonsPage.vue';
 import UtilitiesPage from './UtilitiesPage.vue';
+import ProcessesPage from './ProcessesPage.vue';
+import CoordinationPage from './CoordinationPage.vue';
+import CoordinationBoard from './CoordinationBoard.vue';
 import './chat.css';
 
 export function mountChatHeader(element, { title, ...props }) {
@@ -192,6 +195,22 @@ export function mountUtilitiesPage(element, props) {
   });
   createApp(UtilitiesPage, { ...props, state }).mount(element);
   return state;
+}
+
+export function mountProcessesPage(element, { initialView, ...props }) {
+  const state = shallowReactive({ view: initialView, entries: [], error: '' });
+  createApp(ProcessesPage, { ...props, state }).mount(element);
+  return state;
+}
+
+export function mountCoordinationPage(element, props) {
+  const state = shallowReactive({ items: [], selected: null, selectedActions: [], archive: [], archived: false, goal: null, board: null });
+  createApp(CoordinationPage, { ...props, state }).mount(element);
+  return state;
+}
+
+export function renderCoordinationBoard(element, model) {
+  render(h(CoordinationBoard, { key: model.id, model }), element);
 }
 
 const messageViews = {
