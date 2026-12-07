@@ -474,8 +474,9 @@ svg { display: block; flex: none; width: 16px; height: 16px; }
 
 /* ------------------------------------------------------------ editor / composer */
 .composer-wrap { padding: 8px 28px 22px; flex: none; }
+#composer-notices, .composer { max-width: var(--chat-w); margin: 0 auto; }
 .composer {
-  position: relative; max-width: var(--chat-w); margin: 0 auto; background: var(--card);
+  position: relative; background: var(--card);
   border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--sh-2);
 }
 .composer:focus-within { border-color: var(--accent-line); box-shadow: var(--sh-2), 0 0 0 3px var(--accent-soft); }
@@ -2691,7 +2692,6 @@ details.verify.warn summary svg { color: var(--warn); }
 /* visual limpo: uma coluna só (conversa, faixas e caixa de texto com a mesma largura) */
 html.clean { --chat-w: 780px; }
 .clean #messages > * { max-width: var(--chat-w); }
-.clean .composer-wrap > .bgbar, .clean .composer-wrap > .queue, .clean .composer-wrap > .todos, .clean .composer-wrap > [id$="bar"] { max-width: var(--chat-w); margin-left: auto; margin-right: auto; }
 
 .chat-readiness { max-width: var(--chat-w); margin: 0 auto 8px; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; padding: 6px 10px; color: var(--text-2); background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
 .chat-readiness[hidden] { display: none; }
