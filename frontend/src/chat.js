@@ -172,6 +172,8 @@ export function renderSettingsContent(element, page) {
   render(h(SettingsContent, { page }), element);
 }
 
+export function settingsItem(item) { return shallowReactive(item); }
+
 export function mountPublishPage(element, props) {
   const state = shallowReactive({
     provider: 'github', tokens: {}, busy: false, path: '', analyzedPath: '', analysis: null, choices: [], steps: null,

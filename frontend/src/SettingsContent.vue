@@ -1,5 +1,5 @@
 <script setup>
-import LegacyContent from './LegacyContent.vue';
+import SettingsItem from './SettingsItem.vue';
 defineProps({ page: { type: Object, required: true } });
 </script>
 
@@ -13,6 +13,8 @@ defineProps({ page: { type: Object, required: true } });
         <span v-if="hit.description" class="set-hit-d">{{ hit.description }}</span>
       </button>
     </div>
-    <LegacyContent v-else :key="page.id" :nodes="page.body" />
+    <template v-else>
+      <SettingsItem v-for="(item, index) in page.body" :key="`${page.id}:${item.key ?? index}`" :item="item" />
+    </template>
   </section>
 </template>

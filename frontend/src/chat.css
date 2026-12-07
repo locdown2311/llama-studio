@@ -60,3 +60,6 @@
 @source "./CheckpointChanges.vue";
 @source "./CheckpointFile.vue";
 @custom-variant mobile (@media (max-width: 640px));
+@source './SettingsItem.vue';
+@source './SettingsMemory.vue';
+@source './SettingsSchedules.vue';

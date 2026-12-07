@@ -4,7 +4,7 @@
 'use strict';
 
 S.schedules = store.get('schedules', []);
-function saveSchedules() { store.set('schedules', S.schedules); uiFlush(); }
+function saveSchedules() { store.set('schedules', S.schedules); uiFlush(); refreshScheduleSettings(); }
 
 const WEEKDAYS = () => [L('Dom'), L('Seg'), L('Ter'), L('Qua'), L('Qui'), L('Sex'), L('Sáb')];
 function describeWhen(w) {
@@ -106,37 +106,61 @@ async function schedRunNow(id) {
 }
 
 /** Página das configurações. */
+let scheduleSettings;
+let scheduleResults = {};
+let scheduleRefresh = 0;
+
 function schedulesPage() {
-  const list = h('div.sched-list');
-  const draw = async () => {
-    list.innerHTML = '';
-    if (!S.schedules.length) { list.append(h('div.muted.small', null, L('Nenhuma tarefa agendada. Crie uma aqui, ou peça numa conversa: "todo dia às 8h, me mande um resumo das notícias".'))); return; }
-    let st = {};
-    try { st = await api('/api/schedules/state'); } catch { /* sem servidor */ }
-    for (const s of S.schedules) {
-      const e = st[s.id] || {};
-      const sw = h('input', { type: 'checkbox', checked: s.on !== false });
-      sw.addEventListener('change', () => { s.on = sw.checked; saveSchedules(); draw(); });
-      const proj = s.projectId ? S.projects.find((p) => p.id === s.projectId)?.name : '';
-      list.append(h('div.sched-item' + (s.on === false ? '.off' : ''), null,
-        h('label.switch', null, sw, h('span')),
-        h('div.sched-main', null,
-          h('div.sched-name', null, s.name),
-          h('div.sched-sub.muted', null, [describeWhen(s.when), proj ? L('projeto {0}', proj) : '', s.on !== false && e.next ? L('próxima: {0}', fmtStamp(e.next)) : '', e.last ? L('última: {0}', fmtStamp(e.last)) : ''].filter(Boolean).join(' · ')),
-          e.lastError ? h('div.sched-err', null, e.lastError) : null),
-        h('div.sched-acts', null,
-          e.lastConv && S.convs.some((c) => c.id === e.lastConv) ? h('button.btn.sm', { type: 'button', onclick: () => { selectConv(e.lastConv); setView('chat'); } }, L('Ver resultado')) : null,
-          h('button.btn.sm', { type: 'button', onclick: () => schedRunNow(s.id) }, L('Rodar agora')),
-          h('button.icon-btn.sm', { type: 'button', title: L('Editar'), 'aria-label': L('Editar'), html: svg('edit'), onclick: () => { const bot = s.botId && S.bots?.find((b) => b.id === s.botId); bot ? botEditDialog(bot) : editSchedule(s); } }),
-          h('button.icon-btn.sm', { type: 'button', title: L('Apagar'), 'aria-label': L('Apagar'), html: svg('trash'), onclick: async () => {
-            if (!(await confirmBox(L('Apagar a tarefa "{0}"? As conversas que ela já criou ficam.', s.name), L('Apagar'), true))) return;
-            S.schedules = S.schedules.filter((x) => x !== s); saveSchedules(); draw();
-          } }))));
-    }
-  };
-  draw();
-  return [h('div.page-actions', null, h('button.btn.primary', { type: 'button', onclick: () => editSchedule(null, cur()) }, ic('plus'), L('Nova tarefa agendada'))), list,
-    h('small.muted', null, L('As tarefas rodam no studio deste computador, em segundo plano: o computador precisa estar ligado e o studio aberto (pode estar na bandeja). Se ele estava desligado na hora, a tarefa roda assim que o studio abrir.'))];
+  scheduleSettings ||= window.StudioChat.settingsItem({
+    entries: [],
+    labels: {
+      add: L('Nova tarefa agendada'), edit: L('Editar'), remove: L('Apagar'), run: L('Rodar agora'),
+      result: L('Ver resultado'),
+      empty: L('Nenhuma tarefa agendada. Crie uma aqui, ou peça numa conversa: "todo dia às 8h, me mande um resumo das notícias".'),
+      hint: L('As tarefas rodam no studio deste computador, em segundo plano: o computador precisa estar ligado e o studio aberto (pode estar na bandeja). Se ele estava desligado na hora, a tarefa roda assim que o studio abrir.'),
+    },
+    icons: { add: svg('plus'), edit: svg('edit'), remove: svg('trash') },
+    create: () => editSchedule(null, cur()),
+  });
+  refreshScheduleSettings();
+  return scheduleSettings;
+}
+
+function updateScheduleEntries() {
+  scheduleSettings.entries = S.schedules.map((s) => {
+    const status = scheduleResults[s.id] || {};
+    const project = s.projectId && S.projects.find((p) => p.id === s.projectId)?.name;
+    const summary = [
+      describeWhen(s.when), project ? L('projeto {0}', project) : '',
+      s.on !== false && status.next ? L('próxima: {0}', fmtStamp(status.next)) : '',
+      status.last ? L('última: {0}', fmtStamp(status.last)) : '',
+    ].filter(Boolean).join(' · ');
+    return {
+      id: s.id, name: s.name, enabled: s.on !== false, summary, error: status.lastError,
+      result: status.lastConv && S.convs.some((c) => c.id === status.lastConv) ? () => { selectConv(status.lastConv); setView('chat'); } : null,
+      toggle(enabled) { s.on = enabled; saveSchedules(); },
+      async run() { await schedRunNow(s.id); refreshScheduleSettings(); },
+      edit() { const bot = s.botId && S.bots?.find((b) => b.id === s.botId); bot ? botEditDialog(bot) : editSchedule(s); },
+      async remove() {
+        if (!await confirmBox(L('Apagar a tarefa "{0}"? As conversas que ela já criou ficam.', s.name), L('Apagar'), true)) return;
+        S.schedules = S.schedules.filter((entry) => entry.id !== s.id);
+        saveSchedules();
+      },
+    };
+  });
+}
+
+async function refreshScheduleSettings() {
+  if (!scheduleSettings) return;
+  const request = ++scheduleRefresh;
+  updateScheduleEntries();
+  if (!S.schedules.length) return;
+  try {
+    const results = await api('/api/schedules/state');
+    if (request !== scheduleRefresh) return;
+    scheduleResults = results;
+    updateScheduleEntries();
+  } catch { /* mantém os últimos horários disponíveis */ }
 }
 
 /* ------------------------------------------------------------ ferramenta schedule (pedido na conversa) */

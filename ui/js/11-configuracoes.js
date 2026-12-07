@@ -8,38 +8,41 @@ function renderSettings() {
   let saveT = 0;
   const saved = () => { clearTimeout(saveT); saveT = setTimeout(() => toast(L('Salvo')), 250); };
   const put = (patch) => { Object.assign(S.settings, patch); store.set('settings', S.settings); saved(); };
-  const input = (cls, attrs, onSave) => { const x = h(cls, attrs); x.addEventListener('change', () => onSave(x)); return x; };
-  const seg = (opts, cur0, set) => {
-    let cur1 = cur0;
-    const el = h('div.seg', null, opts.map(([v, l]) => h('button', { type: 'button', class: cur1 === v ? 'on' : '', onclick: () => { cur1 = v; set(v); $$('button', el).forEach((b, i) => b.classList.toggle('on', opts[i][0] === v)); } }, l)));
-    return el;
+  const item = window.StudioChat.settingsItem;
+  let key = 0;
+  const indexed = (data) => item({ ...data, key: 'setting-' + ++key });
+  const input = (cls, { value, ...attrs }, save) => {
+    const [kind, ...classes] = cls.split('.');
+    return item({ kind, class: classes.join(' '), value: value ?? '', attrs, save });
   };
-  const sw = (title, desc, checked, onChange) => {
-    const i = h('input', { type: 'checkbox', checked: !!checked });
-    i.addEventListener('change', () => onChange(i.checked));
-    return h('label.tcard', null, h('span.tc-main', null, h('span.tc-title', null, title), desc ? h('span.tc-desc', { title: desc }, desc) : null), h('span.switch', null, i, h('span')));
-  };
-  const field = (label, ctl, hint) => h('div.field', null, h('label', null, label), ctl, hint ? h('small', null, hint) : null);
+  const seg = (options, value, save, extra) => item({ kind: 'segment', options, value, save, ...extra });
+  const select = (options, value, save) => item({ kind: 'select', options, value, save });
+  const note = (text) => item({ kind: 'note', text });
+  const sw = (title, description, checked, save) => indexed({ kind: 'toggle', title, description, value: !!checked, save });
+  const field = (title, control, description) => indexed({ kind: 'field', title, control, description, hidden: false });
   // cada seção é uma subpágina: o menu à esquerda troca qual aparece
   const pages = [];
   const section = (id, title, icon, desc, ...body) => { pages.push({ id, title, icon, desc, body: body.flat().filter(Boolean) }); };
-  const group = (title, ...body) => h('div.set-group', null, h('div.set-group-title', null, title), ...body.flat().filter(Boolean));
+  const group = (title, ...body) => indexed({ kind: 'group', title, children: body.flat().filter(Boolean) });
+  const layout = (className, ...children) => item({ kind: 'layout', class: className, children: children.flat().filter(Boolean) });
 
   // ferramentas
   const groupsBySec = {};
   for (const g of ['web', 'browser', 'computer', 'read', 'edit', 'write', 'shell', 'code', 'history', 'toolsearch', 'explore', 'ask', 'artifact', 'peers', 'schedule', 'todo', 'notebook', 'interface', 'email', 'monitor', 'image']) (groupsBySec[TOOL_INFO[g].sec] ||= []).push(g);
-  const toolGrid = h('div.tgrid', null, Object.values(groupsBySec).flat().map((g) => sw(TOOL_INFO[g].title, TOOL_INFO[g].desc, S.settings.tools[g], (v) => { S.settings.tools[g] = v; store.set('settings', S.settings); saveKit(); updatePickers(); saved(); })));
+  const toolGrid = layout('tgrid', Object.values(groupsBySec).flat().map((g) => sw(TOOL_INFO[g].title, TOOL_INFO[g].desc, S.settings.tools[g], (v) => { S.settings.tools[g] = v; store.set('settings', S.settings); saveKit(); updatePickers(); saved(); })));
 
   section('model', L('Modelo'), 'cpu', L('Como o modelo responde em todas as conversas.'),
     field(L('Prompt de sistema'), input('textarea.textarea', { rows: 5, value: st.systemPrompt, placeholder: L('Ex.: Responda sempre em português do Brasil, de forma direta.') }, (x) => put({ systemPrompt: x.value })), L('Vai antes das informações do espaço de trabalho e das habilidades.')),
     group(L('Amostragem'),
-      h('div.row', null,
+      layout('row',
         field(L('Temperatura'), input('input.input', { value: st.temperature, placeholder: L('padrão do servidor'), inputmode: 'decimal' }, (x) => put({ temperature: x.value.trim() }))),
         field(L('Top P'), input('input.input', { value: st.topP, placeholder: L('padrão do servidor'), inputmode: 'decimal' }, (x) => put({ topP: x.value.trim() }))),
         field(L('Máximo de tokens'), input('input.input', { value: st.maxTokens, placeholder: L('sem limite'), inputmode: 'numeric' }, (x) => put({ maxTokens: x.value.trim() }))))),
     group(L('Raciocínio e imagens'),
-      field(L('Raciocínio nas conversas novas'), (() => { const x = h('select.select', null, THINK_OPTS.map(([v, l]) => h('option', { value: v }, l))); x.value = thinkDefault(); x.addEventListener('change', () => { put({ thinkDefault: x.value }); updatePickers(); }); return x; })(), L('Econômico: o modelo pensa no começo de cada pedido, quando algo falha e na conferência final; nos passos seguintes (ler, editar, rodar) age direto. Sanduíche: igual, mas com um pouco de raciocínio no meio. Cada conversa pode mudar pelo botão de raciocínio.')),
-      field(L('Tamanho do raciocínio'), thinkLengthButtons(saved),
+      field(L('Raciocínio nas conversas novas'), select(THINK_OPTS, thinkDefault(), (x) => { put({ thinkDefault: x.value }); updatePickers(); }), L('Econômico: o modelo pensa no começo de cada pedido, quando algo falha e na conferência final; nos passos seguintes (ler, editar, rodar) age direto. Sanduíche: igual, mas com um pouco de raciocínio no meio. Cada conversa pode mudar pelo botão de raciocínio.')),
+      field(L('Tamanho do raciocínio'), seg(THINK_LEN_OPTIONS, thinkLen(), (value) => { if (setThinkLen(value)) saved(); }, {
+        label: L('Tamanho do raciocínio'), thinking: true, current: () => THINK_LEN_OPTIONS[chatHome?.thinkIndex]?.[0] ?? thinkLen(),
+      }),
         L('Quanto o modelo pode pensar antes de ser obrigado a escrever a resposta. Curto ≈ 1 mil tokens, médio ≈ 3 mil, longo ≈ 8 mil. Modelo local: o servidor corta o pensamento nesse ponto e manda responder. APIs: vira o esforço de raciocínio (baixo, médio, alto) e, se o modelo passar do tamanho sem escrever nada, o studio corta e pede a resposta direto, levando o que ele já pensou. Sem limite: vale o limite da página Servidor, se houver.')),
       field(L('Enviar imagens ao modelo'), seg([['auto', L('Automático ({0})', S.vision ? L('tem visão') : L('sem visão'))], ['on', L('Sempre')], ['off', L('Nunca')]], st.vision, (v) => put({ vision: v })), L('Capturas de tela e imagens coladas na mensagem.'))));
 
@@ -69,16 +72,17 @@ function renderSettings() {
       field(L('Tarefa em segundo plano sem resposta'), seg([['', L('Esperar')], ['5', '5 min'], ['15', '15 min'], ['60', L('1 hora')]], String(st.askTimeout || ''), (v) => put({ askTimeout: Number(v) || 0 })),
         L('Com o app fechado, depois desse tempo sem resposta a uma pergunta o modelo segue com a opção recomendada e diz qual escolheu.'))));
 
-  section('schedules', L('Tarefas agendadas'), 'clock', L('Pedidos que rodam sozinhos num horário, em segundo plano, com aviso quando terminam.'), ...schedulesPage());
-  section('memory', L('Memória'), 'bookmark', L('Fatos sobre você e sobre cada projeto que o modelo lembra entre conversas.'), ...memoryPage(put));
+  section('schedules', L('Tarefas agendadas'), 'clock', L('Pedidos que rodam sozinhos num horário, em segundo plano, com aviso quando terminam.'), { kind: 'schedules', model: schedulesPage() });
+  section('memory', L('Memória'), 'bookmark', L('Fatos sobre você e sobre cada projeto que o modelo lembra entre conversas.'),
+    sw(L('Usar a memória'), L('O que está guardado entra nas conversas novas.'), memOn(), (v) => put({ memory: v })),
+    sw(L('O modelo guarda sozinho'), L('Preferências e fatos duradouros que você contar. Desligado: só quando você pedir ("lembre que...").'), memAuto(), (v) => put({ memoryAuto: v })),
+    { kind: 'memory', model: memoryPage() });
 
   // buscador da pesquisa na web
   const ws0 = S.info.webSearch || {};
   const wsSave = async (patch) => { try { await api('/api/config', { webSearch: patch }); S.info = await api('/api/state'); saved(); } catch (e) { toast(e.message, 'err'); } };
-  const wsKey = h('input.input.mono', { type: 'password', placeholder: ws0.hasKey ? L('(chave guardada; digite para trocar)') : L('chave da API do Brave Search'), autocomplete: 'off' });
-  wsKey.addEventListener('change', () => wsSave({ key: wsKey.value.trim() }));
-  const wsUrl = h('input.input.mono', { value: ws0.url || '', placeholder: 'http://localhost:8888' });
-  wsUrl.addEventListener('change', () => wsSave({ url: wsUrl.value.trim() }));
+  const wsKey = input('input.input.mono', { type: 'password', placeholder: ws0.hasKey ? L('(chave guardada; digite para trocar)') : L('chave da API do Brave Search'), autocomplete: 'off' }, (x) => wsSave({ key: x.value.trim() }));
+  const wsUrl = input('input.input.mono', { value: ws0.url || '', placeholder: 'http://localhost:8888' }, (x) => wsSave({ url: x.value.trim() }));
   const wsKeyF = field(L('Chave do Brave Search'), wsKey, L('Grátis até 2.000 pesquisas por mês em api-dashboard.search.brave.com. Mais estável que o DuckDuckGo.'));
   const wsUrlF = field(L('Endereço do SearXNG'), wsUrl, L('Um SearXNG seu, com format=json ligado no settings.yml.'));
   const wsShow = (p) => { wsKeyF.hidden = p !== 'brave'; wsUrlF.hidden = p !== 'searxng'; };
@@ -94,10 +98,10 @@ function renderSettings() {
     webGroup,
     group(L('Imagens com IA'), imageAiBox(imgAi, (c) => put({ imageAi: { ...c } })), h('small.muted', null, L('Vale para o chat, com a ferramenta Imagens ligada. Cada robô escolhe o seu em Robôs › Editar.'))),
     group(L('Limites'),
-      h('div.row', null,
+      layout('row',
         field(L('Passos com ferramentas por resposta'), input('input.input', { value: st.maxSteps, inputmode: 'numeric' }, (x) => put({ maxSteps: Number(x.value) || 40 })), L('Limite base. Se a tarefa está avançando (lista de tarefas, arquivos alterados), o studio dá mais passos sozinho, até 3 vezes isso. Repetições sem resultado novo são interrompidas antes.')),
         field(L('Passos de cada subagente'), input('input.input', { value: st.explorerSteps, inputmode: 'numeric' }, (x) => put({ explorerSteps: Number(x.value) || 20 })))),
-      h('div.row', null,
+      layout('row',
         field(L('Exploradores em paralelo'), input('input.input', { value: st.maxConcurrentExplorers ?? '', placeholder: '3', inputmode: 'numeric' }, (x) => put({ maxConcurrentExplorers: Number(x.value) || 0 }))),
         field(L('Encerrar subagente parado após (min)'), input('input.input', { value: st.subStallMin ?? 15, inputmode: 'numeric' }, (x) => put({ subStallMin: Math.max(0, Number(x.value) || 0) })), L('Sem nenhum passo novo nesse tempo (comando que não termina, API que não responde), o subagente é encerrado e entrega o que já fez. 0 = nunca.'))),
       sw(L('Cursor próprio no controle do PC'), L('O studio age com uma seta verde dele, sem usar o seu mouse e sem tirar sua janela da frente: você continua usando o computador. Jogos e alguns programas ainda precisam do mouse de verdade (o modelo usa quando o clique não funciona, e o seu cursor volta para onde estava).'), st.pcOwnCursor !== false, (v) => put({ pcOwnCursor: v })),
@@ -194,25 +198,28 @@ function renderSettings() {
       sw(L('Resumir a pasta com o modelo'), L('Uma vez por pasta, quando o servidor estiver livre, o modelo escreve um resumo de 6 linhas que vai junto com o mapa.'), st.projSummary === true, (v) => put({ projSummary: v }))),
     group(L('Compactação'),
       sw(L('Compactar automaticamente'), L('Resume a conversa quando passar do limite abaixo{0}.', S.nCtx ? L(' (contexto de {0} tokens)', S.nCtx.toLocaleString(LOCALE)) : ''), st.autoCompact, (v) => put({ autoCompact: v })),
-      h('div.row', null,
-        field(L('Compactar ao chegar em'), (() => { const sl = slider({ min: 30, max: 95, step: 5, fmt: (v) => v + L('% do contexto') }, st.compactAt, { optional: false }); sl.el.addEventListener('change', () => put({ compactAt: Number(sl.get()) })); return sl.el; })()),
-        field(L('O que resumir'), (() => { const x = h('select.select', null, h('option', { value: 'meio' }, L('O meio (guarda início e fim)')), h('option', { value: 'inicio' }, L('O começo (guarda só o fim)'))); x.value = st.compactMode || 'meio'; x.addEventListener('change', () => put({ compactMode: x.value })); return x; })()))));
+      layout('row',
+        field(L('Compactar ao chegar em'), item({ kind: 'range', attrs: { min: 30, max: 95, step: 5 },
+          value: Math.max(30, Math.min(95, Number(st.compactAt) || 30)), format: (v) => v + L('% do contexto'),
+          save: (x) => put({ compactAt: Number(x.value) }),
+        })),
+        field(L('O que resumir'), select([['meio', L('O meio (guarda início e fim)')], ['inicio', L('O começo (guarda só o fim)')]], st.compactMode || 'meio', (x) => put({ compactMode: x.value }))))));
 
   // nível do usuário (inferido pelo comportamento, com troca manual): o
   // valor vem do servidor; a escolha manual vence a inferência.
-  const nivelBox = h('div');
+  const nivelBox = layout('', note(L('Carregando...')));
   const nomeNivel = (n) => n === 'iniciante' ? L('Iniciante') : n === 'intermediario' ? L('Intermediário') : n === 'avancado' ? L('Avançado') : n;
   const drawNivel = async () => {
     let n = S.nivel;
     try { n = (await api('/api/nivel')).nivel || n; S.nivel = n; } catch { /* mantém o que há */ }
     const cur0 = n?.manual ? n.atual : 'auto';
-    nivelBox.replaceChildren(
+    nivelBox.children = [
       seg([['auto', L('Automático')], ['iniciante', L('Iniciante')], ['intermediario', L('Intermediário')], ['avancado', L('Avançado')]], cur0, async (v) => {
         try { S.nivel = (await api('/api/nivel/manual', { nivel: v })).nivel; } catch (e) { toast(e.message, 'err'); }
         drawNivel();
       }),
-      h('small.muted', null, n ? L('Atual: {0}{1} — o studio infere sozinho pelo que você faz (perguntas simples, edição de código, robôs, metas) e ajusta as perguntas e as explicações. Sua escolha manual sempre vence.', nomeNivel(n.atual), n.manual ? L(' (manual)') : L(' (automático)')) : L('Carregando...')),
-    );
+      note(n ? L('Atual: {0}{1} — o studio infere sozinho pelo que você faz (perguntas simples, edição de código, robôs, metas) e ajusta as perguntas e as explicações. Sua escolha manual sempre vence.', nomeNivel(n.atual), n.manual ? L(' (manual)') : L(' (automático)')) : L('Carregando...')),
+    ];
   };
   drawNivel();
 
@@ -226,7 +233,7 @@ function renderSettings() {
     sw(L('Usar a placa de vídeo para desenhar a janela'), L('Desligado, a janela não ocupa VRAM do modelo. Vale na próxima vez que a janela abrir.'), S.info.windowGpu, async (v) => { await api('/api/config', { windowGpu: v }); S.info.windowGpu = v; saved(); }),
     sw(L('Fechar a janela deixa o studio na bandeja'), L('A janela é destruída e a memória dela volta para o sistema.'), S.info.closeToTray !== false, async (v) => { await api('/api/config', { closeToTray: v }); S.info.closeToTray = v; saved(); }));
 
-  section('api', L('API externa'), 'globe', S.info.cloud ? L('Escolha um provedor, informe a chave e selecione um modelo para conversar na nuvem.') : L('Provedores de IA na internet para tirar trabalho do modelo local, cada função no que você escolher. Auditor e exploradores pela API não ocupam slot do llama-server, então a conversa nunca perde o cache por causa deles. Se a API falhar (sem internet, limite do plano grátis), volta para o modelo local.'), h('div.api-stats-row', null, h('button.btn.sm', { type: 'button', onclick: () => showModelStats() }, ic('scale'), L('Desempenho dos modelos')), h('small.muted', null, L('Erros nas ferramentas, respostas vazias, repetições e tempo de cada modelo, pelas suas conversas.'))), apiSection(put, field, saved));
+  section('api', L('API externa'), 'globe', S.info.cloud ? L('Escolha um provedor, informe a chave e selecione um modelo para conversar na nuvem.') : L('Provedores de IA na internet para tirar trabalho do modelo local, cada função no que você escolher. Auditor e exploradores pela API não ocupam slot do llama-server, então a conversa nunca perde o cache por causa deles. Se a API falhar (sem internet, limite do plano grátis), volta para o modelo local.'), h('div.api-stats-row', null, h('button.btn.sm', { type: 'button', onclick: () => showModelStats() }, ic('scale'), L('Desempenho dos modelos')), h('small.muted', null, L('Erros nas ferramentas, respostas vazias, repetições e tempo de cada modelo, pelas suas conversas.'))), apiSection(put, field2, saved));
 
   const sb = h('div.backup-box', null, h('div.muted', null, L('Carregando...')));
   drawSandbox(sb);
@@ -252,14 +259,12 @@ function renderSettings() {
   if (st.advanced) {
     const esc = st.escalate || {};
     const putEsc = (o) => put({ escalate: { ...(S.settings.escalate || {}), ...o } });
-    const msel = h('select.select', null, h('option', { value: '' }, L('Escolha o modelo maior')), (S.models.models || []).map((m) => h('option', { value: m.id }, L('{0} · contexto {1}', m.name, fmtK(m.context)))));
-    msel.value = esc.model || '';
-    msel.addEventListener('change', () => putEsc({ model: msel.value }));
+    const msel = select([['', L('Escolha o modelo maior')], ...(S.models.models || []).map((m) => [m.id, L('{0} · contexto {1}', m.name, fmtK(m.context))])], esc.model || '', (x) => putEsc({ model: x.value }));
     section('tests', L('Testes'), 'flask', L('Funções em teste. Podem mudar ou sair nas próximas versões.'),
       group(L('Escalar para um modelo maior'),
         sw(L('Escalar quando o modelo travar'), L('Depois de falhas seguidas de ferramenta, ou da mesma chamada falhando de novo, o studio troca o modelo carregado por um maior e ele continua a tarefa de onde parou.'), esc.on === true, (v) => putEsc({ on: v })),
         field(L('Modelo maior'), msel, L('Carregar leva de segundos a minutos, conforme o tamanho. Não escala se outra conversa estiver usando o servidor, nem em segundo plano ou numa meta.')),
-        h('div.row', null,
+        layout('row',
           field(L('Escalar depois de'), seg([['2', L('2 falhas')], ['3', L('3 falhas')], ['4', L('4 falhas')]], String(esc.after || 3), (v) => putEsc({ after: Number(v) }))),
           field(L('Depois da tarefa'), seg([['voltar', L('Volta ao modelo da conversa')], ['ficar', L('Fica no maior')]], esc.then || 'voltar', (v) => putEsc({ then: v })), L('Voltar troca de novo no próximo pedido.')))));
   }
@@ -291,7 +296,6 @@ function showSetPage(id) {
   const p = SET_PAGES.find((x) => x.id === id); if (!p) return;
   store.set('setPage', id);
   window.StudioChat.renderSettingsContent($('#settings-form'), { id: 'set-' + id, title: p.title, description: p.desc, body: p.body });
-  if (id === 'model') syncThinkLengthControls();
   SET_DRAWS[id]?.();
   $('#set-pane').scrollTop = 0;
   drawSetNav('set:' + id);
@@ -307,14 +311,25 @@ function setSearchIndex() {
     if (S.info.cloud && CLOUD_HIDE.includes('set:' + p.id)) continue;
     out.push({ page: p, el: null, title: p.title, desc: p.desc || '' });
     const selector = '.tcard, .field, .set-group-title';
-    const controls = p.body.filter((node) => node instanceof Element).flatMap((node) => [
-      ...(node.matches(selector) ? [node] : []), ...node.querySelectorAll(selector),
-    ]);
-    for (const el of controls) {
-      if (el.matches('.set-group-title')) out.push({ page: p, el, title: el.textContent, desc: '' });
-      else if (el.matches('.tcard')) out.push({ page: p, el, title: txt(el, '.tc-title'), desc: txt(el, '.tc-desc') });
-      else { const t = el.querySelector(':scope > label')?.textContent; if (t) out.push({ page: p, el, title: t, desc: el.querySelector(':scope > small')?.textContent || '' }); }
-    }
+    const collect = (entries) => entries.forEach((entry) => {
+      if (entry instanceof Element) { collectLegacy(entry); return; }
+      if (entry.title && entry.key && !entry.hidden) {
+        out.push({ page: p, key: entry.key, title: entry.title, desc: entry.description || '' });
+      }
+      if (entry.children) collect(entry.children);
+      if (entry.control instanceof Element) collect([entry.control]);
+    });
+    const collectLegacy = (node) => {
+      const controls = [
+        ...(node.matches(selector) ? [node] : []), ...node.querySelectorAll(selector),
+      ];
+      for (const el of controls) {
+        if (el.matches('.set-group-title')) out.push({ page: p, el, title: el.textContent, desc: '' });
+        else if (el.matches('.tcard')) out.push({ page: p, el, title: txt(el, '.tc-title'), desc: txt(el, '.tc-desc') });
+        else { const t = el.querySelector(':scope > label')?.textContent; if (t) out.push({ page: p, el, title: t, desc: el.querySelector(':scope > small')?.textContent || '' }); }
+      }
+    };
+    collect(p.body);
   }
   for (const [id, t] of SET_EMBED) if (!(S.info.cloud && CLOUD_HIDE.includes('v:' + id))) out.push({ view: id, title: t, desc: '' });
   return out;
@@ -334,13 +349,14 @@ function runSetSearch(q0) {
     title: L('Busca'),
     description: hits.length ? L('{0} resultado(s) para "{1}"', hits.length, query) : L('Nada encontrado para "{0}". Tente outra palavra.', query),
     hits: hits.map(({ it }) => ({
-      title: it.title, description: it.desc, where: it.view || !it.el ? L('Página') : it.page.title,
+      title: it.title, description: it.desc, where: it.el || it.key ? it.page.title : L('Página'),
       open: () => {
         settingsNavigation.query = '';
         if (it.view) { setView(it.view); return; }
         showSetPage(it.page.id);
-        if (!it.el) return;
-        const el = it.el.closest('.tcard, .field, .set-group') || it.el;
+        const match = it.key ? $(`[data-setting="${it.key}"]`, $('#settings-form')) : it.el;
+        if (!match) return;
+        const el = match.closest('.tcard, .field, .set-group') || match;
         el.scrollIntoView({ block: 'center' });
         el.classList.remove('flash');
         void el.offsetWidth;
