@@ -107,6 +107,14 @@ function testBackend() {
         case '/api/jobs': return { jobs: this.processJobs, executor: true };
         case '/api/bins': return { dir: 'C:/teste/bin', items: [{ id: 'ripgrep', name: 'ripgrep', cmd: 'rg', repo: 'BurntSushi/ripgrep', source: 'studio', version: '14.1.1' }] };
         case '/api/arrumar': return { rules: [{ id: 'prints', name: 'Organizar capturas', src: 'C:/Capturas', dest: 'Guardadas' }], runs: [] };
+        case '/api/arrumar/plan': return { count: 1, moves: [['C:/Capturas/foto.png', 'C:/Capturas/Guardadas/foto.png']] };
+        case '/api/arrumar/apply': this.folderMove = request; return { moves: ['foto.png'], errors: [] };
+        case '/api/share/save': this.exportedPackage = request.data; return { path: 'C:/teste/exemplo.studio.json' };
+        case '/api/share/read': return {
+          ...this.exportedPackage, parts: ['settings', 'mcp'],
+          mcp: { servers: { 'Conector de teste': {} }, secrets: [{ server: 'Conector de teste', where: 'headers', key: 'Authorization' }] },
+        };
+        case '/api/share/apply': this.importedPackage = request; return { mcp: { added: 1 } };
         case '/api/context': return { text: '' };
         case '/api/tools': return { tools: [], meta: {}, catalog: '' };
         case '/api/backup': return { settings: this.backupSettings, detected: [], backups: [] };
@@ -232,6 +240,7 @@ async function run() {
           '/api/videos/captions-save',
           '/api/backup/settings', '/api/sandbox/settings', '/api/config', '/api/mcp/upsert', '/api/stat',
           '/api/email/add', '/api/email/outlook/start', '/api/email/outlook/poll',
+          '/api/share/save', '/api/share/apply', '/api/arrumar/apply',
         ].includes(pathname);
         const response = backend.response(pathname, searchParams, hasJson || (pathname === '/api/models' && route.request().method() === 'POST') ? route.request().postDataJSON() : undefined);
         if (/\/(llama|engines|models|hf)/.test(pathname)) setupTrace.push([pathname, response]);
@@ -1958,7 +1967,37 @@ async function run() {
     await dialog.getByRole('button', { name: 'Selecionar', exact: true }).tap();
     assert.equal(await page.evaluate(() => window.pickedWorkspaceEntry), 'C:\\teste\\sub\\exemplo.txt');
     await dialog.waitFor({ state: 'hidden' });
-    assert.deepEqual(errors, []);
+    await page.evaluate(() => exportDialog());
+    await dialog.getByLabel('Nome', { exact: true }).fill('Pacote de teste');
+    for (const part of await dialog.locator('.share-part input[type=checkbox]').all()) {
+      if (await part.isChecked()) await part.uncheck();
+    }
+    const exportButton = dialog.getByRole('button', { name: 'Exportar', exact: true });
+    assert(await exportButton.isDisabled());
+    await dialog.getByRole('checkbox', { name: /^Configurações/ }).check();
+    await exportButton.tap();
+    await dialog.getByText('C:/teste/exemplo.studio.json', { exact: true }).waitFor();
+    assert.deepEqual(backend.exportedPackage.parts, ['settings']);
+    await dialog.getByRole('button', { name: 'Fechar', exact: true }).tap();
+    await page.evaluate(() => importDialog('C:/teste/exemplo.studio.json'));
+    const connectorPart = dialog.getByRole('checkbox', { name: /^Conectores/ });
+    const secret = dialog.getByPlaceholder('Authorization', { exact: true });
+    await secret.fill('credencial-simulada');
+    await connectorPart.uncheck();
+    await secret.waitFor({ state: 'hidden' });
+    await connectorPart.check();
+    assert.equal(await secret.inputValue(), 'credencial-simulada');
+    assert(await dialog.locator('.modal-body').evaluate((element) => element.scrollWidth <= element.clientWidth + 1));
+    await dialog.getByRole('button', { name: 'Importar', exact: true }).tap();
+    await dialog.getByText('Entrou: 1 conector(es).', { exact: true }).waitFor();
+    assert.deepEqual(backend.importedPackage.secrets, { 'Conector de teste:headers:Authorization': 'credencial-simulada' });
+    await dialog.getByRole('button', { name: 'Fechar', exact: true }).tap();
+    await page.evaluate(() => arrPreview({ id: 'prints', name: 'Organizar capturas', src: 'C:/Capturas', dest: 'Guardadas' }));
+    await dialog.getByText('foto.png', { exact: true }).waitFor();
+    await dialog.getByRole('button', { name: 'Mover 1' }).tap();
+    await dialog.waitFor({ state: 'hidden' });
+    assert.equal(backend.folderMove.rule.id, 'prints');
+    console.log('Diálogos Vue de importação, exportação e organização de pastas a 320 px: ok.');
     assert.deepEqual(errors, []);
     console.log('Vídeos em Vue: prévia preservada durante render, rascunho e seleção de mídia: ok.');
   } finally { await browser.close(); }

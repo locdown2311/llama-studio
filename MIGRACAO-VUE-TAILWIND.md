@@ -99,23 +99,32 @@
 - [x] Editor de Habilidades e ferramentas em Vue, com parâmetros, código, edição JSON e resultado de teste reativos.
 - [x] Integração na `main` do editor de perfis de modelo do PR #85.
 
-## Lote de Robôs · 3.3.87
+## Lote integrado no PR #87 · 3.3.87
 
 - [x] Editor de Robôs em Vue, incluindo gatilhos, agrupamento de ferramentas, regras, limites, avisos e encaminhamentos.
 - [x] Teste a 320 px com preservação do gatilho de pasta, validação das regras implícitas e normalização das palavras-chave.
 
-## Lote de contas dos Robôs · 3.3.88
+## Lote integrado no PR #88 · 3.3.88
 
 - [x] Diálogos reativos de contas de e-mail, incluindo Gmail, IMAP e Outlook, e de conexão e pareamento do Telegram.
 
-## Lote de diálogos do explorador · 3.3.89
+## Lote integrado no PR #89 · 3.3.89
 
 - [x] Seletor de caminhos, formulário de commit e correções de recursos automáticos em Vue.
 - [x] Formulários de edição do pedido e de recado da Coordenação em Vue.
 
+## Lote de diálogos de utilitários · 3.3.90
+
+- [x] Migrar a seleção de conteúdo e habilidades na exportação, a importação com resolução de conflitos e credenciais e os respectivos resultados.
+- [x] Migrar a prévia de organização de pastas e o comando de mover arquivos, com estado de execução reativo.
+
 ## Pendências das demais telas
 
-- [ ] Migrar o conteúdo dos diálogos de edição que ainda usam campos antigos.
+- [ ] Migrar o catálogo e os downloads do Hugging Face, o benchmark e o aviso de reinício.
+- [ ] Migrar a configuração, as permissões e o catálogo de plugins.
+- [ ] Migrar a criação de coordenações, os detalhes de tarefas e a revisão de mudanças pendentes.
+- [ ] Migrar os diálogos de aprendizado, investigação, assinaturas e comparação de modelos.
+- [ ] Migrar as prévias de anexos e páginas, a revisão de ramificações e a saída de processos. Integrar os componentes de histórico, artefatos e modelos de robôs diretamente aos diálogos Vue.
 
 ## Fechamento
 
