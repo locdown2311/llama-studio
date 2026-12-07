@@ -365,6 +365,108 @@ async function run() {
     await page.waitForFunction(() => !running(cur()) && !cur().queue?.length);
     console.log('Caixa Vue com anexo, conectores e estados de parar e enfileirar: ok.');
 
+    // Menus da caixa de mensagem em Vue: teclado, foco, toque, fechamento e tamanho a partir de 320 px
+    await page.setViewportSize({ width: 320, height: 740 });
+    await page.evaluate(() => { closePops(); closeDrawers(); });
+    const plusBtn = page.locator('#plus-btn');
+    await plusBtn.focus();
+    await page.keyboard.press('Enter');
+    await page.locator('#pop-plus.open').waitFor();
+    assert.equal(await plusBtn.getAttribute('aria-expanded'), 'true');
+    assert(await page.evaluate(() => !!document.activeElement.closest('#pop-plus')), 'aberto pelo teclado: foco no primeiro item');
+    const focusedLabel = () => page.evaluate(() => document.activeElement.querySelector('.mi-main')?.firstChild?.textContent || document.activeElement.textContent);
+    const firstItem = await focusedLabel();
+    await page.keyboard.press('ArrowDown');
+    assert.notEqual(await focusedLabel(), firstItem);
+    await page.keyboard.press('End');
+    await page.keyboard.press('Home');
+    assert.equal(await focusedLabel(), firstItem);
+    await page.keyboard.press('ArrowUp');
+    assert.notEqual(await focusedLabel(), firstItem, 'seta para cima no primeiro vai ao último');
+    await page.keyboard.press('Escape');
+    await page.locator('#pop-plus').waitFor({ state: 'detached' });
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'plus-btn', 'Esc devolve o foco ao botão');
+    assert.equal(await plusBtn.getAttribute('aria-expanded'), 'false');
+
+    // Tab para fora fecha sem prender o foco
+    await page.keyboard.press('Enter');
+    await page.locator('#pop-plus.open').waitFor();
+    await page.keyboard.press('End');
+    await page.keyboard.press('Tab');
+    await page.locator('#pop-plus').waitFor({ state: 'detached' });
+
+    // submenu pelo teclado: Modelo > Raciocínio > Responder direto
+    await page.locator('#pick-model').focus();
+    await page.keyboard.press('Enter');
+    await page.locator('#pop-model.open').waitFor();
+    await page.locator('#pop-model').getByRole('button', { name: /^Raciocínio/ }).focus();
+    await page.keyboard.press('Enter');
+    await page.locator('#pop-think.open').waitFor();
+    assert(await page.evaluate(() => !!document.activeElement.closest('#pop-think')), 'o submenu recebe o foco');
+    await page.locator('#pop-think').getByRole('button', { name: /^Responder direto/ }).press('Enter');
+    await page.locator('#pop-think').waitFor({ state: 'detached' });
+    assert.equal(await page.evaluate(() => thinkOf(cur())), 'off');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'pick-model');
+
+    // caixas de marcar alcançáveis pelo teclado; marcar não fecha o menu
+    await page.evaluate(() => { S.skills = [{ id: 'revisor', name: 'Revisor', description: 'Confere o texto' }]; S.sel.skills = []; updatePickers(); });
+    await page.locator('#more-btn').tap();
+    await page.locator('#bar-more').getByRole('button', { name: /Habilidades/ }).tap();
+    const skillsMenu = page.locator('#pop-skills.open');
+    await skillsMenu.waitFor();
+    const revisor = skillsMenu.getByRole('checkbox', { name: /Revisor/ });
+    await revisor.focus();
+    await page.keyboard.press('Space');
+    assert.deepEqual(await page.evaluate(() => S.sel.skills), ['revisor']);
+    assert(await revisor.isChecked());
+    await skillsMenu.getByRole('button', { name: 'Limpar' }).tap();
+    assert.deepEqual(await page.evaluate(() => S.sel.skills), []);
+    assert.equal(await revisor.isChecked(), false, 'Limpar redesenha o menu aberto');
+    assert.equal(await page.locator('#more-btn').getAttribute('aria-expanded'), 'false');
+
+    // toque fora fecha; todos os menus cabem na tela de 320 px
+    await page.locator('#chat-title').tap();
+    await page.locator('#pop-skills').waitFor({ state: 'detached' });
+    const inView = (sel) => page.locator(sel).evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight && r.height > 40;
+    });
+    for (const [open, sel] of [
+      [() => page.locator('#plus-btn').tap(), '#pop-plus'],
+      [() => page.locator('#pick-model').tap(), '#pop-model'],
+      [() => page.locator('#nim-meter').tap(), '#pop-limits'],
+      [() => page.locator('#ctx-meter').tap(), '#pop-ctx'],
+      ...['Personalidade', 'Automático', 'Conectores', /Espaço de trabalho|teste/].map((name) => [async () => {
+        await page.locator('#more-btn').tap();
+        await page.locator('#bar-more').getByRole('button', { name }).first().tap();
+      }, null]),
+    ]) {
+      await open();
+      const id = sel || await page.evaluate(() => chatComposer.menu?.id && '#' + chatComposer.menu.id);
+      assert(id, 'um menu abriu');
+      await page.locator(id + '.open').waitFor();
+      assert(await inView(id), `${id} cabe em 320 px`);
+      await page.locator('#chat-title').tap();
+      await page.locator(id).waitFor({ state: 'detached' });
+    }
+
+    // sugestões do @: setas mudam a escolhida sem tirar o foco do texto; Esc fecha
+    await editor.fill('');
+    await editor.pressSequentially('@');
+    const mentionList = page.locator('#pop-mention.open');
+    await mentionList.waitFor();
+    if (await mentionList.getByRole('option').count() > 1) {
+      const selected = () => mentionList.locator('[aria-selected="true"]').textContent();
+      const before = await selected();
+      await editor.press('ArrowDown');
+      assert.notEqual(await selected(), before);
+    }
+    assert(await page.evaluate(() => document.activeElement.id === 'input'));
+    await editor.press('Escape');
+    await page.locator('#pop-mention').waitFor({ state: 'detached' });
+    await editor.fill('');
+    console.log('Menus Vue da caixa: teclado, foco, submenu, caixas de marcar, toque fora e 320 px: ok.');
+
     await page.setViewportSize({ width: 320, height: 740 });
     for (const [view, selector] of [['bots', '.bot-tpls'], ['videos', '.vid-new'], ['settings', '.set-nav-select']]) {
       await page.evaluate((v) => setView(v), view);

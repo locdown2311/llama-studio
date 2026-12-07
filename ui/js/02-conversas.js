@@ -1256,85 +1256,21 @@ function editPersona(p) {
   });
 }
 
-function fillPersonaPop() {
-  const pop = $("#pop-persona");
-  pop.innerHTML = "";
-
+function personaMenu() {
   const c = cur();
   const curP = personaOf(c);
-
   const pick = (id) => {
-    if (c) {
-      c.personaId = id;
-      saveConvs();
-    } else S.draftPersona = id;
-
-    closePops();
+    if (c) { c.personaId = id; saveConvs(); } else S.draftPersona = id;
     updatePickers();
     renderMessages(false);
   };
-
-  pop.append(
-    h(
-      "div.pop-head",
-      null,
-      h(
-        "span",
-        null,
-        c
-          ? L("Personalidade desta conversa")
-          : L("Personalidade da próxima conversa")
-      )
-    )
-  );
-
-  pop.append(
-    h(
-      "button.menu-item" + (!curP ? ".hl" : ""),
-      { onclick: () => pick(null) },
-      h("span.p-dot", { style: { background: "var(--line-2)" } }),
-      h(
-        "span.mi-main",
-        null,
-        L("Sem personalidade"),
-        h("span.mi-sub", null, L("Só o prompt geral das configurações"))
-      )
-    )
-  );
-
-  for (const p of allPersonas()) {
-    pop.append(
-      h(
-        "button.menu-item" + (curP?.id === p.id ? ".hl" : ""),
-        { onclick: () => pick(p.id) },
-        h("span.p-dot", { style: { background: p.color } }),
-        h(
-          "span.mi-main",
-          null,
-          p.plugin ? `${p.name} (${p.plugin})` : p.name,
-          h("span.mi-sub", null, (p.description || p.prompt).split("\n")[0])
-        )
-      )
-    );
-  }
-
-  pop.append(
-    h(
-      "div.pop-foot",
-      null,
-      h(
-        "button.btn.ghost.sm.wide",
-        {
-          onclick: () => {
-            closePops();
-            setView("personas");
-          },
-        },
-        ic("gear"),
-        L("Gerenciar personalidades")
-      )
-    )
-  );
+  return { label: L('Personalidade'), blocks: [
+    { type: 'head', text: c ? L('Personalidade desta conversa') : L('Personalidade da próxima conversa') },
+    { type: 'item', key: 'none', color: 'var(--line-2)', selected: !curP, label: L('Sem personalidade'), sub: L('Só o prompt geral das configurações'), run: () => pick(null) },
+    ...allPersonas().map((p) => ({ type: 'item', key: p.id, color: p.color, selected: curP?.id === p.id,
+      label: p.plugin ? `${p.name} (${p.plugin})` : p.name, sub: (p.description || p.prompt).split('\n')[0], run: () => pick(p.id) })),
+    { type: 'foot', icon: 'gear', label: L('Gerenciar personalidades'), run: () => setView('personas') },
+  ] };
 }
 
 function renderChatTitle() {
@@ -2071,7 +2007,7 @@ function drawNimMeter() {
     level: m.level, label: L("Pedidos"), text: txt, percent: m.max ? m.pct : 0,
     title: L("Limite de pedidos de {0}: {1}", m.name, m.rows.map((x) => x.k + " " + x.v).join("; ")),
   };
-  if ($("#pop-limits")?.classList.contains("open")) fillLimitsPop();
+  refreshMenu('pop-limits');
   // aviso acima da caixa de texto: só quando importa
   if (warn) {
     const msg = m.dayOut ? L("Os pedidos do dia em {0} acabaram. Até a meia-noite UTC as mensagens vão para outra API ou para o modelo local.", m.name)
@@ -2084,19 +2020,15 @@ function drawNimMeter() {
   }
 }
 
-function fillLimitsPop() {
-  const pop = $("#pop-limits"); const m = limitModel();
-  if (!pop) return;
-  if (!m) { pop.replaceChildren(h("div.pop-head", null, L("Sem API nesta conversa"))); return; }
-  pop.replaceChildren(
-    h("div.lim-head", null, h("b", null, m.name), m.waiting ? h("span.muted.small", null, L("{0} na fila", m.waiting)) : null),
-    ...m.rows.map((r) => h("div.lim-row" + (r.bad ? ".bad" : ""), null,
-      h("div.lim-line", null, h("span", null, r.k), h("span.lim-v", null, r.v)),
-      r.pct != null ? h("div.lim-bar", null, h("i", { style: { width: r.pct.toFixed(0) + "%" }, class: r.pct >= 80 ? "hi" : r.pct >= 50 ? "mid" : "" })) : null)),
-    m.refused?.why ? h("div.lim-why", null, L("A API disse: {0}", m.refused.why)) : null,
-    h("div.lim-foot", null,
-      h("span.muted", null, m.src.length ? L("Fonte: {0}", m.src.join(" + ")) : L("Sem limite conhecido")),
-      h("button.linklike", { type: "button", onclick: () => { closePops(); openSettings("api"); } }, L("Ajustar limites"))));
+function limitsMenu() {
+  const m = limitModel();
+  if (!m) return { cls: 'lim-pop', label: L('Pedidos'), blocks: [{ type: 'head', text: L('Sem API nesta conversa') }] };
+  return { cls: 'lim-pop', label: L('Pedidos'), blocks: [{
+    type: 'limits', name: m.name, waiting: m.waiting ? L('{0} na fila', m.waiting) : '', rows: m.rows,
+    why: m.refused?.why ? L('A API disse: {0}', m.refused.why) : '',
+    source: m.src.length ? L('Fonte: {0}', m.src.join(' + ')) : L('Sem limite conhecido'),
+    adjust: { label: L('Ajustar limites'), run: () => openSettings('api') },
+  }] };
 }
 
 /* ------------------------------------------------------------ chat */
@@ -2364,8 +2296,8 @@ function renderHomeExtras() {
   const folder = proj ? proj.name : usesConversationWorkspace(cur()) ? L('Escolher pasta') : basename(S.ws.path || '') || L('Escolher pasta');
   const chips = h('div.home-chips', null,
     h('div.pick-wrap', null,
-      h('button.home-chip', { type: 'button', title: S.ws.path || '', onclick: () => togglePop('#pop-ws-home', () => fillWsPop('#pop-ws-home')) }, ic('folder'), h('span', null, folder)),
-      h('div.popover.down', { id: 'pop-ws-home' })),
+      h('button.home-chip#home-ws-btn', { type: 'button', title: S.ws.path || '', onclick: () => togglePop('#pop-ws-home', wsMenu) }, ic('folder'), h('span', null, folder)),
+      h('div#home-ws-host')),
     h('span.home-chip.static', { title: S.info?.cloud ? L('Rodando na nuvem') : L('Rodando no seu computador') }, ic(S.info?.cloud ? 'cloud' : 'monitor'), h('span', null, S.info?.cloud ? L('Nuvem') : L('Local'))),
     thinkLengthSlider('home'));
   const cats = HOME_CATS();

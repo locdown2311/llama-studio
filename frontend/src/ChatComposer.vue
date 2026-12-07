@@ -1,5 +1,7 @@
 <script setup>
 import ComposerMeter from './ComposerMeter.vue';
+import ComposerMenu from './ComposerMenu.vue';
+import MentionMenu from './MentionMenu.vue';
 
 defineProps({
   state: { type: Object, required: true },
@@ -8,6 +10,8 @@ defineProps({
   labels: { type: Object, required: true },
   icons: { type: Object, required: true },
 });
+// um menu aberto por vez: state.menu = { id, blocks, ... } (montado pelo JS do studio)
+const menuFor = (state, id) => (state.menu?.id === id ? state.menu : null);
 </script>
 
 <template>
@@ -18,20 +22,20 @@ defineProps({
   <div class="bar tw:relative tw:flex tw:min-w-0 tw:flex-wrap tw:items-center">
     <div class="bar-inputs pick-wrap tw:flex tw:items-center tw:gap-[inherit]">
       <button id="plus-btn" class="bar-btn round" type="button" :title="labels.insert" :aria-label="labels.insert"
-        @click="actions.insert" v-html="icons.insert"></button>
-      <div id="pop-plus" class="popover"></div>
+        aria-controls="pop-plus" :aria-expanded="state.menu?.id === 'pop-plus'" @click="actions.insert" v-html="icons.insert"></button>
+      <ComposerMenu id="pop-plus" :menu="menuFor(state, 'pop-plus')" :icons="icons" @close="actions.closeMenu" />
       <button id="pick-model" class="bar-btn" type="button" :title="state.model.title"
-        @click="actions.model">
+        aria-controls="pop-model" :aria-expanded="['pop-model', 'pop-think'].includes(state.menu?.id)" @click="actions.model">
         <span class="dot" :class="state.model.dot"></span><b>{{ state.model.label }}</b>
         <span class="tw:contents" aria-hidden="true" v-html="icons.caret"></span>
       </button>
-      <div id="pop-model" class="popover"></div>
-      <div id="pop-think" class="popover"></div>
+      <ComposerMenu id="pop-model" :menu="menuFor(state, 'pop-model')" :icons="icons" @close="actions.closeMenu" />
+      <ComposerMenu id="pop-think" :menu="menuFor(state, 'pop-think')" :icons="icons" @close="actions.closeMenu" />
       <button id="approval-shortcut" class="bar-btn icon-only" type="button" :hidden="!state.approvalShortcut"
         :class="{ on: state.approvalShortcut?.on }" :style="{ '--on': state.approvalShortcut?.color }"
         :title="state.approvalShortcut?.title" :aria-label="state.approvalShortcut?.title"
-        @click="actions.approve" v-html="state.approvalShortcut?.icon"></button>
-      <div id="pop-approve" class="popover"></div>
+        aria-controls="pop-approve" :aria-expanded="state.menu?.id === 'pop-approve'" @click="actions.approve" v-html="state.approvalShortcut?.icon"></button>
+      <ComposerMenu id="pop-approve" :menu="menuFor(state, 'pop-approve')" :icons="icons" @close="actions.closeMenu" />
       <button id="more-btn" class="bar-btn more-btn" type="button" :title="labels.options" :aria-label="labels.options"
         :aria-expanded="state.optionsOpen" aria-controls="bar-more" @click="actions.options">
         <span class="tw:contents" aria-hidden="true" v-html="icons.options"></span>
@@ -40,27 +44,25 @@ defineProps({
       <div id="bar-more" class="popover bar-more" :class="{ open: state.optionsOpen }" :inert="!state.optionsOpen">
         <button v-for="option in state.options" :id="`pick-${option.id}`" :key="option.id" type="button"
           class="bar-btn icon-only" :class="{ on: option.on }" :style="{ '--on': option.color }"
-          :hidden="option.hidden" :title="option.title" :aria-label="option.title" @click="actions[option.id]">
+          :hidden="option.hidden" :title="option.title" :aria-label="option.title"
+          :aria-expanded="option.id === 'plan' ? null : state.menu?.id === `pop-${option.id}`" @click="actions[option.id]">
           <span v-if="option.avatar" class="p-ava" :style="{ background: option.color }" aria-hidden="true">{{ option.avatar }}</span>
           <span v-else class="tw:contents" aria-hidden="true" v-html="option.icon"></span>
           <span v-if="option.badge" class="badge">{{ option.badge }}</span>
           <span class="bar-label">{{ option.label }}</span>
         </button>
       </div>
-      <div id="pop-persona" class="popover"></div>
-      <div id="pop-auto" class="popover"></div>
-      <div id="pop-skills" class="popover"></div>
-      <div id="pop-mcp" class="popover"></div>
-      <div id="pop-ws" class="popover"></div>
+      <ComposerMenu v-for="id in ['pop-persona', 'pop-auto', 'pop-skills', 'pop-mcp', 'pop-ws']" :id="id" :key="id"
+        :menu="menuFor(state, id)" :icons="icons" @close="actions.closeMenu" />
     </div>
     <div class="bar-actions tw:flex tw:items-center tw:gap-[inherit]">
       <div class="composer-meters pick-wrap">
-        <ComposerMeter id="nim-meter" class="lim-chip" :meter="state.requests" :radius="6" :center="8"
+        <ComposerMeter id="nim-meter" class="lim-chip" aria-controls="pop-limits" :aria-expanded="state.menu?.id === 'pop-limits'" :meter="state.requests" :radius="6" :center="8"
           :tracks="['lr-bg', 'lr-fg']" @click="actions.requests" />
-        <ComposerMeter id="ctx-meter" class="ctx-meter" :meter="state.context" :radius="7" :center="9"
+        <ComposerMeter id="ctx-meter" class="ctx-meter" aria-controls="pop-ctx" :aria-expanded="state.menu?.id === 'pop-ctx'" :meter="state.context" :radius="7" :center="9"
           :tracks="['trk', 'val']" @click="actions.context" />
-        <div id="pop-limits" class="popover lim-pop"></div>
-        <div id="pop-ctx" class="popover"></div>
+        <ComposerMenu id="pop-limits" :menu="menuFor(state, 'pop-limits')" :icons="icons" @close="actions.closeMenu" />
+        <ComposerMenu id="pop-ctx" :menu="menuFor(state, 'pop-ctx')" :icons="icons" @close="actions.closeMenu" />
       </div>
       <button id="mic" class="mic-btn" type="button" :disabled="state.mic.busy"
         :class="{ rec: state.mic.recording, busy: state.mic.busy }"
@@ -71,7 +73,7 @@ defineProps({
         :title="state.send.title" :aria-label="state.send.title" @click="actions.send" v-html="state.send.icon"></button>
     </div>
   </div>
-  <div id="pop-mention" class="popover mention"></div>
+  <MentionMenu :mention="state.mention" :icons="icons" @choose="actions.chooseMention" @manage="actions.manageMention" />
   <div class="drop-overlay" aria-hidden="true">
     <div class="drop-card">
       <div class="drop-icon" v-html="icons.drop"></div>

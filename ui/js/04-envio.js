@@ -206,17 +206,14 @@ function autoLevelOf(c) {
   const v = (c ? c.autoLevel : S.draftAuto) || S.settings.autoLevel || 'equilibrado';
   return S.settings.autoRoute === false && !(c?.autoLevel || S.draftAuto) ? 'desligado' : v;
 }
-function fillAutoPop() {
-  const pop = $('#pop-auto'); pop.innerHTML = '';
+function autoMenu() {
   const cur0 = autoLevelOf(cur());
-  pop.append(h('div.pop-head', null, h('span', null, L('Recursos automáticos nesta conversa'))));
-  for (const [v, l, d] of AUTO_LEVELS) {
-    pop.append(h('button.menu-item' + (v === cur0 ? '.sel' : ''), { onclick: () => {
-      const c = cur(); if (c) { c.autoLevel = v; saveConvs(); } else S.draftAuto = v;
-      closePops(); updatePickers();
-    } }, ic(v === 'desligado' ? 'ban' : 'signpost'), h('span.mi-main', null, l, h('span.mi-sub', null, d)), v === cur0 ? ic('check') : null));
-  }
-  pop.append(h('div.pop-foot', null, h('button.link', { onclick: () => { closePops(); openSettings('auto'); } }, L('Padrão para novas conversas'))));
+  return { label: L('Recursos automáticos'), blocks: [
+    { type: 'head', text: L('Recursos automáticos nesta conversa') },
+    ...AUTO_LEVELS.map(([v, l, d]) => ({ type: 'item', key: v, selected: v === cur0, label: l, sub: d, icon: v === 'desligado' ? 'ban' : 'signpost',
+      run: () => { const c = cur(); if (c) { c.autoLevel = v; saveConvs(); } else S.draftAuto = v; updatePickers(); } })),
+    { type: 'foot', link: true, label: L('Padrão para novas conversas'), run: () => openSettings('auto') },
+  ] };
 }
 
 // Qual conector de engenharia reversa o pedido quer: o citado (x64dbg, dnspy...) ou o indicado

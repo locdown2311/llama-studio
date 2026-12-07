@@ -11,6 +11,7 @@ import ChatHistoryRail from './ChatHistoryRail.vue';
 import ChatHistoryDialog from './ChatHistoryDialog.vue';
 import SideNavigation from './SideNavigation.vue';
 import WorkspacePanel from './WorkspacePanel.vue';
+import ComposerMenu from './ComposerMenu.vue';
 import InternalBrowser from './InternalBrowser.vue';
 import './chat.css';
 
@@ -42,8 +43,17 @@ export function mountChatComposer(element, { initialSend, ...props }) {
   const state = shallowReactive({
     model: {}, approvalShortcut: null, activeOptions: 0, optionsOpen: false, options: [],
     requests: null, context: null, mic: {}, send: initialSend, ring: {}, progress: '0%',
+    menu: null, mention: null,
   });
   createApp(ChatComposer, { ...props, state }).mount(element);
+  return state;
+}
+
+/** Um menu avulso fora da caixa de mensagem (ex.: a pasta na tela inicial), com o mesmo desenho e teclado. */
+export function mountMenuPopover(element, { id, icons, down = false, onClose }) {
+  const state = shallowReactive({ menu: null });
+  const app = createApp({ render: () => h(ComposerMenu, { id, icons, down, menu: state.menu, onClose }) });
+  app.mount(element);
   return state;
 }
 
