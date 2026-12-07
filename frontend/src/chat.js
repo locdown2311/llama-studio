@@ -3,6 +3,8 @@ import ChatHeader from './ChatHeader.vue';
 import ChatComposer from './ChatComposer.vue';
 import AssistantBubble from './AssistantBubble.vue';
 import UserBubble from './UserBubble.vue';
+import ChatCodeBlock from './ChatCodeBlock.vue';
+import MessageActions from './MessageActions.vue';
 import './chat.css';
 
 export function mountChatHeader(element, { title, ...props }) {
@@ -38,7 +40,8 @@ export function mountChatComposer(element, { initialSend, ...props }) {
   return state;
 }
 
-export function renderMessageBubble(element, view) {
-  const bubble = view && h(view.role === 'user' ? UserBubble : AssistantBubble, view.props);
-  render(bubble, element);
+const messageViews = { user: UserBubble, assistant: AssistantBubble, code: ChatCodeBlock, actions: MessageActions };
+
+export function renderMessageView(element, view) {
+  render(view ? h(messageViews[view.kind], view.props) : null, element);
 }
