@@ -1159,6 +1159,52 @@ async function run() {
     await page.evaluate(() => { S.runs.delete(cur().id); renderMessages(); });
     console.log('Perguntas do modelo em Vue: marcar, redesenhar, outra resposta e Responder: ok.');
 
+    // Painéis da resposta em Vue: comparação A/B, verificação, espera com progresso, prévia de página e artefato
+    await page.evaluate(() => {
+      const c = newConv();
+      const w = { id: 'w1', type: 'function', function: { name: 'write_file', arguments: JSON.stringify({ path: 'pagina.html', content: '<p>oi</p>' }) } };
+      const art = { id: 'r1', type: 'function', function: { name: 'artifact', arguments: '{}' } };
+      c.messages.push(
+        { role: 'user', content: 'Faça a página.', ts: Date.now() },
+        { role: 'assistant', content: '', tool_calls: [w, art] },
+        { role: 'tool', tool_call_id: 'w1', name: 'write_file', status: 'ok', content: 'ok' },
+        { role: 'tool', tool_call_id: 'r1', name: 'artifact', status: 'ok', content: 'ok', data: { artifact: { id: 'a1', v: 2, kind: 'doc', title: 'Relatório' } } },
+        { role: 'assistant', content: 'Pronto.', ab: { status: 'pending', a: { by: 'Local' }, b: { by: 'Groq', text: 'Outra versão.' } },
+          verify: { status: 'done', by: 'Groq', claims: [{ claim: 'A Terra é redonda', status: 'ok' }, { claim: 'Lua de queijo', status: 'contradiz', note: 'falso' }] } },
+      );
+      S.settings.collapseTurns = false;
+      window.testChoice = null;
+      window.abChoose = (_c, _m, w) => { window.testChoice = w; };
+      renderChat();
+    });
+    const panelTurn = page.locator('#messages > [data-kind="ai"]').last();
+    await panelTurn.locator('.ab-cols .ab-col .md', { hasText: 'Outra versão.' }).waitFor();
+    await panelTurn.getByRole('button', { name: 'B é melhor' }).click();
+    assert.equal(await page.evaluate(() => window.testChoice), 'b');
+    const verify = panelTurn.locator('details.verify');
+    await verify.locator('li.v-contradiz', { hasText: 'Lua de queijo' }).waitFor({ state: 'attached' });
+    await panelTurn.locator('.art-card', { hasText: 'Relatório' }).waitFor({ state: 'attached' });
+    const prevCard = panelTurn.locator('.prev-card');
+    await prevCard.waitFor({ state: 'attached' });
+    const prevToggle = prevCard.getByRole('button', { name: 'Prévia' });
+    if (await prevToggle.isVisible()) {
+      await prevToggle.click();
+      await prevCard.locator('.html-prev[data-path="pagina.html"]').waitFor({ state: 'attached' });
+      assert.equal(await prevToggle.getAttribute('aria-expanded'), 'true');
+    }
+    const waitShown = await page.evaluate(() => {
+      const c = cur();
+      c.messages.push({ role: 'user', content: 'De novo.', ts: Date.now() }, { role: 'assistant', content: '', _t0: Date.now() - 3000, _pp: { total: 9000, cache: 1000, processed: 5000 } });
+      S.runs.set(c.id, { abort() {} });
+      renderMessages();
+      const el = document.querySelector('#messages > [data-kind="ai"]:last-child .wprog');
+      const out = el && [el.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow'), el.textContent];
+      S.runs.delete(c.id); c.messages.splice(-2); renderMessages();
+      return out;
+    });
+    assert(waitShown && waitShown[0] === '50', JSON.stringify(waitShown));
+    console.log('Painéis da resposta em Vue: comparação, verificação, espera, prévia e artefato: ok.');
+
     await page.evaluate(() => {
       const c = newConv();
       const call = (id, name, path) => ({ id, type: 'function', function: { name, arguments: JSON.stringify({ path }) } });

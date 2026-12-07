@@ -2,18 +2,15 @@
 import AssistantBubble from '../AssistantBubble.vue';
 import MessageActions from '../MessageActions.vue';
 import Timeline from '../timeline/Timeline.vue';
-import { useLegacyPatch } from './legacy.js';
+import AbPanel from './panels/AbPanel.vue';
+import VerifyPanel from './panels/VerifyPanel.vue';
 
-// Uma resposta da conversa. A moldura é Vue: cabeçalho, duração e avisos, a linha "Concluído · N passos" que
-// abre e fecha os passos, a resposta final, o rodapé, as sugestões de continuação e as ações. A linha do tempo
-// é Vue (Timeline), com os cartões de ferramenta ainda feitos pelo código antigo; eles e os painéis de comparação e
-// verificação entram por v-patch, que atualiza o nó no lugar (morph) em vez de trocar, então o streaming, o que está
-// aberto e as prévias continuam como estão.
+// Uma resposta da conversa: cabeçalho, duração e avisos, "Concluído · N passos", a linha do tempo, a resposta
+// final, o rodapé, os painéis de comparação e verificação, as sugestões de continuação e as ações.
 defineProps({
   turn: { type: Object, required: true },
   icons: { type: Object, required: true },
 });
-const vPatch = useLegacyPatch();
 </script>
 
 <template>
@@ -47,8 +44,8 @@ const vPatch = useLegacyPatch();
       <div v-if="turn.interrupted" class="muted">{{ turn.interrupted }}</div>
       <div v-if="turn.foot" class="ai-foot"><span v-for="t in turn.foot" :key="t">{{ t }}</span></div>
     </div>
-    <div v-if="turn.ab" v-patch="turn.ab" class="tw:contents"></div>
-    <div v-if="turn.verify" v-patch="turn.verify" class="tw:contents"></div>
+    <AbPanel v-if="turn.ab" :ab="turn.ab" :icons="icons" />
+    <VerifyPanel v-if="turn.verify" :v="turn.verify" :icons="icons" />
     <div v-if="turn.followups" class="followups">
       <button v-for="f in turn.followups" :key="f.text" type="button" class="followup" :title="f.title" @click="f.run()">
         <span class="tw:contents" aria-hidden="true" v-html="icons['arrow-right']"></span><span>{{ f.text }}</span>

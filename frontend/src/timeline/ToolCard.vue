@@ -4,7 +4,8 @@ import ToolStatus from '../ToolStatus.vue';
 import ToolBody from './tool/ToolBody.vue';
 import WebCards from './tool/WebCards.vue';
 import RunOnChip from './tool/RunOnChip.vue';
-import { useLegacyPatch } from '../messages/legacy.js';
+import PagePreviewCard from '../messages/panels/PagePreviewCard.vue';
+import ArtifactCard from '../messages/panels/ArtifactCard.vue';
 
 // Cartão de uma chamada de ferramenta. A moldura e o cabeçalho (ícone, nome, servidor, resumo dos argumentos,
 // aprovação do auditor, estado com relógio) são Vue; abrir e fechar é estado do componente, guardado para os
@@ -17,7 +18,6 @@ function toggle() {
   open.value = !open.value;
   props.tool.toggle(open.value);
 }
-const vLegacy = useLegacyPatch();
 </script>
 
 <template>
@@ -36,7 +36,7 @@ const vLegacy = useLegacyPatch();
       <WebCards v-if="tool.web" :web="tool.web" />
       <ToolBody :body="tool.body" :icons="icons" />
     </div>
-    <div v-if="tool.preview" v-legacy="tool.preview" class="tw:contents"></div>
-    <div v-if="tool.artifact" v-legacy="tool.artifact" class="tw:contents"></div>
+    <PagePreviewCard v-if="tool.preview" :card="tool.preview" :icons="icons" />
+    <ArtifactCard v-if="tool.artifact" :art="tool.artifact" />
   </div>
 </template>
