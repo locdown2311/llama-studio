@@ -118,13 +118,6 @@ const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const PROPS = new Set(['value', 'checked', 'disabled', 'selected', 'hidden', 'draggable', 'open', 'type', 'rows', 'placeholder', 'title', 'spellcheck']);
 
-// eventos via um despachante por elemento: o morph() pode trocar a função sem recriar o elemento
-function listen(el, ev, fn) {
-  const hs = (el._h ||= {});
-  if (!hs[ev]) el.addEventListener(ev, (e) => el._h[ev]?.(e));
-  hs[ev] = fn;
-}
-
 function h(tag, attrs, ...kids) {
   // "tag.classe#id" (o #id pode vir em qualquer ponto)
   let id = '';
@@ -136,7 +129,7 @@ function h(tag, attrs, ...kids) {
   if (attrs) {
     for (const [k, v] of Object.entries(attrs)) {
       if (v == null || v === false) continue;
-      if (k.startsWith('on') && typeof v === 'function') listen(el, k.slice(2).toLowerCase(), v);
+      if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2).toLowerCase(), v);
       else if (k === 'html') el.innerHTML = v;
       else if (k === 'class') el.className = (el.className + ' ' + v).trim();
       else if (k === 'style' && typeof v === 'object') { for (const [sk, sv] of Object.entries(v)) { if (sk.startsWith('--')) el.style.setProperty(sk, sv); else el.style[sk] = sv; } }

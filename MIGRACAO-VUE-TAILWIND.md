@@ -56,7 +56,7 @@
 - [x] Lista e edição de Memória e lista de Tarefas agendadas em Vue.
 - [x] Busca pelos campos reativos, com destaque ao abrir o resultado.
 
-## Lote de diálogos de edição
+## Lote integrado no PR #77
 
 - [x] Editores de Personalidades, posts da Agenda, tarefas agendadas e legendas de Vídeos.
 
@@ -67,7 +67,8 @@
 
 ## Fechamento
 
-- [ ] Remover as pontes de manipulação manual do DOM que ficarem sem uso.
+- [x] Renderizar o Markdown da resposta e da linha do tempo em Vue, preservando o streaming e as prévias abertas e removendo a comparação manual do DOM do chat.
+- [ ] Remover as pontes sem uso após a migração do conteúdo dos diálogos.
 - [ ] Consolidar estilos compartilhados e remover regras CSS obsoletas.
 - [ ] Validar no PC e no celular, com atenção a foco, streaming, rolagem e movimento reduzido.
 
