@@ -9,10 +9,10 @@ const PLUG_SUGGEST = [
 ];
 
 async function loadPlugins() {
-  try { PLUG = await api('/api/plugins'); } catch { /* sem plugins */ }
+  try { plugSet(await api('/api/plugins')); } catch { /* sem plugins */ }
   return PLUG;
 }
-function plugSet(r) { if (r?.plugins) PLUG = r; }
+function plugSet(r) { if (r?.plugins) { PLUG = r; drawPluginsPage(); drawAddonsPage(); } }
 function plugHas(ev) { return !!PLUG.events?.[ev]; }
 function plugAsync() { return Object.values(PLUG.events || {}).some((e) => e.async); }
 
@@ -75,24 +75,13 @@ async function usePluginCommand(c) {
 
 /* ============================================================ página */
 
-function plugChips(p) {
-  const n = (a, one, many) => (a?.length ? h('span.tag', null, a.length + ' ' + (a.length === 1 ? one : many)) : null);
-  return h('div.plug-chips', null,
-    n(p.skills, L('skill'), L('skills')),
-    n(p.commands, L('comando'), L('comandos')),
-    n(p.agents, L('agente'), L('agentes')),
-    n(p.hooks, L('gancho'), L('ganchos')),
-    n(p.mcp, L('conector'), L('conectores')),
-    p.bin ? h('span.tag', null, 'bin/') : null);
-}
-
 /** O que o plugin executa no computador: mostrado antes de ligar. */
-function plugRunsList(p) {
+function plugRuns(p) {
   const rows = [];
   for (const k of p.hooks || []) rows.push([k.event + (k.matcher ? ` (${k.matcher})` : ''), k.type === 'command' ? k.command : `${k.type}: ${k.command}`]);
   for (const m of p.mcp || []) if (m.command) rows.push([L('Conector {0}', m.name), [m.command, ...(m.args || [])].join(' ')]);
   if (p.bin) rows.push(['bin/', L('Programas da pasta bin/ entram no PATH dos comandos')]);
-  return h('div.plug-runs', null, rows.map(([a, b]) => h('div.plug-run', null, h('b', null, a), h('code', null, b))));
+  return rows;
 }
 
 async function plugTrust(p) {
@@ -102,7 +91,7 @@ async function plugTrust(p) {
       title: L('Ligar {0}?', p.name), wide: true,
       body: h('div', null,
         h('p', null, L('Este plugin executa comandos no seu computador (ganchos, conectores ou programas). Ligue só se confiar na origem: {0}.', p.market === 'local' ? L('instalado direto') : p.market)),
-        plugRunsList(p)),
+        h('div.plug-runs', null, plugRuns(p).map(([label, code]) => h('div.plug-run', null, h('b', null, label), h('code', null, code))))),
       foot: [h('button.btn', { onclick: () => m.close() }, L('Deixar desligado')), h('button.btn.primary', { onclick: () => { done = true; m.close(); resolve(true); } }, L('Ligar'))],
       onClose: () => { if (!done) resolve(false); },
     });
@@ -181,113 +170,133 @@ async function plugCatalog(name) {
   const m = modal({ title: L('Loja {0}', name), wide: true, body: h('div.form', null, q, list), foot: [h('button.btn', { onclick: () => m.close() }, L('Fechar'))] });
 }
 
-async function renderPluginsPage(reload = true) {
-  const root = $('#plugins-root');
-  if (!root) return;
-  if (reload) await loadPlugins();
-  root.innerHTML = '';
-  const inp = h('input.input', { placeholder: L('owner/repo, URL git, URL de um marketplace.json ou pasta') });
-  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') plugAdd(inp.value); });
-  root.append(
-    h('div.plug-add', null, inp, h('button.btn.primary', { onclick: () => plugAdd(inp.value) }, ic('plus'), L('Adicionar'))),
-    h('div.plug-sugg', null, h('span.muted.small', null, L('Sugestões:')), PLUG_SUGGEST.filter(([s]) => !PLUG.markets.some((m) => m.source === s)).map(([s, d]) => h('button.chip', { title: d, onclick: () => plugAdd(s) }, s))));
+let pluginsPage;
 
-  root.append(h('h2.h-small', null, L('Instalados')));
-  if (!PLUG.plugins.length) root.append(h('div.empty-card', null, L('Nenhum plugin ainda. Adicione uma loja (como a oficial da Anthropic) e escolha os plugins, ou instale um direto pelo repositório.')));
-  for (const p of PLUG.plugins) {
-    const sw = h('input', { type: 'checkbox', checked: p.enabled });
-    sw.addEventListener('change', () => plugEnable(p, sw.checked));
-    const details = h('details.plug-det', null, h('summary', null, ic('chev'), L('Detalhes')),
-      p.commands?.length ? h('div.small', null, h('b', null, L('Comandos: ')), p.commands.map((c) => '/' + c).join(', ')) : null,
-      p.skills?.length ? h('div.small', null, h('b', null, L('Skills: ')), p.skills.join(', ')) : null,
-      p.agents?.length ? h('div.small', null, h('b', null, L('Agentes (em Personalidades): ')), p.agents.join(', ')) : null,
-      (p.hooks?.length || p.mcp?.length || p.bin) ? plugRunsList(p) : null,
-      h('div.small.muted', null, p.path));
-    root.append(h('div.srv.plug' + (p.enabled ? '' : '.off'), null,
-      h('div.srv-head', null,
-        h('div.srv-ico', { html: svg('puzzle') }),
-        h('div.srv-main', null,
-          h('div.srv-name', null, p.name, p.version ? h('span.muted.small', null, ' ' + p.version) : null, h('span.tag', { title: L('Loja') }, p.market)),
-          h('div.small.muted', null, p.description || ''),
-          plugChips(p)),
-        h('div.srv-actions', null,
-          p.homepage ? h('button.icon-btn.sm', { title: L('Página do plugin'), 'aria-label': L('Página do plugin'), html: svg('external'), onclick: () => window.open(p.homepage, '_blank') }) : null,
-          h('button.icon-btn.sm', { title: L('Atualizar'), 'aria-label': L('Atualizar'), html: svg('refresh'), onclick: async () => {
-            const t = toastWait(L('Atualizando {0}...', p.name));
-            try { plugSet(await api('/api/plugins/update', { id: p.id })); toast(L('{0} atualizado', p.name)); plugAfter(); } catch (e) { toast(e.message, 'err'); } finally { t(); }
-          } }),
-          h('button.icon-btn.sm', { title: L('Remover'), 'aria-label': L('Remover'), html: svg('trash'), onclick: async () => {
-            if (!(await confirmBox(L('Remover o plugin "{0}"? A pasta e os dados dele serão apagados.', p.name), L('Remover'), true))) return;
-            try { plugSet(await api('/api/plugins/uninstall', { id: p.id })); toast(L('Plugin removido')); plugAfter(); } catch (e) { toast(e.message, 'err'); }
-          } })),
-        h('label.switch', { title: p.enabled ? L('Ligado') : L('Desligado') }, sw, h('span'))),
-      p.errors?.length ? h('div.srv-err', null, p.errors.join('\n')) : null,
-      details));
-  }
+const pluginAction = (id, label, icon, run) => ({ id, label, icon: svg(icon), run });
 
-  root.append(h('h2.h-small', null, L('Lojas')));
-  if (!PLUG.markets.length) root.append(h('div.empty-card', null, L('Nenhuma loja. Uma loja é um repositório com .claude-plugin/marketplace.json.')));
-  for (const m of PLUG.markets) {
-    root.append(h('div.srv', null,
-      h('div.srv-head', null,
-        h('div.srv-ico', { html: svg('box') }),
-        h('div.srv-main', null,
-          h('div.srv-name', null, m.name, m.owner ? h('span.tag', null, m.owner) : null),
-          h('div.small.muted', null, m.description || m.source)),
-        h('div.srv-actions', null,
-          h('button.btn.sm.primary', { onclick: () => plugCatalog(m.name) }, L('Ver plugins')),
-          h('button.icon-btn.sm', { title: L('Atualizar a lista'), 'aria-label': L('Atualizar a lista'), html: svg('refresh'), onclick: () => plugAdd(m.source) }),
-          h('button.icon-btn.sm', { title: L('Remover loja'), 'aria-label': L('Remover loja'), html: svg('trash'), onclick: async () => {
-            if (!(await confirmBox(L('Remover a loja "{0}"? Os plugins instalados dela continuam.', m.name), L('Remover'), true))) return;
-            try { plugSet(await api('/api/plugins/market/remove', { name: m.name })); renderPluginsPage(false); } catch (e) { toast(e.message, 'err'); }
-          } })))));
-  }
-  root.append(h('p.small.muted', null, L('Compatível com o formato de plugins do Claude Code: skills/, commands/, agents/, hooks/hooks.json, .mcp.json e bin/. Ganchos rodam no bash (Git Bash no Windows) com CLAUDE_PLUGIN_ROOT, CLAUDE_PLUGIN_DATA e CLAUDE_PROJECT_DIR. Ganchos do tipo prompt/agent e servidores LSP ainda não são suportados.')));
+function pluginRow(plugin) {
+  const chips = [
+    [plugin.skills, L('skill'), L('skills')], [plugin.commands, L('comando'), L('comandos')],
+    [plugin.agents, L('agente'), L('agentes')], [plugin.hooks, L('gancho'), L('ganchos')],
+    [plugin.mcp, L('conector'), L('conectores')],
+  ].filter(([items]) => items?.length).map(([items, one, many]) => items.length + ' ' + (items.length === 1 ? one : many));
+  if (plugin.bin) chips.push('bin/');
+  const details = [
+    [L('Comandos: '), plugin.commands?.map((command) => '/' + command)],
+    [L('Skills: '), plugin.skills], [L('Agentes (em Personalidades): '), plugin.agents],
+  ].filter(([, items]) => items?.length).map(([label, items]) => ({ label, text: items.join(', ') }));
+  const actions = [
+    plugin.homepage && pluginAction('homepage', L('Página do plugin'), 'external', () => window.open(plugin.homepage, '_blank', 'noopener')),
+    pluginAction('update', L('Atualizar'), 'refresh', () => updatePlugin(plugin)),
+    pluginAction('remove', L('Remover'), 'trash', () => removePlugin(plugin)),
+  ].filter(Boolean);
+  return { ...plugin, chips, details, actions, runs: plugRuns(plugin), error: plugin.errors?.join('\n'), toggle: (on) => plugEnable(plugin, on) };
 }
 
-/* ============================================================ 3.0: página Plugins (tudo que dá poderes ao studio)
-   Conectores, habilidades e plugins num lugar só, em grade com "Instalar", no estilo das lojas de apps. A configuração
-   detalhada de cada um continua em Configurações (botão Gerenciar). */
-let ADDONS_TAB = 'all';
+async function updatePlugin(plugin) {
+  const done = toastWait(L('Atualizando {0}...', plugin.name));
+  try {
+    plugSet(await api('/api/plugins/update', { id: plugin.id }));
+    toast(L('{0} atualizado', plugin.name));
+    plugAfter();
+  } catch (error) { toast(error.message, 'err'); }
+  finally { done(); }
+}
+
+async function removePlugin(plugin) {
+  if (!(await confirmBox(L('Remover o plugin "{0}"? A pasta e os dados dele serão apagados.', plugin.name), L('Remover'), true))) return;
+  try {
+    plugSet(await api('/api/plugins/uninstall', { id: plugin.id }));
+    toast(L('Plugin removido'));
+    plugAfter();
+  } catch (error) { toast(error.message, 'err'); }
+}
+
+async function removePluginMarket(market) {
+  if (!(await confirmBox(L('Remover a loja "{0}"? Os plugins instalados dela continuam.', market.name), L('Remover'), true))) return;
+  try { plugSet(await api('/api/plugins/market/remove', { name: market.name })); }
+  catch (error) { toast(error.message, 'err'); }
+}
+
+function drawPluginsPage() {
+  if (!pluginsPage) return;
+  pluginsPage.plugins = PLUG.plugins.map(pluginRow);
+  pluginsPage.markets = (PLUG.markets || []).map((market) => ({ ...market, actions: [
+    pluginAction('update', L('Atualizar a lista'), 'refresh', () => plugAdd(market.source)),
+    pluginAction('remove', L('Remover loja'), 'trash', () => removePluginMarket(market)),
+  ] }));
+  pluginsPage.suggestions = PLUG_SUGGEST.filter(([source]) => !pluginsPage.markets.some((market) => market.source === source))
+    .map(([source, title]) => ({ source, title }));
+}
+
+async function renderPluginsPage(reload = true) {
+  const host = $('#plugins-page');
+  if (!host) return;
+  pluginsPage ||= window.StudioChat.mountPluginsPage(host, {
+    labels: {
+      title: L('Plugins'), lead: L('Pacotes no formato do Claude Code: trazem skills, comandos /, agentes, ganchos e conectores de uma vez.'),
+      source: L('owner/repo, URL git, URL de um marketplace.json ou pasta'), add: L('Adicionar'), suggestions: L('Sugestões:'),
+      installed: L('Instalados'), noPlugins: L('Nenhum plugin ainda. Adicione uma loja (como a oficial da Anthropic) e escolha os plugins, ou instale um direto pelo repositório.'),
+      store: L('Loja'), on: L('Ligado'), off: L('Desligado'), details: L('Detalhes'), toggle: (name) => L('Ligar ou desligar {0}', name),
+      stores: L('Lojas'), noStores: L('Nenhuma loja. Uma loja é um repositório com .claude-plugin/marketplace.json.'), catalog: L('Ver plugins'),
+      compatibility: L('Compatível com o formato de plugins do Claude Code: skills/, commands/, agents/, hooks/hooks.json, .mcp.json e bin/. Ganchos rodam no bash (Git Bash no Windows) com CLAUDE_PLUGIN_ROOT, CLAUDE_PLUGIN_DATA e CLAUDE_PROJECT_DIR. Ganchos do tipo prompt/agent e servidores LSP ainda não são suportados.'),
+    },
+    icons: { add: svg('plus'), plugin: svg('puzzle'), store: svg('box'), chevron: svg('chev') },
+    actions: { add: plugAdd, catalog: plugCatalog },
+  });
+  drawPluginsPage();
+  if (reload) await loadPlugins();
+}
+
+let addonsPage;
+
+function drawAddonsPage() {
+  if (!addonsPage) return;
+  const open = (view, label) => ({ label, run: () => setView(view) });
+  const tile = (key, icon, title, description, action, extra) => ({
+    key, icon: svg(icon in ICONS ? icon : 'puzzle'), title, description, action, ...extra,
+  });
+  const connectors = (S.mcp || []).map((server) => {
+    const status = statusInfo(server.status);
+    return tile('mcp-' + server.name, server.config?.url ? 'globe' : 'plug', server.name,
+      server.status === 'connected' ? L('{0} ferramentas', (server.tools || []).length) : status.label,
+      open('mcp', L('Configurar')), {
+        badge: server.status === 'connected' ? L('ligado') : server.status === 'disabled' ? L('desligado') : status.label,
+        badgeClass: server.status === 'connected' ? 'ok' : server.status === 'error' ? 'err' : '',
+        off: server.status === 'disabled',
+      });
+  });
+  const presets = PRESETS.map((preset) => {
+    const installed = S.mcp.some(({ name }) => name === preset.name || name.startsWith(preset.name + '-'));
+    return tile('preset-' + preset.name, preset.icon, preset.title, preset.desc,
+      installed ? null : { label: L('Instalar'), run: () => usePreset(preset) });
+  });
+  addonsPage.sections = [
+    { id: 'mcp', title: L('Conectores'), description: L('Dão ferramentas novas ao modelo: navegador, GitHub, banco de dados, Notion…'),
+      items: [...connectors, ...presets], action: { label: L('Adicionar outro'), run: () => editServer(null, {}) } },
+    { id: 'skills', title: L('Habilidades'), description: L('Instruções prontas que o modelo segue quando o assunto aparece (SKILL.md).'),
+      items: S.skills.map((skill) => tile('skill-' + skill.id, 'sparkles', skill.name || skill.id, skill.description, open('skills', L('Ver')))),
+      empty: L('Nenhuma habilidade ainda.'), action: open('skills', L('Criar ou importar')) },
+    { id: 'plugins', title: L('Plugins do Claude Code'), description: L('Pacotes com habilidades, comandos /, agentes e conectores.'),
+      items: PLUG.plugins.map((plugin) => tile('plugin-' + plugin.id, 'puzzle', plugin.name, plugin.description, open('plugins', L('Configurar')), {
+        badge: plugin.enabled ? L('ligado') : L('desligado'), badgeClass: plugin.enabled ? 'ok' : '', off: !plugin.enabled,
+      })),
+      empty: L('Nenhum plugin ainda. Adicione a loja oficial em Gerenciar.'), action: open('plugins', L('Adicionar loja')) },
+  ];
+}
+
 async function renderAddonsPage() {
-  const page = $('#view-addons .page');
-  if (!page) return;
-  const tabs = [['all', L('Tudo')], ['mcp', L('Conectores')], ['skills', L('Habilidades')], ['plugins', L('Plugins do Claude Code')]];
-  const seg = h('div.seg', null, tabs.map(([v, l]) => h('button', { type: 'button', class: ADDONS_TAB === v ? 'on' : '', onclick: () => { ADDONS_TAB = v; renderAddonsPage(); } }, l)));
-  const manage = (v) => () => setView(v);
-  const tile = (icon, name, desc, act, opts = {}) => h('div.addon' + (opts.off ? '.off' : ''), null,
-    h('div.addon-ico', { html: svg(icon in ICONS ? icon : 'puzzle') }),
-    h('div.addon-main', null, h('b', null, name, opts.badge ? h('span.addon-badge.' + (opts.badgeCls || ''), null, opts.badge) : null), h('span', null, desc || '')),
-    act);
-  const sec = (title, sub, items, more) => items.length || more ? h('section.addon-sec', null, h('div.addon-sec-head', null, h('h2', null, title), sub ? h('span.muted.small', null, sub) : null, h('span.spacer'), more), h('div.addon-grid', null, ...items)) : null;
-  const parts = [];
-  if (ADDONS_TAB === 'all' || ADDONS_TAB === 'mcp') {
-    const installed = (S.mcp || []).map((s) => {
-      const st = statusInfo(s.status);
-      return tile(s.config?.url ? 'globe' : 'plug', s.name, s.status === 'connected' ? L('{0} ferramentas', (s.tools || []).length) : st?.label || s.status,
-        h('button.btn.sm', { type: 'button', onclick: manage('mcp') }, L('Configurar')), { badge: s.status === 'connected' ? L('ligado') : s.status === 'disabled' ? L('desligado') : st?.label || '', badgeCls: s.status === 'connected' ? 'ok' : s.status === 'error' ? 'err' : '', off: s.status === 'disabled' });
-    });
-    const has = new Set((S.mcp || []).map((s) => s.name));
-    const avail = PRESETS.map((p) => {
-      const inst = [...has].some((n) => n === p.name || n.startsWith(p.name + '-'));
-      return tile(p.icon, p.title, p.desc, inst ? h('span.addon-done', null, ic('check'), L('Instalado')) : h('button.btn.sm', { type: 'button', onclick: () => usePreset(p) }, L('Instalar')));
-    });
-    parts.push(sec(L('Conectores'), L('Dão ferramentas novas ao modelo: navegador, GitHub, banco de dados, Notion…'), [...installed, ...avail], h('button.btn.sm.ghost', { type: 'button', onclick: () => editServer(null) }, ic('plus'), L('Adicionar outro'))));
-  }
-  if (ADDONS_TAB === 'all' || ADDONS_TAB === 'skills') {
-    const sk = (S.skills || []).map((s) => tile('sparkles', s.name || s.id, s.description || '', h('button.btn.sm', { type: 'button', onclick: manage('skills') }, L('Ver'))));
-    parts.push(sec(L('Habilidades'), L('Instruções prontas que o modelo segue quando o assunto aparece (SKILL.md).'), sk.length ? sk : [h('div.empty-card', null, L('Nenhuma habilidade ainda.'))], h('button.btn.sm.ghost', { type: 'button', onclick: manage('skills') }, ic('plus'), L('Criar ou importar'))));
-  }
-  if (ADDONS_TAB === 'all' || ADDONS_TAB === 'plugins') {
-    await loadPlugins();
-    const pl = (PLUG.plugins || []).map((p) => tile('puzzle', p.name, p.description || '', h('button.btn.sm', { type: 'button', onclick: manage('plugins') }, L('Configurar')), { badge: p.enabled ? L('ligado') : L('desligado'), badgeCls: p.enabled ? 'ok' : '', off: !p.enabled }));
-    parts.push(sec(L('Plugins do Claude Code'), L('Pacotes com habilidades, comandos /, agentes e conectores.'), pl.length ? pl : [h('div.empty-card', null, L('Nenhum plugin ainda. Adicione a loja oficial em Gerenciar.'))], h('button.btn.sm.ghost', { type: 'button', onclick: manage('plugins') }, ic('plus'), L('Adicionar loja'))));
-  }
-  page.replaceChildren(
-    h('header.page-head', null,
-      h('div', null, h('h1', null, L('Plugins')), h('p.lead', null, L('O que o studio sabe usar além do modelo. Instale com um toque; o resto se ajusta em Gerenciar.'))),
-      h('div.page-actions', null, h('button.btn', { type: 'button', onclick: manage('mcp') }, ic('gear'), L('Gerenciar')))),
-    seg, ...parts);
-  // conectores ainda conectando: redesenha quando terminarem
-  if ((S.mcp || []).some((s) => s.status === 'connecting')) setTimeout(() => { if (S.view === 'addons') renderAddonsPage(); }, 2000);
+  const host = $('#view-addons .page');
+  if (!host) return;
+  addonsPage ||= window.StudioChat.mountAddonsPage(host, {
+    labels: {
+      title: L('Plugins'), lead: L('O que o studio sabe usar além do modelo. Instale com um toque; o resto se ajusta em Gerenciar.'),
+      manage: L('Gerenciar'), installed: L('Instalado'),
+      tabs: [['all', L('Tudo')], ['mcp', L('Conectores')], ['skills', L('Habilidades')], ['plugins', L('Plugins do Claude Code')]],
+    },
+    icons: { settings: svg('gear'), add: svg('plus'), check: svg('check') },
+    manage: () => setView('mcp'),
+  });
+  drawAddonsPage();
+  await loadPlugins();
 }

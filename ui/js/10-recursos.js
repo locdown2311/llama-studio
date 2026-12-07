@@ -7,6 +7,7 @@ async function loadSkills() {
   S.sel.skills = S.sel.skills.filter((id) => S.skills.some((s) => s.id === id));
   updatePickers();
   drawSkillsPage();
+  drawAddonsPage();
 }
 
 let skillsPage;
@@ -403,6 +404,7 @@ async function loadMcp() {
   updatePickers();
   refreshMenu('pop-mcp');
   if (S.view === 'mcp') drawMcpList();
+  drawAddonsPage();
   clearTimeout(mcpPoll);
   if (S.mcp.some((s) => s.status === 'connecting')) mcpPoll = setTimeout(loadMcp, 1500);
 }

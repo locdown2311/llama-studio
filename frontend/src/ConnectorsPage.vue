@@ -42,7 +42,7 @@ const { busy, act } = useBusyAction();
         </div>
         <label class="switch" :title="labels.toggle">
           <input type="checkbox" :aria-label="labels.toggleItem(item.name)" :checked="item.enabled" :disabled="busy.has(item.name)"
-            @change="act(item.name, () => actions.toggle(item.name, $event.target.checked))"><span></span>
+            @click.prevent="act(item.name, () => actions.toggle(item.name, !item.enabled))"><span></span>
         </label>
       </div>
       <div v-if="item.error" class="srv-err">{{ item.error }}</div>

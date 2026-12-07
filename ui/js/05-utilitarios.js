@@ -21,49 +21,63 @@ S.bins = null; S.binsBusy = new Set();
 function fmtBytes(n) { return n >= 1048576 ? (n / 1048576).toFixed(1).replace('.', ',') + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB'; }
 
 async function loadBins(latest = false, manual = false) {
-  try { S.bins = await api('/api/bins' + (latest ? '?latest=1' : '')); } catch (e) { if (manual) toast(e.message, 'err'); return; }
+  try { S.bins = { items: [], ...await api('/api/bins' + (latest ? '?latest=1' : '')) }; } catch (e) { if (manual) toast(e.message, 'err'); return; }
   if (S.view === 'tools') drawBins();
   if (manual) {
     const errs = S.bins.items.filter((b) => b.latestError);
     const ups = S.bins.items.filter((b) => b.update);
-    toast(errs.length === S.bins.items.length ? errs[0].latestError : ups.length ? L('{0} com versão nova', ups.length) : L('Tudo em dia'), errs.length === S.bins.items.length ? 'err' : undefined);
+    toast(errs.length && errs.length === S.bins.items.length ? errs[0].latestError : ups.length ? L('{0} com versão nova', ups.length) : L('Tudo em dia'), errs.length && errs.length === S.bins.items.length ? 'err' : undefined);
   }
 }
 
-function renderToolsPage() {
-  const box = $('#ctx-opts'); box.innerHTML = '';
-  const opt = (key, title, desc) => {
-    const i = h('input', { type: 'checkbox', checked: S.info[key] !== false, onchange: async () => {
-      try { await api('/api/config', { [key]: i.checked }); S.info[key] = i.checked; } catch (e) { toast(e.message, 'err'); i.checked = !i.checked; }
-    } });
-    return h('label.tcard.wrap', { title: desc }, h('span.tc-main', null, h('span.tc-title', null, title), h('span.tc-desc', null, desc)), h('span.switch', null, i, h('span')));
+let utilitiesPage;
+let folderRules = [];
+
+function drawUtilityOptions() {
+  const setPreference = (key, enabled) => { S.settings[key] = enabled; store.set('settings', S.settings); };
+  const setServer = async (key, enabled) => {
+    try { await api('/api/config', { [key]: enabled }); S.info[key] = enabled; }
+    catch (error) { toast(error.message, 'err'); }
   };
-  box.append(
-    opt('compactOutput', L('Enxugar saídas de ferramentas'), L('Antes de ir para o modelo, tira cores e barras de progresso, junta linhas repetidas e, se passar de ~12 mil caracteres, mantém começo e fim. A saída inteira fica salva para o modelo consultar se precisar.')),
-    (() => {
-      const i = h('input', { type: 'checkbox', checked: S.settings.confirmPlan !== false, onchange: () => { S.settings.confirmPlan = i.checked; store.set('settings', S.settings); } });
-      return h('label.tcard.wrap', null, h('span.tc-main', null, h('span.tc-title', null, L('Aprovar o plano antes de executar')),
-        h('span.tc-desc', null, L('Quando o modelo monta uma lista de tarefas nova, ele espera você clicar em Continuar (ou Ajustar) antes de começar.'))), h('span.switch', null, i, h('span')));
-    })(),
-    (() => {
-      const i = h('input', { type: 'checkbox', checked: S.settings.kvSave !== false, onchange: () => { S.settings.kvSave = i.checked; store.set('settings', S.settings); } });
-      return h('label.tcard.wrap', null, h('span.tc-main', null, h('span.tc-title', null, L('Guardar o cache de cada conversa')),
-        h('span.tc-desc', null, L('Ao trocar de conversa, o que o llama-server já processou da anterior vai para o disco e volta quando ela for retomada, em vez de reprocessar o histórico inteiro. Usa alguns GB em disco (guarda as 6 mais recentes).'))), h('span.switch', null, i, h('span')));
-    })(),
-    opt('useRtk', L('Passar comandos pelo RTK'), L('Quando o RTK está instalado, git, cargo, pytest, docker, gh e outros rodam por ele, que devolve só o essencial (falhas, arquivos alterados).')),
-    (() => {
-      const i = h('input', { type: 'checkbox', checked: S.settings.lazyLoad !== false, onchange: () => { S.settings.lazyLoad = i.checked; store.set('settings', S.settings); } });
-      return h('label.tcard.wrap', null, h('span.tc-main', null, h('span.tc-title', null, L('Carregar ferramentas e habilidades sob demanda')),
-        h('span.tc-desc', null, L('Em vez de mandar o esquema de todas as ferramentas dos conectores e o texto inteiro das habilidades em todo pedido, manda só um catálogo com nome e uma linha. O modelo carrega o que for usar. Reduz muito o contexto fixo.'))), h('span.switch', null, i, h('span')));
-    })());
-  const apps = $('#apps-opts'); apps.innerHTML = '';
-  const vi = h('input', { type: 'checkbox', checked: videosOn(), onchange: () => setVideosOn(vi.checked) });
-  apps.append(h('label.tcard.wrap', null, h('span.tc-main', null, h('span.tc-title', null, ic('film'), L('Vídeos (Remotion)')),
-    h('span.tc-desc', null, L('Põe "Vídeos" na barra lateral: projetos do Remotion em que o modelo escreve o vídeo em React, com prévia ao vivo e render para MP4. Precisa do Node.js e do Git. O Remotion é grátis para pessoas e empresas pequenas; empresas maiores precisam de licença (remotion.dev/license).'))),
-    h('span.switch', null, vi, h('span'))));
+  const option = (id, title, description, current, save, icon) => ({
+    id, title, description, checked: current[id] !== false, icon,
+    async set(value) { await save(id, value); drawUtilityOptions(); },
+  });
+  utilitiesPage.options = [
+    { id: 'ctx-opts', title: L('Economia de contexto'), items: [
+      option('compactOutput', L('Enxugar saídas de ferramentas'), L('Antes de ir para o modelo, tira cores e barras de progresso, junta linhas repetidas e, se passar de ~12 mil caracteres, mantém começo e fim. A saída inteira fica salva para o modelo consultar se precisar.'), S.info, setServer),
+      option('confirmPlan', L('Aprovar o plano antes de executar'), L('Quando o modelo monta uma lista de tarefas nova, ele espera você clicar em Continuar (ou Ajustar) antes de começar.'), S.settings, setPreference),
+      option('kvSave', L('Guardar o cache de cada conversa'), L('Ao trocar de conversa, o que o llama-server já processou da anterior vai para o disco e volta quando ela for retomada, em vez de reprocessar o histórico inteiro. Usa alguns GB em disco (guarda as 6 mais recentes).'), S.settings, setPreference),
+      option('useRtk', L('Passar comandos pelo RTK'), L('Quando o RTK está instalado, git, cargo, pytest, docker, gh e outros rodam por ele, que devolve só o essencial (falhas, arquivos alterados).'), S.info, setServer),
+      option('lazyLoad', L('Carregar ferramentas e habilidades sob demanda'), L('Em vez de mandar o esquema de todas as ferramentas dos conectores e o texto inteiro das habilidades em todo pedido, manda só um catálogo com nome e uma linha. O modelo carrega o que for usar. Reduz muito o contexto fixo.'), S.settings, setPreference),
+    ] },
+    { id: 'apps-opts', title: L('Apps opcionais'), items: [
+      option('videos', L('Vídeos (Remotion)'), L('Põe "Vídeos" na barra lateral: projetos do Remotion em que o modelo escreve o vídeo em React, com prévia ao vivo e render para MP4. Precisa do Node.js e do Git. O Remotion é grátis para pessoas e empresas pequenas; empresas maiores precisam de licença (remotion.dev/license).'),
+        { videos: videosOn() }, (_, enabled) => setVideosOn(enabled), svg('film')),
+    ] },
+  ];
+}
+
+function renderToolsPage() {
+  const host = $('#utilities-page');
+  if (!host) return;
+  utilitiesPage ||= window.StudioChat.mountUtilitiesPage(host, {
+    labels: {
+      title: L('Utilitários'), lead: L('Programas de linha de comando que o studio baixa e mantém na pasta dele. Entram no PATH dos comandos do modelo e dos conectores, sem mexer no sistema.'),
+      check: L('Procurar versões novas'), programsTitle: L('Programas'), rulesTitle: L('Arrumar pastas'),
+      rulesLead: L('Regras que movem arquivos para subpastas (por tipo, nome, data). Rodam sem o modelo, com prévia e desfazer; as automáticas olham a pasta a cada 5 minutos.'),
+      programs: { loading: L('Carregando...'), savesContext: L('economiza contexto'), notInstalled: L('não instalado'),
+        level: L('Nível no prompt'), directory: L('Pasta: ') },
+      rules: { empty: L('Nenhuma regra ainda. Ex.: "prints da pasta Imagens vão para Capturas/ano/mês".'),
+        preview: L('Prévia'), edit: L('Editar'), delete: L('Apagar'), create: L('Nova regra'), recent: L('Últimas execuções'), undo: L('Desfazer') },
+    },
+    icons: { refresh: svg('refresh'), folder: svg('folder'), edit: svg('edit'), remove: svg('trash'), add: svg('plus') },
+    actions: { check: () => loadBins(true, true), createRule: () => editFolderRule(null) },
+  });
+  drawUtilityOptions();
   drawBins();
   drawArr();
-  loadBins(false).then(() => { if (!S.bins?.items.some((b) => 'latest' in b)) loadBins(true); });
+  loadBins(false).then(() => { if (!S.bins?.items.some((item) => 'latest' in item)) loadBins(true); });
 }
 
 /* ------------------------------------------------------------ compartilhar configurações */
@@ -225,33 +239,59 @@ async function importDialog(path) {
 // O motor é do servidor (sem o modelo). O modelo só ajuda a montar a regra a partir de uma frase,
 // e só quando você pede (uma resposta curta em JSON).
 async function drawArr() {
-  const box = $('#arr-box'); if (!box) return;
-  let st;
-  try { st = await api('/api/arrumar', {}); } catch (e) { box.textContent = e.message; return; }
-  box.innerHTML = '';
-  const rules = st.rules || [];
-  const saveRules = async () => { await api('/api/arrumar/rules', { rules }); drawArr(); };
-  const list = h('div.arr-list');
-  for (const r of rules) {
-    const sw = (key, label) => { const i = h('input', { type: 'checkbox', checked: key === 'enabled' ? r.enabled !== false : !!r[key] }); i.addEventListener('change', () => { r[key] = i.checked; saveRules(); }); return h('label.arr-sw', null, h('span.switch', null, i, h('span')), label); };
-    list.append(h('div.arr-rule' + (r.enabled === false ? '.off' : ''), null,
-      h('div.arr-main', null, h('b', null, r.name || L('Regra')),
-        h('div.arr-path', null, h('code', null, r.src || '?'), ' → ', h('code', null, r.dest || '?')),
-        h('small.muted', null, [r.patterns || '*', r.contains ? L('contém "{0}"', r.contains) : '', r.minAgeDays ? L('com mais de {0} dia(s)', r.minAgeDays) : ''].filter(Boolean).join(' · '))),
-      h('div.arr-acts', null, sw('enabled', L('Ativa')), sw('auto', L('Automática')),
-        h('button.btn.sm', { onclick: () => arrPreview(r) }, L('Prévia')),
-        h('button.icon-btn.sm', { title: L('Editar'), 'aria-label': L('Editar'), html: svg('edit'), onclick: () => arrEdit(r, rules, saveRules) }),
-        h('button.icon-btn.sm', { title: L('Apagar'), 'aria-label': L('Apagar'), html: svg('trash'), onclick: async () => { if (await confirmBox(L('Apagar a regra "{0}"? Os arquivos já movidos ficam onde estão.', r.name), L('Apagar'), true)) { rules.splice(rules.indexOf(r), 1); saveRules(); } } }))));
+  if (!utilitiesPage) return;
+  utilitiesPage.rules = { ...utilitiesPage.rules, loading: true };
+  try {
+    const status = await api('/api/arrumar', {});
+    folderRules = status.rules || [];
+    utilitiesPage.rules = { items: folderRules.map(folderRuleRow), runs: (status.runs || []).slice(0, 8).map(folderRunRow), loading: false, error: '' };
+  } catch (error) {
+    utilitiesPage.rules = { ...utilitiesPage.rules, loading: false, error: error.message };
   }
-  if (!rules.length) list.append(h('div.side-empty', null, L('Nenhuma regra ainda. Ex.: "prints da pasta Imagens vão para Capturas/ano/mês".')));
-  box.append(list, h('div', { style: { margin: '10px 0 18px' } }, h('button.btn', { onclick: () => arrEdit(null, rules, saveRules) }, ic('plus'), L('Nova regra'))));
-  const runs = (st.runs || []).slice(0, 8);
-  if (runs.length) {
-    box.append(h('div.tsec', null, L('Últimas execuções')), h('div.arr-runs', null, runs.map((x) => h('div.arr-run', null,
-      h('span', null, `${new Date(x.at).toLocaleString(LOCALE, { dateStyle: 'short', timeStyle: 'short' })} · ${x.name || 'regra'}${x.auto ? L(' (automática)') : ''}`),
-      h('small.muted', null, L('{0} arquivo(s){1}', x.moves.length, x.errors?.length ? L(', {0} erro(s)', x.errors.length) : '')),
-      x.moves.length ? h('button.btn.sm', { onclick: async () => { const r = await api('/api/arrumar/undo', { run: x.id }); toast(L('{0} arquivo(s) voltaram{1}', r.back, r.errors.length ? L(', {0} não', r.errors.length) : '')); drawArr(); } }, L('Desfazer')) : null))));
-  }
+}
+
+async function saveFolderRules(rules) {
+  try { await api('/api/arrumar/rules', { rules }); await drawArr(); return true; }
+  catch (error) { toast(error.message, 'err'); return false; }
+}
+
+function editFolderRule(id) {
+  const copy = folderRules.map((rule) => ({ ...rule }));
+  arrEdit(copy.find((rule) => rule.id === id) || null, copy, () => saveFolderRules(copy));
+}
+
+function folderRuleRow(rule) {
+  const enabled = rule.enabled !== false;
+  const option = (key, label, value) => ({
+    key, label, value,
+    toggle: () => saveFolderRules(folderRules.map((item) => item.id === rule.id ? { ...item, [key]: !value } : item)),
+  });
+  return {
+    id: rule.id, enabled, name: rule.name || L('Regra'), from: rule.src || '?', to: rule.dest || '?',
+    description: [rule.patterns || '*', rule.contains ? L('contém "{0}"', rule.contains) : '', rule.minAgeDays ? L('com mais de {0} dia(s)', rule.minAgeDays) : ''].filter(Boolean).join(' · '),
+    options: [option('enabled', L('Ativa'), enabled), option('auto', L('Automática'), !!rule.auto)],
+    preview: () => arrPreview(rule), edit: () => editFolderRule(rule.id),
+    async remove() {
+      if (await confirmBox(L('Apagar a regra "{0}"? Os arquivos já movidos ficam onde estão.', rule.name), L('Apagar'), true)) {
+        await saveFolderRules(folderRules.filter((item) => item.id !== rule.id));
+      }
+    },
+  };
+}
+
+function folderRunRow(run) {
+  return {
+    id: run.id,
+    title: [new Date(run.at).toLocaleString(LOCALE, { dateStyle: 'short', timeStyle: 'short' }), (run.name || L('regra')) + (run.auto ? L(' (automática)') : '')].join(' · '),
+    description: L('{0} arquivo(s){1}', run.moves.length, run.errors?.length ? L(', {0} erro(s)', run.errors.length) : ''),
+    undo: run.moves.length ? async () => {
+      try {
+        const result = await api('/api/arrumar/undo', { run: run.id });
+        toast(L('{0} arquivo(s) voltaram{1}', result.back, result.errors.length ? L(', {0} não', result.errors.length) : ''));
+        await drawArr();
+      } catch (error) { toast(error.message, 'err'); }
+    } : null,
+  };
 }
 async function arrPreview(r) {
   let p;
@@ -298,7 +338,7 @@ function arrEdit(r, rules, saveRules) {
     if (!r.src || !r.dest) { toast(L('Preencha a origem e o destino.'), 'err'); return; }
     if (!r.name) r.name = basename(r.src) + ' → ' + r.dest;
     if (isNew) rules.push(r);
-    m.close(); await saveRules(); arrPreview(r);
+    if (await saveRules()) { m.close(); arrPreview(r); } else if (isNew) rules.pop();
   } }, L('Salvar e ver prévia'))] });
 }
 
@@ -419,50 +459,50 @@ async function calSuggest() {
 }
 
 function drawBins() {
-  const grid = $('#bins-grid'); if (!grid) return;
-  grid.innerHTML = '';
-  if (!S.bins) { grid.append(h('div.empty-card', null, 'Carregando...')); return; }
-  for (const b of S.bins.items) {
-    const busy = S.binsBusy.has(b.id);
-    const tags = [];
-    const vv = (x) => (b.kind === 'pack' ? x : 'v' + x);
-    if (b.version) tags.push(h('span.tag', { title: b.kind === 'pack' ? L('Commit do repositório') : '' }, vv(b.version)));
-    if (b.source === 'system') tags.push(h('span.tag', { title: L('Encontrado no PATH do Windows') }, L('do sistema')));
-    if (b.source === 'studio') tags.push(h('span.tag.ok', null, L('instalado')));
-    if (b.size) tags.push(h('span.tag', null, fmtBytes(b.size)));
-    if (b.update) tags.push(h('span.tag.new', null, vv(b.latest) + L(' disponível')));
-    const act = busy ? h('button.btn.sm', { disabled: true }, ic('loader'), b.source === 'studio' ? 'Atualizando...' : 'Baixando...')
-      : b.source === 'studio' ? h('div.bin-acts', null,
-          b.update ? h('button.btn.sm.primary', { onclick: () => binInstall(b) }, ic('download'), L('Atualizar')) : null,
-          h('button.icon-btn.sm', { title: L('Reinstalar'), 'aria-label': L('Reinstalar'), html: svg('refresh'), onclick: () => binInstall(b) }),
-          h('button.icon-btn.sm', { title: L('Remover'), 'aria-label': L('Remover'), html: svg('trash'), onclick: () => binRemove(b) }))
-      : h('button.btn.sm' + (b.source ? '' : '.primary'), { onclick: () => binInstall(b), title: b.source === 'system' ? L('Baixa uma cópia própria do studio, que passa a ter preferência') : '' }, ic('download'), b.source === 'system' ? L('Instalar cópia') : L('Instalar') + (b.latest && b.kind !== 'pack' ? ' v' + b.latest : ''));
-    grid.append(h('div.skill.bin' + (b.source ? '.on' : ''), null,
-      h('div.skill-top', null, h('div.skill-ico.bin-ico', { html: svg(BIN_ICONS[b.id] || 'terminal') }),
-        h('div.skill-name', null, b.name, h('span.bin-cmd', null, b.cmd)), b.tag === 'contexto' ? h('span.tag.ctx', null, L('economiza contexto')) : null),
-      h('div.bin-tags', null, tags.length ? tags : h('span.tag.off', null, L('não instalado'))),
-      h('div.skill-desc', null, b.desc),
-      b.kind === 'pack' && b.source === 'studio' && PACK_LEVELS[b.id] ? packLevel(b) : null,
-      h('div.skill-foot', null,
-        h('a.bin-link', { href: 'https://github.com/' + b.repo, target: '_blank', rel: 'noopener', title: b.repo }, ic('external'), L('GitHub')),
-        b.site ? h('a.bin-link', { href: b.site, target: '_blank', rel: 'noopener' }, ic('globe'), 'site') : null,
-        h('span.spacer'), act)));
-  }
-  grid.append(h('div.bin-dir', null, ic('folder'), L('Pasta: '), h('code', null, S.bins.dir)));
+  if (!utilitiesPage) return;
+  utilitiesPage.programs = { ready: !!S.bins, directory: S.bins?.dir, items: (S.bins?.items || []).map(binRow) };
 }
 
-function packLevel(b) {
-  const levels = PACK_LEVELS[b.id];
-  const cur0 = packLevels()[b.id] || 'off';
-  const desc = h('div.pt-desc');
-  const show = (v) => { desc.textContent = (levels.find((x) => x[0] === v) || levels[0])[2]; };
-  const el = h('div.seg.sm', null, levels.map(([v, l]) => h('button', { type: 'button', class: cur0 === v ? 'on' : '', onclick: () => {
-    setPackLevel(b.id, v); show(v);
-    $$('button', el).forEach((x, i) => x.classList.toggle('on', levels[i][0] === v));
-    toast(v === 'off' ? L('{0} fora do prompt', b.name) : L('{0} no nível {1}: vale a partir da próxima conversa', b.name, levels.find((x) => x[0] === v)[1]));
-  } }, l)));
-  show(cur0);
-  return h('div.pt-level', null, h('span.pt-label', null, L('Nível no prompt')), el, desc);
+function binRow(bin) {
+  const version = (value) => bin.kind === 'pack' ? value : 'v' + value;
+  const isStudio = bin.source === 'studio';
+  const busy = S.binsBusy.has(bin.id) ? isStudio ? L('Atualizando...') : L('Baixando...') : '';
+  const action = (id, label, icon, run, extra) => ({ id, label, icon: svg(icon), run, ...extra });
+  const tags = [
+    bin.version && { label: version(bin.version), title: bin.kind === 'pack' ? L('Commit do repositório') : '' },
+    bin.source === 'system' && { label: L('do sistema'), title: L('Encontrado no PATH do Windows') },
+    isStudio && { label: L('instalado'), class: 'ok' },
+    bin.size && { label: fmtBytes(bin.size) },
+    bin.update && { label: version(bin.latest) + L(' disponível'), class: 'new' },
+  ].filter(Boolean);
+  const install = () => binInstall(bin);
+  const actions = isStudio ? [
+    bin.update && action('update', L('Atualizar'), 'download', install, { primary: true }),
+    action('reinstall', L('Reinstalar'), 'refresh', install, { iconOnly: true }),
+    action('remove', L('Remover'), 'trash', () => binRemove(bin), { iconOnly: true }),
+  ].filter(Boolean) : [
+    action('install', bin.source === 'system' ? L('Instalar cópia') : L('Instalar') + (bin.latest && bin.kind !== 'pack' ? ' v' + bin.latest : ''),
+      'download', install, { primary: !bin.source, title: bin.source === 'system' ? L('Baixa uma cópia própria do studio, que passa a ter preferência') : '' }),
+  ];
+  const levels = isStudio && bin.kind === 'pack' ? PACK_LEVELS[bin.id] : null;
+  const value = levels ? packLevels()[bin.id] || 'off' : null;
+  return {
+    id: bin.id, name: bin.name, command: bin.cmd, description: bin.desc, icon: svg(BIN_ICONS[bin.id] || 'terminal'),
+    installed: !!bin.source, savesContext: bin.tag === 'contexto', tags, busy, actions,
+    links: [
+      { url: 'https://github.com/' + bin.repo, label: L('GitHub'), title: bin.repo, icon: svg('external') },
+      bin.site && { url: bin.site, label: 'site', icon: svg('globe') },
+    ].filter(Boolean),
+    pack: levels ? {
+      levels, value, help: (levels.find(([id]) => id === value) || levels[0])[2],
+      set(id) {
+        setPackLevel(bin.id, id);
+        drawBins();
+        toast(id === 'off' ? L('{0} fora do prompt', bin.name) : L('{0} no nível {1}: vale a partir da próxima conversa',
+          bin.name, levels.find(([key]) => key === id)[1]));
+      },
+    } : null,
+  };
 }
 
 async function binInstall(b) {

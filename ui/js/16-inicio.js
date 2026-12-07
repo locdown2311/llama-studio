@@ -108,8 +108,6 @@ async function init() {
     $('#set-pane').append(h('div.set-embed', { dataset: { v }, hidden: true }, page));
     sec.remove();
   }
-  $('#bins-check').append(ic('refresh'), L('Procurar versões novas'));
-  $('#bins-check').addEventListener('click', () => loadBins(true, true));
   initChatHistory();
   initWsResize();
   initWsTabs();

@@ -32,6 +32,10 @@
 @source "./McpTools.vue";
 @source "./SettingsNavigation.vue";
 @source "./PublishPage.vue";
+@source "./PluginsPage.vue";
+@source "./AddonsPage.vue";
+@source "./UtilitiesPage.vue";
+@source "./FolderRules.vue";
 @source "./WorkspacePanel.vue";
 @source "./WorkspaceFileTree.vue";
 @source "./WorkspacePreview.vue";
