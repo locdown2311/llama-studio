@@ -36,6 +36,12 @@
 @source "./AddonsPage.vue";
 @source "./UtilitiesPage.vue";
 @source "./FolderRules.vue";
+@source "./ProcessesPage.vue";
+@source "./ProcessEntry.vue";
+@source "./CoordinationActions.vue";
+@source "./CoordinationTask.vue";
+@source "./CoordinationBoard.vue";
+@source "./CoordinationPage.vue";
 @source "./WorkspacePanel.vue";
 @source "./WorkspaceFileTree.vue";
 @source "./WorkspacePreview.vue";

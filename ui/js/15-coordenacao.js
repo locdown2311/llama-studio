@@ -23,18 +23,12 @@ function coordArchive(c, on) {
   toast(on ? L('Arquivada. Ela fica em Arquivadas, embaixo da lista.') : L('Desarquivada.'));
 }
 
-/** Rodapé da lista: alterna entre as de sempre e as arquivadas. */
-function coordArchToggle() {
-  const n = S.convs.filter((c) => (c.coord || c.goal) && coordArchived(c)).length;
-  if (!n && !S.coordArch) return null;
-  return h('button.coord-arch-toggle', { type: 'button', onclick: () => { S.coordArch = !S.coordArch; S.coordSel = null; renderCoordPage(); } },
-    ic(S.coordArch ? 'x' : 'archive'), S.coordArch ? L('Voltar para as ativas') : L('Arquivadas ({0})', n));
-}
-
-function coordArchBtn(sel) {
-  if (running(sel) || sel.bg) return null;
-  const on = !!sel.coordArchived;
-  return h('button.btn.sm', { type: 'button', title: on ? L('Volta para a lista principal') : L('Tira da lista principal; a conversa continua existindo') , onclick: () => coordArchive(sel, !on) }, ic('archive'), on ? L('Desarquivar') : L('Arquivar'));
+function coordArchiveToggleData() {
+  const count = S.convs.filter((conv) => (conv.coord || conv.goal) && coordArchived(conv)).length;
+  if (!count && !S.coordArch) return [];
+  return [coordinationAction('archives', S.coordArch ? L('Voltar para as ativas') : L('Arquivadas ({0})', count),
+    S.coordArch ? 'x' : 'archive', () => { S.coordArch = !S.coordArch; S.coordSel = null; renderCoordPage(); },
+    { class: 'coord-arch-toggle' })];
 }
 
 function coordStateOf(c) {
@@ -60,70 +54,74 @@ function coordPageSoon() { if (!coordPageT) coordPageT = setTimeout(() => { coor
 // relógio dos cartões enquanto a escolhida trabalha
 setInterval(() => { if (S.view === 'coord' && !document.hidden) { const c = S.convs.find((x) => x.id === S.coordSel); if (c && (running(c) || c.bg)) renderCoordPage(); } }, 1000);
 
+let coordinationPage;
 function renderCoordPage() {
-  const page = $('#view-coord .page');
-  if (!page) return;
+  const host = $('#view-coord .page');
+  if (!host) return;
+  coordinationPage ||= window.StudioChat.mountCoordinationPage(host, {
+    labels: {
+      title: L('Equipes e metas'), lead: L('Tudo que trabalha sozinho, de todos os projetos: coordenações (um coordenador divide o objetivo e cada trabalhador faz uma parte, com revisão) e metas (/meta). As que estão rodando aparecem primeiro.'),
+      create: L('Nova coordenação'), noArchive: L('Nenhuma arquivada.'), empty: L('Nenhuma coordenação ainda.'),
+      hint: L('Comece uma aqui ou escreva /coordenar <objetivo> numa conversa.'),
+    },
+    icons: { add: svg('plus'), team: svg('users') },
+    actions: { create: coordNewDialog, select: (id) => { S.coordSel = id; renderCoordPage(); narrowScrollTo('#view-coord .coord-main'); } },
+  });
   drawCoordBadge();
   const list = coordConvs();
-  if (!S.coordSel || !list.some((c) => c.id === S.coordSel)) S.coordSel = list[0]?.id || null;
-  if (!page.firstChild) {
-    page.append(h('header.page-head', null,
-      h('div', null, h('h1', null, L('Equipes e metas')), h('p.lead', null, L('Tudo que trabalha sozinho, de todos os projetos: coordenações (um coordenador divide o objetivo e cada trabalhador faz uma parte, com revisão) e metas (/meta). As que estão rodando aparecem primeiro.'))),
-      h('div.page-actions', null, h('button.btn.primary', { type: 'button', onclick: coordNewDialog }, ic('plus'), L('Nova coordenação')))),
-      h('div#coord-body.coord-body'));
+  const selected = list.find((conv) => conv.id === S.coordSel) || list[0];
+  S.coordSel = selected?.id || null;
+  Object.assign(coordinationPage, {
+    items: list.map(coordinationRow), selected: S.coordSel, archived: !!S.coordArch, archive: coordArchiveToggleData(),
+    selectedActions: selected ? coordinationPageActions(selected) : [],
+    goal: selected && !selected.coord ? goalPaneData(selected) : null,
+    board: selected?.coord ? coordinationData(selected) : null,
+  });
+}
+
+function coordinationRow(conv) {
+  const { coord, goal } = conv;
+  const folder = basename(wsOf(conv) || '');
+  const [status, statusLabel] = coordStateOf(conv);
+  const tasks = coord?.tasks || conv.todos || [];
+  const done = tasks.filter((item) => item.status === (coord ? 'feita' : 'done')).length;
+  const working = coord ? tasks.filter((item) => item.status === 'rodando').length : 0;
+  const items = coord ? [
+    tasks.length ? L('{0} de {1} feitas', done, tasks.length) : L('montando o plano'),
+    working ? L('{0} rodando', working) : '', folder, fmtStamp(coord.at),
+  ] : [L('Meta'), goalRound(goal), tasks.length ? L('etapas {0}/{1}', done, tasks.length) : '', folder, fmtStamp(goal.at)];
+  const goalIcon = 'target' in ICONS ? 'target' : 'flag' in ICONS ? 'flag' : 'check';
+  return {
+    id: conv.id, status, statusLabel, goal: !coord, title: coord?.text || goal?.text || conv.title,
+    kind: coord ? L('Coordenação') : L('Meta'), icon: svg(coord ? 'users' : goalIcon),
+    progress: (tasks.length ? Math.round(done * 100 / tasks.length) : 0) + '%',
+    description: items.filter(Boolean).join(' · '),
+  };
+}
+
+function coordinationPageActions(conv) {
+  const active = conv.coord ? conv.coord.status === 'active' : conv.goal.status === 'active';
+  const idle = !running(conv) && !conv.bg;
+  const goalActive = conv.goal?.status === 'active';
+  const actions = [coordinationAction('open', L('Abrir a conversa'), 'chat', () => {
+    selectConv(conv.id);
+    if (conv.coord) S.coordView = null;
+    setView('chat');
+  })];
+  if (active && goalActive) actions.push(coordinationAction('stop', L('Parar'), 'stop', () => {
+    goalStopBtn(conv);
+    if (!conv.coord) setTimeout(renderCoordPage, 600);
+  }));
+  if (!active && conv.goal && idle) actions.push(coordinationAction('resume', L('Continuar'), 'play', () => {
+    if (conv.coord) coordResume(conv);
+    else { goalCommand(conv, '/meta continuar'); setTimeout(renderCoordPage, 500); }
+  }));
+  if (idle) {
+    const archived = !!conv.coordArchived;
+    actions.push(coordinationAction('archive', archived ? L('Desarquivar') : L('Arquivar'), 'archive', () => coordArchive(conv, !archived),
+      { title: archived ? L('Volta para a lista principal') : L('Tira da lista principal; a conversa continua existindo') }));
   }
-  const body = $('#coord-body');
-  if (!list.length && S.coordArch) {
-    body.replaceChildren(h('div.coord-empty', null, h('p', null, L('Nenhuma arquivada.')), coordArchToggle()));
-    return;
-  }
-  if (!list.length) {
-    body.replaceChildren(h('div.coord-empty', null,
-      h('span.cv-ico', { html: svg('users') }),
-      h('p', null, L('Nenhuma coordenação ainda.')),
-      h('p.muted.small', null, L('Comece uma aqui ou escreva /coordenar <objetivo> numa conversa.')),
-      h('button.btn.primary', { type: 'button', onclick: coordNewDialog }, ic('plus'), L('Nova coordenação')), coordArchToggle()));
-    return;
-  }
-  const side = h('div.coord-list', null, ...list.map((c) => {
-    const folder = basename(wsOf(c) || '') || '';
-    if (!c.coord) {
-      const g = c.goal;
-      const td = c.todos || [];
-      const dn = td.filter((x) => x.status === 'done').length;
-      const [k, label] = coordStateOf(c);
-      return h('button.coord-item.is-goal' + (c.id === S.coordSel ? '.on' : ''), { type: 'button', onclick: () => { S.coordSel = c.id; renderCoordPage(); narrowScrollTo('#view-coord .coord-main'); } },
-        h('div.ci-top', null, h('span.ci-kind', { html: svg('target' in ICONS ? 'target' : 'flag' in ICONS ? 'flag' : 'check'), title: L('Meta') }), h('b', { title: g.text }, g.text || c.title), h('span.cv-state.' + k, null, label)),
-        h('div.cv-bar', null, h('i', { style: { width: (td.length ? Math.round(dn * 100 / td.length) : 0) + '%' } })),
-        h('div.ci-sub', null, [L('Meta'), goalRound(g), td.length ? L('etapas {0}/{1}', dn, td.length) : '', folder, fmtStamp(g.at)].filter(Boolean).join(' · ')));
-    }
-    const ts = c.coord.tasks || [];
-    const done = ts.filter((t) => t.status === 'feita').length;
-    const [k, label] = coordStateOf(c);
-    const runN = ts.filter((t) => t.status === 'rodando').length;
-    return h('button.coord-item' + (c.id === S.coordSel ? '.on' : ''), { type: 'button', onclick: () => { S.coordSel = c.id; renderCoordPage(); narrowScrollTo('#view-coord .coord-main'); } },
-      h('div.ci-top', null, h('span.ci-kind', { html: svg('users'), title: L('Coordenação') }), h('b', { title: c.coord.text }, c.coord.text || c.title), h('span.cv-state.' + k, null, label)),
-      h('div.cv-bar', null, h('i', { style: { width: (ts.length ? Math.round(done * 100 / ts.length) : 0) + '%' } })),
-      h('div.ci-sub', null, ts.length ? L('{0} de {1} feitas', done, ts.length) : L('montando o plano'), runN ? ' · ' + L('{0} rodando', runN) : '', folder ? ' · ' + folder : '', ' · ', fmtStamp(c.coord.at)));
-  }), coordArchToggle());
-  const sel = list.find((c) => c.id === S.coordSel);
-  const view = h('div.coord-view.coord-pane');
-  const g = sel.goal;
-  if (!sel.coord) {
-    const acts2 = h('div.coord-acts', null,
-      h('button.btn.sm', { type: 'button', onclick: () => { selectConv(sel.id); setView('chat'); } }, ic('chat'), L('Abrir a conversa')),
-      g.status === 'active' ? h('button.btn.sm', { type: 'button', onclick: () => { goalStopBtn(sel); setTimeout(renderCoordPage, 600); } }, ic('stop'), L('Parar')) : !running(sel) && !sel.bg ? h('button.btn.sm', { type: 'button', onclick: () => { goalCommand(sel, '/meta continuar'); setTimeout(renderCoordPage, 500); } }, ic('play'), L('Continuar')) : null,
-      coordArchBtn(sel));
-    body.replaceChildren(side, h('div.coord-main', null, acts2, goalPane(sel)));
-    return;
-  }
-  const acts = h('div.coord-acts', null,
-    h('button.btn.sm', { type: 'button', onclick: () => { selectConv(sel.id); S.coordView = null; setView('chat'); } }, ic('chat'), L('Abrir a conversa')),
-    sel.coord.status === 'active' && g?.status === 'active' ? h('button.btn.sm', { type: 'button', onclick: () => { goalStopBtn(sel); setTimeout(renderCoordPage, 600); } }, ic('stop'), L('Parar')) : null,
-    sel.coord.status !== 'active' && g && !running(sel) && !sel.bg ? h('button.btn.sm', { type: 'button', onclick: () => coordResume(sel) }, ic('play'), L('Continuar')) : null,
-    coordArchBtn(sel));
-  body.replaceChildren(side, h('div.coord-main', null, acts, view));
-  drawCoordView(sel, view);
+  return actions;
 }
 
 /** Retoma uma coordenação parada: volta o modo coordenador e manda a próxima rodada. */
@@ -174,17 +172,24 @@ function coordNewDialog() {
 }
 
 /** Painel de uma meta (sem equipe): objetivo, rodada, etapas, o que o juiz disse em cada rodada e a última fala. */
-function goalPane(c) {
-  const g = c.goal;
-  const td = c.todos || [];
-  const [k, label] = coordStateOf(c);
-  const word = coordLastWord(c);
-  return h('div.goal-pane', null,
-    h('div.cv-head', null,
-      h('div.cv-title', null, h('span.cv-ico', { html: svg('target' in ICONS ? 'target' : 'flag' in ICONS ? 'flag' : 'check') }), h('b', { title: g.text }, g.text)),
-      h('div.cv-stats', null, h('span.cv-state.' + k, null, label), h('span', null, goalRound(g)), g.check ? h('span', null, L('conferência: {0}', g.check)) : null, h('span', null, basename(wsOf(c) || '')), h('span.spacer'), h('span.muted', null, coordDur((g.endedAt || Date.now()) - g.at)))),
-    g.why && g.status !== 'active' ? h('div.cv-end-why', null, g.why) : null,
-    word ? h('div.cv-sec', null, h('div.cv-sec-label', null, L('Última fala')), h('div.md', { html: md(clipText(word, 1200)) })) : null,
-    td.length ? h('div.cv-sec', null, h('div.cv-sec-label', null, L('Etapas')), ...td.map((x) => h('div.goal-todo.s-' + x.status, null, h('span', { html: svg(x.status === 'done' ? 'check' : x.status === 'in_progress' ? 'loader' : 'circle' in ICONS ? 'circle' : 'dot' in ICONS ? 'dot' : 'check', x.status === 'in_progress' ? 'spin' : '') }), h('span', null, x.text)))) : null,
-    (g.log || []).length ? h('div.cv-sec', null, h('div.cv-sec-label', null, L('Rodadas')), ...g.log.slice(-8).reverse().map((x) => h('div.goal-log', null, h('b', null, L('rodada {0}', x.round)), h('span.muted', null, x.done ? L('pronto') : x.unclear ? L('sem avaliação') : L('falta')), x.check != null ? h('span.muted', null, x.check ? L('conferência passou') : L('conferência falhou')) : null, h('span', null, x.reason)))) : null);
+function goalPaneData(conv) {
+  const goal = conv.goal;
+  const [status, statusLabel] = coordStateOf(conv);
+  const word = coordLastWord(conv);
+  const otherIcon = 'circle' in ICONS ? 'circle' : 'dot' in ICONS ? 'dot' : 'check';
+  return {
+    title: goal.text, status, statusLabel, icon: svg('target' in ICONS ? 'target' : 'flag' in ICONS ? 'flag' : 'check'),
+    stats: [goalRound(goal), goal.check ? L('conferência: {0}', goal.check) : '', basename(wsOf(conv) || '')].filter(Boolean),
+    duration: coordDur((goal.endedAt || Date.now()) - goal.at),
+    why: goal.status === 'active' ? '' : goal.why, word: word ? md(clipText(word, 1200)) : '',
+    wordTitle: L('Última fala'), tasksTitle: L('Etapas'), roundsTitle: L('Rodadas'),
+    tasks: (conv.todos || []).map((task, index) => ({
+      id: task.id ?? index, status: task.status, text: task.text,
+      icon: svg(task.status === 'done' ? 'check' : task.status === 'in_progress' ? 'loader' : otherIcon, task.status === 'in_progress' ? 'spin' : ''),
+    })),
+    rounds: (goal.log || []).slice(-8).reverse().map((round) => ({
+      id: round.round, title: L('rodada {0}', round.round), status: round.done ? L('pronto') : round.unclear ? L('sem avaliação') : L('falta'),
+      check: round.check == null ? '' : round.check ? L('conferência passou') : L('conferência falhou'), reason: round.reason,
+    })),
+  };
 }
