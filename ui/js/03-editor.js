@@ -190,8 +190,15 @@ const composerDraft = observeState({ hasContent: false });
 let composerNotices;
 
 function initComposerNotices() {
-  const q = (id) => () => { const c = cur(); return [c, c?.queue || [], (c?.queue || []).findIndex((it, i) => (it.id || 'i' + i) === id)]; };
+  const active = (id) => { const c = cur(); return c?.id === id ? c : null; };
+  const queued = (conversation, item) => {
+    const c = active(conversation);
+    const list = c?.queue || [];
+    return [c, list, list.findIndex((it, i) => (it.id || 'i' + i) === item)];
+  };
   composerNotices = window.StudioChat.mountComposerNotices($('#composer-notices'), {
+    planModel: activePlan,
+    queueModel: activeMessageQueue,
     icons: menuIcons(),
     labels: liveLabels(() => ({
       progress: L('Progresso'), waiting: L('aguardando você'), proceed: L('Seguir com este plano?'), adjust: L('Ajustar'), continue: L('Continuar'),
@@ -202,32 +209,54 @@ function initComposerNotices() {
       configureModel: L('Configurar modelo'),
     })),
     actions: {
-      planToggle: (open) => {
-        const c = cur(); if (!c) return;
-        const m = store.get('todosShut', {}); m[c.id] = !open;
+      planToggle: (id, open) => {
+        if (!active(id)) return;
+        const m = { ...planPreferences.collapsed, [id]: !open };
         const ks = Object.keys(m); if (ks.length > 300) delete m[ks[0]];
-        store.set('todosShut', m); drawTodos();
+        planPreferences.collapsed = m;
+        store.set('todosShut', m);
       },
-      planAdjust: () => { const c = cur(); S.planWaits.get(c.id)?.('stop'); S.runs.get(c.id)?.abort(); setEditorText(L('Ajuste o plano: ')); focusEditor(); },
-      planContinue: () => S.planWaits.get(cur()?.id)?.('go'),
-      planClear: () => { const c = cur(); if (c) { c.todos = []; saveConvs(); drawTodos(); } },
-      queueResume: () => nextInQueue(cur(), false),
-      queueClear: () => { const c = cur(); c.queue = []; saveConvs(); drawQueue(); renderComposer(); },
-      queueNow: (id) => {
-        const [c, list, i] = q(id)(); if (i < 0) return;
-        list[i].now = !list[i].now; saveConvs(); drawQueue();
-        if (list[i].now && !running(c)) nextInQueue(c, false);
+      planAdjust: (id) => {
+        const answer = active(id) && S.planWaits.get(id);
+        if (!answer) return;
+        answer('stop');
+        S.runs.get(id)?.abort();
+        setEditorText(L('Ajuste o plano: '));
       },
-      queueUp: (id) => { const [, list, i] = q(id)(); if (i < 1) return; [list[i - 1], list[i]] = [list[i], list[i - 1]]; saveConvs(); drawQueue(); },
-      queueEdit: (id) => {
-        const [, list, i] = q(id)(); if (i < 0) return;
-        const [it] = list.splice(i, 1); saveConvs(); drawQueue();
+      planContinue: (id) => { if (active(id)) S.planWaits.get(id)?.('go'); },
+      planClear: (id) => { const c = active(id); if (c) { c.todos = []; saveConvs(); } },
+      queueResume: (id) => { const c = active(id); if (c?.queuePaused && !running(c)) nextInQueue(c, false); },
+      queueClear: (id) => { const c = active(id); if (c) { c.queue = []; saveConvs(); } },
+      queueNow: (id, item) => {
+        const [c, list, i] = queued(id, item); if (i < 0) return;
+        const now = !list[i].now;
+        c.queue = list.map((entry, index) => index === i ? { ...entry, now } : entry);
+        saveConvs();
+        if (now && !running(c)) nextInQueue(c, false);
+      },
+      queueUp: (id, item) => {
+        const [c, list, i] = queued(id, item); if (i < 1) return;
+        const reordered = [...list];
+        [reordered[i - 1], reordered[i]] = [reordered[i], reordered[i - 1]];
+        c.queue = reordered;
+        saveConvs();
+      },
+      queueEdit: (id, item) => {
+        const [c, list, i] = queued(id, item); if (i < 0) return;
+        const it = list[i];
+        c.queue = list.filter((_, index) => index !== i);
+        saveConvs();
+        const parts = it.parts || [{ t: 'text', v: it.content || '' }];
         const ed = editor();
-        if (editorEmpty()) { ed.innerHTML = ''; ed.append(...partsToNodes(it.parts)); }
-        else ed.append(document.createElement('br'), ...partsToNodes(it.parts));
-        ed.focus(); renderComposer();
+        if (editorEmpty()) { ed.innerHTML = ''; ed.append(...partsToNodes(parts)); }
+        else ed.append(document.createElement('br'), ...partsToNodes(parts));
+        ed.focus(); updatePickers();
       },
-      queueRemove: (id) => { const [, list, i] = q(id)(); if (i < 0) return; list.splice(i, 1); saveConvs(); drawQueue(); renderComposer(); },
+      queueRemove: (id, item) => {
+        const [c, list, i] = queued(id, item); if (i < 0) return;
+        c.queue = list.filter((_, index) => index !== i);
+        saveConvs();
+      },
       configureModel: () => (S.info.cloud ? openSettings('api') : openOnboarding()),
     },
   });
@@ -375,8 +404,6 @@ document.addEventListener('pointerdown', (e) => {
 });
 
 function renderComposer() {
-  drawTodos();
-  drawQueue();
   updatePickers();
   if (typeof drawForkBar === 'function') drawForkBar();
 }
