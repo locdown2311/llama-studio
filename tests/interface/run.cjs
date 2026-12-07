@@ -2402,13 +2402,23 @@ async function run() {
     await dialog.getByRole('button', { name: 'Open folder sub' }).waitFor();
     await dialog.getByRole('button', { name: 'Close', exact: true }).tap();
     await page.evaluate(() => openSettings('look'));
+    await page.getByRole('button', { name: '简体中文', exact: true }).tap();
+    await page.waitForFunction(() => document.documentElement.lang === 'zh-CN' && window.StudioChat && typeof S !== 'undefined');
+    assert.equal(backend.lang, 'zh-CN');
+    assert.equal(await page.locator('#view-settings .settings-page > .page-head h1').textContent(), '设置');
+    assert.equal(await page.evaluate(() => LOCALE), 'zh-CN');
+    await page.evaluate(() => botNewDialog());
+    const chineseTemplates = page.getByRole('dialog', { name: '新建机器人' });
+    await chineseTemplates.getByRole('group', { name: '筛选模板' }).waitFor();
+    await chineseTemplates.getByRole('button', { name: '关闭', exact: true }).tap();
+    await page.evaluate(() => openSettings('look'));
     await page.getByRole('button', { name: 'Português (Brasil)', exact: true }).tap();
     await page.waitForFunction(() => document.documentElement.lang === 'pt-BR' && window.StudioChat && typeof S !== 'undefined');
     assert.equal(backend.lang, 'pt');
     assert.equal(await page.locator('#view-settings .settings-page > .page-head h1').textContent(), 'Configurações');
     assert.equal(await page.evaluate(() => L('Mostrando {0} de {1}. Refine a busca.', 200, 225)), 'Mostrando 200 de 225. Refine a busca.');
     assert.equal(await page.evaluate(() => coordStepCounts([{ name: 'team_message' }])), '1 passo · 1 recado');
-    console.log('Idioma em telas e diálogos Vue a 320 px: português → inglês → português, reinício, parâmetros e ferramentas: ok.');
+    console.log('Idioma em telas e diálogos Vue a 320 px: português → inglês → chinês simplificado → português: ok.');
     assert.deepEqual(errors, []);
     console.log('Vídeos em Vue: prévia preservada durante render, rascunho e seleção de mídia: ok.');
   } finally { await browser.close(); }

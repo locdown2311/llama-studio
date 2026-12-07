@@ -1020,7 +1020,7 @@ async fn set_config(State(app): S, b: Bytes) -> Res {
             c.api_providers.retain(|x| x.id != id);
         }
         if let Some(l) = v.get("lang").and_then(Value::as_str).filter(|l| !l.is_empty()) {
-            c.lang = if l.starts_with("en") { "en".into() } else { "pt".into() };
+            c.lang = crate::i18n::normalize(l).into();
             crate::i18n::set(&c.lang);
         }
     }
@@ -2002,7 +2002,9 @@ async fn inteligencia(State(app): S, b: Bytes) -> Res {
     let texto = st(&v, "texto");
     let projeto = st(&v, "projeto");
     let projeto = if projeto.is_empty() { "global" } else { projeto };
-    let lang = st(&v, "lang");
+    // O analisador e a dica de nível ainda usam o inglês como fallback do chinês.
+    let en = crate::i18n::normalize(st(&v, "lang")) != "pt";
+    let lang = if en { "en" } else { "pt" };
     let analise = crate::entender::analisar_lang(texto, lang);
     let mem = crate::memoria::contexto_para_prompt(&app, projeto, texto);
     let tem_memoria = !mem.is_empty();
@@ -2020,7 +2022,6 @@ async fn inteligencia(State(app): S, b: Bytes) -> Res {
         crate::nivel::salvar(&app, &estado_nivel);
     }
     let nivel_mudou = estado_nivel.manual.is_none() && inferido_mudou;
-    let en = lang == "en";
     // o "não use X" o modelo já lê na própria mensagem; aqui só o que ele não teria: o nível do usuário
     let fiada = crate::entender::eh_conversa_fiada(&analise.normalizada);
     let linhas = if fiada { String::new() } else { crate::nivel::dica_nivel(estado_nivel.efetivo(), lang) };

@@ -191,7 +191,7 @@ function renderSettings() {
   section('look', L('Aparência e idioma'), 'palette', null,
     sw(L('Modo simples'), L('Para quem só quer perguntar: some com as ferramentas, os seletores, o raciocínio e os detalhes técnicos; fica a caixa de mensagem e as respostas. O studio decide o resto sozinho. Dá para voltar aqui a qualquer momento.'), simpleMode(), (v) => { put({ simple: v }); applySimple(); }),
     field(L('Seu nível'), nivelBox, L('O studio observa como você usa (perguntas, código, robôs, metas) e ajusta o quanto pergunta e explica. Escolher um nível aqui desliga a inferência automática.')),
-    field(L('Idioma'), seg([['pt', 'Português (Brasil)'], ['en', 'English']], LANG, (v) => { if (v !== LANG) setLang(v); }), L('Vale para a interface e para o que o modelo recebe (instruções e ferramentas). A tela recarrega.')),
+    field(L('Idioma'), seg(STUDIO_LANGUAGES, LANG, (v) => { if (v !== LANG) setLang(v); }), L('A tela recarrega quando você muda o idioma.')),
     field(L('Tema'), seg([['auto', L('Automático')], ['dark', L('Escuro')], ['light', L('Claro')]], st.theme, (v) => { put({ theme: v }); applyTheme(); })));
 
   if (S.info.native) section('window', L('Janela'), 'monitor', L('Como a janela do studio usa o sistema.'),

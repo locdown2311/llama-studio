@@ -7,6 +7,7 @@ const props = defineProps({
   icons: { type: Object, required: true },
   actions: { type: Object, required: true },
   language: { type: String, required: true },
+  languages: { type: Array, required: true },
   close: { type: Function, required: true },
 });
 
@@ -14,7 +15,6 @@ const ready = computed(() => props.state.ready && !props.state.busy);
 const error = computed(() => !ready.value && props.state.error);
 const status = computed(() => ready.value ? props.labels.ready : error.value ? props.labels.failure : props.state.status);
 const primary = computed(() => ready.value ? props.labels.openChat : error.value ? props.labels.retry : props.labels.prepare);
-const languages = [['pt', 'Português'], ['en', 'English']];
 </script>
 
 <template>

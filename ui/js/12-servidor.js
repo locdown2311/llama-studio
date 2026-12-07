@@ -413,7 +413,8 @@ function openOnboarding() {
   modal({
     title, wide: true,
     editor: { type: 'onboarding', props: {
-      state: localSetup, language: LANG, icons: { globe: svg('globe') },
+      state: localSetup, language: LANG, languages: STUDIO_LANGUAGES.map(([id, label]) => [id, id === 'pt' ? 'Português' : label]),
+      icons: { globe: svg('globe') },
       labels: {
         lead: L('O Studio pode instalar e verificar um modelo de texto para conversar no seu computador. Isso pode baixar alguns GB.'),
         details: L('Detalhes do erro'), manual: L('Configurar manualmente'),

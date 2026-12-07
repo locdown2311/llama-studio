@@ -4249,4 +4249,5 @@ const I18N_EN = {
   "O arquivo .tsx inteiro": "The entire .tsx file",
   "1 recado": "1 message",
   "{0} recados": "{0} messages",
+  "A tela recarrega quando você muda o idioma.": "The interface reloads when you change the language.",
 };
