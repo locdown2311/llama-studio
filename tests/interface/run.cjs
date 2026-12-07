@@ -26,6 +26,8 @@ function testBackend() {
     publication: [],
     plugins: [],
     processJobs: [],
+    serverConfig: { BindHost: '127.0.0.1', Port: 1235 },
+    serverLog: [],
     workspaceDirectories: null,
     notebookCards: [],
     browserCloses: 0,
@@ -33,7 +35,11 @@ function testBackend() {
     response(path, query, request) {
       switch (path) {
         case '/api/state': return { workspace: 'C:/teste', conversationWorkspaces: 'C:/teste/cadernos', version: 'teste', lang: 'pt', apis: [] };
-        case '/api/llama': return { state: ready ? 'ready' : 'stopped', config: {} };
+        case '/api/llama': return { state: ready ? 'ready' : 'stopped', config: this.serverConfig, url: 'http://127.0.0.1:1235' };
+        case '/api/llama/config':
+          this.serverConfig = { ...this.serverConfig, ...request.config };
+          return { state: ready ? 'ready' : 'stopped', config: this.serverConfig, url: 'http://127.0.0.1:' + this.serverConfig.Port };
+        case '/api/llama/log': return { next: this.serverLog.length, lines: this.serverLog.slice(Number(query.get('since'))) };
         case '/api/engines':
           if (query.has('check') && this.setupCatalogError) return { error: this.setupCatalogError };
           return { suggest: 'cpu', currentExists: engineActive, installed: installed ? [engine] : [], jobs: installed ? [engineJob] : [], available: query.has('check') ? [{ id: 'cpu' }] : [] };
@@ -161,7 +167,7 @@ async function run() {
       if (pathname.startsWith('/api/')) {
         if (pathname === '/api/engines' && searchParams.has('check') && pendingSetupCatalog) await pendingSetupCatalog;
         const hasJson = pathname.startsWith('/api/publicar/') || [
-          '/api/ws/git/action', '/api/ws/import-file', '/api/skills/save', '/api/mcp/hide', '/api/artifacts/rename',
+          '/api/ws/git/action', '/api/ws/import-file', '/api/skills/save', '/api/mcp/hide', '/api/artifacts/rename', '/api/llama/config',
         ].includes(pathname);
         const response = backend.response(pathname, searchParams, hasJson ? route.request().postDataJSON() : undefined);
         if (/\/(llama|engines|models|hf)/.test(pathname)) setupTrace.push([pathname, response]);
@@ -1559,6 +1565,22 @@ async function run() {
     await page.locator('#coord-view .cv-col.c-done .cv-card').getByText('Conferir arquivo', { exact: true }).waitFor();
     assert.deepEqual(errors, []);
     console.log('Processos e Coordenação em Vue: quadro, lista, atualização de cartões e painel no chat: ok.');
+
+    backend.serverLog = ['Servidor iniciado'];
+    await page.evaluate(() => setView('server'));
+    const server = page.locator('#server-page[data-v-app]');
+    await server.locator('#models-list').getByText('Modelo de teste', { exact: false }).first().waitFor();
+    await server.locator('#srv-log').getByText('Servidor iniciado').waitFor();
+    const port = server.getByRole('textbox', { name: 'Porta', exact: true });
+    await port.fill('1239');
+    backend.serverLog.push('Nova linha do servidor');
+    await server.locator('#srv-log').getByText(/Nova linha do servidor/).waitFor();
+    assert.equal(await port.inputValue(), '1239');
+    await server.getByRole('button', { name: 'Salvar', exact: true }).tap();
+    await page.locator('#toasts').getByText('Configuração salva').waitFor();
+    assert.equal(backend.serverConfig.Port, 1239);
+    assert.deepEqual(errors, []);
+    console.log('Servidor em Vue: modelos, log incremental, rascunho e gravação do formulário: ok.');
   } finally { await browser.close(); }
 }
 
