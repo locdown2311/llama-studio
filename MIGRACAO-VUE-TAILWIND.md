@@ -151,7 +151,7 @@
 - [x] Consolidar o layout do detalhe de tarefas e remover os seletores antigos identificados na migração dos diálogos.
 - [x] Consolidar os estilos compartilhados de corpo e rodapé dos diálogos e remover os seletores obsoletos da interface anterior.
 - [x] Validar foco, streaming, rolagem e movimento reduzido no executável Windows com WebView2 e um modelo HTTP simulado.
-- [x] Cobrir as chaves literais de tradução em inglês no CI e verificar a troca português → inglês → português no Chromium a 320 px e no executável Windows.
+- [x] Cobrir as chaves literais de tradução em inglês no CI e verificar a troca português → inglês → português, incluindo o singular e plural dos recados, no Chromium a 320 px. A troca de idioma também foi testada no executável Windows.
 - [ ] Repetir a validação móvel em um celular físico. A suíte do Chromium cobre a interface móvel simulada.
 
 Os componentes ficam em `frontend/src`. O bundle é gerado com `npm --prefix frontend run build`. A suíte de interface roda com `node tests/interface/run.cjs` e usa o Chromium do Playwright.

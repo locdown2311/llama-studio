@@ -4247,4 +4247,6 @@ const I18N_EN = {
   "Pesquisa na web.": "Search the web.",
   "Grava o código completo da sua cena (substitui o arquivo inteiro). Chame quando o código estiver pronto.": "Save the complete code for your scene, replacing the entire file. Call when the code is ready.",
   "O arquivo .tsx inteiro": "The entire .tsx file",
+  "1 recado": "1 message",
+  "{0} recados": "{0} messages",
 };

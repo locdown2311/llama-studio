@@ -2390,6 +2390,10 @@ async function run() {
     assert.equal(await page.evaluate(() => L('Mostrando {0} de {1}. Refine a busca.', 200, 225)), 'Showing 200 of 225. Refine your search.');
     assert.equal(await page.evaluate(() => L('constructor')), 'constructor');
     assert.equal(await page.evaluate(() => PAR_TOOLS[2].function.description), 'Search the web.');
+    assert.deepEqual(await page.evaluate(() => {
+      const message = { name: 'team_message' };
+      return [coordStepCounts([message]), coordStepCounts([message, message])];
+    }), ['1 step · 1 message', '2 steps · 2 messages']);
     await page.evaluate(() => botNewDialog());
     const englishTemplates = page.getByRole('dialog', { name: 'New bot' });
     await englishTemplates.getByRole('group', { name: 'Filter templates' }).waitFor();
@@ -2403,6 +2407,7 @@ async function run() {
     assert.equal(backend.lang, 'pt');
     assert.equal(await page.locator('#view-settings .settings-page > .page-head h1').textContent(), 'Configurações');
     assert.equal(await page.evaluate(() => L('Mostrando {0} de {1}. Refine a busca.', 200, 225)), 'Mostrando 200 de 225. Refine a busca.');
+    assert.equal(await page.evaluate(() => coordStepCounts([{ name: 'team_message' }])), '1 passo · 1 recado');
     console.log('Idioma em telas e diálogos Vue a 320 px: português → inglês → português, reinício, parâmetros e ferramentas: ok.');
     assert.deepEqual(errors, []);
     console.log('Vídeos em Vue: prévia preservada durante render, rascunho e seleção de mídia: ok.');
