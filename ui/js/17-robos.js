@@ -377,15 +377,18 @@ function drawLearnStrip() {
 setInterval(() => { if (!document.hidden) try { drawLearnStrip(); } catch { /* ainda carregando */ } }, 5000);
 
 /** Na página dos robôs: as perguntas que ainda esperam resposta (a notificação já sumiu). */
-function botAsksPanel() {
-  const open = botLearnFeed().filter((f) => f.kind === 'ask');
-  if (!open.length) return null;
-  return h('div.bot-asks', null, h('b', null, L('Perguntas esperando você')),
-    ...open.map((f) => h('div.bot-ask-row', null,
-      h('div.ls-text', null, h('span.muted', null, f.b.name + ': '), f.x.q),
-      h('div.ls-acts', null,
-        h('button.btn.sm.primary', { type: 'button', onclick: () => { botAskAnswer(f.c, f.x, true); renderBotsPage(); } }, L('Sim')),
-        h('button.btn.sm', { type: 'button', onclick: () => { botAskAnswer(f.c, f.x, false); renderBotsPage(); } }, L('Não'))))));
+function botNotices() {
+  const links = botLinkSuggestions();
+  const asks = botLearnFeed().filter((item) => item.kind === 'ask');
+  return [
+    links.length && { id: 'links', title: L('Ligar robôs'), items: links.map(({ from, to }) => ({
+      id: from.id + ':' + to.id, text: L('Mandar as notas fiscais e recibos que o {0} encontrar para o {1}?', from.name, to.name),
+      answer: (yes) => botLinkAnswer(from, to, yes),
+    })) },
+    asks.length && { id: 'asks', title: L('Perguntas esperando você'), items: asks.map(({ b, c, x }, index) => ({
+      id: x.id || b.id + ':' + index, from: b.name, text: x.q, answer: (yes) => botAskAnswer(c, x, yes),
+    })) },
+  ].filter(Boolean);
 }
 
 /* ============================================================ imagens com IA (configuração explícita)
@@ -632,16 +635,6 @@ function botLinkAnswer(from, to, yes) {
   saveBots(); renderBotsPage();
   if (yes) toast(L('Pronto: {0} passa as notas fiscais para {1}.', from.name, to.name));
 }
-function botLinkPanel() {
-  const list = botLinkSuggestions();
-  if (!list.length) return null;
-  return h('div.bot-asks', null, h('b', null, L('Ligar robôs')),
-    ...list.map(({ from, to }) => h('div.bot-ask-row', null,
-      h('div.ls-text', null, L('Mandar as notas fiscais e recibos que o {0} encontrar para o {1}?', from.name, to.name)),
-      h('div.ls-acts', null,
-        h('button.btn.sm.primary', { type: 'button', onclick: () => botLinkAnswer(from, to, true) }, L('Sim')),
-        h('button.btn.sm', { type: 'button', onclick: () => botLinkAnswer(from, to, false) }, L('Não'))))));
-}
 
 function runBotsReport(tctx, args) {
   const me = tctx.conv?.botId;
@@ -786,54 +779,56 @@ function botsPauseMenu(anchor) {
   setTimeout(() => document.addEventListener('mousedown', function off(e) { if (!menu.contains(e.target)) { menu.remove(); document.removeEventListener('mousedown', off); } }), 0);
 }
 
-/** Corrigir um item do caderno no lugar (Enter grava, Esc desiste; vazio apaga). */
-/** Origem, data e força de uma regra, embaixo dela no caderno. */
-function botMemBadge(c, x) {
-  const m = c?.botMemMeta?.[String(x).toLowerCase()];
-  if (!m) return null;
-  const hits = m.hits || 1;
-  const stale = (m.last || m.ts) && Date.now() - (m.last || m.ts) > 60 * 86400000 && hits < 2;
-  return h('span.bot-mem-meta', null,
-    hits >= 3 ? h('span.mem-firm', null, L('firme')) : stale ? h('span.mem-old', null, L('antiga')) : null,
-    [m.src ? L('de: {0}', m.src) : '', hits > 1 ? L('{0}× confirmada', hits) : '', m.ts ? new Date(m.ts).toLocaleDateString(LOCALE, { day: '2-digit', month: '2-digit' }) : ''].filter(Boolean).join(' · '));
+function botMemoryBadge(conv, text) {
+  const meta = conv?.botMemMeta?.[String(text).toLowerCase()];
+  if (!meta) return null;
+  const hits = meta.hits || 1;
+  const date = meta.last || meta.ts;
+  const stale = date && Date.now() - date > 60 * 86400000 && hits < 2;
+  return {
+    tone: hits >= 3 ? 'mem-firm' : stale ? 'mem-old' : '', label: hits >= 3 ? L('firme') : stale ? L('antiga') : '',
+    detail: [meta.src ? L('de: {0}', meta.src) : '', hits > 1 ? L('{0}× confirmada', hits) : '',
+      meta.ts ? new Date(meta.ts).toLocaleDateString(LOCALE, { day: '2-digit', month: '2-digit' }) : ''].filter(Boolean).join(' · '),
+  };
 }
 
-function botMemEdit(el, mem, i) {
-  const inp = h('input.input.bot-mem-in', { value: mem[i] });
-  const done = (save) => {
-    if (save) { const v = inp.value.trim(); if (v) mem[i] = v; else mem.splice(i, 1); saveConvs(); }
+function botMemoryData(bot, conv) {
+  const rules = conv?.botMemory || [];
+  const chief = S.bots.find((item) => item.observe);
+  const identity = chief ? botConv(chief)?.botMemory || [] : [];
+  const change = (index, previous, value) => {
+    if (rules[index] !== previous) return;
+    if (value) rules[index] = value;
+    else rules.splice(index, 1);
+    saveConvs();
     renderBotsPage();
   };
-  inp.onkeydown = (e) => { if (e.key === 'Enter') done(true); if (e.key === 'Escape') done(false); };
-  inp.onblur = () => done(true);
-  el.replaceWith(inp); inp.focus(); inp.select();
+  return {
+    identity: bot.observe ? { own: true } : identity.length ? {
+      rules: identity, detail: L('{0} regra(s) do {1}', identity.length, chief.name),
+      editLabel: L('Corrigir no {0}', chief.name), edit: () => selectBot(chief.id),
+    } : null,
+    items: rules.map((text, index) => ({
+      id: index + ':' + text, text, badge: botMemoryBadge(conv, text),
+      save: (value) => change(index, text, value), remove: () => change(index, text, ''),
+    })),
+    add(text) {
+      const chat = ensureBotConv(bot);
+      (chat.botMemory ||= []).push(text);
+      saveConvs();
+      renderBotsPage();
+    },
+  };
 }
 
-/** Nos outros robôs: a identidade de trabalho que o chefe de gabinete repassa (só leitura, com atalho). */
-function botChiefSection(b) {
-  if (b.observe) return h('div.cv-sec', null, h('div.cv-sec-label', null, L('Para todos os robôs')),
-    h('div.muted.small', null, L('O que está no caderno abaixo entra no prompt de todos os outros robôs como a sua identidade de trabalho. Clique num item para corrigir; o x apaga.')));
-  const chief = S.bots.find((x) => x.observe);
-  const mem = chief ? botConv(chief)?.botMemory || [] : [];
-  if (!chief || !mem.length) return null;
-  return h('details.cv-sec.bot-chief', null,
-    h('summary.cv-sec-label', null, L('Identidade de trabalho'), h('span.muted', null, ' · ' + L('{0} regra(s) do {1}', mem.length, chief.name))),
-    h('ol.bot-mem', null, ...mem.map((x) => h('li', null, h('span', null, x)))),
-    h('button.btn.sm', { type: 'button', onclick: () => { S.botSel = chief.id; renderBotsPage(); } }, L('Corrigir no {0}', chief.name)));
-}
-
-/** Histórico do robô: as últimas execuções. */
-function botHistory(c) {
-  const log = (c?.botLog || []).slice(-12).reverse();
-  if (!log.length) return h('div.muted.small', null, L('As execuções aparecem aqui: quando, de onde, quanto durou e quanto gastou.'));
-  const VIA = { auto: L('automático'), manual: L('você'), telegram: 'Telegram', test: L('teste') };
-  const dur = (ms) => (ms >= 60000 ? L('{0} min', Math.round(ms / 60000)) : L('{0} s', Math.max(1, Math.round(ms / 1000))));
-  return h('table.bot-log', null,
-    h('thead', null, h('tr', null, ...[L('Quando'), L('Origem'), L('Duração'), L('Ferramentas'), L('Tokens'), ''].map((x) => h('th', null, x)))),
-    h('tbody', null, ...log.map((r) => h('tr', null,
-      h('td', null, fmtStamp(r.at)), h('td', null, VIA[r.via] || r.via), h('td', null, dur(r.ms)), h('td', null, String(r.steps || 0)),
-      h('td', { title: r.api || '' }, r.tokens ? r.tokens.toLocaleString(LOCALE) : '—'),
-      h('td', null, h('span.bot-dot.' + (r.ok ? 'ok' : 'err'), { title: r.ok ? L('deu certo') : L('deu erro') }))))));
+function botHistoryData(conv) {
+  const sources = { auto: L('automático'), manual: L('você'), telegram: 'Telegram', test: L('teste') };
+  return (conv?.botLog || []).slice(-12).reverse().map((run, index) => ({
+    id: run.at + ':' + index, at: fmtStamp(run.at), via: sources[run.via] || run.via,
+    time: run.ms >= 60000 ? L('{0} min', Math.round(run.ms / 60000)) : L('{0} s', Math.max(1, Math.round(run.ms / 1000))),
+    tools: run.steps || 0, api: run.api, tokens: run.tokens ? run.tokens.toLocaleString(LOCALE) : '—',
+    status: run.ok ? 'ok' : 'err', label: run.ok ? L('deu certo') : L('deu erro'),
+  }));
 }
 
 function telegramDialog() {
@@ -904,7 +899,7 @@ const botDrafts = new Map();
 const botSendingFiles = new Set();
 const botRequestErrors = new Map();
 
-function paintBotRequest(box, b) {
+function botRequestState(b) {
   const c = botConv(b);
   let kind = '', text = '';
   if (botSendingFiles.has(b.id)) { kind = 'run'; text = L('Enviando arquivos ao robô…'); }
@@ -925,15 +920,17 @@ function paintBotRequest(box, b) {
       } else { kind = 'sent'; text = L('Pedido registrado na conversa.'); }
     }
   }
-  if (box.dataset.kind === kind && box.textContent === text) return;
-  box.dataset.kind = kind;
-  box.replaceChildren(...(kind ? [ic(({ run: 'loader', error: 'alert', done: 'check', sent: 'check' })[kind], kind === 'run' ? 'spin' : ''), h('span', null, text)] : []));
+  const icon = kind ? svg({ run: 'loader', error: 'alert', done: 'check', sent: 'check' }[kind], kind === 'run' ? 'spin' : '') : '';
+  return { kind, text, icon };
 }
 
 function updateBotRequest() {
-  const box = $('#view-bots .bot-request-status');
-  const b = S.bots.find((item) => item.id === S.botSel);
-  if (box && b) paintBotRequest(box, b);
+  if (!botsPage?.selected) return;
+  const bot = S.bots.find((item) => item.id === botsPage.selected.id);
+  if (!bot) return;
+  const conv = botConv(bot);
+  const disabled = !!(running(conv) || conv?.bg || botSendingFiles.has(bot.id) || bot.on === false);
+  botsPage.selected = { ...botsPage.selected, disabled, feedback: botRequestState(bot) };
 }
 
 function botRequestError(b, message) {
@@ -945,8 +942,7 @@ function botRequestError(b, message) {
 function clearBotDraft(b, text) {
   if (botDrafts.get(b.id) !== text) return;
   botDrafts.delete(b.id);
-  const input = $('#view-bots .bot-request-input');
-  if (input && S.botSel === b.id && input.value === text) input.value = '';
+  if (botsPage?.selected?.id === b.id) botsPage.selected = { ...botsPage.selected, draft: '' };
 }
 
 async function botRunNow(b, text, opt = {}) {
@@ -1021,11 +1017,13 @@ function setBotFileTarget(el) {
 
 function isBotFileDrag(e) { return [...(e.dataTransfer?.types || [])].includes('Files'); }
 
-function botDropZone(el, b, readText = () => '') {
-  el.dataset.botDrop = b.id;
+function botDropZone(el, id) {
+  el.dataset.botDrop = id;
   el.botDropFiles = async (files) => {
-    const text = readText();
-    if (await botFiles(b, files, text)) clearBotDraft(b, text);
+    const bot = S.bots.find((item) => item.id === id);
+    if (!bot) return;
+    const text = botDrafts.get(id) || '';
+    if (await botFiles(bot, files, text)) clearBotDraft(bot, text);
   };
   const hover = (e) => {
     if (!isBotFileDrag(e)) return;
@@ -1045,6 +1043,7 @@ function botDropZone(el, b, readText = () => '') {
     const files = items.length ? items.filter((item) => !item.webkitGetAsEntry?.()?.isDirectory).map((item) => item.getAsFile()) : e.dataTransfer.files;
     el.botDropFiles(files);
   });
+  return () => { if (botFileTarget === el) setBotFileTarget(null); };
 }
 
 /* ------------------------------------------------------------ aprender com o que você muda nos arquivos do robô
@@ -1114,54 +1113,83 @@ async function botFileNote(conv) {
 }
 
 /* ============================================================ tela */
+let botsPage;
+let botTemplateFilter;
+
 function renderBotsPage() {
-  const page = $('#view-bots .bots-page');
-  if (!page || botFileTarget?.isConnected) return;
+  const host = $('#view-bots .bots-page');
+  if (!host) return;
+  botsPage ||= window.StudioChat.mountBotsPage(host, {
+    labels: {
+      title: L('Robôs'), lead: L('Cada robô tem um trabalho só e trabalha sozinho, no horário dele ou quando você chama, inclusive com a janela fechada (o studio fica na bandeja). Ele posta o resultado na conversa dele; responda ali para corrigir, e ele anota no caderno.'),
+      quietFrom: L('Silêncio das'), quietTo: L('às'),
+      quietHelp: L('De madrugada os robôs trabalham, mas não tocam notificação. O resultado fica na conversa deles.'),
+      yes: L('Sim'), no: L('Não'), empty: L('Nenhum robô ainda. Comece por um modelo:'),
+      details: {
+        send: L('Enviar pedido ao robô'), upload: L('Mandar arquivos'), drop: L('Arraste arquivos para cá ou clique para escolher'),
+        choose: L('Escolher arquivos'), results: L('Últimos resultados'), more: L('Mostrar tudo'), less: L('Mostrar menos'),
+        noResults: L('Ainda não trabalhou. Clique em Rodar agora para ver como ele se sai.'),
+        history: L('Histórico'), noHistory: L('As execuções aparecem aqui: quando, de onde, quanto durou e quanto gastou.'),
+        historyColumns: [L('Quando'), L('Origem'), L('Duração'), L('Ferramentas'), L('Tokens'), ''],
+        memory: {
+          forAll: L('Para todos os robôs'),
+          ownIdentity: L('O que está no caderno abaixo entra no prompt de todos os outros robôs como a sua identidade de trabalho. Clique num item para corrigir; o x apaga.'),
+          identity: L('Identidade de trabalho'), memory: L('Caderno'), memoryHint: L('o que você ensinou; entra em toda execução'),
+          empty: L('Vazio. Quando você corrigir o robô na conversa dele ("newsletter não é importante"), ele anota aqui.'),
+          edit: L('Clique para corrigir'), forget: L('Esquecer'), teach: L('Ensinar uma regra (ex.: Responda sempre em tópicos)'), add: L('Adicionar'),
+        },
+      },
+    },
+    icons: { bot: svg('bot' in ICONS ? 'bot' : 'users'), send: svg('send'), download: svg('download'), close: svg('x'), add: svg('plus') },
+    actions: {
+      quiet(key, value) {
+        S.settings[key] = value || (key === 'quietFrom' ? '23:00' : '07:30');
+        S.settings.quietTz = new Date().getTimezoneOffset();
+        store.set('settings', S.settings);
+        renderBotsPage();
+      },
+    },
+  });
   drawBotBadge();
   if (!S.emailAccounts) loadEmailAccounts();
-  if (!S.botSel || !S.bots.some((b) => b.id === S.botSel)) S.botSel = S.bots[0]?.id || null;
-  page.replaceChildren(
-    h('header.page-head', null,
-      h('div', null, h('h1', null, L('Robôs')), h('p.lead.bots-lead', { onclick: (e) => e.currentTarget.classList.toggle('open') }, L('Cada robô tem um trabalho só e trabalha sozinho, no horário dele ou quando você chama, inclusive com a janela fechada (o studio fica na bandeja). Ele posta o resultado na conversa dele; responda ali para corrigir, e ele anota no caderno.'))),
-      h('div.page-actions.bots-actions', null,
-        h('button.btn' + (botsPaused() ? '.warn' : ''), { type: 'button', title: L('Pausar os gatilhos automáticos de todos os robôs'), onclick: (e) => botsPauseMenu(e.currentTarget) }, ic(botsPaused() ? 'play' : 'pause' in ICONS ? 'pause' : 'stop'), botsPaused() ? L('Pausados até {0}', new Date(botsPausedUntil()).toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' })) : L('Pausar todos')),
-        h('button.btn', { type: 'button', onclick: () => telegramDialog() }, ic('plane'), 'Telegram'),
-        h('button.btn', { type: 'button', onclick: () => emailAccountsDialog() }, ic('mail' in ICONS ? 'mail' : 'link'), L('Contas de email')),
-        h('button.btn.primary', { type: 'button', onclick: () => botNewDialog() }, ic('plus'), L('Novo robô')))),
-    h('div.inline.bot-quiet', { style: { alignItems: 'center', marginBottom: '14px' } }, h('span', null, L('Silêncio das')),
-      h('input.input', { type: 'time', value: S.settings.quietFrom || '23:00', style: { maxWidth: '110px' }, onchange: (e) => { S.settings.quietFrom = e.target.value || '23:00'; S.settings.quietTz = new Date().getTimezoneOffset(); store.set('settings', S.settings); } }),
-      h('span', null, L('às')),
-      h('input.input', { type: 'time', value: S.settings.quietTo || '07:30', style: { maxWidth: '110px' }, onchange: (e) => { S.settings.quietTo = e.target.value || '07:30'; S.settings.quietTz = new Date().getTimezoneOffset(); store.set('settings', S.settings); } }),
-      h('span.muted.small', null, L('De madrugada os robôs trabalham, mas não tocam notificação. O resultado fica na conversa deles.'))),
-    botLinkPanel(),
-    botAsksPanel(),
-    S.bots.length ? h('div.bots-body', null, botList(), botPane(S.bots.find((b) => b.id === S.botSel))) : botEmpty());
+  const selected = S.bots.find(({ id }) => id === S.botSel) || S.bots[0];
+  S.botSel = selected?.id || null;
+  const paused = botsPaused();
+  Object.assign(botsPage, {
+    actions: [
+      botPageAction('pause', paused ? L('Pausados até {0}', new Date(botsPausedUntil()).toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' })) : L('Pausar todos'),
+        paused ? 'play' : 'pause' in ICONS ? 'pause' : 'stop', botsPauseMenu, { class: paused ? 'warn' : '', title: L('Pausar os gatilhos automáticos de todos os robôs') }),
+      botPageAction('telegram', 'Telegram', 'plane', () => telegramDialog()),
+      botPageAction('email', L('Contas de email'), 'mail' in ICONS ? 'mail' : 'link', () => emailAccountsDialog()),
+      botPageAction('new', L('Novo robô'), 'plus', () => botNewDialog(), { class: 'primary' }),
+    ],
+    quietFrom: S.settings.quietFrom || '23:00', quietTo: S.settings.quietTo || '07:30',
+    notices: botNotices(), bots: S.bots.map(botRow), selected: selected ? botDetails(selected) : null,
+    templates: selected ? null : botTemplateData((template) => botEditDialog(null, template)),
+  });
 }
 
-/** Etiquetas dos modelos, para achar mais rápido. */
+function botPageAction(id, label, icon, run, extra) {
+  return { id, label, icon: svg(icon), run, ...extra };
+}
+
 const TPL_TAGS = { email: ['work'], news: ['news'], downloads: ['pc', 'home'], pc: ['pc'], site: ['dev'], chief: ['work'], imgedit: ['home'], expenses: ['home', 'work'], review: ['dev'], price: ['home'], weekly: ['work'], backup: ['pc'], models: ['dev', 'news'], cloud: ['dev'], reader: ['news'], blank: [] };
 const TPL_TAG_NAMES = () => [['', L('Todos')], ['home', L('Casa')], ['work', L('Trabalho')], ['pc', L('PC')], ['dev', L('Programação')], ['news', L('Notícias')]];
-let TPL_FILTER = '';
-/** Galeria de modelos com filtro por etiqueta. */
-function botTplGallery(onPick) {
-  const grid = h('div.bot-tpls');
-  const draw = () => grid.replaceChildren(...BOT_TEMPLATES().filter((t) => !TPL_FILTER || t.key === 'blank' || (TPL_TAGS[t.key] || []).includes(TPL_FILTER)).map((t) => h('button.bot-tpl', { type: 'button', onclick: () => onPick(t) },
-    botAvatar(t, 28), h('b', null, t.name), h('span.muted', null, t.role || L('Você define a função e a tarefa.')),
-    (TPL_TAGS[t.key] || []).length ? h('span.tpl-tags', null, ...(TPL_TAGS[t.key] || []).map((g) => h('span.tpl-tag', null, TPL_TAG_NAMES().find((x) => x[0] === g)?.[1] || g))) : null)));
-  const chips = h('div.tpl-filter', { role: 'tablist' }, ...TPL_TAG_NAMES().map(([v, l]) => h('button.chip' + (TPL_FILTER === v ? '.on' : ''), { type: 'button', role: 'tab', 'aria-selected': String(TPL_FILTER === v), onclick: (e) => { TPL_FILTER = v; chips.querySelectorAll('.chip').forEach((x) => { x.classList.remove('on'); x.setAttribute('aria-selected', 'false'); }); e.currentTarget.classList.add('on'); e.currentTarget.setAttribute('aria-selected', 'true'); draw(); } }, l)));
-  draw();
-  return h('div.tpl-gallery', null, chips, grid);
+
+function botTemplateData(pick) {
+  botTemplateFilter ||= window.StudioChat.createBotTemplateFilter();
+  const filters = TPL_TAG_NAMES();
+  return {
+    filter: botTemplateFilter, filters, tagNames: Object.fromEntries(filters), filtersLabel: L('Filtrar modelos'),
+    items: BOT_TEMPLATES().map((template) => ({
+      id: template.key, blank: template.key === 'blank', avatar: botAvatar(template), tags: TPL_TAGS[template.key] || [],
+      name: template.name, role: template.role || L('Você define a função e a tarefa.'), pick: () => pick(template),
+    })),
+  };
 }
 
-function botEmpty() {
-  return h('div.bots-empty', null,
-    h('span.cv-ico', { html: svg('bot' in ICONS ? 'bot' : 'users') }),
-    h('p', null, L('Nenhum robô ainda. Comece por um modelo:')),
-    botTplGallery((t) => botEditDialog(null, t)));
-}
-
-function botAvatar(b, size = 32) {
-  return h('span.bot-av', { style: { background: b.color || '#5b5bd6', width: size + 'px', height: size + 'px', fontSize: Math.round(size * 0.42) + 'px' } }, String(b.name || '?').trim().charAt(0).toUpperCase());
+function botAvatar(bot) {
+  return { color: bot.color || '#5b5bd6', initial: String(bot.name || '?').trim().charAt(0).toUpperCase() };
 }
 
 function botStatus(b) {
@@ -1171,121 +1199,87 @@ function botStatus(b) {
   return ['idle', b.when?.kind === 'email' ? L('vigiando o email') : b.when?.kind === 'watch' ? L('vigiando') : b.when?.kind === 'taskdone' ? L('esperando uma tarefa terminar') : b.when?.kind === 'boot' ? L('roda ao ligar o PC') : b.when ? L('esperando') : L('manual')];
 }
 
-function botList() {
-  return h('div.bot-list', null, ...S.bots.map((b) => {
-    const c = botConv(b);
-    const last = c?.messages.filter((m) => m.role === 'assistant' && String(m.content || '').trim()).at(-1);
-    const [k, label] = botStatus(b);
-    const un = botUnread(b);
-    const el = h('button.bot-item' + (b.id === S.botSel ? '.on' : ''), { type: 'button', draggable: 'true', onclick: () => { S.botSel = b.id; renderBotsPage(); narrowScrollTo('#view-bots .bot-pane'); } },
-      botAvatar(b),
-      h('div.bot-item-main', null,
-        h('div.bot-item-top', null, h('b', null, b.name), h('span.bot-state.' + k, null, label)),
-        h('div.bot-item-sub', null, last ? clipText(splitThink(String(last.content)).text.replace(/\s+/g, ' '), 90) : b.role || L('ainda não trabalhou'))),
-      un ? h('span.bot-unread', null, String(un)) : null,
-      h('span.bot-card-drop', { 'aria-hidden': true }, ic('download'), L('Solte os arquivos para {0}', b.name)));
-    // arrastar um robô sobre outro muda a ordem da lista; arquivos soltos nele viram trabalho para ele
-    el.addEventListener('dragstart', (e) => { e.dataTransfer.setData('application/x-studio-bot', b.id); e.dataTransfer.effectAllowed = 'move'; el.classList.add('dragging'); });
-    el.addEventListener('dragend', () => el.classList.remove('dragging'));
-    el.addEventListener('dragover', (e) => { if ([...e.dataTransfer.types].includes('application/x-studio-bot')) { e.preventDefault(); el.classList.add('bot-drop-on'); } });
-    el.addEventListener('dragleave', () => el.classList.remove('bot-drop-on'));
-    el.addEventListener('drop', (e) => {
-      const id = e.dataTransfer.getData('application/x-studio-bot');
-      if (!id) return;
-      e.preventDefault(); el.classList.remove('bot-drop-on');
-      const from = S.bots.findIndex((x) => x.id === id), to = S.bots.findIndex((x) => x.id === b.id);
-      if (from < 0 || to < 0 || from === to) return;
-      const [x] = S.bots.splice(from, 1); S.bots.splice(to, 0, x);
-      saveBots(); renderBotsPage();
-    });
-    botDropZone(el, b, () => botDrafts.get(b.id) || '');
-    return el;
-  }));
+function selectBot(id, scroll = false) {
+  S.botSel = id;
+  renderBotsPage();
+  if (scroll) narrowScrollTo('#view-bots .bot-pane');
 }
 
-function botWhenText(w) { return w ? describeWhen(w) : L('Só quando você chama'); }
+function moveBot(id, target) {
+  const from = S.bots.findIndex((bot) => bot.id === id);
+  const to = S.bots.findIndex((bot) => bot.id === target);
+  if (from < 0 || to < 0 || from === to) return;
+  const [bot] = S.bots.splice(from, 1);
+  S.bots.splice(to, 0, bot);
+  saveBots();
+  renderBotsPage();
+}
 
-function botPane(b) {
-  if (!b) return null;
-  const c = botConv(b);
-  const [k, label] = botStatus(b);
-  const runs = c?.botRuns?.day === new Date().toDateString() ? c.botRuns.n : 0;
-  const msgs = (c?.messages || []).filter((m) => m.role === 'assistant' && String(m.content || '').trim());
-  const mem = c?.botMemory || [];
-  const busy = running(c) || c?.bg || botSendingFiles.has(b.id);
-  // os resultados estão na tela: contam como vistos
-  if (c && botUnread(b)) { c.botSeen = Date.now(); saveConvs(); setTimeout(drawBotBadge, 0); }
-  const send = async () => {
-    const text = ask.value;
-    if (await botRunNow(b, text)) clearBotDraft(b, text);
+function botRow(bot) {
+  const conv = botConv(bot);
+  const last = conv?.messages.filter((message) => message.role === 'assistant' && String(message.content || '').trim()).at(-1);
+  const [status, statusLabel] = botStatus(bot);
+  return {
+    id: bot.id, name: bot.name, status, statusLabel, avatar: botAvatar(bot), unread: botUnread(bot),
+    description: last ? clipText(splitThink(String(last.content)).text.replace(/\s+/g, ' '), 90) : bot.role || L('ainda não trabalhou'),
+    dropLabel: L('Solte os arquivos para {0}', bot.name), select: () => selectBot(bot.id, true),
+    bindDrop: (element) => botDropZone(element, bot.id), moveFrom: (id) => moveBot(id, bot.id),
   };
-  const ask = h('input.input.bot-request-input', {
-    value: botDrafts.get(b.id) || '', 'aria-label': L('Pedido para {0}', b.name),
-    placeholder: L('Pedir algo a {0} agora (ou deixe vazio para a tarefa de sempre)', b.name),
-    oninput: () => botDrafts.set(b.id, ask.value),
-    onkeydown: (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); send(); } },
-  });
-  const fileInput = h('input', { type: 'file', multiple: true, hidden: true, onchange: () => {
-    const files = [...fileInput.files];
-    const text = ask.value;
-    fileInput.value = '';
-    if (files.length) botFiles(b, files, text).then((sent) => { if (sent) clearBotDraft(b, text); });
-  } });
-  const feedback = h('div.bot-request-status', { role: 'status' });
-  paintBotRequest(feedback, b);
-  const pane = h('div.bot-pane', null,
-    h('div.bot-head', null, botAvatar(b, 44),
-      h('div', null, h('h2', null, b.name), h('div.muted', null, b.role || '')),
-      h('span.spacer'),
-      h('span.bot-state.' + k, null, label)),
-    h('div.bot-acts', null,
-      h('button.btn.primary.sm', { type: 'button', disabled: busy || b.on === false, onclick: () => botRunNow(b) }, ic('play'), L('Rodar agora')),
-      h('button.btn.sm', { type: 'button', disabled: busy, title: L('Roda a tarefa sem mudar nada: criar, mover, apagar e enviar viram simulação. Você vê o que ele faria.'), onclick: () => botRunNow(b, '', { dry: true }) }, ic('eye'), h('span.lbl-full', null, L('Testar sem mudar nada')), h('span.lbl-short', null, L('Testar'))),
-      h('button.btn.sm', { type: 'button', onclick: () => { const cc = ensureBotConv(b); selectConv(cc.id); setView('chat'); botMarkSeen(cc); } }, ic('chat'), L('Abrir a conversa')),
-      h('button.btn.sm', { type: 'button', onclick: () => botEditDialog(b) }, ic('edit' in ICONS ? 'edit' : 'gear'), L('Editar')),
-      h('button.btn.sm', { type: 'button', onclick: () => { b.on = b.on === false; saveBots(); botSyncSchedule(b); renderBotsPage(); } }, ic(b.on === false ? 'play' : 'stop'), b.on === false ? L('Ligar') : L('Desligar')),
-      h('button.btn.sm.danger', { type: 'button', onclick: () => botDelete(b) }, ic('trash'), L('Apagar'))),
-    h('div.bot-facts', null,
-      h('div', null, h('span.muted', null, L('Quando')), h('b', null, botWhenText(b.when))),
-      h('div', null, h('span.muted', null, L('Hoje')), h('b', null, (b.perDay ? L('{0} de {1} execuções', runs, b.perDay) : L('{0} execuções', runs)) + (() => { const tk = c?.botRuns?.day === new Date().toDateString() ? c.botRuns.tok || 0 : 0; return tk || b.tokDay ? ' · ' + (b.tokDay ? L('{0} de {1} tokens', tk.toLocaleString(LOCALE), Number(b.tokDay).toLocaleString(LOCALE)) : L('{0} tokens', tk.toLocaleString(LOCALE))) : ''; })())),
-      h('div', null, h('span.muted', null, L('Ferramentas')), h('b', null, [...(b.groups || []).map((g) => BOT_GROUPS().find((x) => x[0] === g)?.[1] || g), ...(b.mcp || [])].join(', ') || L('só caderno e outros robôs'))),
-      h('div', null, h('span.muted', null, L('Aprovação')), h('b', null, BOT_APPROVE().find((x) => x[0] === (b.approve || 'sensitive'))?.[1])),
-      (b.groups || []).includes('image') ? h('div', null, h('span.muted', null, L('Imagens com IA')), h('b', null, imageAiLabel(b.imageAi))) : null),
-    h('div.bot-ask', null, ask,
-      h('button.btn.sm', { type: 'button', disabled: busy || b.on === false, 'aria-label': L('Enviar pedido ao robô'), onclick: send }, ic('send'))),
-    feedback,
-    h('button.bot-drop-box', { type: 'button', disabled: busy || b.on === false, 'aria-label': L('Mandar arquivos'), onclick: () => fileInput.click() },
-      ic('download'), h('span.bot-drop-idle', null, L('Arraste arquivos para cá ou clique para escolher')),
-      h('span.bot-drop-touch', null, L('Escolher arquivos')), h('span.bot-drop-active', null, L('Solte os arquivos para {0}', b.name))),
-    fileInput,
-    h('div.cv-sec', null, h('div.cv-sec-label', null, L('Últimos resultados')),
-      msgs.length ? h('div.bot-results', null, ...msgs.slice(-4).reverse().map((m) => {
-        // resultado longo: aparece inteiro (sem cortar o markdown no meio), recolhido até você abrir
-        const text = splitThink(String(m.content)).text;
-        const long = text.length > 900 || text.split('\n').length > 18;
-        const key = m.ts || m.t1 || text.length;
-        const shut = long && !BOT_OPEN.has(key);
-        const body = h('div.md' + (shut ? '.bot-clip' : ''), { html: md(text) });
-        const more = long ? h('button.link.small', { type: 'button', onclick: () => { const c2 = body.classList.toggle('bot-clip'); c2 ? BOT_OPEN.delete(key) : BOT_OPEN.add(key); more.textContent = c2 ? L('Mostrar tudo') : L('Mostrar menos'); } }, shut ? L('Mostrar tudo') : L('Mostrar menos')) : null;
-        return h('div.bot-result', null, h('div.muted.small', null, fmtStamp(m.t1 || m.ts || c.updatedAt)), body, more);
-      }))
-        : h('div.muted.small', null, L('Ainda não trabalhou. Clique em Rodar agora para ver como ele se sai.'))),
-    h('div.cv-sec', null, h('div.cv-sec-label', null, L('Histórico')), botHistory(c)),
-    botChiefSection(b),
-    h('div.cv-sec', null, h('div.cv-sec-label', null, L('Caderno'), h('span.muted', null, ' · ' + L('o que você ensinou; entra em toda execução'))),
-      mem.length ? h('ol.bot-mem', null, ...mem.map((x, i) => h('li', null,
-        h('div.bot-mem-main', null,
-          h('span.bot-mem-t', { title: L('Clique para corrigir'), tabindex: 0, onclick: (e) => botMemEdit(e.currentTarget, mem, i), onkeydown: (e) => { if (e.key === 'Enter') botMemEdit(e.currentTarget, mem, i); } }, x),
-          botMemBadge(c, x)),
-        h('button.icon-btn.sm', { type: 'button', title: L('Esquecer'), onclick: () => { mem.splice(i, 1); saveConvs(); renderBotsPage(); } }, ic('x')))))
-        : h('div.muted.small', null, L('Vazio. Quando você corrigir o robô na conversa dele ("newsletter não é importante"), ele anota aqui.')),
-      h('div.bot-ask', null, (() => { const inp = h('input.input', { placeholder: L('Ensinar uma regra (ex.: Responda sempre em tópicos)') }); const add = () => { const v = inp.value.trim(); if (!v) return; const cc = ensureBotConv(b); (cc.botMemory ||= []).push(v); saveConvs(); renderBotsPage(); }; inp.onkeydown = (e) => { if (e.key === 'Enter') add(); }; return [inp, h('button.btn.sm', { type: 'button', onclick: add }, ic('plus'))]; })())));
-  botDropZone(pane, b, () => ask.value);
-  return pane;
 }
 
-function botDelete(b) {
-  if (!confirm(L('Apagar o robô "{0}"? A conversa dele continua nas conversas.', b.name))) return;
+function botDetails(bot) {
+  const conv = botConv(bot);
+  const [status, statusLabel] = botStatus(bot);
+  const today = conv?.botRuns?.day === new Date().toDateString() ? conv.botRuns : null;
+  const runs = today?.n || 0;
+  const tokens = today?.tok || 0;
+  const capacity = b => b.toLocaleString(LOCALE);
+  const results = (conv?.messages || []).filter((message) => message.role === 'assistant' && String(message.content || '').trim()).slice(-4).reverse();
+  const busy = running(conv) || conv?.bg || botSendingFiles.has(bot.id);
+  const disabled = !!busy || bot.on === false;
+  if (conv && botUnread(bot)) { conv.botSeen = Date.now(); saveConvs(); setTimeout(drawBotBadge, 0); }
+  return {
+    id: bot.id, name: bot.name, role: bot.role, avatar: botAvatar(bot), status, statusLabel, disabled,
+    requestLabel: L('Pedido para {0}', bot.name), requestHint: L('Pedir algo a {0} agora (ou deixe vazio para a tarefa de sempre)', bot.name),
+    dropLabel: L('Solte os arquivos para {0}', bot.name),
+    draft: botDrafts.get(bot.id) || '', setDraft: (text) => botDrafts.set(bot.id, text),
+    async send(text) { if (await botRunNow(bot, text)) clearBotDraft(bot, text); },
+    async upload(files, text) { if (await botFiles(bot, files, text)) clearBotDraft(bot, text); },
+    bindDrop: (element) => botDropZone(element, bot.id), feedback: botRequestState(bot),
+    actions: [
+      botPageAction('run', L('Rodar agora'), 'play', () => botRunNow(bot), { class: 'primary', disabled }),
+      botPageAction('dry', L('Testar sem mudar nada'), 'eye', () => botRunNow(bot, '', { dry: true }), {
+        short: L('Testar'), title: L('Roda a tarefa sem mudar nada: criar, mover, apagar e enviar viram simulação. Você vê o que ele faria.'), disabled: !!busy,
+      }),
+      botPageAction('chat', L('Abrir a conversa'), 'chat', () => { const chat = ensureBotConv(bot); selectConv(chat.id); setView('chat'); botMarkSeen(chat); }),
+      botPageAction('edit', L('Editar'), 'edit' in ICONS ? 'edit' : 'gear', () => botEditDialog(bot)),
+      botPageAction('power', bot.on === false ? L('Ligar') : L('Desligar'), bot.on === false ? 'play' : 'stop', () => {
+        bot.on = bot.on === false; saveBots(); botSyncSchedule(bot); renderBotsPage();
+      }),
+      botPageAction('delete', L('Apagar'), 'trash', () => botDelete(bot), { class: 'danger' }),
+    ],
+    facts: [
+      { label: L('Quando'), value: bot.when ? describeWhen(bot.when) : L('Só quando você chama') },
+      { label: L('Hoje'), value: [bot.perDay ? L('{0} de {1} execuções', runs, bot.perDay) : L('{0} execuções', runs),
+        bot.tokDay ? L('{0} de {1} tokens', capacity(tokens), capacity(Number(bot.tokDay))) : tokens ? L('{0} tokens', capacity(tokens)) : ''].filter(Boolean).join(' · ') },
+      { label: L('Ferramentas'), value: [...(bot.groups || []).map((key) => BOT_GROUPS().find(([id]) => id === key)?.[1] || key), ...(bot.mcp || [])].join(', ') || L('só caderno e outros robôs') },
+      { label: L('Aprovação'), value: BOT_APPROVE().find(([id]) => id === (bot.approve || 'sensitive'))?.[1] },
+      (bot.groups || []).includes('image') && { label: L('Imagens com IA'), value: imageAiLabel(bot.imageAi) },
+    ].filter(Boolean),
+    results: results.map((message, index) => {
+      const text = splitThink(String(message.content)).text;
+      return {
+        id: message.ts || message.t1 || text.slice(0, 60) + index,
+        when: fmtStamp(message.t1 || message.ts || conv.updatedAt), html: md(text),
+        long: text.length > 900 || text.split('\n').length > 18,
+      };
+    }),
+    history: botHistoryData(conv), memory: botMemoryData(bot, conv),
+  };
+}
+
+async function botDelete(b) {
+  if (!(await confirmBox(L('Apagar o robô "{0}"? A conversa dele continua nas conversas.', b.name), L('Apagar'), true))) return;
   S.bots = S.bots.filter((x) => x !== b);
   botDrafts.delete(b.id);
   botRequestErrors.delete(b.id);
@@ -1296,10 +1290,11 @@ function botDelete(b) {
 }
 
 function botNewDialog() {
-  const m = modal({ title: L('Novo robô'), wide: true, body: botTplGallery((t) => { m.close(); botEditDialog(null, t); }) });
+  const body = h('div');
+  const dispose = window.StudioChat.mountBotTemplates(body, botTemplateData((template) => { dialog.close(); botEditDialog(null, template); }));
+  const dialog = modal({ title: L('Novo robô'), wide: true, body, onClose: dispose });
 }
 
-/** Criar ou editar: nome, função, tarefa, quando, ferramentas, conectores, aprovação, limite e modelo. */
 function botEditDialog(b0, tpl) {
   const b = b0 ? JSON.parse(JSON.stringify(b0)) : { id: 'b' + uid().slice(0, 8), created: Date.now(), on: true, approve: 'sensitive', perDay: 24, mcp: [], ...JSON.parse(JSON.stringify(tpl || BOT_TEMPLATES().at(-1))) };
   if (!b0 && tpl?.key && tpl.key !== 'blank') b.kind = tpl.key;
@@ -1531,7 +1526,6 @@ async function loadEmailAccounts() {
 }
 
 // resultados longos que você abriu (continuam abertos quando a tela redesenha)
-const BOT_OPEN = new Set();
 
 function emailAccountsDialog(onChange) {
   let kind = 'gmail';
@@ -1649,7 +1643,5 @@ setInterval(() => {
   if (document.hidden) return;
   drawBotBadge();
   if (S.view !== 'bots' || document.querySelector('.modal-back')) return;
-  updateBotRequest();
-  const a = document.activeElement;
-  if (!botSendingFiles.size && (!a || !a.closest('.bots-page') || a.tagName === 'BUTTON')) renderBotsPage();
+  renderBotsPage();
 }, 4000);

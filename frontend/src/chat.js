@@ -36,6 +36,8 @@ import ProcessesPage from './ProcessesPage.vue';
 import CoordinationPage from './CoordinationPage.vue';
 import CoordinationBoard from './CoordinationBoard.vue';
 import ServerPage from './ServerPage.vue';
+import BotsPage from './BotsPage.vue';
+import BotTemplates from './BotTemplates.vue';
 import './chat.css';
 
 export function mountChatHeader(element, { title, ...props }) {
@@ -218,6 +220,19 @@ export function mountServerPage(element, props) {
   const state = shallowReactive({ status: null, nim: null, models: { items: [], found: [] }, engines: null, fields: null, log: '', logCount: '' });
   createApp(ServerPage, { ...props, state }).mount(element);
   return state;
+}
+
+export function mountBotsPage(element, props) {
+  const state = shallowReactive({ actions: [], notices: [], bots: [], selected: null, templates: null, quietFrom: '', quietTo: '' });
+  createApp(BotsPage, { ...props, state }).mount(element);
+  return state;
+}
+
+export function createBotTemplateFilter() { return reactive({ value: '' }); }
+
+export function mountBotTemplates(element, model) {
+  render(h(BotTemplates, { model }), element);
+  return () => render(null, element);
 }
 
 const messageViews = {

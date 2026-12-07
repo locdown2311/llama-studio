@@ -37,14 +37,18 @@
 - [x] Processos em quadro e lista, com atualização de cartões e detalhes preservados.
 - [x] Coordenação e metas, com painel da equipe reaproveitado na conversa.
 
-## Próximo lote
+## Lote integrado no PR #73
 
 - [x] Servidor, com catálogo de motores e modelos, downloads, log incremental, limite NIM e formulário de configuração.
+
+## Próximo lote
+
+- [x] Tela de Robôs, com modelos, seleção, arraste, pedidos, resultados, histórico e caderno.
 
 ## Pendências das demais telas
 
 - [ ] Conteúdo dos formulários de Configurações.
-- [ ] Robôs e Vídeos.
+- [ ] Vídeos.
 - [ ] Migrar o conteúdo dos diálogos de edição que ainda usam campos antigos.
 
 ## Fechamento
