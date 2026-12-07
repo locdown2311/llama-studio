@@ -6,6 +6,8 @@
 @source "./ChatComposer.vue";
 @source "./ComposerMenu.vue";
 @source "./MentionMenu.vue";
+@source "./ComposerNotices.vue";
+@source "./notices";
 @source "./menu";
 @source "./UserBubble.vue";
 @source "./AssistantBubble.vue";

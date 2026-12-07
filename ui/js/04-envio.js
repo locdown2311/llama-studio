@@ -21,7 +21,7 @@ async function send(now) {
   if (busy && editorEmpty()) { stop(); return; }
   if (!busy && !cur()?.bg && !editorEmpty() && chatReadiness()) {
     drawChatReadiness();
-    $('#chat-readiness button')?.focus();
+    composerNotices.focusReadiness++;
     return;
   }
   let item = takeEditor();
@@ -382,11 +382,9 @@ S.planWaits = new Map();
 S.closedThink = new Set();
 
 function drawTodos() {
-  const box = $('#todos'); if (!box) return;
+  if (!composerNotices) return;
   const c = cur(); const list = c?.todos || [];
-  box.innerHTML = '';
-  box.hidden = !list.length;
-  if (!list.length) return;
+  if (!list.length) { composerNotices.plan = null; return; }
   const done = list.filter((t) => t.status === 'done').length;
   const all = done === list.length;
   // aberta/fechada fica guardada nesta tela, não na conversa: numa meta em segundo plano o executor regrava a
@@ -394,23 +392,12 @@ function drawTodos() {
   const shut = store.get('todosShut', {});
   const open = c._planWait ? true : shut[c.id] !== undefined ? !shut[c.id] : (c.todosOpen ?? !all);
   const nowItem = list.find((t) => t.status === 'in_progress');
-  const head = h('button.td-head' + (c._planWait ? '.ask' : ''), { onclick: () => { const m = store.get('todosShut', {}); m[c.id] = open; const ks = Object.keys(m); if (ks.length > 300) delete m[ks[0]]; store.set('todosShut', m); drawTodos(); }, 'aria-expanded': String(open) },
-    h('span.td-ring', { html: (() => { const C = 2 * Math.PI * 6; return `<svg viewBox="0 0 16 16" width="16" height="16"><circle cx="8" cy="8" r="6" fill="none" stroke="var(--line-2)" stroke-width="2.2"/><circle cx="8" cy="8" r="6" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="${(done / list.length * C).toFixed(2)} ${C.toFixed(2)}" transform="rotate(-90 8 8)"/></svg>`; })() }),
-    h('span.td-title', null, L('Progresso')),
-    h('span.td-now', null, all ? L('concluído') : nowItem ? nowItem.text : ''),
-    h('span.td-count', null, `${done}/${list.length}`),
-    h('span', { html: svg('chev'), style: { display: 'grid', transform: open ? 'rotate(90deg)' : '', transition: 'transform .15s' } }));
-  box.append(head);
-  if (open) {
-    const ul = h('ol.td-list');
-    list.forEach((t, i) => ul.append(h('li.td.' + t.status, null, h('span.td-box', t.status === 'done' ? { html: svg('check') } : null, t.status === 'done' ? null : String(i + 1)), h('span.td-text', null, t.text))));
-    box.append(ul);
-    if (c._planWait) {
-      box.append(h('div.td-ask', null, h('span', null, L('Seguir com este plano?')),
-        h('button.btn.ghost.sm', { onclick: () => { S.planWaits.get(c.id)?.('stop'); S.runs.get(c.id)?.abort(); setEditorText(L('Ajuste o plano: ')); focusEditor(); } }, L('Ajustar')),
-        h('button.btn.primary.sm', { onclick: () => S.planWaits.get(c.id)?.('go') }, ic('check'), L('Continuar'))));
-    } else if (all || !running(c)) box.append(h('div.td-foot', null, h('button.btn.ghost.sm', { onclick: () => { c.todos = []; saveConvs(); drawTodos(); } }, L('Limpar lista'))));
-  }
+  composerNotices.plan = {
+    items: list.map((t, i) => ({ key: i + ':' + t.text, text: t.text, status: t.status })),
+    done, total: list.length, open, ask: !!c._planWait,
+    now: all ? L('concluído') : nowItem ? nowItem.text : '',
+    canClear: all || !running(c),
+  };
 }
 
 /* ============================================================ fila de mensagens */
@@ -433,39 +420,21 @@ function nextInQueue(conv, aborted) {
 }
 
 function drawQueue() {
-  const box = $('#queue'); if (!box) return;
+  if (!composerNotices) return;
   const c = cur();
   const q = c?.queue || [];
-  box.innerHTML = '';
-  box.hidden = !q.length;
-  if (!q.length) return;
+  if (!q.length) { composerNotices.queue = null; return; }
   const busy = running(c);
-  box.append(h('div.q-head', null, ic('list'),
-    h('span', null, c.queuePaused && !busy ? L('Fila pausada ({0})', q.length) : L('Na fila ({0})', q.length)),
-    h('span.muted', null, c.queuePaused && !busy ? L(' · a resposta foi interrompida') : busy ? L(' · enviadas quando a resposta atual terminar (⚡ ou Ctrl+Enter: logo depois do passo atual)') : ''),
-    h('span.spacer'),
-    c.queuePaused && !busy ? h('button.btn.sm.primary', { onclick: () => nextInQueue(c, false) }, ic('send'), L('Retomar')) : null,
-    q.length > 1 ? h('button.btn.ghost.sm', { onclick: () => { c.queue = []; saveConvs(); drawQueue(); renderComposer(); } }, L('Limpar')) : null));
-  q.forEach((it, i) => {
-    const text = (it.content || '').replace(/\s+/g, ' ').trim() || it.parts.map((p) => p.name).filter(Boolean).join(', ');
-    box.append(h('div.q-item', null,
-      h('span.q-n', null, String(i + 1)),
-      it.now ? h('span.q-now', { title: L('Entra logo depois do passo atual') }, ic('zap'), L('próximo passo')) : null,
-      h('span.q-text', { title: it.content }, text),
-      h('button.icon-btn.sm' + (it.now ? '.on' : ''), { title: it.now ? L('Voltar a esperar a resposta terminar') : L('Executar logo depois do passo atual (sem esperar a resposta inteira)'), 'aria-label': L('Executar no próximo passo'), html: svg('zap'), onclick: () => {
-        it.now = !it.now; saveConvs(); drawQueue();
-        if (it.now && !running(c)) nextInQueue(c, false);
-      } }),
-      i > 0 ? h('button.icon-btn.sm', { title: L('Subir'), 'aria-label': L('Subir'), html: svg('up'), onclick: () => { [q[i - 1], q[i]] = [q[i], q[i - 1]]; saveConvs(); drawQueue(); } }) : null,
-      h('button.icon-btn.sm', { title: L('Editar (volta para a caixa de texto)'), 'aria-label': L('Editar'), html: svg('edit'), onclick: () => {
-        q.splice(i, 1); saveConvs(); drawQueue();
-        const ed = editor();
-        if (editorEmpty()) { ed.innerHTML = ''; ed.append(...partsToNodes(it.parts)); }
-        else ed.append(document.createElement('br'), ...partsToNodes(it.parts));
-        ed.focus(); renderComposer();
-      } }),
-      h('button.icon-btn.sm', { title: L('Tirar da fila'), 'aria-label': L('Tirar da fila'), html: svg('x'), onclick: () => { q.splice(i, 1); saveConvs(); drawQueue(); renderComposer(); } })));
-  });
+  const paused = c.queuePaused && !busy;
+  composerNotices.queue = {
+    paused,
+    title: paused ? L('Fila pausada ({0})', q.length) : L('Na fila ({0})', q.length),
+    note: paused ? L(' · a resposta foi interrompida') : busy ? L(' · enviadas quando a resposta atual terminar (⚡ ou Ctrl+Enter: logo depois do passo atual)') : '',
+    items: q.map((it, i) => ({
+      id: it.id || 'i' + i, now: !!it.now, full: it.content,
+      text: (it.content || '').replace(/\s+/g, ' ').trim() || it.parts.map((p) => p.name).filter(Boolean).join(', '),
+    })),
+  };
 }
 
 /* Parar: cancela a resposta e encerra os comandos que a conversa abriu (a árvore inteira, no servidor). Se algo

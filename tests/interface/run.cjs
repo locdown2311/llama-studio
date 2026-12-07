@@ -467,6 +467,38 @@ async function run() {
     await editor.fill('');
     console.log('Menus Vue da caixa: teclado, foco, submenu, caixas de marcar, toque fora e 320 px: ok.');
 
+    // Faixas acima da caixa (Vue): plano, fila, aviso de limite e faixa de ramo, sem desenhar DOM à mão
+    await page.evaluate(() => {
+      const c = cur();
+      c.todos = [{ text: 'Ler o código', status: 'done' }, { text: 'Escrever o teste', status: 'in_progress' }, { text: 'Abrir o PR', status: 'pending' }];
+      c.queue = [{ id: 'qa', content: 'primeira', parts: [] }, { id: 'qb', content: 'segunda', parts: [] }];
+      c.forkWs = { dir: '/tmp/ramo', kind: 'worktree' };
+      store.set('todosShut', {});
+      drawTodos(); drawQueue(); drawForkBar();
+      composerNotices.limit = { level: 'warn', text: 'Limite perto' };
+    });
+    const plan = page.locator('#todos');
+    await plan.locator('.td-count', { hasText: '1/3' }).waitFor();
+    await plan.locator('.td-now', { hasText: 'Escrever o teste' }).waitFor();
+    // tira o foco do editor antes: ele encolhe ao perder o foco e deslocaria a faixa entre apertar e soltar
+    await page.evaluate(() => document.activeElement?.blur());
+    const planHead = plan.locator('.td-head');
+    const planOpen = await planHead.getAttribute('aria-expanded');
+    await planHead.click();
+    await page.waitForFunction((was) => document.querySelector('#todos .td-head').getAttribute('aria-expanded') !== was, planOpen);
+    await page.locator('#forkbar .bg-text', { hasText: 'worktree' }).waitFor();
+    await page.locator('#lim-warn.warn', { hasText: 'Limite perto' }).waitFor();
+    const queueTexts = () => page.locator('#queue .q-text').allTextContents();
+    assert.deepEqual(await queueTexts(), ['primeira', 'segunda']);
+    await page.locator('#queue .q-item').nth(1).getByRole('button', { name: 'Subir' }).click();
+    await page.waitForFunction(() => [...document.querySelectorAll('#queue .q-text')].map((e) => e.textContent).join() === 'segunda,primeira');
+    assert.deepEqual(await page.evaluate(() => cur().queue.map((q) => q.id)), ['qb', 'qa']);
+    await page.locator('#queue .q-item').first().getByRole('button', { name: 'Tirar da fila' }).click();
+    await page.waitForFunction(() => document.querySelectorAll('#queue .q-item').length === 1);
+    await page.evaluate(() => { const c = cur(); c.todos = []; c.queue = []; delete c.forkWs; drawTodos(); drawQueue(); drawForkBar(); composerNotices.limit = null; });
+    await page.waitForFunction(() => !document.querySelector('#todos, #queue, #forkbar, #lim-warn'));
+    console.log('Faixas Vue acima da caixa: plano, fila reordenável, limite e ramo: ok.');
+
     await page.setViewportSize({ width: 320, height: 740 });
     for (const [view, selector] of [['bots', '.bot-tpls'], ['videos', '.vid-new'], ['settings', '.set-nav-select']]) {
       await page.evaluate((v) => setView(v), view);

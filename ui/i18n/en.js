@@ -4124,4 +4124,5 @@ const I18N_EN = {
   "Visualizar aqui": "View here",
   "Personalidade": "Personality",
   "Pasta de trabalho": "Working folder",
+  "Fila de mensagens": "Message queue",
 };
