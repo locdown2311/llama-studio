@@ -5,7 +5,7 @@
 'use strict';
 
 S.memory = store.get('memory', []);
-function saveMemory() { store.set('memory', S.memory); }
+function saveMemory() { store.set('memory', S.memory); refreshMemorySettings(); }
 function memOn() { return S.settings.memory !== false; }
 function memAuto() { return S.settings.memoryAuto !== false; }
 function memFor(conv) {
@@ -63,40 +63,49 @@ function runMemory(tctx, args) {
 }
 
 /** Página Memória das configurações. */
-function memoryPage(put) {
-  const box = h('div.mem-list');
-  const draw = () => {
-    box.innerHTML = '';
-    if (!S.memory.length) { box.append(h('div.muted.small', null, L('Nada guardado ainda. Diga numa conversa "lembre que..." ou deixe o modelo guardar sozinho.'))); return; }
-    const groups = new Map();
-    for (const m of [...S.memory].sort((a, b) => b.ts - a.ts)) {
-      const k = m.scope === 'global' ? L('Sobre você (todas as conversas)') : L('Projeto: {0}', S.projects.find((p) => p.id === m.scope)?.name || L('apagado'));
-      (groups.get(k) || groups.set(k, []).get(k)).push(m);
+let memorySettings;
+function memoryPage() {
+  memorySettings ||= window.StudioChat.settingsItem({
+    groups: [],
+    labels: {
+      example: L('Ex.: Prefiro respostas curtas e em tópicos.'), add: L('Adicionar'),
+      edit: L('Editar'), remove: L('Esquecer'),
+      empty: L('Nada guardado ainda. Diga numa conversa "lembre que..." ou deixe o modelo guardar sozinho.'),
+    },
+    icons: { add: svg('plus'), remove: svg('trash') },
+    add(text) {
+      S.memory.push({ id: 'm' + uid().slice(0, 6), text, scope: 'global', ts: Date.now(), conv: null });
+      saveMemory();
+    },
+    edit(entry, input) {
+      const m = S.memory.find(({ id }) => id === entry.id);
+      if (!m) return;
+      const text = input.value.trim();
+      input.value = text || m.text;
+      if (!text || text === m.text) return;
+      m.text = text;
+      m.ts = Date.now();
+      saveMemory();
+      toast(L('Salvo'));
+    },
+    remove(id) {
+      S.memory = S.memory.filter((m) => m.id !== id);
+      saveMemory();
+    },
+  });
+  refreshMemorySettings();
+  return memorySettings;
+}
+
+function refreshMemorySettings() {
+  if (!memorySettings) return;
+  const groups = new Map();
+  for (const m of [...S.memory].sort((a, b) => b.ts - a.ts)) {
+    if (!groups.has(m.scope)) {
+      const title = m.scope === 'global' ? L('Sobre você (todas as conversas)') : L('Projeto: {0}', S.projects.find((p) => p.id === m.scope)?.name || L('apagado'));
+      groups.set(m.scope, { id: m.scope, title, entries: [] });
     }
-    for (const [k, list] of groups) {
-      box.append(h('div.set-group-title', null, k));
-      for (const m of list) {
-        const t = h('input.input', { value: m.text });
-        t.addEventListener('change', () => { const v = t.value.trim(); if (!v) return; m.text = v; m.ts = Date.now(); saveMemory(); toast(L('Salvo')); });
-        box.append(h('div.mem-item', null, t,
-          h('span.mem-when.muted', { title: new Date(m.ts).toLocaleString() }, fmtStamp(m.ts).slice(0, 10)),
-          h('button.icon-btn.sm', { type: 'button', title: L('Esquecer'), 'aria-label': L('Esquecer'), html: svg('trash'), onclick: () => { S.memory = S.memory.filter((x) => x !== m); saveMemory(); draw(); } })));
-      }
-    }
-  };
-  const add = h('input.input', { placeholder: L('Ex.: Prefiro respostas curtas e em tópicos.') });
-  const addBtn = h('button.btn', { type: 'button', onclick: () => {
-    const v = add.value.trim(); if (!v) return;
-    S.memory.push({ id: 'm' + uid().slice(0, 6), text: v, scope: 'global', ts: Date.now(), conv: null }); saveMemory(); add.value = ''; draw();
-  } }, ic('plus'), L('Adicionar'));
-  add.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addBtn.click(); } });
-  draw();
-  return [
-    h('label.tcard', null, h('span.tc-main', null, h('span.tc-title', null, L('Usar a memória')), h('span.tc-desc', null, L('O que está guardado entra nas conversas novas.'))),
-      h('span.switch', null, (() => { const i = h('input', { type: 'checkbox', checked: memOn() }); i.addEventListener('change', () => put({ memory: i.checked })); return i; })(), h('span'))),
-    h('label.tcard', null, h('span.tc-main', null, h('span.tc-title', null, L('O modelo guarda sozinho')), h('span.tc-desc', null, L('Preferências e fatos duradouros que você contar. Desligado: só quando você pedir ("lembre que...").'))),
-      h('span.switch', null, (() => { const i = h('input', { type: 'checkbox', checked: memAuto() }); i.addEventListener('change', () => put({ memoryAuto: i.checked })); return i; })(), h('span'))),
-    h('div.mem-add', null, add, addBtn),
-    box,
-  ];
+    groups.get(m.scope).entries.push({ id: m.id, text: m.text, time: new Date(m.ts).toLocaleString(), day: fmtStamp(m.ts).slice(0, 10) });
+  }
+  memorySettings.groups = [...groups.values()];
 }

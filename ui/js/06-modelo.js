@@ -80,11 +80,6 @@ function thinkLen() { return Object.hasOwn(THINK_LEN, S.settings.thinkLen) ? S.s
 function syncThinkLengthControls() {
   const value = thinkLen();
   if (chatHome) chatHome.thinkIndex = THINK_LEN_OPTIONS.findIndex(([key]) => key === value);
-  for (const button of $$('[data-think-length-option]')) {
-    const selected = button.dataset.thinkLengthOption === value;
-    button.classList.toggle('on', selected);
-    button.setAttribute('aria-pressed', String(selected));
-  }
 }
 
 function setThinkLen(value) {
@@ -104,12 +99,6 @@ function thinkLengthBlock(place) {
   };
 }
 
-function thinkLengthButtons(onSave) {
-  return h('div.seg', { role: 'group', 'aria-label': L('Tamanho do raciocínio') },
-    THINK_LEN_OPTIONS.map(([value, label]) => h('button', {
-      type: 'button', dataset: { thinkLengthOption: value }, onclick: () => { if (setThinkLen(value)) onSave(); },
-    }, label)));
-}
 function requestExtras(conv) {
   const x = {};
   const t = thinkNow(conv);

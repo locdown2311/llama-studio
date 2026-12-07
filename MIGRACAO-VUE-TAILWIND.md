@@ -45,14 +45,20 @@
 
 - [x] Tela de Robôs, com modelos, seleção, arraste, pedidos, resultados, histórico e caderno.
 
-## Lote de Vídeos
+## Lote integrado no PR #75
 
 - [x] Tela de Vídeos, com projetos, renderização, prévia, mídia e legendas.
 - [x] Validação da prévia durante a renderização e da preservação do rascunho entre atualizações.
 
+## Lote de formulários de Configurações
+
+- [x] Campos, seletores, interruptores e opções de Modelo, Respostas, Contexto, Ferramentas, Aparência, Janela, Segurança, Avançado e Testes.
+- [x] Lista e edição de Memória e lista de Tarefas agendadas em Vue.
+- [x] Busca pelos campos reativos, com destaque ao abrir o resultado.
+
 ## Pendências das demais telas
 
-- [ ] Conteúdo dos formulários de Configurações.
+- [ ] Painéis específicos de Configurações, incluindo API externa, Atualizações, Backup, Nuvem, Isolamento, Workflows e Auditor.
 - [ ] Migrar o conteúdo dos diálogos de edição que ainda usam campos antigos.
 
 ## Fechamento
