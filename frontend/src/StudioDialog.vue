@@ -1,7 +1,12 @@
 <script setup>
 import LegacyContent from './LegacyContent.vue';
+import PersonaEditor from './PersonaEditor.vue';
+import CaptionEditor from './CaptionEditor.vue';
+import PostEditor from './PostEditor.vue';
+import ScheduleEditor from './ScheduleEditor.vue';
 
 defineProps({ model: { type: Object, required: true }, state: { type: Object, required: true } });
+const editors = { persona: PersonaEditor, captions: CaptionEditor, post: PostEditor, schedule: ScheduleEditor };
 </script>
 
 <template>
@@ -13,7 +18,8 @@ defineProps({ model: { type: Object, required: true }, state: { type: Object, re
           <h3>{{ model.title }}</h3>
           <button type="button" class="icon-btn" :aria-label="model.closeLabel" @click="model.close" v-html="model.closeIcon"></button>
         </header>
-        <div class="modal-body tw:min-h-0">
+        <component v-if="model.editor" :is="editors[model.editor.type]" :model="model.editor" :close="model.close" />
+        <div v-else class="modal-body tw:min-h-0">
           <form v-if="model.prompt" :id="model.prompt.id + '-form'" class="field" @submit.prevent="model.prompt.submit(state.draft.trim())">
             <label :for="model.prompt.id">{{ model.prompt.label }}</label>
             <input :id="model.prompt.id" v-model="state.draft" class="input mono">
@@ -21,7 +27,7 @@ defineProps({ model: { type: Object, required: true }, state: { type: Object, re
           <p v-else-if="model.confirmation">{{ model.confirmation.text }}</p>
           <slot v-else></slot>
         </div>
-        <footer v-if="model.foot || model.confirmation || model.prompt" class="modal-foot tw:shrink-0">
+        <footer v-if="!model.editor && (model.foot || model.confirmation || model.prompt)" class="modal-foot tw:shrink-0">
           <template v-if="model.confirmation || model.prompt">
             <button type="button" class="btn" @click="model.close">{{ model.cancelLabel }}</button>
             <button v-if="model.prompt" type="submit" class="btn primary" :form="model.prompt.id + '-form'">{{ model.prompt.labelOK }}</button>

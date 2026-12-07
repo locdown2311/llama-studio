@@ -30,6 +30,7 @@ function testBackend() {
     serverLog: [],
     videos: { projects: [], jobs: [], skills: true },
     videoMedia: [],
+    captionEdits: [],
     workspaceDirectories: null,
     notebookCards: [],
     browserCloses: 0,
@@ -68,6 +69,8 @@ function testBackend() {
         case '/api/videos': return this.videos;
         case '/api/videos/compositions': return { compositions: ['Video', 'Corte'] };
         case '/api/videos/media': return { files: this.videoMedia, whisperInstalled: true, whisperModels: ['base', 'small'] };
+        case '/api/videos/speech': return { segments: [{ from: 0, to: 1, text: 'Primeira frase' }, { from: 1, to: 2, text: 'Segunda frase' }] };
+        case '/api/videos/captions-save': this.captionEdits.push(...request.edits); return { changed: request.edits.length };
         case '/api/limit-status': return { limited: true, max: 40, used: 12 };
         case '/api/ws/list': return { items: this.workspaceDirectories?.[query.get('path')] ?? [{ name: 'relatorio.md', rel: 'relatorio.md', path: 'C:/teste/relatorio.md', size: 12 }] };
         case '/api/notebook': return { cards: this.notebookCards, migrated: true };
@@ -172,6 +175,7 @@ async function run() {
         if (pathname === '/api/engines' && searchParams.has('check') && pendingSetupCatalog) await pendingSetupCatalog;
         const hasJson = pathname.startsWith('/api/publicar/') || [
           '/api/ws/git/action', '/api/ws/import-file', '/api/skills/save', '/api/mcp/hide', '/api/artifacts/rename', '/api/llama/config',
+          '/api/videos/captions-save',
         ].includes(pathname);
         const response = backend.response(pathname, searchParams, hasJson ? route.request().postDataJSON() : undefined);
         if (/\/(llama|engines|models|hf)/.test(pathname)) setupTrace.push([pathname, response]);
@@ -1463,7 +1467,18 @@ async function run() {
     assert.equal(backend.artifacts[0].title, 'Relatório revisado');
 
     await page.evaluate(() => setView('personas'));
-    await page.locator('#persona-page[data-v-app]').getByRole('button', { name: 'Nova personalidade' }).waitFor();
+    const personas = page.locator('#persona-page[data-v-app]');
+    await personas.getByRole('button', { name: 'Nova personalidade' }).tap();
+    const personaName = dialog.getByRole('textbox', { name: 'Nome', exact: true });
+    assert(await personaName.evaluate((input) => input === document.activeElement));
+    await personaName.fill('Revisora Vue');
+    await dialog.getByRole('textbox', { name: 'Prompt de sistema', exact: true }).fill('Confira as fontes.');
+    const color = dialog.getByRole('button', { name: /^Cor / }).nth(1);
+    await color.tap();
+    assert.equal(await color.getAttribute('aria-pressed'), 'true');
+    await dialog.getByRole('button', { name: 'Criar', exact: true }).tap();
+    await personas.getByText('Revisora Vue', { exact: true }).waitFor();
+    await dialog.waitFor({ state: 'hidden' });
     backend.skills = [{ id: 'skill-vue', name: 'Revisar dados', description: 'Exemplo', editable: true, files: [] }];
     await page.evaluate(() => setView('skills'));
     const skill = page.locator('#skills-page[data-v-app]').getByRole('checkbox', { name: 'Ativar Revisar dados no chat' });
@@ -1490,8 +1505,11 @@ async function run() {
     await calendar.getByRole('button', { name: 'Próximo mês' }).tap();
     await calendar.locator('.cal-month').filter({ hasNotText: currentMonth }).waitFor();
     await calendar.locator('.cal-n').first().tap();
-    await dialog.getByRole('button', { name: 'Cancelar', exact: true }).tap();
+    await dialog.getByRole('textbox', { name: 'Tema', exact: true }).fill('Post de teste Vue');
+    await dialog.getByRole('combobox', { name: 'Situação', exact: true }).selectOption('pronto');
+    await dialog.getByRole('button', { name: 'Salvar', exact: true }).tap();
     await dialog.waitFor({ state: 'hidden' });
+    await calendar.getByText('Post de teste Vue', { exact: true }).waitFor();
     await page.evaluate(() => openSettings('model'));
     const settingsSearch = page.locator('#set-nav[data-v-app]').getByRole('searchbox', { name: 'Buscar nas configurações' });
     await settingsSearch.fill('Prompt de sistema');
@@ -1523,6 +1541,19 @@ async function run() {
     assert.equal(await page.evaluate(() => S.memory[0].text), 'Prefiro respostas curtas.');
     await memorySettings.getByRole('button', { name: 'Esquecer', exact: true }).tap();
     await memoryEntry.waitFor({ state: 'detached' });
+    await page.evaluate(() => showSetPage('schedules'));
+    const schedules = page.locator('#set-schedules');
+    await schedules.getByRole('button', { name: 'Nova tarefa agendada' }).tap();
+    await dialog.getByRole('textbox', { name: 'Nome', exact: true }).fill('Lembrete Vue');
+    await dialog.getByRole('textbox', { name: 'O que pedir' }).fill('Prepare um resumo.');
+    await dialog.getByRole('button', { name: 'Dias da semana', exact: true }).tap();
+    const monday = dialog.getByRole('button', { name: 'Seg', exact: true });
+    await monday.tap();
+    assert.equal(await monday.getAttribute('aria-pressed'), 'false');
+    await dialog.getByRole('button', { name: 'Agendar', exact: true }).tap();
+    await dialog.waitFor({ state: 'hidden' });
+    await schedules.getByText('Lembrete Vue', { exact: true }).waitFor();
+    assert.deepEqual(await page.evaluate(() => S.schedules.find((task) => task.name === 'Lembrete Vue').when.days), [2, 3, 4, 5]);
 
     await page.evaluate(() => setView('publicar'));
     const publish = page.locator('#view-publicar .page[data-v-app]');
@@ -1615,7 +1646,7 @@ async function run() {
       projects: [{ id: 'teste', path: 'C:/teste/video', ready: true, renders: [] }],
       jobs: [{ id: 'render-teste', kind: 'render', project: 'teste', out: 'video.mp4', progress: 0.2 }],
     };
-    backend.videoMedia = [{ file: 'public/audio.wav', kind: 'audio', size: 100, duration: 2 }];
+    backend.videoMedia = [{ file: 'public/audio.wav', kind: 'audio', size: 100, duration: 2, captions: 'public/audio.captions.json' }];
     await page.route('http://studio.test:3874/', (route) => route.fulfill({ contentType: 'text/html', body: '<p>Prévia de teste</p>' }));
     await page.evaluate(async () => { VID.data = null; setView('videos'); });
     const videos = page.locator('#vid-body[data-v-app]');
@@ -1637,6 +1668,12 @@ async function run() {
     assert((await videos.locator('.vid-stage audio').getAttribute('src')).includes('audio.wav'));
     await videos.getByRole('button', { name: 'Voltar à prévia', exact: true }).tap();
     await videoFrame.waitFor();
+    await videos.getByRole('button', { name: 'Corrigir a legenda', exact: true }).tap();
+    await dialog.getByRole('searchbox', { name: 'Filtrar frases...' }).fill('Segunda');
+    await dialog.getByRole('textbox').fill('Trecho corrigido');
+    await dialog.getByRole('button', { name: 'Salvar', exact: true }).tap();
+    await dialog.waitFor({ state: 'hidden' });
+    assert.deepEqual(backend.captionEdits, [{ from: 1, to: 2, text: 'Trecho corrigido' }]);
     assert.deepEqual(errors, []);
     console.log('Vídeos em Vue: prévia preservada durante render, rascunho e seleção de mídia: ok.');
   } finally { await browser.close(); }

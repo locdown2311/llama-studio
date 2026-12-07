@@ -50,11 +50,15 @@
 - [x] Tela de Vídeos, com projetos, renderização, prévia, mídia e legendas.
 - [x] Validação da prévia durante a renderização e da preservação do rascunho entre atualizações.
 
-## Lote de formulários de Configurações
+## Lote integrado no PR #76
 
 - [x] Campos, seletores, interruptores e opções de Modelo, Respostas, Contexto, Ferramentas, Aparência, Janela, Segurança, Avançado e Testes.
 - [x] Lista e edição de Memória e lista de Tarefas agendadas em Vue.
 - [x] Busca pelos campos reativos, com destaque ao abrir o resultado.
+
+## Lote de diálogos de edição
+
+- [x] Editores de Personalidades, posts da Agenda, tarefas agendadas e legendas de Vídeos.
 
 ## Pendências das demais telas
 

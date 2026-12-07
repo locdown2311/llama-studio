@@ -1082,113 +1082,31 @@ function renderPersonasPage() {
 }
 
 function editPersona(p) {
-  const isNew = !p;
-
-  let color =
-    p?.color || PERSONA_COLORS[S.personas.length % PERSONA_COLORS.length];
-
-  const name = h("input.input", {
-    value: p?.name || "",
-    placeholder: L("Ex.: Commander"),
-  });
-
-  const prompt = h("textarea.textarea", {
-    rows: 12,
-    value: p?.prompt || "",
-    placeholder: L(
-      "Quem o modelo é, como deve pensar, falar e trabalhar. Ex.: Você é um analista de segurança. Responda em tópicos, cite as evidências..."
-    ),
-  });
-
-  prompt.style.minHeight = "260px";
-
-  const swatches = h(
-    "div.swatches",
-    null,
-    PERSONA_COLORS.map((c) => {
-      const b = h("button.swatch" + (c === color ? ".on" : ""), {
-        type: "button",
-        style: { background: c },
-        "aria-label": L("Cor"),
-        onclick: () => {
-          color = c;
-          $$(".swatch", swatches).forEach((x) =>
-            x.classList.toggle("on", x === b)
-          );
-        },
-      });
-
-      return b;
-    })
-  );
-
-  let m;
-
-  m = modal({
-    title: isNew ? L("Nova personalidade") : L("Editar {0}", p.name),
-    wide: true,
-
-    body: h(
-      "div.form",
-      null,
-
-      h(
-        "div.row",
-        null,
-        h("div.field", null, h("label", null, L("Nome")), name),
-        h("div.field", null, h("label", null, L("Cor")), swatches)
-      ),
-
-      h(
-        "div.field",
-        null,
-        h("label", null, L("Prompt de sistema")),
-        prompt,
-        h(
-          "small",
-          null,
-          L(
-            "Entra depois do prompt geral das configurações e antes das instruções do projeto."
-          )
-        )
-      )
-    ),
-
-    foot: [
-      h("button.btn", { onclick: () => m.close() }, L("Cancelar")),
-      h(
-        "button.btn.primary",
-        {
-          onclick: () => {
-            const n = name.value.trim();
-
-            if (!n) {
-              toast(L("Dê um nome à personalidade."), "err");
-              return;
-            }
-
-            if (isNew)
-              S.personas.push({
-                id: uid(),
-                name: n,
-                color,
-                prompt: prompt.value.trim(),
-              });
-            else
-              Object.assign(p, { name: n, color, prompt: prompt.value.trim() });
-
-            savePersonas();
-            m.close();
-            renderPersonasPage();
-            updatePickers();
-            renderMessages(false);
-
-            toast(isNew ? L("Personalidade criada") : L("Personalidade salva"));
-          },
-        },
-        isNew ? L("Criar") : L("Salvar")
-      ),
-    ],
+  modal({
+    title: p ? L('Editar {0}', p.name) : L('Nova personalidade'), wide: true,
+    editor: {
+      type: 'persona', colors: PERSONA_COLORS,
+      initial: { name: p?.name || '', color: p?.color || PERSONA_COLORS[S.personas.length % PERSONA_COLORS.length], prompt: p?.prompt || '' },
+      labels: {
+        name: L('Nome'), nameExample: L('Ex.: Commander'), color: L('Cor'), prompt: L('Prompt de sistema'),
+        promptExample: L('Quem o modelo é, como deve pensar, falar e trabalhar. Ex.: Você é um analista de segurança. Responda em tópicos, cite as evidências...'),
+        hint: L('Entra depois do prompt geral das configurações e antes das instruções do projeto.'),
+        cancel: L('Cancelar'), save: p ? L('Salvar') : L('Criar'),
+      },
+      save(draft) {
+        const name = draft.name.trim();
+        if (!name) { toast(L('Dê um nome à personalidade.'), 'err'); return false; }
+        const value = { name, color: draft.color, prompt: draft.prompt.trim() };
+        if (p) Object.assign(p, value);
+        else S.personas.push({ id: uid(), ...value });
+        savePersonas();
+        renderPersonasPage();
+        updatePickers();
+        renderMessages(false);
+        toast(p ? L('Personalidade salva') : L('Personalidade criada'));
+        return true;
+      },
+    },
   });
 }
 

@@ -397,33 +397,54 @@ async function renderCalendar() {
 }
 async function editPost(p, date) {
   const nb = await calData();
-  const isNew = !p; p = p || { id: nb.next++, date, status: 'ideia', at: Date.now() };
-  const title = h('input.input', { value: p.title || '', placeholder: L('Tema do post') });
-  const day = h('input.input', { type: 'date', value: p.date || isoDay(new Date()) });
-  const st = h('select.select', null, CAL_ST.map(([v, l]) => h('option', { value: v }, l))); st.value = p.status || 'ideia';
-  const cap = h('textarea.textarea', { rows: 6, value: p.caption || '', placeholder: L('Legenda') });
-  const tags = h('input.input', { value: p.hashtags || '', placeholder: '#hashtags' });
-  const img = h('input.input.mono', { value: p.image || '', placeholder: L('Caminho da imagem') });
-  const good = h('input', { type: 'checkbox', checked: !!p.good });
-  const thumb = h('div.cal-thumb');
-  const showThumb = async () => { thumb.innerHTML = ''; const v = img.value.trim(); if (!v || !IMG_RE.test(v)) return; const d = await loadImg(v); if (d) thumb.append(h('img', { src: d })); };
-  img.addEventListener('change', showThumb);
+  const isNew = !p;
+  p ||= { id: nb.next++, date, status: 'ideia', at: Date.now() };
   const conv = p.conv && S.convs.find((c) => c.id === p.conv);
-  const lastAnswer = conv && [...conv.messages].reverse().find((m) => m.role === 'assistant' && splitThink(m.content || '').text.trim());
-  const collect = () => Object.assign(p, { title: title.value.trim() || L('Post'), date: day.value, status: st.value, caption: cap.value, hashtags: tags.value.trim(), image: img.value.trim(), good: good.checked, at: Date.now() });
-  const persist = async () => { collect(); if (isNew && !nb.cards.includes(p)) nb.cards.push(p); await calSave(); };
-  const m = modal({ title: isNew ? L('Novo post') : p.title, wide: true, body: h('div.form', null,
-    h('div.row', null, h('div.field', null, h('label', null, L('Tema')), title), h('div.field', null, h('label', null, L('Dia')), day), h('div.field', null, h('label', null, L('Situação')), st)),
-    h('div.field', null, h('label', null, L('Legenda')), cap, lastAnswer ? h('div', { style: { marginTop: '6px' } }, h('button.btn.sm', { type: 'button', onclick: () => { cap.value = splitThink(lastAnswer.content).text.trim(); if (st.value === 'ideia') st.value = 'rascunho'; } }, ic('download'), L('Usar a última resposta da conversa'))) : null),
-    h('div.field', null, h('label', null, L('Hashtags')), tags),
-    h('div.field', null, h('label', null, L('Imagem')), h('div', { style: { display: 'flex', gap: '8px' } }, img, h('button.btn', { type: 'button', onclick: async () => { const x = await pickPath({ title: L('Imagem do post'), mode: 'file', start: img.value ? img.value.replace(/[\\/][^\\/]*$/, '') : S.info.home }); if (x) { img.value = x; showThumb(); } } }, L('Procurar'))), thumb),
-    h('label.tcard', null, h('span.tc-main', null, h('span.tc-title', null, L('★ Foi bem')), h('span.tc-desc', null, L('As sugestões de temas se baseiam nos posts marcados.'))), h('span.switch', null, good, h('span')))),
-  foot: [
-    !isNew ? h('button.btn.danger', { style: { marginRight: 'auto' }, onclick: async () => { nb.cards = nb.cards.filter((x) => x !== p); m.close(); await calSave(); } }, L('Apagar')) : null,
-    h('button.btn', { onclick: async () => { await persist(); m.close(); writePost(p); } }, ic('chat'), conv ? L('Abrir a conversa') : L('Escrever com o modelo')),
-    h('button.btn', { onclick: () => m.close() }, L('Cancelar')),
-    h('button.btn.primary', { onclick: async () => { await persist(); m.close(); } }, L('Salvar'))] });
-  showThumb();
+  const answer = conv && [...conv.messages].reverse().find((m) => m.role === 'assistant' && splitThink(m.content || '').text.trim());
+  modal({
+    title: isNew ? L('Novo post') : p.title, wide: true,
+    editor: {
+      type: 'post', statuses: CAL_ST,
+      initial: { title: p.title || '', date: p.date || isoDay(new Date()), status: p.status || 'ideia',
+        caption: p.caption || '', hashtags: p.hashtags || '', image: p.image || '', good: !!p.good },
+      lastAnswer: answer ? splitThink(answer.content).text.trim() : '',
+      labels: {
+        title: L('Tema'), titleExample: L('Tema do post'), day: L('Dia'), status: L('Situação'),
+        caption: L('Legenda'), useAnswer: L('Usar a última resposta da conversa'), tags: L('Hashtags'),
+        image: L('Imagem'), imageExample: L('Caminho da imagem'), browse: L('Procurar'),
+        good: L('★ Foi bem'), goodHint: L('As sugestões de temas se baseiam nos posts marcados.'),
+        remove: L('Apagar'), chat: conv ? L('Abrir a conversa') : L('Escrever com o modelo'),
+        cancel: L('Cancelar'), save: L('Salvar'),
+      },
+      icons: { chat: svg('chat'), download: svg('download') },
+      preview: (path) => path && IMG_RE.test(path) ? loadImg(path) : '',
+      browse: (path) => pickPath({ title: L('Imagem do post'), mode: 'file', start: path ? path.replace(/[\\/][^\\/]*$/, '') : S.info.home }),
+      async save(draft) {
+        const next = { ...p, ...draft, title: draft.title.trim() || L('Post'), hashtags: draft.hashtags.trim(), image: draft.image.trim(), at: Date.now() };
+        const index = nb.cards.indexOf(p);
+        if (index < 0) nb.cards.push(next);
+        else nb.cards.splice(index, 1, next);
+        try { await calSave(); p = next; return true; }
+        catch (e) {
+          const current = nb.cards.indexOf(next);
+          if (current >= 0) {
+            if (index < 0) nb.cards.splice(current, 1);
+            else nb.cards.splice(current, 1, p);
+          }
+          toast(e.message, 'err');
+          return false;
+        }
+      },
+      remove: !isNew ? async () => {
+        const index = nb.cards.indexOf(p);
+        if (index < 0) return true;
+        nb.cards.splice(index, 1);
+        try { await calSave(); return true; }
+        catch (e) { nb.cards.splice(index, 0, p); toast(e.message, 'err'); return false; }
+      } : null,
+      openChat: () => writePost(p).catch((e) => toast(e.message, 'err')),
+    },
+  });
 }
 async function writePost(p) {
   const old = p.conv && S.convs.find((c) => c.id === p.conv);
