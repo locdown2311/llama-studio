@@ -1,12 +1,6 @@
-import { createApp, h, nextTick, reactive, render, shallowReactive, shallowRef, watch, watchEffect } from 'vue';
+import { createApp, h, nextTick, reactive, render, shallowReactive, watch, watchEffect } from 'vue';
 import ChatHeader from './ChatHeader.vue';
 import ChatComposer from './ChatComposer.vue';
-import AssistantBubble from './AssistantBubble.vue';
-import UserBubble from './UserBubble.vue';
-import ChatCodeBlock from './ChatCodeBlock.vue';
-import MessageActions from './MessageActions.vue';
-import ToolStatus from './ToolStatus.vue';
-import ToolGroupIndicator from './ToolGroupIndicator.vue';
 import ChatHistoryRail from './ChatHistoryRail.vue';
 import ChatHistoryDialog from './ChatHistoryDialog.vue';
 import SideNavigation from './SideNavigation.vue';
@@ -245,37 +239,6 @@ export function createBotTemplateFilter() { return reactive({ value: '' }); }
 export function mountBotTemplates(element, model) {
   render(h(BotTemplates, { model }), element);
   return () => render(null, element);
-}
-
-const messageViews = {
-  user: UserBubble, assistant: AssistantBubble, code: ChatCodeBlock, actions: MessageActions,
-  'tool-status': ToolStatus, 'tool-group': ToolGroupIndicator,
-};
-const mountedViews = new WeakMap();
-const ReactiveMessageView = {
-  props: ['view'],
-  setup(props) {
-    return () => {
-      const { kind, props: data } = props.view.value;
-      return h(messageViews[kind], data);
-    };
-  },
-};
-
-export function updateMessageView(element, view) {
-  if (!view) {
-    render(null, element);
-    mountedViews.delete(element);
-    return;
-  }
-  const current = mountedViews.get(element);
-  if (current) {
-    current.value = view;
-    return;
-  }
-  const state = shallowRef(view);
-  mountedViews.set(element, state);
-  render(h(ReactiveMessageView, { view: state }), element);
 }
 
 export const afterChatUpdate = nextTick;

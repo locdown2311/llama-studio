@@ -1339,147 +1339,8 @@ function splitThink(content) {
   return { think: "", text: c };
 }
 
-/**
-
- * Transforma `a` em `b` mexendo só no que mudou. Elementos que continuam iguais não são
-
- * recriados, então um clique ou rolagem no meio de uma atualização não se perde.
-
- */
-
-/* Passos já concluídos de uma resposta em andamento não mudam mais: em vez de recriar e comparar cada cartão de
-   ferramenta a cada quadro (numa tarefa longa, milhares de nós por quadro), o render vivo põe um marcador leve que
-   aponta para o elemento real, e o morph só confere que é o mesmo. */
-// passos de mensagens já concluídas (todas as ferramentas terminaram): mensagem -> { sig, steps }
+// Passos concluídos durante o streaming podem ser reaproveitados pela linha do tempo.
 const STEP_CACHE = new WeakMap();
-function messageView(kind, props, key = kind) {
-  const host = h("div.tw:contents", { dataset: { k: `vue:${key}`, messageView: kind } });
-  if (kind === 'user' || kind === 'assistant') host.dataset.chatBubble = kind;
-  host._messageView = { kind, props };
-  return host;
-}
-
-function messageViewsIn(node) {
-  if (node.nodeType !== 1) return [];
-  const views = [...node.querySelectorAll("[data-message-view]")];
-  if (node.hasAttribute("data-message-view")) views.unshift(node);
-  return views;
-}
-
-function mountMessageView(host, view) {
-  window.StudioChat.updateMessageView(host, view);
-  host._messageView = view;
-  host._messageViewMounted = true;
-}
-
-function disposeMessageViews(node) {
-  for (const host of messageViewsIn(node).reverse()) {
-    if (host._messageViewMounted) {
-      window.StudioChat.updateMessageView(host, null);
-      host._messageViewMounted = false;
-    }
-  }
-}
-
-function unfreeze(node) {
-  for (const host of messageViewsIn(node)) {
-    if (!host._messageViewMounted && host._messageView) {
-      mountMessageView(host, host._messageView);
-    }
-  }
-  return node;
-}
-
-/** Atualiza `a` para ficar igual a `b` mexendo só no que mudou; devolve o nó que ficou no documento.
- *  Filhos com data-k (passos, grupos) são casados pela chave, não pela posição: um passo novo no meio, ou um
- *  grupo que se forma, não faz todos os de depois serem recriados (o que piscava, fechava o que estava aberto
- *  e recarregava as prévias). */
-function morph(a, b) {
-  if (
-    a.nodeType !== b.nodeType ||
-    a.nodeName !== b.nodeName ||
-    (a.nodeType === 1 && a.dataset.id !== b.dataset.id) ||
-    (a.nodeType === 1 && (a.dataset.k || '') !== (b.dataset.k || ''))
-  ) {
-    const n = unfreeze(b);
-    disposeMessageViews(a);
-    a.replaceWith(n);
-    return n;
-  }
-
-  if (a.nodeType === 3 || a.nodeType === 8) {
-    if (a.nodeValue !== b.nodeValue) a.nodeValue = b.nodeValue;
-    return a;
-  }
-
-  if (a.nodeType !== 1) return a;
-
-  // O morph mantém o contêiner; o Vue atualiza o conteúdo do componente.
-  if (b._messageView) {
-    mountMessageView(a, b._messageView);
-    return a;
-  }
-
-  // prévia montada (iframe): tirar ou mexer recarregaria a página; mesma chave = fica como está
-  if (a.dataset.keep && a.dataset.keep === b.dataset.keep) return a;
-
-  for (const { name } of [...a.attributes])
-    if (!b.hasAttribute(name)) a.removeAttribute(name);
-
-  for (const { name, value } of [...b.attributes])
-    if (a.getAttribute(name) !== value) a.setAttribute(name, value);
-
-  if (a.nodeName === "DETAILS" && a.open !== b.open) a.open = b.open;
-
-  // nos elementos reaproveitados, os eventos passam a ser os do render novo
-
-  if (b._h) for (const [ev, fn] of Object.entries(b._h)) listen(a, ev, fn);
-
-  const ak = [...a.childNodes];
-  const bk = [...b.childNodes];
-
-  if (bk.some(morphKey)) { morphKeyed(a, ak, bk); return a; }
-
-  const n = Math.min(ak.length, bk.length);
-
-  for (let i = 0; i < n; i++) morph(ak[i], bk[i]);
-
-  for (let i = n; i < bk.length; i++) a.appendChild(unfreeze(bk[i]));
-
-  for (let i = n; i < ak.length; i++) { disposeMessageViews(ak[i]); ak[i].remove(); }
-  return a;
-}
-
-function morphKey(n) { return n.nodeType === 1 ? n.dataset.k || null : null; }
-
-function morphKeyed(a, ak, bk) {
-  const byKey = new Map();
-  const free = [];
-  for (const n of ak) { const k = morphKey(n); if (k && !byKey.has(k)) byKey.set(k, n); else free.push(n); }
-  const used = new Set();
-  let fi = 0;
-  let prev = null;
-  for (const bn of bk) {
-    const k = morphKey(bn);
-    let old = null;
-    if (k) { old = byKey.get(k) || null; if (old && used.has(old)) old = null; }
-    else {
-      for (let j = fi; j < free.length; j++) {
-        const f = free[j];
-        if (used.has(f) || f.nodeType !== bn.nodeType || f.nodeName !== bn.nodeName) continue;
-        old = f; if (j === fi) fi++; break;
-      }
-    }
-    let node;
-    if (old) { used.add(old); node = morph(old, bn); } else node = unfreeze(bn);
-    const want = prev ? prev.nextSibling : a.firstChild;
-    if (node !== want) a.insertBefore(node, want);
-    prev = node;
-  }
-  // o que sobrou (passos que sumiram) sai
-  let rest = prev ? prev.nextSibling : a.firstChild;
-  while (rest) { const nx = rest.nextSibling; disposeMessageViews(rest); rest.remove(); rest = nx; }
-}
 
 function blocksOf(conv) {
   const out = [];
@@ -2418,48 +2279,36 @@ function editFrom(conv, idx) {
   focusEditor(true);
 }
 
-function patchAssistantMarkdown(element, { html, images }) {
-  const next = element.cloneNode(false);
-  // md e mdLive produzem HTML sanitizado ou texto escapado.
-  next.innerHTML = html;
-  upgradeChatCodeBlocks(next);
-  if (images) next.prepend(ansThumb(images));
-  morph(element, next);
+function describeAssistantCode(block) {
+  const content = block.querySelector(':scope > pre > code');
+  if (!content) return null;
+  const language = block.querySelector(':scope > .code-head > .code-lang');
+  const previewBox = block.querySelector(':scope > .html-prev');
+  const id = block.dataset.code;
+  const text = content.textContent;
+  const expandable = block.classList.contains('collapsed') || block.classList.contains('expanded');
+  const preview = previewBox ? {
+    lang: previewBox.dataset.lang,
+    shown: prevShows(id, text, previewBox.dataset.lang),
+    view: L('Visualizar'), code: L('Código'),
+    tools: [
+      { id: 'pick', icon: svg('chat'), label: L('Comentar um elemento') },
+      { id: 'full', icon: svg('expand'), label: L('Tela cheia') },
+      { id: 'tab', icon: svg('external'), label: L('Abrir numa aba') },
+    ],
+  } : null;
+  const live = block.classList.contains('live');
+  return {
+    id, text, live, preview, expandable, collapsed: expandable && !CODE_OPEN.has(id),
+    highlighted: live ? '' : content.innerHTML,
+    language: language?.textContent, languageColor: language?.style.getPropertyValue('--lang'),
+    lines: block.querySelector(':scope > .code-head > .code-lines')?.textContent,
+    copyIcon: svg('copy'), copy: L('Copiar'), copied: L('Copiado'), showAll: L('Mostrar tudo'),
+    copyError: (error) => toast(error.message, 'err'), expand: () => CODE_OPEN.add(id),
+  };
 }
 
-function upgradeChatCodeBlocks(root) {
-  const blocks = root.querySelectorAll('div.code[data-code], div.code.live');
-  blocks.forEach((block, index) => {
-    const content = block.querySelector(':scope > pre > code');
-    if (!content) return;
-    const language = block.querySelector(':scope > .code-head > .code-lang');
-    const previewBox = block.querySelector(':scope > .html-prev');
-    const id = block.dataset.code;
-    const text = content.textContent;
-    const expandable = block.classList.contains('collapsed') || block.classList.contains('expanded');
-    const preview = previewBox ? {
-      lang: previewBox.dataset.lang,
-      shown: prevShows(id, text, previewBox.dataset.lang),
-      view: L('Visualizar'), code: L('Código'),
-      tools: [
-        { id: 'pick', icon: svg('chat'), label: L('Comentar um elemento') },
-        { id: 'full', icon: svg('expand'), label: L('Tela cheia') },
-        { id: 'tab', icon: svg('external'), label: L('Abrir numa aba') },
-      ],
-    } : null;
-    const live = block.classList.contains('live');
-    block.replaceWith(messageView('code', { model: {
-      id, text, live, preview, expandable, collapsed: expandable && !CODE_OPEN.has(id),
-      highlighted: live ? '' : content.innerHTML,
-      language: language?.textContent, languageColor: language?.style.getPropertyValue('--lang'),
-      lines: block.querySelector(':scope > .code-head > .code-lines')?.textContent,
-      copyIcon: svg('copy'), copy: L('Copiar'), copied: L('Copiado'), showAll: L('Mostrar tudo'),
-      copyError: (e) => toast(e.message, 'err'), expand: () => CODE_OPEN.add(id),
-    } }, `code:${index}`));
-  });
-}
-
-/** Uma resposta da conversa como dados para o componente AssistantTurn; a linha do tempo ainda é DOM (v-patch). */
+/** Dados reativos do turno do assistente. */
 function aiItem(b, conv, isLast) {
   const live = isLast && running(conv);
 
@@ -2571,11 +2420,11 @@ function aiItem(b, conv, isLast) {
 
     if (sp.text.trim()) {
       const html = live && m === last ? mdLive(sp.text) : md(sp.text);
-      if (isFinal) finalResponse = { html, patch: patchAssistantMarkdown, images: null };
+      if (isFinal) finalResponse = { html, describeCode: describeAssistantCode };
       else steps.push({
         key: "s:" + b.start + ":" + ai, cls: "k-say", icon: svg("message" in ICONS ? "message" : "chat"),
         meta: { kind: "say", long: sp.text.trim().length >= 60 },
-        say: { html, patch: patchAssistantMarkdown },
+        say: { html, describeCode: describeAssistantCode },
       });
     }
 
@@ -2673,7 +2522,10 @@ function aiItem(b, conv, isLast) {
     // imagens que a resposta usou (capa das páginas lidas, miniaturas da pesquisa, imagens analisadas): uma
     // miniatura no canto da resposta, como no Claude; clicar abre todas
     const imgs = S.settings.answerThumbs !== false ? turnImages(assistants, results, conv) : [];
-    if (imgs.length) finalResponse.images = imgs;
+    if (imgs.length) finalResponse.thumbnail = {
+      src: imgs[0].src, title: imgs.length > 1 ? L('{0} imagens', imgs.length) : imgs[0].title || L('Abrir imagem'),
+      more: imgs.length - 1, open: () => imgGallery(imgs, 0),
+    };
   }
 
   const interrupted = !live && !assistants.some((m) => splitThink(m.content).text.trim() || m.tool_calls?.length);
@@ -3312,13 +3164,6 @@ function turnImages(assistants, results, conv) {
   }
   later.forEach(add);
   return out;
-}
-
-function ansThumb(imgs) {
-  const first = imgs[0];
-  return h('button.ans-thumb', { type: 'button', dataset: { k: 'thumb' }, title: imgs.length > 1 ? L('{0} imagens', imgs.length) : first.title || '', onclick: () => imgGallery(imgs, 0) },
-    h('img', { src: first.src, alt: '', loading: 'lazy', referrerPolicy: 'no-referrer', onerror: (e) => e.target.closest('.ans-thumb')?.remove() }),
-    imgs.length > 1 ? h('span.ans-n', null, '+' + (imgs.length - 1)) : null);
 }
 
 /** Visualizador das imagens da resposta: a grande em cima, as outras embaixo; Esc ou clique fora fecha. */
