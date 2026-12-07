@@ -994,12 +994,13 @@ async function run() {
     await list.locator(':scope > .notice-line', { hasText: 'Aviso no meio da conversa' }).waitFor();
     await list.locator(':scope > .err-box button', { hasText: 'Tentar de novo' }).waitFor();
     const kept = await page.evaluate(() => {
-      const first = document.querySelector('#messages > .msg-block[data-kind="user"]');
-      window.testKeptBlock = first.firstElementChild;
+      const answer = document.querySelector('#messages > .msg-block[data-kind="ai"]').firstElementChild;
+      const question = document.querySelector('#messages > [data-kind="user"]');
       renderMessages(false);
-      return document.querySelector('#messages > .msg-block[data-kind="user"]').firstElementChild === window.testKeptBlock;
+      return [document.querySelector('#messages > .msg-block[data-kind="ai"]').firstElementChild === answer,
+        document.querySelector('#messages > [data-kind="user"]') === question];
     });
-    assert(kept, 'o redesenho completo reaproveita o mesmo nó do bloco');
+    assert.deepEqual(kept, [true, true], 'o redesenho completo reaproveita a resposta e a pergunta');
     const compactMark = list.locator(':scope > details.compact-mark');
     await compactMark.locator('summary').click();
     await compactMark.locator('.md strong', { hasText: 'compactado' }).waitFor();
