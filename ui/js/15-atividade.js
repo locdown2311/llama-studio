@@ -379,7 +379,6 @@ function applyLayout() {
   }
   activeDrawer = drawer;
   drawExplorerChanges();
-  syncGitExplorer();
 }
 function toggleWs() {
   // na tela inicial o painel fica escondido; o botão mostra só nesta conversa, sem mudar a preferência

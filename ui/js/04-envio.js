@@ -53,7 +53,7 @@ async function send(now) {
   if (coordOn(conv) && (busy || conv.bg) && !co && !g && !sp) { coordUserMail(conv, item.content); return; }
   if (busy) { enqueue(conv, { ...item, ...(now ? { now: true } : {}) }); return; }
   // rodando em segundo plano: guarda aqui e manda quando a tarefa terminar (não abre outra tarefa na mesma conversa)
-  if (conv.bg) { (conv._bgQueue ||= []).push(item); toast(L('Vai em seguida, quando a tarefa em segundo plano terminar.')); drawBgBar(); return; }
+  if (conv.bg) { conv._bgQueue = [...(conv._bgQueue || []), item]; toast(L('Vai em seguida, quando a tarefa em segundo plano terminar.')); return; }
   await submit(conv, item);
 }
 

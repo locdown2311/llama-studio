@@ -1312,7 +1312,7 @@ function bgMode() {
 }
 
 async function startBg(conv) {
-  conv.bg = { state: 'queued', at: Date.now() };
+  conv.bg = observeState({ state: 'queued', at: Date.now() });
   saveConvsNow(true);
   await uiFlush();
   try {
@@ -1330,45 +1330,69 @@ async function startBg(conv) {
   window.__hubPush?.();
 }
 
-/** Faixa acima da caixa de texto: a conversa aberta está rodando no executor. */
 function drawBgBar() {
   drawForkBar();
-  drawGoalBar();
   drawSpecBar();
-  if (!composerNotices) return;
+}
+
+function initBackgroundNotices() {
+  const { deriveLocalized, watchState } = window.StudioChat;
+  watchState(deriveLocalized(backgroundNotices), ({ bg, goal }) => {
+    composerNotices.bg = bg;
+    composerNotices.goal = goal;
+  }, { immediate: true });
+}
+
+function backgroundNotices() {
   const c = cur();
-  if (!c?.bg) { composerNotices.bg = null; return; }
+  const goal = goalBarModel(c);
+  if (!c?.bg) return { bg: null, goal };
+  const now = BG.now;
   const where = window.__hubTarget === 'pc' || (!HUB && !S.info.cloud) ? L('no seu PC') : L('na nuvem');
   // na fila há um tempo e o executor não dá sinal: oferece rodar aqui
-  const stuck = c.bg.state === 'queued' && Date.now() - (c.bg.at || 0) > 20000 && BG.executor === false;
+  const stuck = c.bg.state === 'queued' && now - (c.bg.at || 0) > 20000 && BG.snapshot.executor === false;
   const j = BG.jobs.get(c.id);
-  const secs = Math.max(0, Math.round((Date.now() - (j?.created || c.bg.at || Date.now())) / 1000));
+  const secs = Math.max(0, Math.round((now - (j?.created || c.bg.at || now)) / 1000));
   const took = secs >= 60 ? `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}` : L('{0}s', secs);
   // rodando mas sem notícia do executor há um tempo: avisa (pode ter travado)
-  const quiet = j?.state === 'running' && j.pat && Date.now() - j.pat > 90000;
+  const quiet = j?.state === 'running' && j.pat && now - j.pat > 90000;
   let text;
   if (stuck) text = L('O executor {0} ainda não pegou a tarefa.', where);
   else if (c.bg.state === 'queued' && j?.state !== 'running') text = L('Na fila {0}...', where);
-  else if (quiet) text = L('Rodando {0}, mas sem notícias há {1} min.', where, Math.round((Date.now() - j.pat) / 60000));
+  else if (quiet) text = L('Rodando {0}, mas sem notícias há {1} min.', where, Math.round((now - j.pat) / 60000));
   else text = (j?.progress || L('Rodando {0}', where)) + ' · ' + took;
   if (c._bgQueue?.length) text += ' · ' + L('{0} mensagem(ns) na fila', c._bgQueue.length);
   const title = L('Rodando {0}. Pode fechar o app: você recebe um aviso quando terminar.', where);
   // visual limpo com meta ativa: uma faixa só ("Meta · rodada 1 · na fila no seu PC"); o Parar a meta para tudo
-  if (cleanUI() && composerNotices.goal && !stuck) {
-    composerNotices.bg = null;
-    composerNotices.goal = { ...composerNotices.goal, extra: { text, title }, warn: !!quiet };
-    return;
-  }
-  composerNotices.bg = {
+  if (cleanUI() && goal && !stuck) return { bg: null, goal: { ...goal, extra: { text, title }, warn: !!quiet } };
+  return { goal, bg: {
     id: 'bgbar', spin: true, text, title, warn: !!(stuck || quiet),
     actions: [
       ...(stuck ? [{ label: L('Rodar nesta tela'), primary: true, run: () => bgRunHere(c) }] : []),
       { label: L('Parar'), icon: 'stop', run: () => bgStop(c) },
     ],
-  };
+  } };
 }
 
-const BG = { executor: null, jobs: new Map() };
+const BG = observeState({
+  snapshot: { executor: null, list: [], jobs: new Map() }, now: Date.now(),
+  get jobs() { return this.snapshot.jobs; },
+});
+let backgroundRequest;
+
+function refreshBackgroundJobs() {
+  backgroundRequest ||= api('/api/jobs').then((result) => {
+    const list = result.jobs || [];
+    const jobs = new Map();
+    for (const job of list) {
+      const previous = jobs.get(job.conv);
+      if (!previous || job.created > previous.created) jobs.set(job.conv, job);
+    }
+    BG.snapshot = { executor: result.executor ?? null, list, jobs };
+    return list;
+  }).finally(() => { backgroundRequest = null; });
+  return backgroundRequest;
+}
 /** Este aparelho (só neste navegador, fora da sincronização): os avisos de erro de uma tarefa vão só para quem pediu. */
 const DEV_ID = (() => { try { let d = localStorage.getItem('llamaDevId'); if (!d) { d = uid(); localStorage.setItem('llamaDevId', d); } return d; } catch { return 'x'; } })();
 
@@ -1380,6 +1404,7 @@ async function bgStop(c0, btn) {
   await api('/api/jobs/answer', { stop: c.id }).catch(() => {});
   if (c.bg?.state === 'queued') { c.bg = null; saveConvsNow(true); renderConvList(); renderComposer(); }
   drawBgBar();
+  refreshBackgroundJobs().catch(() => {});
   setTimeout(reconcileBg, 1500);
 }
 
@@ -1400,12 +1425,8 @@ async function reconcileBg() {
   if (EXECUTOR || reconciling || !S.convs.some((c) => c.bg)) return;
   reconciling = true;
   try {
-    let r; try { r = await api('/api/jobs'); } catch { return; }
-    BG.executor = !!r.executor;
-    const jobs = r.jobs || [];
-    // a tarefa mais nova de cada conversa
-    BG.jobs = new Map();
-    for (const j of jobs) { const o = BG.jobs.get(j.conv); if (!o || j.created > o.created) BG.jobs.set(j.conv, j); }
+    let jobs;
+    try { jobs = await refreshBackgroundJobs(); } catch { return; }
     const live = new Set(jobs.filter((j) => j.state === 'queued' || j.state === 'running').map((j) => j.conv));
     const ended = S.convs.filter((c) => c.bg && !live.has(c.id) && Date.now() - (c.bg.at || 0) > 8000).map((c) => c.id);
     if (ended.length) {
@@ -1452,7 +1473,7 @@ async function reconcileBg() {
 if (!EXECUTOR) {
   setInterval(() => { if (!document.hidden) reconcileBg(); }, 3000);
   // o tempo na faixa anda a cada segundo
-  setInterval(() => { if (!document.hidden && (composerNotices?.bg || composerNotices?.goal?.extra)) drawBgBar(); }, 1000);
+  setInterval(() => { if (!document.hidden && cur()?.bg) BG.now = Date.now(); }, 1000);
 }
 
 /* ------------------------------------------------------------ o executor
@@ -1584,7 +1605,7 @@ async function executorRun(job) {
   const run = { job, stopped: false };
   EXEC.running.set(conv.id, run);
   S.curId = conv.id;
-  conv.bg = { state: 'running', at: Date.now() };
+  conv.bg = observeState({ state: 'running', at: Date.now() });
   saveConvsNow(true);
   execTick();
   // retoma o espelho salvo da meta (rodada/contadores), para um executor

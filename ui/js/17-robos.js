@@ -522,7 +522,7 @@ async function botDeliver(from, to, content, hop, opt = {}) {
   // reply: quem recebe deve responder (a resposta volta sozinha para from); answer: é a resposta a um pedido
   c.messages.push({ role: 'user', content, parts: [{ t: 'text', v: content }], refs: [], ts: Date.now(), botFrom: from.id, botHop: hop, ...(opt.reply ? { botReply: true } : {}), ...(opt.answer ? { botAnswer: true } : {}) });
   c.updatedAt = Date.now();
-  c.bg = { state: 'queued', at: Date.now() };
+  c.bg = observeState({ state: 'queued', at: Date.now() });
   saveConvsNow(true);
   try {
     await uiFlush();

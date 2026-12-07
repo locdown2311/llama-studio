@@ -3,36 +3,35 @@
    conhecimento e tarefas agendadas, com Parar e Ver em cada um. O número no menu é o que está rodando agora. */
 'use strict';
 
-const PROCS = { timer: 0, data: null };
+const PROCS = observeState({ shell: [], media: {}, sched: {}, now: Date.now() });
+let processesLoad;
 
 function procAgo(ms) {
   const s = Math.max(0, Math.round(ms / 1000));
   return s >= 3600 ? `${Math.floor(s / 3600)}h${String(Math.floor(s / 60) % 60).padStart(2, '0')}` : s >= 60 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : L('{0}s', s);
 }
 
-async function procsLoad() {
-  const [jobs, shell, media, sched] = await Promise.all([
-    api('/api/jobs').catch(() => ({ jobs: [] })),
-    api('/api/shell/jobs?run=').catch(() => ({ jobs: [] })),
-    api('/api/kb/media').catch(() => ({ queued: 0, current: '' })),
-    api('/api/schedules/state').catch(() => ({})),
-  ]);
-  PROCS.data = { jobs: jobs.jobs || [], executor: jobs.executor, shell: shell.jobs || [], media, sched, at: Date.now() };
-  return PROCS.data;
+function procsLoad() {
+  processesLoad ||= Promise.all([
+    refreshBackgroundJobs().catch(() => {}),
+    api('/api/shell/jobs?run=').then((data) => { PROCS.shell = data.jobs || []; }).catch(() => {}),
+    api('/api/kb/media').then((data) => { PROCS.media = data; }).catch(() => {}),
+    api('/api/schedules/state').then((data) => { PROCS.sched = data; }).catch(() => {}),
+  ]).then(() => { PROCS.now = Date.now(); }).finally(() => { processesLoad = null; });
+  return processesLoad;
 }
 
-function procsCount(d) {
+function procsCount() {
   const studies = (S.studies || []).filter((s) => s.state === 'running').length;
-  if (!d) return S.runs.size + studies;
-  return S.runs.size + studies + d.jobs.filter((j) => j.state === 'queued' || j.state === 'running').length + d.shell.filter((j) => j.state === 'running').length + (d.media.current ? 1 : 0) + (d.media.queued || 0);
+  const background = BG.snapshot.list.filter((j) => (j.state === 'queued' || j.state === 'running') && !S.runs.has(j.conv));
+  return S.runs.size + studies + background.length + PROCS.shell.filter((j) => j.state === 'running').length + (PROCS.media.current ? 1 : 0) + (PROCS.media.queued || 0);
 }
 
-function drawProcsBadge() {
-  if (navigation) navigation.badges.procs = procsCount(PROCS.data);
+function initProcsBadge() {
+  window.StudioChat.watchState(procsCount, (count) => { navigation.badges.procs = count; }, { immediate: true });
 }
 
 let processesPage;
-let processesRequest = 0;
 
 function procRow(id, icon, title, description, status, actions) {
   return { id, icon: svg(icon), title, description, status, actions: (actions || []).filter(Boolean) };
@@ -40,8 +39,11 @@ function procRow(id, icon, title, description, status, actions) {
 const procBtn = (label, run) => ({ label, run });
 const openConvBtn = (id) => (S.convs.some((c) => c.id === id) ? procBtn(L('Abrir'), () => { selectConv(id); setView('chat'); }) : null);
 
-function drawProcesses(data, view) {
-  Object.assign(processesPage, { view, error: '', entries: view === 'board' ? procsBoard(data) : procsList(data) });
+function stopProcess(id) {
+  const c = S.convs.find((item) => item.id === id);
+  if (c?.goal?.status === 'active') return goalStopBtn(c);
+  if (c?.bg || !S.runs.has(id)) return bgStop(c || { id });
+  S.runs.get(id).abort();
 }
 
 async function renderProcsPage() {
@@ -49,24 +51,20 @@ async function renderProcsPage() {
   if (!host) return;
   processesPage ||= window.StudioChat.mountProcessesPage(host, {
     initialView: store.get('procsView', 'board'),
+    entries(view) {
+      const data = { ...PROCS, jobs: BG.snapshot.list, executor: BG.snapshot.executor };
+      return view === 'board' ? procsBoard(data) : procsList(data);
+    },
     labels: liveLabels(() => ({
       title: L('Processos'), lead: L('O que está rodando agora e o que vai rodar: respostas, tarefas e metas em segundo plano, comandos, transcrições e tarefas agendadas.'),
       views: [['board', L('Quadro')], ['list', L('Lista')]],
     })),
     select(view) {
       store.set('procsView', view);
-      if (PROCS.data) drawProcesses(PROCS.data, view);
-      else processesPage.view = view;
+      processesPage.view = view;
     },
   });
-  const request = ++processesRequest;
-  try {
-    const data = await procsLoad();
-    drawProcsBadge();
-    if (request === processesRequest && S.view === 'procs') drawProcesses(data, processesPage.view);
-  } catch (error) {
-    if (request === processesRequest) processesPage.error = error.message;
-  }
+  await procsLoad();
 }
 
 function procsList(d) {
@@ -77,7 +75,7 @@ function procsList(d) {
   sec('responding', L('Respondendo nesta tela'), [...S.runs.keys()].map((id) => {
     const c = S.convs.find((x) => x.id === id);
     return procRow(id, 'chat', c?.title || id, (c?.goal?.status === 'active' ? (c.goal.max ? L('Meta, rodada {0}/{1}', c.goal.round + 1, c.goal.max) : L('Meta, rodada {0}', c.goal.round + 1)) + ' · ' : '') + (c ? bgStatus(c) : ''), 'running',
-      [openConvBtn(id), procBtn(L('Parar'), () => { S.runs.get(id)?.abort(); setTimeout(renderProcsPage, 300); })]);
+      [openConvBtn(id), procBtn(L('Parar'), () => { S.runs.get(id)?.abort(); })]);
   }), L('Nenhuma resposta rodando aqui.'));
 
   // 2. segundo plano
@@ -90,7 +88,7 @@ function procsList(d) {
     return procRow(j.id || j.conv, isGoal ? 'zap' : 'cloud', isGoal ? c.goal.text : (j.title || c?.title || j.conv),
       [isGoal ? (j.title || c.title) : '', j.state === 'queued' ? L('Na fila') : (j.progress || L('Rodando')), isGoal && c.todos?.length ? L('etapas {0}/{1}', c.todos.filter((x) => x.status === 'done').length, c.todos.length) : '', procAgo(Date.now() - j.created), quiet ? L('sem notícias há {0} min', Math.round((Date.now() - j.pat) / 60000)) : ''].filter(Boolean).join(' · '),
       quiet ? 'warn' : j.state,
-      [openConvBtn(j.conv), procBtn(isGoal ? L('Parar a meta') : L('Parar'), () => { const cc = S.convs.find((x) => x.id === j.conv); if (cc?.goal?.status === 'active') goalStopBtn(cc); else if (cc) bgStop(cc); else api('/api/jobs/answer', { stop: j.conv }); setTimeout(renderProcsPage, 500); })]);
+      [openConvBtn(j.conv), procBtn(isGoal ? L('Parar a meta') : L('Parar'), () => stopProcess(j.conv))]);
   }), d.executor === false ? L('Nada rodando. (O executor de segundo plano não está aberto agora; ele abre sozinho quando precisa.)') : L('Nada rodando em segundo plano.'));
   if (done.length) out.push({ id: 'jobs', collapsible: true, title: L('Terminadas recentemente ({0})', done.length),
     rows: done.map((job) => procRow(job.id || job.conv, job.state === 'done' ? 'check' : 'alert', job.title || job.conv,
@@ -101,7 +99,7 @@ function procsList(d) {
   const studies = (S.studies || []).filter((s) => s.state === 'running');
   if (studies.length) sec('studies', L('Estudo de projeto'), studies.map((s) => procRow(s.startedAt, 'search', s.title,
     [L('passo {0}/14', s.tmsg.steps || 0), s.tmsg.doing || '', procAgo(Date.now() - s.startedAt)].filter(Boolean).join(' · '), 'running',
-    [procBtn(L('Parar'), () => { s.ac.abort(); setTimeout(renderProcsPage, 300); })])), '');
+    [procBtn(L('Parar'), () => { s.ac.abort(); })])), '');
 
   // 3. comandos em segundo plano
   const shellLive = d.shell.filter((j) => j.state === 'running');
@@ -120,7 +118,7 @@ function procsList(d) {
   const goals = S.convs.filter((c) => c.goal && (c.goal.status === 'active' ? !shown.has(c.id) : Date.now() - (c.goal.endedAt || 0) < 86400000));
   sec('goals', L('Metas'), goals.map((c) => procRow(c.id, c.goal.status === 'done' ? 'check' : 'zap', c.goal.text, [c.title, goalState(c.goal, c), c.goal.status !== 'active' && c.goal.why ? c.goal.why : ''].filter(Boolean).join(' · '),
     c.goal.status === 'active' ? 'running' : c.goal.status === 'done' ? 'done' : 'error',
-    [openConvBtn(c.id), c.goal.status === 'active' ? procBtn(L('Parar a meta'), () => { goalStopBtn(c); setTimeout(renderProcsPage, 500); }) : null])), shown.size && S.convs.some((c) => c.goal?.status === 'active' && shown.has(c.id)) ? L('As metas rodando aparecem acima.') : L('Nenhuma meta nas últimas 24 horas. Comece uma com /meta.'));
+    [openConvBtn(c.id), c.goal.status === 'active' ? procBtn(L('Parar a meta'), () => goalStopBtn(c)) : null])), shown.size && S.convs.some((c) => c.goal?.status === 'active' && shown.has(c.id)) ? L('As metas rodando aparecem acima.') : L('Nenhuma meta nas últimas 24 horas. Comece uma com /meta.'));
 
   // 5. transcrições da base de conhecimento
   const mq = d.media || {};
@@ -154,7 +152,7 @@ setInterval(() => {
 }, 2000);
 setInterval(() => {
   if (EXECUTOR || document.hidden || S.view === 'procs') return;
-  procsLoad().then(drawProcsBadge).catch(() => {});
+  procsLoad();
 }, 6000);
 
 // descrições longas das opções ficam em 2 linhas; o texto inteiro aparece na dica ao passar o mouse
@@ -184,7 +182,7 @@ function procsBoard(d) {
     cols[col].push({ id: o.conv || o.id, title: o.title, icon: svg(o.icon || 'chat'), description: o.sub,
       files, status: o.tone, actions: [...(o.acts || []), c && openConvBtn(c.id)].filter(Boolean) });
   };
-  const stop = (id) => procBtn(L('Parar'), () => { const c = convOf(id); if (c?.goal?.status === 'active') goalStopBtn(c); else if (c?.bg) bgStop(c); else S.runs.get(id)?.abort(); setTimeout(renderProcsPage, 500); });
+  const stop = (id) => procBtn(L('Parar'), () => stopProcess(id));
 
   // tarefas dos coordenadores ativos
   for (const c of S.convs) if (c.coord?.status === 'active') for (const t of c.coord.tasks || []) {
@@ -206,7 +204,7 @@ function procsBoard(d) {
     else if (j.state === 'queued') card('queue', { conv: j.conv, title: j.title || c?.title || j.conv, sub: L('Na fila há {0}', procAgo(Date.now() - j.created)), icon: 'clock', acts: [stop(j.conv)] });
   }
   for (const j of d.shell.filter((x) => x.state === 'running')) card('run', { id: 'shell-' + j.id, title: j.cmd, sub: L('comando · {0}', procAgo(j.ms)), icon: 'terminal', tone: 'run', files: [], acts: [procBtn(L('Saída'), () => procShellOut(j)), procBtn(L('Encerrar'), async () => { await api('/api/shell/kill', { id: j.id }).catch(() => {}); renderProcsPage(); })] });
-  for (const s of (S.studies || []).filter((x) => x.state === 'running')) card('run', { id: 'study-' + s.startedAt, title: s.title, sub: [L('passo {0}/14', s.tmsg.steps || 0), s.tmsg.doing || '', procAgo(Date.now() - s.startedAt)].filter(Boolean).join(' · '), icon: 'search', tone: 'run', files: [], acts: [procBtn(L('Parar'), () => { s.ac.abort(); setTimeout(renderProcsPage, 300); })] });
+  for (const s of (S.studies || []).filter((x) => x.state === 'running')) card('run', { id: 'study-' + s.startedAt, title: s.title, sub: [L('passo {0}/14', s.tmsg.steps || 0), s.tmsg.doing || '', procAgo(Date.now() - s.startedAt)].filter(Boolean).join(' · '), icon: 'search', tone: 'run', files: [], acts: [procBtn(L('Parar'), () => { s.ac.abort(); })] });
   if (d.media?.current) card('run', { id: 'media-current', title: d.media.current, sub: L('Transcrevendo com o Whisper'), icon: 'mic', tone: 'run', files: [] });
   // na fila
   if (d.media?.queued) card('queue', { id: 'media-queued', title: L('{0} transcrições', d.media.queued), sub: L('Esperando a vez'), icon: 'mic', files: [] });

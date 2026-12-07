@@ -235,6 +235,7 @@ function initComposerNotices() {
 
 function initChatComposer() {
   initComposerNotices();
+  initBackgroundNotices();
   chatComposer = window.StudioChat.mountChatComposer($('#composer'), {
     controls: { send: composerSend, requests: requestMeter, context: contextMeter },
     labels: liveLabels(() => ({

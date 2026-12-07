@@ -1010,6 +1010,12 @@ async function run() {
     const staged = git.locator('.git-section').filter({ hasText: 'Preparados para commit' });
     await staged.locator('summary').tap();
     await staged.getByText('+preparado', { exact: true }).waitFor();
+    assert(await staged.locator('.git-file').evaluate((row) => {
+      const diff = row.querySelector('.diff.unified');
+      const action = row.querySelector('.git-index-action');
+      return diff.getBoundingClientRect().right > action.getBoundingClientRect().left
+        && diff.scrollWidth <= diff.clientWidth + 1;
+    }));
     const local = git.locator('.git-section').filter({ hasText: 'Alterações locais' });
     assert.equal(await local.getByRole('img', { name: 'Removido', exact: true }).innerText(), 'D');
     await local.locator('summary').filter({ hasText: 'relatorio.md' }).tap();
@@ -1933,9 +1939,34 @@ async function run() {
     await process.getByText(/Preparando/).waitFor();
     await process.evaluate((row) => { window.processRow = row; });
     backend.processJobs[0].progress = 'Conferindo dados';
-    await page.evaluate(() => renderProcsPage());
     await process.getByText(/Conferindo dados/).waitFor();
     assert(await process.evaluate((row) => row === window.processRow));
+
+    const monitoredId = await page.evaluate(() => {
+      setView('chat');
+      const conv = newConv();
+      conv.title = 'Meta reativa de teste';
+      conv.goal = observeState({ text: 'Conferir a entrega', status: 'active', round: 0 });
+      navigation.query = '';
+      S.tagFilter = null;
+      store.set('sec:recent', true);
+      renderConvList();
+      S.runs.set(conv.id, new AbortController());
+      return conv.id;
+    });
+    await page.locator('#goalbar').getByText(/Conferir a entrega/).waitFor();
+    const monitored = page.locator('#conv-list .conv').filter({ hasText: 'Meta reativa de teste' });
+    await monitored.locator('.conv-st.run').waitFor({ state: 'attached' });
+    await monitored.evaluate((row) => { window.monitoredRow = row; });
+    await page.evaluate((id) => { S.waiting.add(id); }, monitoredId);
+    await monitored.locator('.conv-st.wait').waitFor({ state: 'attached' });
+    assert(await monitored.evaluate((row) => row === window.monitoredRow));
+    await page.evaluate((id) => {
+      S.waiting.delete(id);
+      S.runs.delete(id);
+      cur().goal.status = 'done';
+    }, monitoredId);
+    await page.locator('#goalbar').waitFor({ state: 'detached' });
 
     await page.evaluate(() => {
       const conv = newConv();

@@ -71,11 +71,9 @@ function openOutput(it, c) {
 }
 
 function setExplorerMode(mode) {
-  if (mode !== 'git') gitWorkspace = '';
   S.ws.explorer = mode;
   workspacePanel.explorer = mode;
   drawExplorerChanges();
-  syncGitExplorer();
 }
 
 let explorerStamp = '';

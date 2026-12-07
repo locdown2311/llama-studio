@@ -216,6 +216,7 @@ let treeSeq = 0;
 
 const refreshTree = debounce(async () => {
   S.ws.cache.clear();
+  if (activeGitWorkspace() && !gitState.writing) syncGitExplorer();
   await renderTree();
 }, 150);
 
@@ -384,17 +385,21 @@ async function previewFile(it) {
 }
 
 /* ------------------------------------------------------------ Git na pasta de trabalho */
-let gitWorkspace = '';
+const gitState = observeState({ snapshot: null, writing: false });
 let gitStatusRequest = 0;
-let gitWriting = false;
+
+function activeGitWorkspace() {
+  return workspacePanel?.tab === 'files' && workspacePanel.explorer === 'git' && !workspacePanel.inert
+    ? workspacePanel.path : '';
+}
 
 async function writeGit(ws, action, params) {
-  if (gitWriting) throw new Error(L('Aguarde a operação atual do Git.'));
-  workspacePanel.gitWriting = gitWriting = true;
+  if (gitState.writing) throw new Error(L('Aguarde a operação atual do Git.'));
+  gitState.writing = true;
   try { return await api('/api/ws/git/action', { ws, action, ...params }); }
   finally {
-    workspacePanel.gitWriting = gitWriting = false;
-    if (ws === S.ws.path) syncGitExplorer(true);
+    if (ws === activeGitWorkspace()) await syncGitExplorer();
+    gitState.writing = false;
   }
 }
 
@@ -417,14 +422,14 @@ function gitFileModel(ws, file, staged, revision) {
   const name = file.path.split('/').pop();
   const untracked = file.code === '??';
   return {
-    name, path: file.path, patchKey: revision,
+    name, path: file.path, parent: file.path.slice(0, -name.length).replace(/\/$/, ''), patchKey: revision,
     badge: changeBadgeInfo(file.status), icon: svg(untracked ? 'file' : 'filePen'),
     actionLabel: staged ? L('Retirar {0} do commit', file.path) : L('Preparar {0} para commit', file.path),
     actionIcon: staged ? '−' : svg('plus'),
     loading: L('Carregando alterações…'), truncated: L('Mostrando apenas o início da comparação.'),
     preview: untracked ? () => previewFile({ name, path: ws.replace(/[\\/]+$/, '') + '/' + file.path, rel: file.path }) : null,
     toggleIndex: async () => {
-      if (gitWriting || ws !== S.ws.path) return;
+      if (gitState.writing || ws !== activeGitWorkspace()) return;
       try {
         await writeGit(ws, staged ? 'unstage' : 'stage', { path: file.path });
         toast(staged ? L('Arquivo retirado da seleção.') : L('Arquivo preparado para commit.'));
@@ -436,10 +441,9 @@ function gitFileModel(ws, file, staged, revision) {
       if (!patch.text) return { note: L('Sem diferença para exibir.') };
       const lines = patch.text.trimEnd().split('\n');
       return {
-        lines: lines.slice(0, 1500).map((line) => ({
-          text: line || ' ',
-          kind: line.startsWith('+') ? 'add' : line.startsWith('-') ? 'del' : line.startsWith('@@') ? 'hunk' : '',
-        })),
+        ops: lines.slice(0, 1500).map((line) => [
+          /^(?:diff |index |--- |\+\+\+ |@@|\\)/.test(line) ? '@' : /^[+-]/.test(line) ? line[0] : ' ', line,
+        ]),
         truncated: patch.truncated || lines.length > 1500,
       };
     },
@@ -447,7 +451,7 @@ function gitFileModel(ws, file, staged, revision) {
 }
 
 function openGitCommit(ws, repo, count) {
-  if (gitWriting) return;
+  if (gitState.writing) return;
   modal({
     title: L('Criar commit'),
     editor: {
@@ -462,35 +466,43 @@ function openGitCommit(ws, repo, count) {
   });
 }
 
-async function syncGitExplorer(force = false) {
-  const ws = S.ws.path;
-  if (!ws || S.wsTab !== 'files' || S.ws.explorer !== 'git' || $('#ws').inert || (!force && gitWorkspace === ws)) return;
-  gitWorkspace = ws;
+async function syncGitExplorer() {
+  const ws = activeGitWorkspace();
   const request = ++gitStatusRequest;
-  const old = workspacePanel.git;
-  workspacePanel.git = { ...(old.workspace === ws ? old : {}), workspace: ws, note: L('Consultando o Git…') };
+  if (!ws) return;
+  const old = gitState.snapshot;
+  gitState.snapshot = { ...(old?.ws === ws ? old : {}), ws, loading: true };
   try {
     const repo = await api('/api/ws/git?' + new URLSearchParams({ ws }));
-    if (request !== gitStatusRequest || ws !== S.ws.path) return;
-    if (repo.state !== 'ready') {
-      workspacePanel.git = { workspace: ws, note: repo.state === 'missing' ? L('Git não está instalado neste sistema.') : L('Esta pasta não está em um repositório Git.') };
-      return;
-    }
-    const items = gitItems(repo.files);
-    const sections = [['conflicts', L('Conflitos')], ['staged', L('Preparados para commit')],
-      ['local', L('Alterações locais')], ['untracked', L('Arquivos não rastreados')]];
-    workspacePanel.git = {
-      workspace: ws, ready: true, branch: repo.branch, icon: svg('git'),
-      commit: repo.stagedVersion && !items.conflicts.length ? () => openGitCommit(ws, repo, items.staged.length) : null,
-      commitLabel: L('Criar commit'), rootNote: repo.root === false ? L('Abra a raiz do repositório para criar um commit.') : '',
-      sections: sections.filter(([id]) => items[id].length).map(([id, title]) => ({
-        id: ws + ':' + id, title, files: items[id].map((file) => gitFileModel(ws, file, id === 'staged', request)),
-      })),
-      footer: repo.truncated ? L('Mostrando apenas parte dos arquivos.') : !repo.files.length ? L('Nenhuma mudança no Git nesta pasta.') : '',
-    };
+    if (request === gitStatusRequest && ws === activeGitWorkspace()) gitState.snapshot = { ws, repo, revision: request };
   } catch (error) {
-    if (request === gitStatusRequest && ws === S.ws.path) workspacePanel.git = { workspace: ws, note: error.message };
+    if (request === gitStatusRequest && ws === activeGitWorkspace()) gitState.snapshot = { ws, error: error.message };
   }
+}
+
+function workspaceGitModel(ws) {
+  if (!ws) return {};
+  const snapshot = gitState.snapshot;
+  if (snapshot?.ws !== ws) return { note: L('Consultando o Git…') };
+  const { repo, error, loading, revision } = snapshot;
+  if (error && !loading) return { note: error };
+  if (!repo) return { note: L('Consultando o Git…') };
+  if (repo.state !== 'ready') return {
+    note: loading ? L('Consultando o Git…') : repo.state === 'missing' ? L('Git não está instalado neste sistema.') : L('Esta pasta não está em um repositório Git.'),
+  };
+  const items = gitItems(repo.files);
+  const sections = [['conflicts', L('Conflitos')], ['staged', L('Preparados para commit')],
+    ['local', L('Alterações locais')], ['untracked', L('Arquivos não rastreados')]];
+  return {
+    note: loading ? L('Consultando o Git…') : '',
+    workspace: ws, ready: true, branch: repo.branch, icon: svg('git'),
+    commit: repo.root !== false && repo.stagedVersion && !items.conflicts.length ? () => openGitCommit(ws, repo, items.staged.length) : null,
+    commitLabel: L('Criar commit'), rootNote: repo.root === false ? L('Abra a raiz do repositório para criar um commit.') : '',
+    sections: sections.filter(([id]) => items[id].length).map(([id, title]) => ({
+      id: ws + ':' + id, title, files: items[id].map((file) => gitFileModel(ws, file, id === 'staged', revision)),
+    })),
+    footer: repo.truncated ? L('Mostrando apenas parte dos arquivos.') : !repo.files.length ? L('Nenhuma mudança no Git nesta pasta.') : '',
+  };
 }
 
 async function chooseWorkspace() {

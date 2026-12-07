@@ -3250,18 +3250,23 @@ body.conv-empty .composer { box-shadow: 0 2px 14px rgba(0, 0, 0, .05); border-ra
 .git-branch svg, .ws-git .chg-file summary svg, .ws-git .res-item > svg { flex: none; width: 15px; height: 15px; color: var(--muted); }
 .git-section { margin: 8px 0 14px; }
 .git-section h3 { margin: 0; padding: 6px 4px; font-size: 12px; }
-.git-file { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; border-top: 1px solid var(--line); }
-.git-file .chg-file { min-width: 0; border-top: 0; }
-.git-file .git-index-action { font-size: 19px; }
+.git-file { --git-action-size: 36px; position: relative; min-width: 0; border-top: 1px solid var(--line); }
+.git-file .chg-file { border-top: 0; }
+.git-file > .res-item, .git-file .chg-file > summary {
+  width: 100%; min-height: var(--git-action-size); padding-inline-end: calc(var(--git-action-size) + 8px);
+}
+.git-file .git-index-action {
+  position: absolute; inset-block-start: 0; inset-inline-end: 0;
+  width: var(--git-action-size); height: var(--git-action-size); font-size: 19px;
+}
 .git-commit-form { display: grid; gap: 8px; }
 .git-commit-form p { margin: 0 0 5px; overflow-wrap: anywhere; }
 .git-commit-form textarea { width: 100%; resize: vertical; }
-.git-patch { max-height: 260px; overflow: auto; margin: 0; padding: 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); font-size: 11.5px; }
-.git-patch span { display: block; min-width: max-content; }
-.git-patch .add { color: var(--ok); background: var(--ok-soft); }
-.git-patch .del { color: var(--err); background: var(--err-soft); }
-.git-patch .hunk { color: var(--accent-ink); }
+.diff.unified > div { padding-inline: 10px; }
+.diff.unified > div::before { content: none; }
+.diff.unified .hunk { color: var(--accent-ink); background: var(--hover); }
 @media (max-width: 640px) {
+  .git-file { --git-action-size: 44px; }
   .ws-made .seg [data-explorer], .ws-changes summary, .ws-changes .res-item, .ws-git summary, .ws-git .res-item { min-height: 44px; }
   .git-index-action, .git-branch .btn { min-width: 44px; min-height: 44px; }
 }

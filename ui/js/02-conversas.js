@@ -138,7 +138,6 @@ function syncWsRoot(force) {
   renderTree();
   updatePickers();
   syncMade();
-  syncGitExplorer();
 }
 
 /* ============================================================ conversas */
@@ -274,9 +273,10 @@ function conversationItem(c, section, nested = false) {
   return {
     kind: "conversation", key: section + ":" + c.id, name: c.title,
     title: c.title + (tags.length ? " · " + tags.map((t) => t.name).join(", ") : ""),
-    active: c.id === S.curId && S.view === "chat", nested, colors: tags.slice(0, 3).map((t) => t.color),
+    get active() { return c.id === S.curId && S.view === "chat"; }, nested, colors: tags.slice(0, 3).map((t) => t.color),
     icon: cleanUI() ? svg(c.coord ? "users" : "chat") : "",
-    preview: nested ? "" : convPreview(c), status: convState(c), renameLabel: L("Renomear conversa"),
+    get preview() { return nested ? "" : convPreview(c); },
+    get status() { return convState(c); }, renameLabel: L("Renomear conversa"),
     open: () => selectConv(c.id),
     context: (e) => tagMenu(c, e.clientX, e.clientY),
     rename: (title) => { c.title = title || c.title; c.titled = true; saveConvs(); renderConvList(); renderChatTitle(); },
@@ -647,7 +647,8 @@ function renderConvList() {
       const newTask = () => { newConv(project.id); setView("chat"); };
       rows.push({
         kind: "folder", key, classes: { active: current?.id === project.id }, title: project.dir, label: project.name,
-        icon: svg(open ? "folderOpen" : "folder"), busy: convs.some(running) ? L("Alguma conversa está respondendo") : "",
+        icon: svg(open ? "folderOpen" : "folder"),
+        get busy() { return convs.some((c) => running(c) || c.bg) ? L("Alguma conversa está respondendo") : ""; },
         count: all.length, run: () => { project.open = !project.open; saveProjects(); renderConvList(); },
         buttons: [
           { id: "new", label: L("Nova conversa neste projeto"), icon: svg("plus"), run: newTask },
@@ -1285,8 +1286,6 @@ function initScrollFollow() {
 let rafPending = false;
 
 function scheduleRender() {
-  if (S.runs.size) renderConvListSoon();
-
   if (rafPending) return;
 
   rafPending = true;
@@ -1309,7 +1308,6 @@ function scheduleRender() {
 }
 const RENDER = { last: 0, gap: 0 };
 
-const renderConvListSoon = debounce(() => renderConvList(), 300);
 
 /** Primeira mensagem na tela inicial: a caixa de texto desce, a home some e a conversa aparece, numa transição só. */
 function leaveHome(update) {
