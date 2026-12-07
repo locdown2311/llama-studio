@@ -30,7 +30,7 @@ onBeforeUnmount(() => clearInterval(timer));
 
 <template>
   <div class="modal-body tw:min-h-0">
-    <div class="cv-modal">
+    <div class="cv-modal tw:flex tw:flex-col tw:gap-3">
       <div class="cv-sum" role="status">
         <span class="cv-pill" :class="'s-' + task.status">{{ task.statusLabel }}</span>
         <span class="cv-role">{{ task.role }}</span>

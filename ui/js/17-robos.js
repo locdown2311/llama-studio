@@ -1254,9 +1254,9 @@ async function botDelete(b) {
 }
 
 function botNewDialog() {
-  const body = h('div');
-  const dispose = window.StudioChat.mountBotTemplates(body, botTemplateData((template) => { dialog.close(); botEditDialog(null, template); }));
-  const dialog = modal({ title: L('Novo robô'), wide: true, body, onClose: dispose });
+  modal({ title: L('Novo robô'), wide: true, editor: {
+    type: 'botTemplates', gallery: botTemplateData((template) => botEditDialog(null, template)),
+  } });
 }
 
 function robotScheduleEditor() {

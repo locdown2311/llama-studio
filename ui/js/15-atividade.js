@@ -206,13 +206,11 @@ function initChatHistory() {
 
 function openChatHistory() {
   if (historyDialog || !cur()?.messages.length) return;
-  const body = h('div');
-  chatHistory.mountDialog(body);
   historyDialog = modal({
-    title: L('Histórico da conversa'), body,
-    onClose: () => { chatHistory.closeDialog(body); historyDialog = null; },
+    title: L('Histórico da conversa'), className: 'chat-history-dialog',
+    editor: { type: 'history', props: chatHistory.dialog },
+    onClose: () => { chatHistory.closeDialog(); historyDialog = null; },
   });
-  historyDialog.el.classList.add('chat-history-dialog');
 }
 
 function drawActivity() {

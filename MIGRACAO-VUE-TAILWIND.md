@@ -134,19 +134,21 @@
 - [x] Migrar os detalhes das tarefas, mantendo rascunhos, seções abertas e rolagem durante a atualização de passos.
 - [x] Migrar a revisão de mudanças pendentes, com carregamento e nova tentativa por tarefa.
 
-## Lote de diálogos de análise · 3.3.94
+## Lote integrado no PR #94 · 3.3.94
 
 - [x] Migrar as sugestões de regras, o progresso da criação de habilidades e o mapa da pasta.
 - [x] Migrar a criação, busca e gerenciamento de assinaturas no Caderno.
 - [x] Migrar o placar, as estatísticas de modelos e o teste de paralelo das APIs com resultados progressivos.
 
-## Pendências das demais telas
+## Lote de diálogos e prévias · 3.3.95
 
-- [ ] Migrar as prévias de anexos e páginas, a revisão de ramificações e a saída de processos. Integrar os componentes de histórico, artefatos e modelos de robôs diretamente aos diálogos Vue.
+- [x] Migrar a resolução de anexos, as prévias de páginas, a revisão de ramificações e a saída de processos.
+- [x] Integrar histórico, artefatos, modelos de robôs e configuração inicial diretamente ao diálogo Vue.
 
 ## Fechamento
 
-- [ ] Remover as pontes sem uso após a migração do conteúdo dos diálogos.
+- [x] Remover a montagem intermediária de diálogos e o componente `LegacyContent`.
+- [x] Consolidar o layout do detalhe de tarefas e remover os seletores antigos identificados na migração dos diálogos.
 - [ ] Consolidar estilos compartilhados e remover regras CSS obsoletas.
 - [ ] Validar no PC e no celular, com atenção a foco, streaming, rolagem e movimento reduzido.
 

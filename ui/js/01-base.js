@@ -343,7 +343,7 @@ function closeAllModals() {
   for (const dialog of [...activeDialogs].reverse()) dialog.close();
 }
 
-function modal({ title, body, foot, wide, onClose, mountContent, confirmation, prompt, editor }) {
+function modal({ title, className, wide, onClose, confirmation, prompt, editor }) {
   const root = $('#modal-root');
   const previousFocus = document.activeElement;
   const host = h('div', { class: 'tw:contents' });
@@ -378,7 +378,7 @@ function modal({ title, body, foot, wide, onClose, mountContent, confirmation, p
     if (e.key === 'Tab') keepTabInside(e, dialog.el);
   };
   const view = window.StudioChat.mountStudioDialog(host, {
-    title, body, foot, wide, close, mountContent, confirmation, prompt,
+    title, className, wide, close, confirmation, prompt,
     editor: editor ? { ...editor, id: 'studio-editor-' + uid() } : null,
     closeLabel: L('Fechar'), closeIcon: svg('x'), cancelLabel: L('Cancelar'),
   });

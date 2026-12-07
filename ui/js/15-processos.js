@@ -137,10 +137,14 @@ function procsList(d) {
   return out;
 }
 
-async function procShellOut(j) {
-  let r;
-  try { r = await api('/api/shell/output?id=' + encodeURIComponent(j.id) + '&tail=400'); } catch (e) { toast(e.message, 'err'); return; }
-  modal({ title: j.cmd.slice(0, 80), wide: true, body: h('pre.proc-out', null, r.out || L('(sem saída)')) });
+function procShellOut(job) {
+  modal({ title: job.cmd.slice(0, 80), wide: true, editor: {
+    type: 'processOutput', closeLabel: L('Fechar'), refresh: L('Atualizar'), loading: L('Carregando...'), empty: L('(sem saída)'),
+    async read(signal) {
+      const result = await api('/api/shell/output?id=' + encodeURIComponent(job.id) + '&tail=400', undefined, { signal });
+      return result.out || '';
+    },
+  } });
 }
 
 // atualiza a página aberta a cada 2 s e o número do menu a cada 6 s

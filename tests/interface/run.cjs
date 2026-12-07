@@ -213,6 +213,9 @@ function testBackend() {
           return { v, content: `Conteúdo da versão ${v}`, meta: { id: query.get('id'), kind: 'markdown', title: 'Artefato da conversa', v: 2, versions: [{ v: 1 }, { v: 2 }] } };
         }
         case '/api/ws/read': return { text: reverted ? 'Antes' : 'Depois' };
+        case '/api/fork/diff': return { files: [{ path: 'notas.txt', add: 1, del: 1 }], patch: '-antes\n+depois' };
+        case '/api/fork/apply': this.forkApplied = request; return { base: 'base-nova' };
+        case '/api/shell/output': return { out: this.shellOutput || 'Primeira linha' };
         case '/api/browser/state': return this.browserState;
         case '/api/browser/close': {
           this.browserCloses++;
@@ -301,6 +304,7 @@ async function run() {
           '/api/plugins/install', '/api/plugins/enable',
           '/api/tools/call',
           '/api/projmap', '/api/sig/make', '/api/sig/save',
+          '/api/fork/apply',
         ].includes(pathname) || (pathname === '/api/hf' && route.request().method() === 'POST');
         const response = backend.response(pathname, searchParams, hasJson || (pathname === '/api/models' && route.request().method() === 'POST') ? route.request().postDataJSON() : undefined);
         if (/\/(llama|engines|models|hf)/.test(pathname)) setupTrace.push([pathname, response]);
@@ -2312,6 +2316,69 @@ async function run() {
     assert(await parallelStats.locator('.modal-body').evaluate((element) => element.scrollWidth <= element.clientWidth + 1));
     await parallelStats.getByRole('button', { name: 'Fechar', exact: true }).last().tap();
     console.log('Diálogos de análise em Vue a 320 px: regras, cancelamento de habilidade, mapa, assinaturas e os resultados progressivos das APIs: ok.');
+
+    await page.evaluate(() => {
+      window.testAttachment = { id: 'anexo-em-revisao', name: 'notas.txt', status: 'choose', options: [
+        { path: 'C:/teste/primeira/notas.txt', exact: false },
+        { path: 'C:/teste/segunda/notas.txt', exact: true },
+      ] };
+      refAction(window.testAttachment);
+    });
+    const attachmentResolver = page.getByRole('dialog', { name: 'notas.txt' });
+    await attachmentResolver.getByRole('button', { name: /segunda\/notas\.txt/ }).tap();
+    await attachmentResolver.waitFor({ state: 'hidden' });
+    assert.equal(await page.evaluate(() => window.testAttachment.path), 'C:/teste/segunda/notas.txt');
+
+    await page.evaluate(() => prevFull(prevDoc('<h1>Prévia da página de teste</h1>', 'html'), 'Prévia isolada de teste'));
+    const fullPreview = page.getByRole('dialog', { name: 'Prévia isolada de teste' });
+    const previewFrame = fullPreview.locator('iframe');
+    await fullPreview.frameLocator('iframe').getByRole('heading', { name: 'Prévia da página de teste' }).waitFor();
+    assert.equal(await previewFrame.getAttribute('referrerpolicy'), 'no-referrer');
+    assert(!(await previewFrame.getAttribute('sandbox')).includes('allow-same-origin'));
+    await previewFrame.evaluate((element) => { window.fullPreviewFrame = element; });
+    await fullPreview.getByRole('button', { name: 'Fechar', exact: true }).last().tap();
+    await page.waitForFunction(() => !window.fullPreviewFrame.isConnected);
+    await fullPreview.waitFor({ state: 'hidden' });
+
+    await page.evaluate(async () => {
+      document.documentElement.classList.add('cloud');
+      try { await openArtifact('teste-vue', 1); }
+      finally { document.documentElement.classList.remove('cloud'); }
+    });
+    const mobileArtifact = page.getByRole('dialog', { name: 'Artefato da conversa' });
+    await mobileArtifact.getByText('Conteúdo da versão 1', { exact: true }).waitFor();
+    await mobileArtifact.getByRole('button', { name: 'Fechar', exact: true }).tap();
+
+    await page.evaluate(() => botNewDialog());
+    const botTemplateDialog = page.getByRole('dialog', { name: 'Novo robô' });
+    await botTemplateDialog.getByRole('button', { name: /^Leitor de email/ }).tap();
+    assert.equal(await botTemplateDialog.getByLabel('Nome', { exact: true }).inputValue(), 'Leitor de email');
+    await botTemplateDialog.getByRole('button', { name: 'Cancelar', exact: true }).tap();
+
+    await page.evaluate(() => {
+      const conversation = cur();
+      conversation.forkWs = { root: 'C:/teste/ramo', top: 'C:/teste', orig: 'C:/teste/original', base: 'base-anterior', kind: 'worktree' };
+      forkReview(conversation);
+    });
+    const forkReviewModal = page.getByRole('dialog', { name: 'Mudanças do ramo' });
+    await forkReviewModal.getByText('+depois', { exact: false }).waitFor();
+    await forkReviewModal.getByRole('button', { name: 'Levar para a original' }).tap();
+    await dialog.getByRole('button', { name: 'Cancelar', exact: true }).tap();
+    assert.equal(backend.forkApplied, undefined);
+    await forkReviewModal.getByRole('button', { name: 'Levar para a original' }).tap();
+    await dialog.getByRole('button', { name: 'Levar', exact: true }).tap();
+    await forkReviewModal.waitFor({ state: 'hidden' });
+    assert.equal(backend.forkApplied.base, 'base-anterior');
+    assert.equal(await page.evaluate(() => cur().forkWs.base), 'base-nova');
+
+    await page.evaluate(() => procShellOut({ cmd: 'Comando de teste', id: 'processo-simulado' }));
+    const processOutput = page.getByRole('dialog', { name: 'Comando de teste' });
+    await processOutput.getByText('Primeira linha', { exact: true }).waitFor();
+    backend.shellOutput = 'Saída atualizada';
+    await processOutput.getByRole('button', { name: 'Atualizar' }).tap();
+    await processOutput.getByText('Saída atualizada', { exact: true }).waitFor();
+    await processOutput.getByRole('button', { name: 'Fechar', exact: true }).last().tap();
+    console.log('Diálogos Vue a 320 px: anexos, prévia isolada, artefatos, modelo de robô, ramificação e saída de processo: ok.');
     assert.deepEqual(errors, []);
     console.log('Vídeos em Vue: prévia preservada durante render, rascunho e seleção de mídia: ok.');
   } finally { await browser.close(); }
