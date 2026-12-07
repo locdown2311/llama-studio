@@ -209,7 +209,7 @@ svg { display: block; flex: none; width: 16px; height: 16px; }
 .chat-sub .sq { width: 8px; height: 8px; border-radius: 2px; background: var(--accent); }
 .chat-sub .model { display: inline-flex; align-items: center; gap: 6px; }
 .chat-sub .sep { width: 3px; height: 3px; border-radius: 50%; background: var(--line-2); }
-.head-btns { display: flex; gap: 8px; }
+.head-btns { display: flex; align-items: center; gap: 8px; }
 
 /* contador do NVIDIA NIM no rodapé do cartão da conversa */
 .nim-meter { position: relative; display: inline-flex; align-items: center; height: 24px; padding: 0 8px; margin-right: 4px; flex-shrink: 0; border-radius: 7px; background: var(--hover); color: var(--text-2); font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; cursor: default; }
@@ -2795,12 +2795,16 @@ details.verify.v-clean .verify-acts { margin: 4px 0 0 22px; gap: 14px; font-size
 
 /* ============================================================ celular: o mínimo na tela */
 @media (max-width: 640px) {
-  .clean .chat-head { padding-top: 8px; padding-bottom: 8px; min-height: 0; gap: 6px; }
-  .clean .chat-head-main { flex: 1; min-width: 0; }
-  .clean .chat-head h1, .clean .chat-head .chat-title { font-size: 16px; }
-  .clean .head-btns { gap: 2px; }
-  .clean .head-btns .square-btn { width: 34px; height: 34px; background: none; border: 0; }
-  .clean .coord-seg button { padding: 4px 8px; font-size: 12.5px; }
+  #side-btn { top: 8px; left: 8px; }
+  .chat-head { position: relative; z-index: 31; flex-wrap: wrap; gap: 4px; padding: 8px 8px 8px 60px; }
+  .chat-head .chat-title { font-size: 16px; }
+  .head-btns { gap: 1px; }
+  .head-btns > .pick-wrap { position: static; }
+  .head-btns .square-btn { width: clamp(34px, 11vw, 44px); height: 44px; }
+  .head-btns .popover.down { top: 100%; right: 8px; width: min(360px, calc(100% - 16px));
+    max-height: min(430px, calc(100dvh - 112px)); overscroll-behavior-y: contain; }
+  .chat-head .coord-seg { order: 1; flex-basis: 100%; }
+  .chat-head .coord-seg button { padding: 4px 8px; font-size: 12.5px; }
   .clean .messages { padding-left: 14px; padding-right: 14px; }
   /* resposta: sem avatar, nome e hora pequenos; texto um pouco menor */
   .clean .ai-avatar { display: none; }
@@ -2827,12 +2831,19 @@ details.verify.v-clean .verify-acts { margin: 4px 0 0 22px; gap: 14px; font-size
   .clean .msg-ai .chips .chip { font-size: 0; gap: 0; padding: 7px; border: 0; background: none; }
   .clean .msg-ai .chips .chip svg { width: 16px; height: 16px; }
   .clean .msg-ai:not(:last-of-type) .chips { display: none; }
-  /* caixa de texto: modelo, ajustes, microfone e enviar */
-  .clean .composer-wrap { padding: 6px 10px calc(8px + env(safe-area-inset-bottom)); }
-  .clean .composer { border-radius: 18px; }
-  .clean .composer .bar { gap: 2px; }
-  .clean #pick-model { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .clean #pick-model svg:not(:last-child) { display: none; }
+  .composer-wrap { padding: 6px 10px calc(8px + env(safe-area-inset-bottom)); }
+  .composer { border-radius: 18px; }
+  .composer > .editor { min-height: 38px; max-height: 38px; padding: 8px 12px; line-height: 22px; }
+  .composer > .editor:not(:focus) { overflow-y: hidden; }
+  .composer > .editor:focus { min-height: 76px; max-height: max(76px, min(200px, 30dvh)); }
+  .composer > .editor:empty::before { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .composer .bar { gap: 2px; padding: 0 6px 5px; }
+  .bar .bar-inputs { flex-basis: 108px; }
+  .bar-inputs:has(#approval-shortcut:not([hidden])) { flex-basis: 150px; }
+  .bar #pick-model { flex: 0 1 auto; min-width: 0; max-width: 150px; height: 44px; gap: 3px; padding: 0 4px; }
+  .bar #pick-model .dot { display: none; }
+  .bar #more-btn { justify-content: center; padding: 0 4px; gap: 3px; }
+  .bar #approval-shortcut { height: 44px; }
   .clean .bgbar, .clean .goalbar { font-size: 12.5px; }
   .clean .followups { gap: 6px; }
 }
@@ -3143,7 +3154,6 @@ body.conv-empty .composer { box-shadow: 0 2px 14px rgba(0, 0, 0, .05); border-ra
   .chat-history-rail:not([hidden]) + .messages { padding-inline: 46px; }
 }
 @media (max-width: 640px) {
-  #chat-history-btn { min-width: 44px; min-height: 44px; }
   .modal-back.closing .chat-history-dialog { animation: sheet-up .16s ease-in reverse both; }
 }
 .grp-head b { font-weight: 500; color: var(--text-2); }
@@ -3521,7 +3531,10 @@ body.frameless .ws-head { padding-right: 124px; }
 }
 
 @media (max-width: 640px) {
-  #side-btn, #toggle-ws, #ws-close, #plus-btn, #send, #mic, #more-btn { min-width: 44px; min-height: 44px; }
+  #side-btn, #ws-close, #plus-btn, #send, #mic, #more-btn { min-width: 44px; min-height: 44px; }
+  .composer-meters.pick-wrap { gap: 2px; }
+  .composer-meters > button { gap: 3px; padding-inline: 3px; }
+  .composer-meters > button > svg { width: 14px; height: 14px; }
   .chat-readiness .btn { min-height: 44px; }
   .clean .msg-mobile-actions { display: block; align-self: flex-end; }
   .msg-mobile-actions summary { display: grid; place-items: center; min-width: 44px; height: 44px; padding: 0; border-radius: 8px; color: var(--text-2); cursor: pointer; }

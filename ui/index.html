@@ -64,16 +64,16 @@
           <div class="chat-sub" id="chat-sub"></div>
           <div id="ai-status" class="ai-status muted" style="display:none;"></div>
         </div>
+        <div class="seg coord-seg" id="coord-seg" hidden></div>
         <div class="head-btns">
-          <div class="seg coord-seg" id="coord-seg" hidden></div>
           <div class="pick-wrap">
-            <button class="square-btn" id="conv-menu-btn" title="Mais opções" aria-label="Mais opções"></button>
+            <button class="square-btn" id="conv-menu-btn" type="button" title="Mais opções" aria-label="Mais opções" aria-expanded="false" aria-controls="pop-conv"></button>
             <div class="popover down right" id="pop-conv"></div>
           </div>
           <button class="square-btn" id="chat-history-btn" type="button" aria-haspopup="dialog" hidden></button>
           <button class="square-btn" id="browser-btn" title="Navegador interno" aria-label="Navegador interno"></button>
           <div class="pick-wrap">
-            <button class="square-btn" id="export-btn" title="Exportar a tarefa" aria-label="Exportar a tarefa"></button>
+            <button class="square-btn" id="export-btn" type="button" title="Exportar a tarefa" aria-label="Exportar a tarefa" aria-expanded="false" aria-controls="pop-export"></button>
             <div class="popover down right" id="pop-export"></div>
           </div>
           <button class="square-btn" id="toggle-ws" title="Mostrar ou ocultar o espaço de trabalho" aria-label="Espaço de trabalho" aria-controls="ws" aria-expanded="false"></button>
