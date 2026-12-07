@@ -348,6 +348,7 @@ function drawActivity() {
 // até 860 px a barra lateral também, aberta pelo botão de menu.
 const MQ_WS = matchMedia('(max-width: 1100px)');
 const MQ_SIDE = matchMedia('(max-width: 860px)');
+const MQ_CHAT_HEADER = matchMedia('(max-width: 640px)');
 S.wsDrawer = false; S.sideDrawer = false;
 let activeDrawer = '';
 let drawerReturnFocus;
@@ -360,6 +361,13 @@ function fitWsDrawer() {
 
 function applyLayout() {
   const narrow = MQ_WS.matches;
+  const sideButton = $('#side-btn');
+  const sideButtonParent = S.view === 'chat' && MQ_CHAT_HEADER.matches ? $('#chat-header') : $('#app');
+  if (sideButton.parentElement !== sideButtonParent) {
+    const restoreFocus = document.activeElement === sideButton;
+    sideButtonParent.prepend(sideButton);
+    if (restoreFocus) sideButton.focus({ preventScroll: true });
+  }
   if (!MQ_SIDE.matches) S.sideDrawer = false;
   const drawer = S.sideDrawer ? 'side' : narrow && S.wsDrawer ? 'ws' : '';
   if (drawer && !activeDrawer) drawerReturnFocus = document.activeElement;
@@ -367,7 +375,7 @@ function applyLayout() {
   $('#ws').classList.toggle('hidden', hid);
   const autoHid = !narrow && document.body.classList.contains('conv-empty') && !document.body.classList.contains('ws-force');
   chatHeader?.setWorkspaceOpen(!hid && !autoHid);
-  $('#side-btn').setAttribute('aria-expanded', String(S.sideDrawer));
+  sideButton.setAttribute('aria-expanded', String(S.sideDrawer));
   // no computador a barra pode ficar recolhida (botão no topo dela; o de menu traz de volta)
   document.body.classList.toggle('side-collapsed', !MQ_SIDE.matches && store.get('sideCollapsed', false));
   document.body.classList.toggle('side-open', S.sideDrawer);
@@ -376,7 +384,7 @@ function applyLayout() {
   fitWsDrawer();
 
   $('#side').inert = (MQ_SIDE.matches && !S.sideDrawer) || drawer === 'ws';
-  $('#side-btn').inert = !!drawer;
+  sideButton.inert = !!drawer;
   $('#ws').inert = hid || autoHid;
   for (const view of $$('.view')) view.inert = drawer === 'side';
   for (const child of $$('#chat > :not(.composer-wrap)')) child.inert = drawer === 'ws';
@@ -389,11 +397,11 @@ function applyLayout() {
     menuClose.replaceChildren(ic(compact === 'true' ? 'x' : 'panel'));
   }
   if (drawer !== activeDrawer && !$('#app').inert) {
-    if (drawer) $(drawer === 'side' ? '#side-collapse' : '#ws-close').focus();
+    if (drawer) $(drawer === 'side' ? '#side-collapse' : '#ws-close').focus({ preventScroll: true });
     else {
       const fallback = activeDrawer === 'side' ? '#side-btn' : '#toggle-ws';
       const target = drawerReturnFocus;
-      (target?.getClientRects().length && !target.closest('[inert]') ? target : $(fallback)).focus();
+      (target?.getClientRects().length && !target.closest('[inert]') ? target : $(fallback)).focus({ preventScroll: true });
     }
   }
   activeDrawer = drawer;

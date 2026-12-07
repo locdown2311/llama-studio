@@ -2793,7 +2793,8 @@ details.verify.v-clean .verify-acts { margin: 4px 0 0 22px; gap: 14px; font-size
 /* ============================================================ celular: o mínimo na tela */
 @media (max-width: 640px) {
   #side-btn { top: 8px; left: 8px; }
-  .chat-head { position: relative; z-index: 31; flex-wrap: wrap; gap: 4px; padding: 8px 8px 8px 60px; }
+  #chat-header > #side-btn { position: absolute; }
+  .chat-head { position: relative; z-index: 31; flex-shrink: 0; flex-wrap: wrap; gap: 4px; padding: 8px 8px 8px 60px; }
   .chat-head .chat-title { font-size: 16px; }
   .head-btns { gap: 1px; }
   .head-btns > .pick-wrap { position: static; }

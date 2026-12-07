@@ -80,7 +80,7 @@ async function init() {
   $('#ws-open').innerHTML = svg('external');
   initWsTabs();
   applyLayout();
-  MQ_WS.addEventListener('change', applyLayout); MQ_SIDE.addEventListener('change', applyLayout);
+  for (const media of [MQ_WS, MQ_SIDE, MQ_CHAT_HEADER]) media.addEventListener('change', applyLayout);
   $('#scrim').addEventListener('click', closeDrawers);
   $('#side-btn').innerHTML = svg('menu');
   $('#side-btn').addEventListener('click', () => (MQ_SIDE.matches ? toggleSide() : setSideCollapsed(false)));

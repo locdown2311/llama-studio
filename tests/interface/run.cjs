@@ -211,9 +211,17 @@ async function run() {
 
     for (const width of [320, 390, 640]) {
       await page.setViewportSize({ width, height: 520 });
-      const headerCenters = await page.evaluate(() => [$('#side-btn'), ...$$('.head-btns .square-btn:not([hidden])')]
-        .map((button) => { const rect = button.getBoundingClientRect(); return rect.top + rect.height / 2; }));
-      assert(Math.max(...headerCenters) - Math.min(...headerCenters) <= 1, `${width}px: ${headerCenters}`);
+      await page.locator('#chat-header > #side-btn').waitFor();
+      const header = await page.evaluate(() => ({
+        centers: [$('#side-btn'), ...$$('.head-btns .square-btn:not([hidden])')].map((button) => {
+          const rect = button.getBoundingClientRect();
+          return rect.top + rect.height / 2;
+        }),
+        top: $('#chat-header').getBoundingClientRect().top,
+        viewportOffset: window.visualViewport?.offsetTop,
+        scrollY: window.scrollY,
+      }));
+      assert(Math.max(...header.centers) - Math.min(...header.centers) <= 1, `${width}px: ${JSON.stringify(header)}`);
       for (const [trigger, menu, item] of [
         ['#conv-menu-btn', '#pop-conv', 'Renomear'],
         ['#export-btn', '#pop-export', 'Salvar como PDF'],
