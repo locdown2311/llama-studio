@@ -32,14 +32,18 @@
 - [x] Catálogo e gerenciamento de Plugins e lojas, incluindo filtros e detalhes.
 - [x] Utilitários, níveis dos programas, apps opcionais, regras de pastas e histórico de execuções.
 
-## Próximo lote
+## Lote integrado no PR #72
 
 - [x] Processos em quadro e lista, com atualização de cartões e detalhes preservados.
 - [x] Coordenação e metas, com painel da equipe reaproveitado na conversa.
 
+## Próximo lote
+
+- [x] Servidor, com catálogo de motores e modelos, downloads, log incremental, limite NIM e formulário de configuração.
+
 ## Pendências das demais telas
 
-- [ ] Conteúdo dos formulários de Configurações e Servidor.
+- [ ] Conteúdo dos formulários de Configurações.
 - [ ] Robôs e Vídeos.
 - [ ] Migrar o conteúdo dos diálogos de edição que ainda usam campos antigos.
 

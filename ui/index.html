@@ -57,33 +57,7 @@
   <section class="view" id="view-tools"><div class="page" id="utilities-page"></div></section>
 
   <!-- ===================== SERVIDOR ===================== -->
-  <section class="view" id="view-server">
-    <div class="page">
-      <header class="page-head">
-        <div>
-          <h1>Servidor</h1>
-          <p class="lead">O llama-server que roda o modelo. A configuração é a mesma do llama-gui (<code>llama-gui.json</code>).</p>
-        </div>
-      </header>
-      <div class="srv-card" id="srv-status"></div>
-      <h2 class="sec-title">Motor (llama.cpp)</h2>
-      <p class="lead small">O programa que roda o modelo. Instale a versão certa para a sua placa de vídeo; dá para ter várias e trocar quando quiser.</p>
-      <div class="engines" id="engines"></div>
-      <h2 class="sec-title">Modelos</h2>
-      <p class="lead small">Cadastre quantos quiser; só um fica carregado por vez. Em cada conversa você escolhe qual usar na barra do chat, e o studio troca quando precisar.</p>
-      <div class="models" id="models-list"></div>
-      <h2 class="sec-title">Configuração</h2>
-      <div class="srv-grid">
-        <form id="srv-form" class="form card-form"></form>
-        <div class="log-card">
-          <div class="log-head"><span>Log</span><span class="muted" id="srv-log-count"></span><span class="spacer"></span>
-            <button class="btn sm ghost" type="button" onclick="navigator.clipboard.writeText(document.getElementById('srv-log').textContent)">Copiar</button>
-          </div>
-          <pre id="srv-log" class="log"></pre>
-        </div>
-      </div>
-    </div>
-  </section>
+  <section class="view" id="view-server"><div class="page" id="server-page"></div></section>
 
   <!-- ===================== CONFIG ===================== -->
   <section class="view" id="view-videos">

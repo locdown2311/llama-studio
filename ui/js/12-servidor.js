@@ -12,55 +12,113 @@ async function stopLlama() {
   lastHealth = ''; checkHealth(); if (S.view === 'server') drawServerStatus();
 }
 
-let srvTimer = null; let logNext = 0;
+let serverPage;
+let serverSession = 0;
+let srvTimer;
+let logNext = 0;
+
 async function renderServerPage() {
-  try { S.llama = await api('/api/llama'); } catch (e) { toast(e.message, 'err'); return; }
+  const host = $('#server-page');
+  if (!host) return;
+  serverPage ||= window.StudioChat.mountServerPage(host, {
+    labels: {
+      title: L('Servidor'), lead: L('O llama-server que roda o modelo. A configuração é a mesma do llama-gui (llama-gui.json).'),
+      settings: L('Configuração'), nim: L('Status do rate limit NIM'), loading: L('Carregando...'), copy: L('Copiar'),
+      catalog: {
+        engineTitle: L('Motor (llama.cpp)'), engineLead: L('O programa que roda o modelo. Instale a versão certa para a sua placa de vídeo; dá para ter várias e trocar quando quiser.'),
+        loading: L('Carregando...'), official: L('O oficial. Suporte a tudo que sai de novo.'), recommended: L('recomendado'),
+        unsupported: L('O motor em uso é do ik_llama.cpp, que o studio não suporta mais: ele continua funcionando, mas não recebe atualização. Instale um motor do llama.cpp acima e remova este.'),
+        installed: L('Também instalados:'), modelTitle: L('Modelos'),
+        modelLead: L('Cadastre quantos quiser; só um fica carregado por vez. Em cada conversa você escolhe qual usar na barra do chat, e o studio troca quando precisar.'),
+        search: L('Buscar e baixar do Hugging Face'), add: L('Adicionar arquivo .gguf do computador'), found: L('Encontrados perto do llama-server'),
+      },
+      form: {
+        title: L('Servidor'), help: L('Vale para todos os modelos. Contexto, MoE, threads e argumentos ficam em cada modelo (lápis na lista de modelos).'),
+        host: L('Host'), port: L('Porta'), hip: L('Placas (HIP_VISIBLE_DEVICES)'), hipPlaceholder: L('todas'), hipHelp: L('Ex.: 0 para só a primeira'),
+        auto: L('Iniciar o servidor quando o studio abrir'), advanced: L('Avançado: usar outro llama-server'),
+        exe: L('Executável'), exeHelp: L('Normalmente é escolhido em Motor, acima. Use para apontar uma build sua.'), browse: L('Procurar'), save: L('Salvar'),
+      },
+    },
+    icons: { check: svg('check'), alert: svg('alert'), add: svg('plus'), download: svg('download') },
+    actions: {
+      search: () => openHf(), add: (path) => editModel(null, path), save: saveServerForm,
+      browse: (path) => pickPath({ title: L('Escolher o llama-server'), mode: 'file', start: path ? path.replace(/[\\/][^\\/]*$/, '') : S.info.home }),
+      copyLog: (log) => navigator.clipboard.writeText(log).catch((error) => toast(error.message, 'err')),
+    },
+  });
+  const session = ++serverSession;
+  clearTimeout(srvTimer);
+  let status;
+  try { status = await api('/api/llama'); } catch (error) { toast(error.message, 'err'); return; }
+  if (session !== serverSession || S.view !== 'server') return;
+  S.llama = status;
   await loadModels();
+  if (session !== serverSession || S.view !== 'server') return;
   drawServerStatus(); drawServerForm(); drawModels(); pollHf(); loadEngines(true);
-  $('#srv-log').textContent = ''; logNext = 0;
-  await pollLog();
-  clearInterval(srvTimer);
-  srvTimer = setInterval(async () => {
-    if (S.view !== 'server') { clearInterval(srvTimer); return; }
-    await pollLog();
-    try { const n = await api('/api/llama'); const changed = n.state !== S.llama.state || n.running !== S.llama.running; S.llama = n; if (changed) drawServerStatus(); } catch { /* ok */ }
-  }, 1000);
+  serverPage.log = ''; serverPage.logCount = ''; logNext = 0;
+
+  async function refresh() {
+    if (session !== serverSession || S.view !== 'server') return;
+    await pollLog(session);
+    try {
+      const next = await api('/api/llama');
+      if (session !== serverSession || S.view !== 'server') return;
+      const changed = next.state !== S.llama.state || next.running !== S.llama.running;
+      S.llama = next;
+      if (changed) { drawServerStatus(); drawModels(); }
+    } catch { /* tenta no próximo ciclo */ }
+    if (session === serverSession && S.view === 'server') srvTimer = setTimeout(refresh, 1000);
+  }
+
+  await refresh();
+}
+
+function serverAction(id, label, icon, run, extra) {
+  return { id, label, icon: icon ? svg(icon) : '', run, ...extra };
 }
 
 /* ------------------------------------------------------------ lista de modelos */
 function drawModels() {
-  const box = $('#models-list'); if (!box) return;
-  box.innerHTML = '';
+  if (!serverPage) return;
   const { models, active, found } = S.models;
-  for (const m of models) {
-    const on = m.id === active;
-    const used = S.convs.filter((c) => c.modelId === m.id).length;
-    const remote = String(m.model || '').startsWith('remote:');
-    box.append(h('div.mdl' + (on ? '.on' : ''), null,
-      h('div.mdl-ico', { html: svg('cpu' in ICONS ? 'cpu' : 'server') }),
-      h('div.mdl-main', null,
-        h('div.mdl-name', null, m.name, on ? h('span.tag.ok', null, S.llama?.state === 'ready' ? L('carregado') : S.llama?.state?.includes('loading') ? L('carregando') : L('ativo')) : null),
-        h('div.mdl-path', { title: m.model }, m.model),
-        h('div.mdl-meta', null, L('contexto {0}', fmtK(m.context)), m.cpuMoe ? L(' · {0} camadas MoE na CPU', m.cpuMoe) : '', m.threads ? L(' · {0} threads', m.threads) : '', used ? L(' · {0} conversa{1}', used, used > 1 ? 's' : '') : '')),
-      h('div.mdl-acts', null,
-        on ? null : h('button.btn.sm', { onclick: async () => { try { await activateModel(m.id); } catch (e) { toast(e.message, 'err'); } } }, ic('play'), L('Carregar')),
-        remote ? null : h('button.btn.sm.ghost', { title: L('Mede algumas configurações no seu PC e grava a mais rápida neste modelo'), onclick: () => openBench(m) }, ic('zap'), L('Otimizar')),
-        remote ? null : h('button.icon-btn.sm', { title: L('Editar'), 'aria-label': L('Editar'), html: svg('edit'), onclick: () => editModel(m) }),
-        on || remote ? null : h('button.icon-btn.sm', { title: L('Remover da lista'), 'aria-label': L('Remover'), html: svg('trash'), onclick: async () => {
-          if (!(await confirmBox(L('Tirar "{0}" da lista? O arquivo não é apagado.', m.name), L('Remover'), true))) return;
-          await saveModels(models.filter((x) => x.id !== m.id));
-        } }))));
-  }
-  drawDownloads(box);
-  box.append(h('div.mdl-adds', null,
-    h('button.mdl.add', { onclick: () => openHf() }, ic('download'), L('Buscar e baixar do Hugging Face')),
-    h('button.mdl.add', { onclick: () => editModel(null) }, ic('plus'), L('Adicionar arquivo .gguf do computador'))));
-  if (found?.length) {
-    box.append(h('div.mdl-found-t', null, L('Encontrados perto do llama-server')));
-    const wrap = h('div.mdl-found');
-    for (const f of found.slice(0, 12)) wrap.append(h('button.chip', { title: f.path, onclick: () => editModel(null, f.path) }, ic('plus'), f.name, h('span.muted', null, fmtBytes(f.size))));
-    box.append(wrap);
-  }
+  const activeStatus = S.llama?.state === 'ready' ? L('carregado') : S.llama?.state?.includes('loading') ? L('carregando') : L('ativo');
+  const items = models.map((model) => {
+    const on = model.id === active;
+    const used = S.convs.filter((conv) => conv.modelId === model.id).length;
+    const remote = String(model.model || '').startsWith('remote:');
+    return {
+      id: 'model-' + model.id, title: model.name, path: model.model, class: on ? 'on' : '', active: on ? activeStatus : '',
+      icon: svg('cpu' in ICONS ? 'cpu' : 'server'),
+      description: [
+        L('contexto {0}', fmtK(model.context)), model.cpuMoe ? L('{0} camadas MoE na CPU', model.cpuMoe) : '',
+        model.threads ? L('{0} threads', model.threads) : '', used ? L('{0} conversa{1}', used, used > 1 ? 's' : '') : '',
+      ].filter(Boolean).join(' · '),
+      actions: [
+        !on && serverAction('load', L('Carregar'), 'play', () => loadServerModel(model.id), { class: 'btn sm' }),
+        !remote && serverAction('bench', L('Otimizar'), 'zap', () => openBench(model), {
+          class: 'btn sm ghost', title: L('Mede algumas configurações no seu PC e grava a mais rápida neste modelo'),
+        }),
+        !remote && serverAction('edit', L('Editar'), 'edit', () => editModel(model), { class: 'icon-btn sm', iconOnly: true }),
+        !on && !remote && serverAction('remove', L('Remover'), 'trash', () => removeServerModel(model), {
+          class: 'icon-btn sm', iconOnly: true, title: L('Remover da lista'),
+        }),
+      ].filter(Boolean),
+    };
+  });
+  serverPage.models = {
+    items: [...items, ...S.hfJobs.map(serverDownloadRow)],
+    found: (found || []).slice(0, 12).map(({ path, name, size }) => ({ path, title: name, size: fmtBytes(size) })),
+  };
+}
+
+async function loadServerModel(id) {
+  try { await activateModel(id); } catch (error) { toast(error.message, 'err'); }
+}
+
+async function removeServerModel(model) {
+  if (!(await confirmBox(L('Tirar "{0}" da lista? O arquivo não é apagado.', model.name), L('Remover'), true))) return;
+  try { await saveModels(S.models.models.filter((item) => item.id !== model.id)); }
+  catch (error) { toast(error.message, 'err'); }
 }
 
 /* ------------------------------------------------------------ argumentos do llama-server */
@@ -245,7 +303,6 @@ function argsEditor(initial) {
 /* ------------------------------------------------------------ motores do llama.cpp */
 S.engines = null;
 let engTimer = 0;
-const ENGINE_ICON = { vulkan: 'cpu', cuda: 'cpu', rocm: 'cpu', sycl: 'cpu', cpu: 'cpu' };
 
 async function loadEngines(check = true) {
   try { S.engines = await api('/api/engines' + (check ? '?check=1' : '')); } catch (e) { if (check) toast(e.message, 'err'); return null; }
@@ -259,12 +316,12 @@ async function pollEngines() {
   const before = new Map((S.engines?.jobs || []).map((j) => [j.id, j.status]));
   let r; try { r = await api('/api/engines'); } catch { return; }
   S.engines = { ...S.engines, ...r, available: S.engines?.available, suggest: r.suggest };
-  for (const j of r.jobs) if (before.get(j.id) === 'downloading' && j.status !== 'downloading') {
+  for (const j of r.jobs || []) if (before.get(j.id) === 'downloading' && j.status !== 'downloading') {
     if (j.status === 'done') { toast(L('Motor {0} {1} instalado e em uso', j.variant, j.tag)); try { S.llama = await api('/api/llama'); } catch { /* ok */ } if (S.view === 'server') { drawServerStatus(); drawServerForm(); } }
     else if (j.status === 'error') toast(L('Motor {0}: {1}', j.variant, j.error), 'err');
   }
-  drawEngines(); $('#onb')?.dispatchEvent(new Event('refresh'));
-  if (r.jobs.some((j) => j.status === 'downloading')) engTimer = setTimeout(pollEngines, 1000);
+  drawEngines();
+  if (r.jobs?.some((j) => j.status === 'downloading')) engTimer = setTimeout(pollEngines, 1000);
 }
 
 async function installEngine(variant) {
@@ -272,59 +329,63 @@ async function installEngine(variant) {
   catch (e) { toast(e.message, 'err'); }
 }
 
-function engineCards(box, { compact = false } = {}) {
-  const E = S.engines; if (!E) { box.append(h('div.empty-card', null, 'Carregando...')); return; }
-  const job = (v) => E.jobs?.find((j) => j.variant === v && j.status === 'downloading');
-  const inst = (v) => (E.installed || []).filter((x) => x.id.startsWith(v + '-'));
-  if (E.error) box.append(h('div.eng-err', null, ic('alert'), E.error));
-  const fams = [['llama', 'llama.cpp', L('O oficial. Suporte a tudo que sai de novo.')]];
-  for (const [fam, title, sub] of fams) {
-  const list = (E.available || []).filter((a) => (a.family || 'llama') === fam);
-  if (!list.length || (compact && fam !== 'llama')) continue;
-  if (!compact) box.append(h('div.eng-fam', null, h('b', null, title), h('span', null, sub)));
-  const grid = h('div.eng-grid');
-  for (const a of list) {
-    const mine = inst(a.id); const act = mine.find((x) => x.active); const jb = job(a.id);
-    const newer = mine.length && a.tag && !mine.some((x) => x.id === `${a.id}-${a.tag}`);
-    const rec = E.suggest === a.id;
-    let action;
-    if (jb) {
-      const pct = jb.total ? Math.min(100, jb.done / jb.total * 100) : 0;
-      action = h('div.eng-prog', null, h('div.dl-bar', null, h('i', { style: { width: pct.toFixed(1) + '%' } })), h('span', null, L('{0} de {1}', fmtBytes(jb.done), fmtBytes(jb.total))),
-        h('button.icon-btn.sm', { title: L('Cancelar'), 'aria-label': L('Cancelar'), html: svg('x'), onclick: async () => { await api('/api/engines/cancel', { id: jb.id }); loadEngines(false); } }));
-    } else if (a.missing) action = h('span.muted', null, L('Sem pacote para Windows agora'));
-    else if (act && !newer) action = h('span.tag.ok', null, L('em uso'));
-    else if (mine.length && !newer) action = h('button.btn.sm', { onclick: async () => { try { S.llama = await api('/api/engines/use', { path: mine[0].path }); toast(L('Motor trocado')); loadEngines(false); drawServerStatus?.(); } catch (e) { toast(e.message, 'err'); } } }, ic('play'), L('Usar'));
-    else action = h('button.btn.sm' + (rec || newer ? '.primary' : ''), { onclick: () => installEngine(a.id) }, ic('download'), newer ? L('Atualizar para {0}', a.tag) : L('Instalar · {0}', fmtBytes(a.size)));
-    grid.append(h('div.eng' + (act ? '.on' : '') + (rec ? '.rec' : ''), null,
-      h('div.eng-top', null, h('b', null, a.name), a.label ? h('span.tag', null, a.label) : null, rec ? h('span.tag.ctx', null, L('recomendado')) : null),
-      compact ? null : h('div.eng-desc', null, a.desc),
-      h('div.eng-foot', null, action)));
-  }
-  box.append(grid);
-  }
-  if (!compact) {
-    const cur = E.current;
-    box.append(h('div.eng-cur', null, ic(E.currentExists ? 'check' : 'alert'),
-      h('span', null, E.currentExists ? (E.managed ? L('Em uso: ') : L('Em uso (fora do studio): ')) : L('O llama-server configurado não existe: ')), h('code', { title: cur }, cur || 'nenhum'),
-      (E.gpus || []).length ? h('span.muted', null, L(' · placa: ') + E.gpus.join(', ')) : null));
-    // motor do ik_llama.cpp (suporte retirado): continua rodando, mas sem atualização
-    if ((E.installed || []).some((x) => x.active && x.id.startsWith('ik-'))) {
-      box.append(h('div.eng-err', null, ic('alert'), L('O motor em uso é do ik_llama.cpp, que o studio não suporta mais: ele continua funcionando, mas não recebe atualização. Instale um motor do llama.cpp acima e remova este.')));
-    }
-    const others = (E.installed || []).filter((x) => !x.active);
-    if (others.length) {
-      box.append(h('div.eng-inst', null, h('span.muted', null, L('Também instalados:')),
-        ...others.map((x) => h('span.chip', null, x.id, h('button.linkish', { onclick: async () => { try { S.llama = await api('/api/engines/use', { path: x.path }); loadEngines(false); } catch (e) { toast(e.message, 'err'); } } }, L('usar')),
-          h('button.linkish', { onclick: async () => { if (!(await confirmBox(L('Remover o motor {0}?', x.id), L('Remover'), true))) return; try { S.engines = { ...S.engines, ...(await api('/api/engines/remove', { id: x.id })) }; drawEngines(); } catch (e) { toast(e.message, 'err'); } } }, L('remover'))))));
-    }
-  }
+function drawEngines() {
+  if (!serverPage || !S.engines) return;
+  const engines = S.engines;
+  const installed = engines.installed || [];
+  const items = (engines.available || []).filter((item) => (item.family || 'llama') === 'llama').map((item) => {
+    const mine = installed.filter((entry) => entry.id.startsWith(item.id + '-'));
+    const active = mine.some((entry) => entry.active);
+    const update = !!mine.length && item.tag && !mine.some((entry) => entry.id === item.id + '-' + item.tag);
+    const recommended = engines.suggest === item.id;
+    const job = engines.jobs?.find((entry) => entry.variant === item.id && entry.status === 'downloading');
+    const basic = { id: item.id, name: item.name, label: item.label, description: item.desc, active, recommended, missing: item.missing, actions: [] };
+    if (job) return { ...basic,
+      progress: { percent: job.total ? Math.min(100, job.done / job.total * 100) : 0, text: L('{0} de {1}', fmtBytes(job.done), fmtBytes(job.total)) },
+      actions: [serverAction('cancel', L('Cancelar'), 'x', () => cancelEngine(job.id), { class: 'icon-btn sm', iconOnly: true })],
+    };
+    if (item.missing) return { ...basic, note: L('Sem pacote para Windows agora') };
+    if (active && !update) return { ...basic, note: L('em uso') };
+    if (mine.length && !update) return { ...basic, actions: [serverAction('use', L('Usar'), 'play', () => selectEngine(mine[0].path), { class: 'btn sm' })] };
+    return { ...basic, actions: [serverAction('install', update ? L('Atualizar para {0}', item.tag) : L('Instalar · {0}', fmtBytes(item.size)),
+      'download', () => installEngine(item.id), { class: recommended || update ? 'btn sm primary' : 'btn sm' })] };
+  });
+  serverPage.engines = {
+    items, error: engines.error, current: engines.current || L('nenhum'), currentIcon: svg(engines.currentExists ? 'check' : 'alert'),
+    currentLabel: engines.currentExists ? engines.managed ? L('Em uso: ') : L('Em uso (fora do studio): ') : L('O llama-server configurado não existe: '),
+    gpu: engines.gpus?.length ? L(' · placa: ') + engines.gpus.join(', ') : '',
+    unsupported: installed.some((entry) => entry.active && entry.id.startsWith('ik-')),
+    installed: installed.filter((entry) => !entry.active).map((entry) => ({
+      id: entry.id,
+      actions: [
+        serverAction('use', L('usar'), '', () => selectEngine(entry.path), { class: 'linkish' }),
+        serverAction('remove', L('remover'), '', () => removeEngine(entry.id), { class: 'linkish' }),
+      ],
+    })),
+  };
 }
 
-function drawEngines() {
-  const box = $('#engines'); if (!box) return;
-  box.innerHTML = '';
-  engineCards(box);
+async function selectEngine(path) {
+  try {
+    S.llama = await api('/api/engines/use', { path });
+    toast(L('Motor trocado'));
+    drawServerStatus();
+    drawServerForm();
+    await loadEngines(false);
+  } catch (error) { toast(error.message, 'err'); }
+}
+
+async function removeEngine(id) {
+  if (!(await confirmBox(L('Remover o motor {0}?', id), L('Remover'), true))) return;
+  try {
+    S.engines = { ...S.engines, ...(await api('/api/engines/remove', { id })) };
+    drawEngines();
+  } catch (error) { toast(error.message, 'err'); }
+}
+
+async function cancelEngine(id) {
+  try { await api('/api/engines/cancel', { id }); await loadEngines(false); }
+  catch (error) { toast(error.message, 'err'); }
 }
 
 /* ------------------------------------------------------------ primeira abertura: guia */
@@ -471,40 +532,47 @@ async function startLocalSetup() {
 S.hfJobs = [];
 let hfTimer = 0;
 
-function drawDownloads(box) {
-  for (const j of S.hfJobs) {
-    const pct = j.total ? Math.min(100, j.done / j.total * 100) : 0;
-    const eta = j.rate > 0 && j.total > j.done ? Math.round((j.total - j.done) / j.rate) : 0;
-    const etaTxt = eta ? (eta > 3600 ? L('{0} h {1} min', Math.floor(eta / 3600), Math.round(eta % 3600 / 60)) : eta > 60 ? L('{0} min', Math.round(eta / 60)) : `${eta} s`) : '';
-    const sub = j.status === 'downloading' ? L('{0} de {1} · {2}{3}', fmtBytes(j.done), fmtBytes(j.total), j.rate ? fmtBytes(j.rate) + '/s' : 'conectando...', etaTxt ? L(' · falta ') + etaTxt : '')
-      : j.status === 'done' ? L('Baixado e adicionado à lista') : j.status === 'canceled' ? L('Cancelado (o que já baixou fica guardado para continuar depois)') : (j.error || L('Erro'));
-    box.append(h('div.mdl.dl.' + j.status, null,
-      h('div.mdl-ico', { html: svg(j.status === 'done' ? 'check' : j.status === 'error' ? 'alert' : 'download') }),
-      h('div.mdl-main', null,
-        h('div.mdl-name', null, j.name, h('span.muted.mdl-repo', null, j.repo)),
-        j.status === 'downloading' ? h('div.dl-bar', null, h('i', { style: { width: pct.toFixed(1) + '%' } })) : null,
-        h('div.mdl-meta', null, sub)),
-      h('div.mdl-acts', null,
-        j.status === 'error' || j.status === 'canceled' ? h('button.btn.sm', { onclick: () => hfDownload(j.repo, { name: j.name, parts: j.parts }) }, ic('refresh'), L('Continuar')) : null,
-        j.status === 'done' && j.profile ? h('button.btn.sm', { onclick: async () => { try { await activateModel(j.profile); } catch (e) { toast(e.message, 'err'); } } }, ic('play'), L('Carregar')) : null,
-        h('button.icon-btn.sm', { title: j.status === 'downloading' ? L('Cancelar') : L('Tirar da lista'), 'aria-label': L('Cancelar'), html: svg('x'), onclick: async () => {
-          try { S.hfJobs = (await api('/api/hf/cancel', { id: j.id })).jobs; } catch { /* ok */ }
-          drawModels();
-        } }))));
-  }
+function serverDownloadRow(job) {
+  const progress = job.total ? Math.min(100, job.done / job.total * 100) : 0;
+  const eta = job.rate > 0 && job.total > job.done ? Math.round((job.total - job.done) / job.rate) : 0;
+  const remaining = eta > 3600 ? L('{0} h {1} min', Math.floor(eta / 3600), Math.round(eta % 3600 / 60))
+    : eta > 60 ? L('{0} min', Math.round(eta / 60)) : eta ? L('{0} s', eta) : '';
+  const description = job.status === 'downloading'
+    ? L('{0} de {1} · {2}{3}', fmtBytes(job.done), fmtBytes(job.total), job.rate ? fmtBytes(job.rate) + '/s' : 'conectando...',
+      remaining ? L(' · falta ') + remaining : '')
+    : job.status === 'done' ? L('Baixado e adicionado à lista')
+      : job.status === 'canceled' ? L('Cancelado (o que já baixou fica guardado para continuar depois)') : (job.error || L('Erro'));
+  return {
+    id: 'download-' + job.id, title: job.name, repo: job.repo, class: ['dl', job.status], description,
+    progress: job.status === 'downloading' ? progress : null,
+    icon: svg(job.status === 'done' ? 'check' : job.status === 'error' ? 'alert' : 'download'),
+    actions: [
+      ['error', 'canceled'].includes(job.status) && serverAction('resume', L('Continuar'), 'refresh', () => hfDownload(job.repo, { name: job.name, parts: job.parts }), { class: 'btn sm' }),
+      job.status === 'done' && job.profile && serverAction('load', L('Carregar'), 'play', () => loadServerModel(job.profile), { class: 'btn sm' }),
+      serverAction('cancel', job.status === 'downloading' ? L('Cancelar') : L('Tirar da lista'), 'x', () => cancelServerDownload(job.id), {
+        class: 'icon-btn sm', iconOnly: true,
+      }),
+    ].filter(Boolean),
+  };
+}
+
+async function cancelServerDownload(id) {
+  try { S.hfJobs = (await api('/api/hf/cancel', { id })).jobs || []; }
+  catch (error) { toast(error.message, 'err'); }
+  drawModels();
 }
 
 async function pollHf() {
   clearTimeout(hfTimer);
   let r; try { r = await api('/api/hf/downloads'); } catch { return; }
   const before = new Map(S.hfJobs.map((j) => [j.id, j.status]));
-  S.hfJobs = r.jobs;
-  for (const j of r.jobs) if (before.get(j.id) === 'downloading' && j.status !== 'downloading') {
+  S.hfJobs = r.jobs || [];
+  for (const j of S.hfJobs) if (before.get(j.id) === 'downloading' && j.status !== 'downloading') {
     if (j.status === 'done') { toast(L('{0} baixado', j.name)); loadModels(); }
     else if (j.status === 'error') toast(`${j.name}: ${j.error}`, 'err');
   }
   if (S.view === 'server') drawModels();
-  if (r.jobs.some((j) => j.status === 'downloading')) hfTimer = setTimeout(pollHf, 1000);
+  if (S.hfJobs.some((j) => j.status === 'downloading')) hfTimer = setTimeout(pollHf, 1000);
 }
 
 async function hfDownload(repo, f, mmproj) {
@@ -679,104 +747,85 @@ function editModel(m, path) {
 }
 
 function drawServerStatus() {
-  const l = S.llama; const box = $('#srv-status'); box.innerHTML = '';
-  const info = {
-    ready: ['ok', L('Pronto'), L('Respondendo em {0}', l.url)],
-    external: ['ok', L('Rodando fora do studio'), L('Alguém já iniciou um llama-server em {0} (start.bat ou llama-gui).', l.url)],
+  if (!serverPage || !S.llama) return;
+  const server = S.llama;
+  const states = {
+    ready: ['ok', L('Pronto'), L('Respondendo em {0}', server.url)],
+    external: ['ok', L('Rodando fora do studio'), L('Alguém já iniciou um llama-server em {0} (start.bat ou llama-gui).', server.url)],
     loading: ['busy', L('Carregando o modelo...'), L('Isso pode levar alguns minutos na primeira vez.')],
-    'external-loading': ['busy', L('Carregando o modelo (fora do studio)...'), L('Um llama-server iniciado fora do studio está carregando em {0}.', l.url)],
-    stopped: ['err', L('Parado'), l.config.Model ? L('Pronto para iniciar.') : L('Escolha o modelo abaixo para poder iniciar.')],
-  }[l.state] || ['', l.state, ''];
-  box.append(
-    h('span.dot.big.' + info[0]),
-    h('div.srv-st-main', null, h('div.srv-st-title', null, info[1]), h('div.srv-st-sub', null, info[2], l.pid ? L('  (PID {0})', l.pid) : '')),
-    h('div.page-actions', null,
-      !l.running && l.state === 'stopped' ? h('button.btn.primary', { onclick: startLlama }, ic('play'), L('Iniciar')) : null,
-      l.running ? h('button.btn', { onclick: async () => { try { S.llama = await api('/api/llama/restart', {}); toast('Reiniciando...'); drawServerStatus(); } catch (e) { toast(e.message, 'err'); } } }, ic('refresh'), L('Reiniciar')) : null,
-      l.running ? h('button.btn.danger', { onclick: stopLlama }, ic('stop'), L('Parar')) : null,
-      h('button.btn', { onclick: () => navigator.clipboard.writeText(l.command).then(() => toast(L('Comando copiado'))) }, ic('copy'), L('Copiar comando'))),
-    // Indicador de rate limit NIM
-    h('div.srv-nim', { title: L('Status do rate limit NIM') }, [
-      h('span.srv-nim-status', L('Carregando...')),
-      h('div.srv-nim-progress')
-    ])
-  );
-  // Atualizar indicador NIM
-  updateNimStatus();
+    'external-loading': ['busy', L('Carregando o modelo (fora do studio)...'), L('Um llama-server iniciado fora do studio está carregando em {0}.', server.url)],
+    stopped: ['err', L('Parado'), server.config?.Model ? L('Pronto para iniciar.') : L('Escolha o modelo abaixo para poder iniciar.')],
+  };
+  const [dot, title, detail] = states[server.state] || ['', server.state, ''];
+  serverPage.status = {
+    dot, title, detail: detail + (server.pid ? L('  (PID {0})', server.pid) : ''),
+    actions: [
+      !server.running && server.state === 'stopped' && serverAction('start', L('Iniciar'), 'play', startLlama, { class: 'btn primary' }),
+      server.running && serverAction('restart', L('Reiniciar'), 'refresh', restartServer),
+      server.running && serverAction('stop', L('Parar'), 'stop', stopLlama, { class: 'btn danger' }),
+      serverAction('copy', L('Copiar comando'), 'copy', async () => {
+        try { await navigator.clipboard.writeText(server.command || ''); toast(L('Comando copiado')); }
+        catch (error) { toast(error.message, 'err'); }
+      }),
+    ].filter(Boolean),
+  };
+  if (!nimPollTimer) updateNimStatus();
 }
 
-/** Busca e exibe o status do rate limit NIM na barra de servidor */
-let nimPollTimer = null;
+async function restartServer() {
+  try { S.llama = await api('/api/llama/restart', {}); drawServerStatus(); toast(L('Reiniciando...')); }
+  catch (error) { toast(error.message, 'err'); }
+}
+
+let nimPollTimer = 0;
 async function updateNimStatus() {
+  clearTimeout(nimPollTimer);
+  if (S.view !== 'server') { nimPollTimer = 0; return; }
+  nimPollTimer = setTimeout(updateNimStatus, 15000);
   try {
     const data = await api('/api/nim-status');
     const used = data.used || 0;
-    const waitSecs = data.wait_secs || 0;
+    const wait = data.wait_secs || 0;
     const max = data.max || 40;
-    const $status = $('.srv-nim-status');
-    const $progress = $('.srv-nim-progress');
-    const pct = Math.min(100, Math.max(0, Math.round((used / max) * 100)));
-    let statusTxt;
-    if (waitSecs > 0) {
-      statusTxt = L('Rate limit ativo - aguarde {0}s', waitSecs);
-    } else if (pct >= 80) {
-      statusTxt = L('Próximo request quase no limite ({0}/{1})', used, max);
-    } else if (pct >= 50) {
-      statusTxt = L('Usando {0}/{1} requests', used, max);
-    } else {
-      statusTxt = L('Próximo request livre - {0}/{1} usados', used, max);
-    }
-    if ($status) $status.textContent = statusTxt;
-    if ($progress) $progress.style.setProperty('--nim-pct', `${pct}%`);
+    const percent = Math.min(100, Math.max(0, Math.round((used / max) * 100)));
+    const text = wait ? L('Rate limit ativo - aguarde {0}s', wait)
+      : percent >= 80 ? L('Próximo request quase no limite ({0}/{1})', used, max)
+      : percent >= 50 ? L('Usando {0}/{1} requests', used, max) : L('Próximo request livre - {0}/{1} usados', used, max);
+    serverPage.nim = { percent, text };
   } catch { /* ignora se API fora do ar */ }
-  // Poll a cada 15 segundos (um timer só: redraw da tela não duplica o loop)
-  clearTimeout(nimPollTimer);
-  nimPollTimer = setTimeout(updateNimStatus, 15000);
 }
 
 function drawServerForm() {
-  // as opções de cada modelo ficam no próprio modelo (lápis na lista acima); aqui só o que vale para todos
-  const c = S.llama.config; const f = $('#srv-form'); f.innerHTML = '';
-  const inp = (v, mono = true, extra = {}) => h('input.input' + (mono ? '.mono' : ''), { value: v ?? '', ...extra });
-  const exe = inp(c.ServerExe);
-  const host = inp(c.BindHost); const port = inp(c.Port, true, { inputmode: 'numeric' });
-  const hip = inp(c.HipDevices, true, { placeholder: L('todas') });
-  const auto = h('input', { type: 'checkbox', checked: !!c.AutoStart });
-  const row = (label, input, btn, small) => h('div.field', null, h('label', null, label), btn ? h('div.inline', null, input, btn) : input, small ? h('small', null, small) : null);
-  const browse = h('button.btn', { type: 'button', onclick: async () => {
-    const start = exe.value ? exe.value.replace(/[\\/][^\\/]*$/, '') : S.info.home;
-    const p = await pickPath({ title: L('Escolher o llama-server'), mode: 'file', start }); if (p) exe.value = p;
-  } }, L('Procurar'));
-  f.append(
-    h('div.form-sec', null, L('Servidor'), h('small', null, L('Vale para todos os modelos. Contexto, MoE, threads e argumentos ficam em cada modelo (lápis na lista de modelos).'))),
-    h('div.row', null, row(L('Host'), host), row(L('Porta'), port), row(L('Placas (HIP_VISIBLE_DEVICES)'), hip, null, L('Ex.: 0 para só a primeira'))),
-    h('label.opt', { style: { padding: '2px 0' } }, auto, h('span.check', { html: svg('check'), style: { background: auto.checked ? 'var(--accent)' : '' } }), h('span.opt-main', null, h('span.opt-title', null, L('Iniciar o servidor quando o studio abrir')))),
-    h('details.adv', null, h('summary', null, L('Avançado: usar outro llama-server')),
-      row(L('Executável'), exe, browse, L('Normalmente é escolhido em Motor, acima. Use para apontar uma build sua.'))),
-    h('div.form-foot', null, h('button.btn.primary', { type: 'button', onclick: async () => {
-      const num = (x) => Math.max(0, parseInt(x.value, 10) || 0);
-      try {
-        S.llama = await api('/api/llama/config', { config: { ServerExe: exe.value.trim().replace(/^"|"$/g, ''), BindHost: host.value.trim() || '127.0.0.1', Port: num(port) || 1235, HipDevices: hip.value.trim(), AutoStart: auto.checked } });
-        S.info.llamaUrl = S.llama.url; lastHealth = '';
-        toast(S.llama.running ? L('Salvo. Reinicie o servidor para aplicar.') : L('Configuração salva'));
-        drawServerStatus(); checkHealth(); loadEngines(false);
-      } catch (e) { toast(e.message, 'err'); }
-    } }, L('Salvar'))));
-  auto.addEventListener('change', () => { auto.nextElementSibling.style.background = auto.checked ? 'var(--accent)' : ''; });
+  if (!serverPage || !S.llama) return;
+  const config = S.llama.config || {};
+  serverPage.fields = { exe: config.ServerExe || '', host: config.BindHost || '', port: config.Port ?? '', hip: config.HipDevices || '', auto: !!config.AutoStart };
 }
 
-async function pollLog() {
-  let r; try { r = await api('/api/llama/log?since=' + logNext); } catch { return; }
-  if (!r.lines.length) { logNext = r.next; return; }
-  const pre = $('#srv-log');
-  const stick = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 40;
-  if (r.from > logNext && logNext) pre.append('[... linhas antigas descartadas]\n');
-  pre.append(r.lines.join('\n') + '\n');
-  logNext = r.next;
-  // mantém o DOM leve
-  if (pre.textContent.length > 400000) pre.textContent = pre.textContent.slice(-300000);
-  if (stick) pre.scrollTop = pre.scrollHeight;
-  $('#srv-log-count').textContent = L('{0} linhas', logNext);
+async function saveServerForm(draft) {
+  const config = {
+    ServerExe: String(draft.exe).trim().replace(/^"|"$/g, ''), BindHost: String(draft.host).trim() || '127.0.0.1',
+    Port: Math.max(0, Number.parseInt(draft.port, 10) || 0) || 1235, HipDevices: String(draft.hip).trim(), AutoStart: draft.auto,
+  };
+  try {
+    S.llama = await api('/api/llama/config', { config });
+    S.info.llamaUrl = S.llama.url; lastHealth = '';
+    toast(S.llama.running ? L('Salvo. Reinicie o servidor para aplicar.') : L('Configuração salva'));
+    drawServerStatus(); drawServerForm(); checkHealth(); loadEngines(false);
+  } catch (error) { toast(error.message, 'err'); }
+}
+
+async function pollLog(session) {
+  try {
+    const data = await api('/api/llama/log?since=' + logNext);
+    if (session !== serverSession || S.view !== 'server') return;
+    const lines = data.lines || [];
+    const skipped = data.from > logNext && logNext ? '[... linhas antigas descartadas]\n' : '';
+    logNext = data.next ?? logNext;
+    if (!lines.length) return;
+    const combined = serverPage.log + skipped + lines.join('\n') + '\n';
+    serverPage.log = combined.length > 400000 ? combined.slice(-300000) : combined;
+    serverPage.logCount = L('{0} linhas', logNext);
+  } catch { /* tenta no próximo ciclo */ }
 }
 
 /* ============================================================ tela de abertura */
