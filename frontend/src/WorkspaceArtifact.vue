@@ -1,12 +1,6 @@
 <script setup>
+import ArtifactContent from './ArtifactContent.vue';
 defineProps({ model: Object });
-
-const vArtifact = {
-  mounted(element, { value }) { element.replaceChildren(value.build()); },
-  updated(element, { value, oldValue }) {
-    if (value.key !== oldValue.key) element.replaceChildren(value.build());
-  },
-};
 </script>
 
 <template>
@@ -31,6 +25,6 @@ const vArtifact = {
       <div class="art-old">{{ model.oldVersion }}</div>
       <button class="btn sm" type="button" @click="model.latest">{{ model.latestLabel }}</button>
     </template>
-    <div v-artifact="model.content" class="art-body"></div>
+    <div class="art-body"><ArtifactContent :key="model.content.key" :content="model.content" /></div>
   </template>
 </template>

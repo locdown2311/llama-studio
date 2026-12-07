@@ -146,9 +146,7 @@ async function plugAdd(src) {
 
 /** Aviso que fica na tela enquanto algo demora (devolve a função que fecha). */
 function toastWait(msg) {
-  const t = h('div.toast', null, h('span.spin', { html: svg('refresh') }), msg);
-  $('#toasts').append(t);
-  return () => t.remove();
+  return window.StudioChat.showToast($('#toasts'), { message: msg, pending: true, icon: svg('refresh') });
 }
 
 async function plugCatalog(name) {

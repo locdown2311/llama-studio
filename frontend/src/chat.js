@@ -16,6 +16,19 @@ import ComposerNotices from './ComposerNotices.vue';
 import MessageList from './messages/MessageList.vue';
 import ToEndButton from './messages/ToEndButton.vue';
 import InternalBrowser from './InternalBrowser.vue';
+import OnboardingDialog from './OnboardingDialog.vue';
+import StudioDialog from './StudioDialog.vue';
+import LegacyContent from './LegacyContent.vue';
+import ToastList from './ToastList.vue';
+import ArtifactContent from './ArtifactContent.vue';
+import ArtifactsPage from './ArtifactsPage.vue';
+import PersonasPage from './PersonasPage.vue';
+import CalendarPage from './CalendarPage.vue';
+import SkillsPage from './SkillsPage.vue';
+import ConnectorsPage from './ConnectorsPage.vue';
+import SettingsNavigation from './SettingsNavigation.vue';
+import SettingsContent from './SettingsContent.vue';
+import PublishPage from './PublishPage.vue';
 import './chat.css';
 
 export function mountChatHeader(element, { title, ...props }) {
@@ -65,6 +78,96 @@ export function mountChatHome(element, { thinkIndex, ...props }) {
   const state = shallowReactive({ data: null, menu: null, thinkIndex });
   watch(() => state.data === null, (hidden) => { element.hidden = hidden; }, { immediate: true, flush: 'sync' });
   createApp(ChatHome, { ...props, state }).mount(element);
+  return state;
+}
+
+export function createOnboardingState() {
+  return shallowReactive({ busy: false, ready: false, status: '', error: '' });
+}
+
+export function mountOnboarding(element, props) {
+  render(h(OnboardingDialog, props), element);
+  return () => render(null, element);
+}
+
+export function mountStudioDialog(element, model) {
+  const state = shallowReactive({ closing: false, draft: model.prompt?.value ?? '' });
+  const content = model.mountContent ? document.createElement('div') : model.body;
+  if (model.mountContent) content.className = 'tw:contents';
+  const dispose = model.mountContent?.(content, model.close);
+  render(h(StudioDialog, { model: { ...model, custom: !!model.mountContent }, state },
+    content ? { default: () => h(LegacyContent, { nodes: content }) } : undefined), element);
+  return { state, unmount() { dispose?.(); render(null, element); } };
+}
+
+let toastId = 0;
+let notifications;
+export function showToast(element, item, duration) {
+  if (!notifications) {
+    notifications = reactive([]);
+    createApp(ToastList, { notifications }).mount(element);
+  }
+  const id = ++toastId;
+  const dismiss = () => {
+    const index = notifications.findIndex((toast) => toast.id === id);
+    if (index !== -1) notifications.splice(index, 1);
+  };
+  notifications.push({ id, ...item });
+  if (duration) setTimeout(dismiss, duration);
+  return dismiss;
+}
+
+export function mountArtifactContent(element, content) {
+  render(h(ArtifactContent, { content }), element);
+  return () => render(null, element);
+}
+
+export function mountArtifactsPage(element, props) {
+  const state = shallowReactive({ items: [], loading: false, error: '' });
+  createApp(ArtifactsPage, { ...props, state }).mount(element);
+  return state;
+}
+
+export function mountPersonasPage(element, props) {
+  const state = shallowReactive({ items: [], defaultId: null });
+  createApp(PersonasPage, { ...props, state }).mount(element);
+  return state;
+}
+
+export function mountCalendarPage(element, props) {
+  const state = shallowReactive({ month: '', days: [], loading: false, error: '' });
+  createApp(CalendarPage, { ...props, state }).mount(element);
+  return state;
+}
+
+export function mountSkillsPage(element, props) {
+  const state = shallowReactive({ items: [], dirs: [], loading: false });
+  createApp(SkillsPage, { ...props, state }).mount(element);
+  return state;
+}
+
+export function mountConnectorsPage(element, props) {
+  const state = shallowReactive({ items: [], memory: '' });
+  createApp(ConnectorsPage, { ...props, state }).mount(element);
+  return state;
+}
+
+export function mountSettingsNavigation(element, props) {
+  const state = shallowReactive({ groups: [], active: '', query: '' });
+  createApp(SettingsNavigation, { ...props, state }).mount(element);
+  return state;
+}
+
+export function renderSettingsContent(element, page) {
+  render(h(SettingsContent, { page }), element);
+}
+
+export function mountPublishPage(element, props) {
+  const state = shallowReactive({
+    provider: 'github', tokens: {}, busy: false, path: '', analyzedPath: '', analysis: null, choices: [], steps: null,
+    repoName: '', description: '', private: true, lfs: false, result: null,
+  });
+  createApp(PublishPage, { ...props, state }).mount(element);
   return state;
 }
 
@@ -126,7 +229,10 @@ export function mountInternalBrowser(element, { mode, ...props }) {
 }
 
 export function mountNavigation(element, { initialMore, ...props }) {
-  const state = shallowReactive({ active: 'chat', more: initialMore, badges: reactive({}), videos: false, compact: false, query: '', rows: [], version: null });
+  const state = shallowReactive({
+    active: 'chat', more: initialMore, badges: reactive({}), videos: false, compact: false, query: '', rows: [],
+    version: null, gettingStarted: null,
+  });
   createApp(SideNavigation, { ...props, state }).mount(element);
   return state;
 }

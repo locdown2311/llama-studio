@@ -311,31 +311,49 @@ S.calMonth = (() => { const d = new Date(); return new Date(d.getFullYear(), d.g
 const isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 async function calData() { return nbLoad(CAL_KEY); }
 async function calSave() { await nbSave(CAL_KEY); if (S.view === 'calendar') renderCalendar(); }
+let calendarPage;
+let calendarLoad = 0;
 async function renderCalendar() {
-  const box = $('#cal'); const acts = $('#cal-actions'); if (!box) return;
-  const nb = await calData();
-  const mo = S.calMonth;
-  acts.innerHTML = '';
-  acts.append(
-    h('button.btn', { onclick: () => { S.calMonth = new Date(mo.getFullYear(), mo.getMonth() - 1, 1); renderCalendar(); } }, '‹'),
-    h('b.cal-month', null, ((t) => t[0].toUpperCase() + t.slice(1))(mo.toLocaleDateString(LOCALE, { month: 'long', year: 'numeric' }))),
-    h('button.btn', { onclick: () => { S.calMonth = new Date(mo.getFullYear(), mo.getMonth() + 1, 1); renderCalendar(); } }, '›'),
-    h('button.btn', { onclick: (e) => calSuggest(e.currentTarget) }, ic('sparkles'), L('Sugerir temas')));
-  box.innerHTML = '';
-  const grid = h('div.cal-grid');
-  for (const d of [L('Dom'), L('Seg'), L('Ter'), L('Qua'), L('Qui'), L('Sex'), L('Sáb')]) grid.append(h('div.cal-dow', null, d));
-  const start = new Date(mo.getFullYear(), mo.getMonth(), 1 - mo.getDay());
-  const today = isoDay(new Date());
-  for (let i = 0; i < 42; i++) {
-    const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
-    if (i >= 35 && d.getMonth() !== mo.getMonth()) break;
-    const key = isoDay(d);
-    const posts = nb.cards.filter((p) => p.date === key);
-    grid.append(h('div.cal-day' + (d.getMonth() !== mo.getMonth() ? '.out' : '') + (key === today ? '.today' : ''), { onclick: (e) => { if (e.target === e.currentTarget || e.target.classList.contains('cal-n')) editPost(null, key); } },
-      h('span.cal-n', null, String(d.getDate())),
-      posts.map((p) => h('button.cal-post.st-' + (p.status || 'ideia'), { title: p.caption || p.title, onclick: () => editPost(p) }, p.good ? '★ ' : '', p.title))));
-  }
-  box.append(grid, h('div.cal-legend', null, CAL_ST.map(([v, l]) => h('span.cal-post.st-' + v, null, l)), h('span.muted', null, L('Clique num dia para criar um post.'))));
+  const host = $('#calendar-page');
+  if (!host) return;
+  calendarPage ||= window.StudioChat.mountCalendarPage(host, {
+    labels: {
+      title: L('Calendário'), lead: L('Posts planejados por dia. Cada post pode ter a própria conversa com o modelo.'),
+      previous: L('Mês anterior'), next: L('Próximo mês'), suggest: L('Sugerir temas'),
+      week: [L('Dom'), L('Seg'), L('Ter'), L('Qua'), L('Qui'), L('Sex'), L('Sáb')],
+      statuses: CAL_ST, hint: L('Clique num dia para criar um post.'),
+    },
+    icons: { suggest: svg('sparkles') },
+    actions: {
+      move: (direction) => {
+        const month = S.calMonth;
+        S.calMonth = new Date(month.getFullYear(), month.getMonth() + direction, 1);
+        renderCalendar();
+      },
+      edit: editPost, suggest: calSuggest,
+    },
+  });
+  const request = ++calendarLoad;
+  const month = S.calMonth;
+  Object.assign(calendarPage, { loading: true, error: '' });
+  try {
+    const nb = await calData();
+    if (request !== calendarLoad) return;
+    const name = month.toLocaleDateString(LOCALE, { month: 'long', year: 'numeric' });
+    const start = new Date(month.getFullYear(), month.getMonth(), 1 - month.getDay());
+    const today = isoDay(new Date());
+    const days = [];
+    for (let i = 0; i < 42; i++) {
+      const day = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
+      const outside = day.getMonth() !== month.getMonth();
+      if (i >= 35 && outside) break;
+      const key = isoDay(day);
+      days.push({ key, outside, today: key === today, number: day.getDate(),
+        label: day.toLocaleDateString(LOCALE, { dateStyle: 'long' }), posts: nb.cards.filter((post) => post.date === key) });
+    }
+    Object.assign(calendarPage, { month: name[0].toUpperCase() + name.slice(1), days });
+  } catch (error) { if (request === calendarLoad) calendarPage.error = error.message; }
+  finally { if (request === calendarLoad) calendarPage.loading = false; }
 }
 async function editPost(p, date) {
   const nb = await calData();
@@ -382,13 +400,12 @@ async function writePost(p) {
   const refs = p.image ? [{ name: basename(p.image), path: p.image, dir: false }] : [];
   await submit(c, { content: text, parts: [{ t: 'text', v: text }, ...refs.map((r) => ({ t: 'pill', kind: 'file', ...r }))], refs });
 }
-async function calSuggest(btn) {
+async function calSuggest() {
   const nb = await calData();
   const today = new Date(); const days = [];
   for (let i = 0; i < 21 && days.length < 7; i++) { const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() + i); const k = isoDay(d); if (!nb.cards.some((p) => p.date === k)) days.push(k); }
   if (!days.length) { toast(L('As próximas três semanas já têm posts.')); return; }
   const recent = nb.cards.slice(-30).map((p) => `- ${p.date} ${p.good ? '★ ' : ''}${p.title}`).join('\n') || L('(nenhum ainda)');
-  btn.disabled = true;
   try {
     const out = await sideAsk(null, L('Você sugere temas de posts para o Instagram do usuário. Mantenha o assunto e o tom dos posts anteriores (os com ★ foram bem), sem repetir temas. Responda uma linha por dia, no formato AAAA-MM-DD | tema curto. Nada além disso.'),
       L('Posts anteriores:\n{0}\n\nDias sem post: {1}', recent, days.join(', ')), { maxTokens: 220, temperature: 0.7 });
@@ -399,7 +416,6 @@ async function calSuggest(btn) {
     }
     await calSave(); toast(n ? L('{0} temas sugeridos', n) : L('O modelo não sugeriu nada utilizável.'));
   } catch (e) { toast(L('Não consegui sugerir: ') + e.message, 'err'); }
-  btn.disabled = false;
 }
 
 function drawBins() {

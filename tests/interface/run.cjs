@@ -19,6 +19,11 @@ function testBackend() {
     gitActions: [],
     attachments: [],
     savedSkills: [],
+    setupCatalogError: '',
+    skills: [],
+    connectors: [],
+    artifacts: [],
+    publication: [],
     workspaceDirectories: null,
     notebookCards: [],
     browserCloses: 0,
@@ -27,7 +32,9 @@ function testBackend() {
       switch (path) {
         case '/api/state': return { workspace: 'C:/teste', conversationWorkspaces: 'C:/teste/cadernos', version: 'teste', lang: 'pt', apis: [] };
         case '/api/llama': return { state: ready ? 'ready' : 'stopped', config: {} };
-        case '/api/engines': return { suggest: 'cpu', currentExists: engineActive, installed: installed ? [engine] : [], jobs: installed ? [engineJob] : [], available: query.has('check') ? [{ id: 'cpu' }] : [] };
+        case '/api/engines':
+          if (query.has('check') && this.setupCatalogError) return { error: this.setupCatalogError };
+          return { suggest: 'cpu', currentExists: engineActive, installed: installed ? [engine] : [], jobs: installed ? [engineJob] : [], available: query.has('check') ? [{ id: 'cpu' }] : [] };
         case '/api/engines/install': installed = true; return [engineJob];
         case '/api/engines/use': engineActive = true; return {};
         case '/api/hf/files': return { files: [{ quant: 'Q4_K_M', name: 'Modelo de teste', parts: ['modelo.gguf'], size: 10 }] };
@@ -35,9 +42,12 @@ function testBackend() {
         case '/api/hf/downloads': return { jobs: downloaded ? [modelJob] : [] };
         case '/api/models': return { models: downloaded ? [model] : [], active: ready ? model.id : '' };
         case '/api/models/activate': ready = true; return { state: 'ready', config: {} };
-        case '/api/skills': return { skills: [] };
+        case '/api/skills': return { skills: this.skills };
         case '/api/skills/save': this.savedSkills.push(request); return { id: request.name };
-        case '/api/mcp': return { servers: [] };
+        case '/api/mcp': return { servers: this.connectors };
+        case '/api/mcp/hide':
+          this.connectors.find((server) => server.name === request.name).hidden = request.hidden;
+          return { servers: this.connectors };
         case '/api/context': return { text: '' };
         case '/api/tools': return { tools: [], meta: {}, catalog: '' };
         case '/api/backup': return { settings: { folder: '', everyHours: 0, keep: 10 }, detected: [], backups: [] };
@@ -45,6 +55,22 @@ function testBackend() {
         case '/api/limit-status': return { limited: true, max: 40, used: 12 };
         case '/api/ws/list': return { items: this.workspaceDirectories?.[query.get('path')] ?? [{ name: 'relatorio.md', rel: 'relatorio.md', path: 'C:/teste/relatorio.md', size: 12 }] };
         case '/api/notebook': return { cards: this.notebookCards, migrated: true };
+        case '/api/artifacts': return { artifacts: this.artifacts };
+        case '/api/artifacts/rename':
+          this.artifacts.find(({ id }) => id === request.id).title = request.title;
+          return { ok: true };
+        case '/api/publicar/analisar':
+          this.publication.push({ step: 'analyze', ...request });
+          return { nome: 'projeto-teste', arquivos: 2, tamanho: 2048, grandes: [], tem_git: false };
+        case '/api/publicar/preparar':
+          this.publication.push({ step: 'prepare', ...request });
+          return { ok: true };
+        case '/api/publicar/criar-repo':
+          this.publication.push({ step: 'create', ...request });
+          return { url: 'https://gitlab.com/teste/projeto', clone_url: 'https://gitlab.com/teste/projeto.git' };
+        case '/api/publicar/enviar':
+          this.publication.push({ step: 'push', ...request });
+          return { ok: true };
         case '/api/artifacts/get': {
           const v = Number(query.get('v')) || 2;
           return { v, content: `Conteúdo da versão ${v}`, meta: { id: query.get('id'), kind: 'markdown', title: 'Artefato da conversa', v: 2, versions: [{ v: 1 }, { v: 2 }] } };
@@ -98,6 +124,7 @@ async function run() {
     const errors = [];
     const setupTrace = [];
     let pendingReply;
+    let pendingSetupCatalog;
     let skillReply;
     page.on('pageerror', (error) => errors.push(error.stack || error.message));
     await page.route('http://studio.test/**', async (route) => {
@@ -126,7 +153,10 @@ async function run() {
       }
       if (pathname === '/props') return route.fulfill({ json: { model_alias: 'Modelo de teste', n_ctx: 32768 } });
       if (pathname.startsWith('/api/')) {
-        const hasJson = ['/api/ws/git/action', '/api/ws/import-file', '/api/skills/save'].includes(pathname);
+        if (pathname === '/api/engines' && searchParams.has('check') && pendingSetupCatalog) await pendingSetupCatalog;
+        const hasJson = pathname.startsWith('/api/publicar/') || [
+          '/api/ws/git/action', '/api/ws/import-file', '/api/skills/save', '/api/mcp/hide', '/api/artifacts/rename',
+        ].includes(pathname);
         const response = backend.response(pathname, searchParams, hasJson ? route.request().postDataJSON() : undefined);
         if (/\/(llama|engines|models|hf)/.test(pathname)) setupTrace.push([pathname, response]);
         return route.fulfill({ json: response });
@@ -141,11 +171,24 @@ async function run() {
     await page.locator('#chat-header[data-v-app]').waitFor();
     await page.locator('#composer[data-v-app]').waitFor();
     const dialog = page.getByRole('dialog');
+    await dialog.getByRole('button', { name: 'Português' }).waitFor();
+    assert.equal(await dialog.getByRole('button', { name: 'Português' }).getAttribute('aria-pressed'), 'true');
+    const manualSetup = dialog.getByText('Configurar manualmente', { exact: true });
+    await manualSetup.tap();
+    await dialog.getByRole('button', { name: 'Abrir motores e modelos' }).waitFor();
+    await manualSetup.tap();
     await dialog.getByRole('button', { name: 'Fechar', exact: true }).focus();
     await page.keyboard.press('Shift+Tab');
     assert(await page.evaluate(() => !!document.activeElement.closest('[role=dialog]')));
     await dialog.getByRole('button', { name: 'Configurar depois' }).tap();
     await dialog.waitFor({ state: 'hidden' });
+
+    await page.locator('#side-btn').tap();
+    const initialGuide = page.getByRole('region', { name: 'Primeiros passos' });
+    await initialGuide.getByRole('button', { name: /^Primeiros passos/ }).tap();
+    await initialGuide.getByRole('button', { name: /^Escolher a pasta de trabalho/ }).tap();
+    await page.locator('#pop-ws-home.open').waitFor();
+    await page.evaluate(() => closePops());
 
     const homeLength = page.locator('#home-extras').getByRole('slider', { name: 'Tamanho do raciocínio' });
     const modelLength = page.locator('#pop-model').getByRole('slider', { name: 'Tamanho do raciocínio' });
@@ -228,10 +271,34 @@ async function run() {
     await page.locator('#send').tap();
     assert.equal(await editor.innerText(), 'Olá, teste de primeiro envio');
     assert.equal(backend.requests, 0);
-    await page.getByRole('button', { name: 'Configurar modelo' }).tap();
-    await dialog.getByRole('button', { name: 'Preparar o chat' }).tap();
+    const configureModel = page.getByRole('button', { name: 'Configurar modelo' });
+    const prepare = dialog.getByRole('button', { name: 'Preparar o chat' });
+    backend.setupCatalogError = 'Falha simulada ao consultar motores.';
+    let releaseSetupCatalog;
+    pendingSetupCatalog = new Promise((resolve) => { releaseSetupCatalog = resolve; });
+    try {
+      await configureModel.tap();
+      await prepare.tap();
+      await dialog.getByRole('status').getByText('Preparando o motor…').waitFor();
+      assert(await prepare.isDisabled());
+      await dialog.getByRole('button', { name: 'Configurar depois' }).tap();
+      await dialog.waitFor({ state: 'hidden' });
+      assert.equal(await editor.innerText(), 'Olá, teste de primeiro envio');
+      await configureModel.tap();
+      await dialog.getByRole('status').getByText('Preparando o motor…').waitFor();
+      assert(await prepare.isDisabled());
+    } finally {
+      releaseSetupCatalog();
+      pendingSetupCatalog = null;
+    }
+    const retrySetup = dialog.getByRole('button', { name: 'Tentar novamente', exact: true });
+    await retrySetup.waitFor();
+    await dialog.getByText('Detalhes do erro', { exact: true }).tap();
+    await dialog.getByText(backend.setupCatalogError, { exact: true }).waitFor();
+    backend.setupCatalogError = '';
+    await retrySetup.tap();
     await dialog.getByText('Modelo pronto para conversar.').waitFor().catch(async (error) => {
-      const details = await page.evaluate(() => ({ status: setupStatus, error: setupError, health: S.health.status, model: S.model }));
+      const details = await page.evaluate(() => ({ setup: { ...localSetup }, health: S.health.status, model: S.model }));
       throw new Error(`Configuração inicial falhou: ${JSON.stringify({ ...details, trace: setupTrace.slice(-20), errors })}`, { cause: error });
     });
     await dialog.getByRole('button', { name: 'Abrir chat' }).tap();
@@ -260,8 +327,20 @@ async function run() {
     assert.equal(await page.evaluate(() => document.activeElement.id), 'side-collapse');
     await page.keyboard.press('Shift+Tab');
     assert(await page.evaluate(() => !!document.activeElement.closest('#side')));
+    const guide = page.getByRole('region', { name: 'Primeiros passos' });
+    const guideToggle = guide.getByRole('button', { name: /^Primeiros passos/ });
+    await guideToggle.tap();
+    assert.equal(await guideToggle.getAttribute('aria-expanded'), 'true');
+    const readyModel = guide.getByRole('button', { name: /Escolher um modelo.*Concluído/ });
+    await readyModel.focus();
+    await page.evaluate(() => drawGettingStarted());
+    assert(await readyModel.evaluate((button) => document.activeElement === button));
+    await guide.getByRole('button', { name: 'Dispensar', exact: true }).tap();
+    await guide.waitFor({ state: 'hidden' });
+    assert(await page.evaluate(() => store.get('gsHide') && document.activeElement.dataset.view === 'settings'));
     await page.keyboard.press('Escape');
     assert.equal(await page.evaluate(() => document.activeElement.id), 'side-btn');
+    console.log('Primeiros passos e configuração inicial em Vue: foco, progresso, reabertura, erro e nova tentativa: ok.');
 
     for (const width of [320, 390, 640]) {
       await page.setViewportSize({ width, height: 520 });
@@ -1351,8 +1430,78 @@ async function run() {
     await artifact.getByText('Conteúdo da versão 2', { exact: true }).waitFor();
     assert.equal(await workspaceVue.getByRole('tab', { name: 'Artefato', exact: true }).getAttribute('aria-selected'), 'true');
     await page.evaluate(() => { delete window.testNavRow; });
-    assert.deepEqual(errors, []);
     console.log('Navegação, busca, árvore, prévia, caderno e versões de artefatos reativos no celular: ok.');
+
+    backend.artifacts = [{ id: 'art-list', title: 'Relatório para revisão', kind: 'markdown', v: 2 }];
+    await page.evaluate(() => setView('artifacts'));
+    const gallery = page.locator('#view-artifacts .page[data-v-app]');
+    await gallery.getByRole('button', { name: /Relatório para revisão/ }).waitFor();
+    await gallery.getByRole('searchbox', { name: 'Buscar artefatos' }).fill('inexistente');
+    await gallery.getByText('Nada com esse nome.').waitFor();
+    await gallery.getByRole('searchbox', { name: 'Buscar artefatos' }).fill('');
+    await gallery.getByRole('button', { name: 'Renomear', exact: true }).tap();
+    const rename = dialog.getByRole('textbox', { name: 'Novo nome' });
+    await rename.fill('Relatório revisado');
+    await rename.press('Enter');
+    await gallery.getByRole('button', { name: /Relatório revisado/ }).waitFor();
+    assert.equal(backend.artifacts[0].title, 'Relatório revisado');
+
+    await page.evaluate(() => setView('personas'));
+    await page.locator('#persona-page[data-v-app]').getByRole('button', { name: 'Nova personalidade' }).waitFor();
+    backend.skills = [{ id: 'skill-vue', name: 'Revisar dados', description: 'Exemplo', editable: true, files: [] }];
+    await page.evaluate(() => setView('skills'));
+    const skill = page.locator('#skills-page[data-v-app]').getByRole('checkbox', { name: 'Ativar Revisar dados no chat' });
+    await skill.locator('..').tap();
+    assert(await page.evaluate(() => S.sel.skills.includes('skill-vue')));
+    await skill.locator('..').tap();
+    assert(await page.evaluate(() => !S.sel.skills.includes('skill-vue')));
+
+    backend.connectors = [{ name: 'Teste Vue', status: 'connected', kind: 'stdio', config: { command: 'teste' },
+      tools: [{ name: 'listar' }, { name: 'validar' }], hidden: [] }];
+    await page.evaluate(() => setView('mcp'));
+    const connectors = page.locator('#connectors-page[data-v-app]');
+    await connectors.getByText('Ferramentas (2)', { exact: true }).tap();
+    const toolSearch = connectors.getByRole('searchbox', { name: /Filtrar/ });
+    await toolSearch.fill('validar');
+    await connectors.getByRole('checkbox', { name: 'validar', exact: true }).locator('../..').tap();
+    await page.waitForFunction(() => S.mcp[0].hidden.includes('validar'));
+    assert(await toolSearch.evaluate((element) => element.closest('details').open));
+
+    await page.evaluate(() => setView('calendar'));
+    const calendar = page.locator('#calendar-page[data-v-app]');
+    await calendar.locator('.cal-n').first().waitFor();
+    const currentMonth = await calendar.locator('.cal-month').textContent();
+    await calendar.getByRole('button', { name: 'Próximo mês' }).tap();
+    await calendar.locator('.cal-month').filter({ hasNotText: currentMonth }).waitFor();
+    await calendar.locator('.cal-n').first().tap();
+    await dialog.getByRole('button', { name: 'Cancelar', exact: true }).tap();
+    await dialog.waitFor({ state: 'hidden' });
+    await page.evaluate(() => openSettings('model'));
+    const settingsSearch = page.locator('#set-nav[data-v-app]').getByRole('searchbox', { name: 'Buscar nas configurações' });
+    await settingsSearch.fill('Prompt de sistema');
+    await page.locator('#settings-form .set-hit').filter({ hasText: 'Prompt de sistema' }).waitFor();
+    assert(await settingsSearch.evaluate((element) => element === document.activeElement));
+    await settingsSearch.press('Enter');
+    await page.locator('#set-model .field.flash').getByText('Prompt de sistema', { exact: true }).waitFor();
+
+    await page.evaluate(() => setView('publicar'));
+    const publish = page.locator('#view-publicar .page[data-v-app]');
+    await publish.getByRole('combobox', { name: 'Publicar em', exact: true }).selectOption('gitlab');
+    const publishPath = publish.getByRole('textbox', { name: 'Caminho da pasta', exact: true });
+    await publishPath.fill('C:/projeto-teste');
+    await publish.getByRole('button', { name: 'Analisar', exact: true }).tap();
+    const publishButton = publish.getByRole('button', { name: 'Publicar no GitLab', exact: true });
+    await publishButton.waitFor();
+    await publishPath.fill('C:/outro');
+    assert(await publishButton.isDisabled());
+    await publishPath.fill('C:/projeto-teste');
+    await publishButton.tap();
+    await publish.getByRole('link', { name: 'https://gitlab.com/teste/projeto' }).waitFor();
+    assert.deepEqual(backend.publication.map(({ step }) => step), ['analyze', 'prepare', 'create', 'push']);
+    assert.equal(backend.publication[2].provedor, 'gitlab');
+    assert.equal(backend.publication[2].privado, true);
+    assert.deepEqual(errors, []);
+    console.log('Artefatos, Personalidades, Habilidades, Conectores, Agenda, busca de Configurações e Publicação em Vue: ok.');
   } finally { await browser.close(); }
 }
 

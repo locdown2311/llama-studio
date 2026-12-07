@@ -6,44 +6,31 @@ async function loadSkills() {
   try { S.skills = (await api('/api/skills')).skills; } catch { S.skills = []; }
   S.sel.skills = S.sel.skills.filter((id) => S.skills.some((s) => s.id === id));
   updatePickers();
+  drawSkillsPage();
 }
 
+let skillsPage;
 async function renderSkillsPage() {
-  await loadSkills();
-  const grid = $('#skill-grid'); grid.innerHTML = '';
-  if (!S.skills.length) grid.append(h('div.empty-card', null, L('Nenhuma habilidade ainda. Crie uma ou importe um pacote acima.')));
-  for (const s of S.skills) {
-    const active = S.sel.skills.includes(s.id);
-    grid.append(h('div.skill' + (active ? '.on' : ''), null,
-      h('div.skill-top', null, h('div.skill-ico', { html: svg('sparkles') }), h('div.skill-name', { title: s.name }, s.name), !s.editable ? h('span.tag', { title: s.source }, L('externa')) : null,
-        h('label.switch', { title: active ? L('Ativa no chat') : L('Ativar no chat') }, (() => {
-          const i = h('input', { type: 'checkbox', checked: active });
-          i.addEventListener('change', () => { S.sel.skills = i.checked ? [...new Set([...S.sel.skills, s.id])] : S.sel.skills.filter((x) => x !== s.id); saveSel(); updatePickers(); renderSkillsPage(); });
-          return i;
-        })(), h('span'))),
-      h('div.skill-desc', null, s.description || L('Sem descrição.')),
-      s.triggers?.length ? h('div.skill-trig.small.muted', { title: L('Sinais que indicam a skill') }, ic('signpost'), s.triggers.join(', ')) : null,
-      s.tools?.length ? h('div.skill-trig.small', { title: L('Ferramentas que a skill traz (tools.json)') }, ic('wrench'), s.tools.map((t) => t.name).join(', ')) : null,
-      s.tools_error ? h('div.skill-trig.small.err', null, ic('alert'), s.tools_error) : null,
-      h('div.skill-foot', null,
-        h('span', null, s.files.length ? `${s.files.length} ${s.files.length === 1 ? L('arquivo extra') : L('arquivos extras')}` : L('só SKILL.md')),
-        h('span.spacer'),
-        h('button.icon-btn.sm', { title: L('Abrir pasta'), 'aria-label': L('Abrir pasta'), html: svg('external'), onclick: () => api('/api/skills/open', { id: s.id }) }),
-        s.editable ? h('button.icon-btn.sm', { title: L('Editar'), 'aria-label': L('Editar'), html: svg('edit'), onclick: () => editSkill(s.id) }) : null,
-        s.editable ? h('button.icon-btn.sm', { title: L('Remover'), 'aria-label': L('Remover'), html: svg('trash'), onclick: async () => {
-          if (!(await confirmBox(L('Remover a habilidade "{0}"? A pasta dela será apagada.', s.name), L('Remover'), true))) return;
-          try { await api('/api/skills/delete', { id: s.id }); toast(L('Habilidade removida')); renderSkillsPage(); } catch (e) { toast(e.message, 'err'); }
-        } }) : null)));
-  }
-  const ed = $('#extra-dirs'); ed.innerHTML = '';
-  for (const d of S.info.extraSkillsDirs || []) {
-    ed.append(h('div.dirrow', null, ic('folder'), h('span', { title: d }, d), h('button.icon-btn.sm', { title: L('Remover'), 'aria-label': L('Remover'), html: svg('x'), onclick: async () => {
-      S.info.extraSkillsDirs = S.info.extraSkillsDirs.filter((x) => x !== d);
-      await api('/api/config', { extraSkillsDirs: S.info.extraSkillsDirs }); renderSkillsPage();
-    } })));
-  }
+  setupSkillsPage();
+  skillsPage.loading = true;
+  try { await loadSkills(); }
+  finally { skillsPage.loading = false; }
 }
 
+function drawSkillsPage() {
+  if (!skillsPage) return;
+  skillsPage.dirs = S.info.extraSkillsDirs || [];
+  skillsPage.items = S.skills.map((skill) => {
+    const notes = [
+      skill.triggers?.length && { id: 'triggers', title: L('Sinais que indicam a skill'), class: 'muted', icon: svg('signpost'), text: skill.triggers.join(', ') },
+      skill.tools?.length && { id: 'tools', title: L('Ferramentas que a skill traz (tools.json)'), icon: svg('wrench'), text: skill.tools.map((tool) => tool.name).join(', ') },
+      skill.tools_error && { id: 'error', class: 'err', icon: svg('alert'), text: skill.tools_error },
+    ].filter(Boolean);
+    const count = skill.files?.length || 0;
+    return { ...skill, notes, active: S.sel.skills.includes(skill.id),
+      files: count ? L(count === 1 ? '{0} arquivo extra' : '{0} arquivos extras', count) : L('só SKILL.md') };
+  });
+}
 async function editSkill(id, prefill) {
   // id muda depois do primeiro "Salvar e testar" de uma skill nova
   let data = { name: '', description: '', body: '', ...(prefill || {}) };
@@ -305,45 +292,75 @@ async function importSkillPath(p) {
 }
 
 function setupSkillsPage() {
-  $('#skill-new').append(ic('plus'), L('Nova skill'));
-  $('#skill-new').addEventListener('click', () => editSkill(null));
-  $('#skill-open-dir').append(ic('external'), L('Abrir pasta'));
-  $('#skill-open-dir').addEventListener('click', () => api('/api/skills/open', {}));
-  $('.iz-icon').innerHTML = svg('download');
-  $('#skill-import-path').addEventListener('click', async () => {
-    const p = await pickPath({ title: L('Importar habilidade: escolha uma pasta, .zip ou .md'), mode: 'any', start: S.info.home });
-    if (p) importSkillPath(p);
+  if (skillsPage) return;
+  skillsPage = window.StudioChat.mountSkillsPage($('#skills-page'), {
+    labels: {
+      title: L('Habilidades'), lead: L('Instruções que o modelo segue quando você as ativa. Cada habilidade é uma pasta com um SKILL.md.'),
+      open: L('Abrir pasta'), create: L('Nova skill'), import: L('Importar habilidades'),
+      drop: L('Arraste um .zip, um .skill, um SKILL.md ou uma pasta para cá.'), choose: L('Escolher no computador'),
+      upload: L('Enviar arquivo'), loading: L('Carregando...'), empty: L('Nenhuma habilidade ainda. Crie uma ou importe um pacote acima.'),
+      external: L('externa'), active: L('Ativa no chat'), activate: L('Ativar no chat'),
+      activateItem: (name) => L('Ativar {0} no chat', name), noDescription: L('Sem descrição.'), edit: L('Editar'), remove: L('Remover'),
+      dirs: L('Outras pastas de habilidades'), dirsHelp: L('Use habilidades que já estão em outro lugar, como ~/.claude/skills, sem copiá-las.'),
+      addDir: L('Adicionar pasta'),
+    },
+    icons: { external: svg('external'), add: svg('plus'), download: svg('download'), skill: svg('sparkles'),
+      edit: svg('edit'), remove: svg('trash'), close: svg('x'), folder: svg('folder') },
+    actions: {
+      edit: editSkill, upload: importSkillFiles, drop: dropSkills,
+      open: (id) => api('/api/skills/open', id ? { id } : {}).catch((error) => toast(error.message, 'err')),
+      async chooseImport() {
+        const path = await pickPath({ title: L('Importar habilidade: escolha uma pasta, .zip ou .md'), mode: 'any', start: S.info.home });
+        if (path) importSkillPath(path);
+      },
+      toggle(id, selected) {
+        S.sel.skills = selected ? [...new Set([...S.sel.skills, id])] : S.sel.skills.filter((x) => x !== id);
+        saveSel();
+        updatePickers();
+        drawSkillsPage();
+      },
+      async remove(item) {
+        if (!(await confirmBox(L('Remover a habilidade "{0}"? A pasta dela será apagada.', item.name), L('Remover'), true))) return;
+        try { await api('/api/skills/delete', { id: item.id }); toast(L('Habilidade removida')); await renderSkillsPage(); }
+        catch (error) { toast(error.message, 'err'); }
+      },
+      async addDir() {
+        const path = await pickPath({ title: L('Pasta com habilidades'), mode: 'dir', start: S.info.home });
+        if (path) await setExtraSkillDirs([...new Set([...(S.info.extraSkillsDirs || []), path])]);
+      },
+      removeDir: (path) => setExtraSkillDirs((S.info.extraSkillsDirs || []).filter((value) => value !== path)),
+    },
   });
-  $('#skill-zip').addEventListener('change', (e) => { importSkillFiles([...e.target.files]); e.target.value = ''; });
-  $('#extra-add').addEventListener('click', async () => {
-    const p = await pickPath({ title: L('Pasta com habilidades'), mode: 'dir', start: S.info.home });
-    if (!p) return;
-    S.info.extraSkillsDirs = [...new Set([...(S.info.extraSkillsDirs || []), p])];
-    await api('/api/config', { extraSkillsDirs: S.info.extraSkillsDirs });
-    renderSkillsPage();
-  });
-  const dz = $('#skill-drop');
-  dz.addEventListener('dragover', (e) => { e.preventDefault(); dz.classList.add('over'); });
-  dz.addEventListener('dragleave', () => dz.classList.remove('over'));
-  dz.addEventListener('drop', async (e) => {
-    e.preventDefault(); dz.classList.remove('over');
-    const items = [...e.dataTransfer.items].filter((i) => i.kind === 'file');
-    const files = [];
-    for (const it of items) {
-      const entry = it.webkitGetAsEntry?.();
-      const f = it.getAsFile();
-      if (entry?.isDirectory) {
-        toast(L('Localizando a pasta {0}...', f.name));
-        const r = await api('/api/locate', { name: f.name, isDir: true });
-        if (r.matches.length === 1) await importSkillPath(r.matches[0].path);
-        else {
-          const p = await pickPath({ title: r.matches.length ? L('Várias pastas "{0}": escolha qual importar', f.name) : L('Não achei "{0}": escolha a pasta', f.name), mode: 'dir', start: r.matches[0] ? r.matches[0].path : S.info.home });
-          if (p) await importSkillPath(p);
-        }
-      } else if (f) files.push(f);
-    }
-    if (files.length) importSkillFiles(files);
-  });
+  drawSkillsPage();
+}
+
+async function setExtraSkillDirs(paths) {
+  try {
+    await api('/api/config', { extraSkillsDirs: paths });
+    S.info.extraSkillsDirs = paths;
+    await renderSkillsPage();
+  } catch (error) { toast(error.message, 'err'); }
+}
+
+async function dropSkills(dataTransfer) {
+  const items = [...dataTransfer.items].filter((item) => item.kind === 'file')
+    .map((item) => ({ entry: item.webkitGetAsEntry?.(), file: item.getAsFile() }));
+  const files = [];
+  for (const { entry, file } of items) {
+    if (entry?.isDirectory) {
+      const name = entry.name;
+      try {
+        toast(L('Localizando a pasta {0}...', name));
+        const { matches } = await api('/api/locate', { name, isDir: true });
+        const path = matches.length === 1 ? matches[0].path : await pickPath({
+          title: matches.length ? L('Várias pastas "{0}": escolha qual importar', name) : L('Não achei "{0}": escolha a pasta', name),
+          mode: 'dir', start: matches[0]?.path || S.info.home,
+        });
+        if (path) await importSkillPath(path);
+      } catch (error) { toast(error.message, 'err'); }
+    } else if (file) files.push(file);
+  }
+  if (files.length) importSkillFiles(files);
 }
 
 /* ============================================================ MCP */
@@ -395,100 +412,92 @@ function cmdLine(c) {
   return [c.command, ...(c.args || [])].map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ');
 }
 
+let connectorsPage;
+
 function drawMcpList() {
-  const list = $('#mcp-list'); list.innerHTML = '';
-  if (!S.mcp.length) { list.append(h('div.empty-card', null, L('Nenhum conector ainda. Escolha um da lista acima ou adicione o seu.'))); return; }
-  const local = S.mcp.filter((s) => s.mem);
-  if (local.length) list.append(h('div.srv-memsum', null, ic('cpu'), L('Conectores locais rodando: {0}, usando {1} de RAM no total.', local.length, fmtBytes(local.reduce((n, s) => n + s.mem, 0)))));
-  for (const s of S.mcp) {
-    const st = statusInfo(s.status);
-    const sw = h('input', { type: 'checkbox', checked: s.status !== 'disabled' });
-    sw.addEventListener('change', async () => { try { S.mcp = (await api('/api/mcp/toggle', { name: s.name, disabled: !sw.checked })).servers; loadMcp(); } catch (e) { toast(e.message, 'err'); } });
-    const card = h('div.srv', null,
-      h('div.srv-head', null,
-        h('div.srv-ico', { html: svg(s.config?.url ? 'globe' : 'terminal') }),
-        h('div.srv-main', null,
-          h('div.srv-name', null, s.name, h('span.tag', null, s.kind === 'stdio' ? 'local' : s.kind === 'sse' ? 'SSE' : 'HTTP'), s.config?._plugin ? h('span.tag', { title: L('Vem de um plugin: edite ou remova pela página Plugins') }, 'plugin ' + s.config._plugin) : null,
-            s.mem ? h('span.tag', { title: L('Memória em uso pelo processo do conector e pelos que ele abriu') }, L('{0} de RAM', fmtBytes(s.mem))) : null),
-          h('div.srv-cmd', { title: cmdLine(s.config || {}) }, cmdLine(s.config || {}))),
-        h('div.srv-status', null, h('span.dot.' + st.dot), s.status === 'connected' ? (s.hidden?.length ? L('{0} de {1} ferramentas', s.tools.length - s.tools.filter((t) => s.hidden.includes(t.name)).length, s.tools.length) : L('{0} ferramentas', s.tools.length)) : s.status === 'connecting' && s.since ? L('conectando... {0} s', Math.max(0, Math.round((Date.now() - s.since) / 1000))) : st.label),
-        h('div.srv-actions', null,
-          (() => { const on = (S.settings.trustedMcp || []).includes(s.name); return h('button.icon-btn.sm' + (on ? '.on' : ''), { title: on ? L('Confiável: as ferramentas que alteram algo rodam sem pedir confirmação. Clique para voltar a pedir.') : L('Pede confirmação antes das ferramentas que alteram algo. Clique para confiar neste conector.'), 'aria-label': L('Confiar no conector'), html: svg('shield'), onclick: () => { trustMcp(s.name, !on); drawMcpList(); toast(on ? L('{0}: volta a pedir confirmação', s.name) : L('{0}: confiável', s.name)); } }); })(),
-          h('button.icon-btn.sm', { title: L('Reconectar'), 'aria-label': L('Reconectar'), html: svg('refresh'), onclick: async () => { s.status = 'connecting'; drawMcpList(); try { await api('/api/mcp/reconnect', { name: s.name }); } catch (e) { toast(e.message, 'err'); } loadMcp(); } }),
-          s.config?._plugin ? null : h('button.icon-btn.sm', { title: L('Editar'), 'aria-label': L('Editar'), html: svg('edit'), onclick: () => editServer(s.name, s.config) }),
-          s.config?._plugin ? null : h('button.icon-btn.sm', { title: L('Remover'), 'aria-label': L('Remover'), html: svg('trash'), onclick: async () => {
-            if (!(await confirmBox(L('Remover o conector "{0}"?', s.name), L('Remover'), true))) return;
-            await api('/api/mcp/delete', { name: s.name }); S.sel.mcp = S.sel.mcp.filter((x) => x !== s.name); saveSel(); loadMcp();
-          } })),
-        h('label.switch', { title: 'Ligar/desligar' }, sw, h('span'))),
-      s.error ? h('div.srv-err', null, s.error.length > 300 ? s.error.slice(0, 300) + '...' : s.error) : null,
-      (() => {
-        const sel = h('select.select.sm', { title: L('Como as ferramentas deste conector chegam ao modelo') }, MCP_LOAD.map(([v, l]) => h('option', { value: v }, l)));
-        sel.value = mcpLoadOf(s.name);
-        const hint = h('small.muted', null, MCP_LOAD.find((x) => x[0] === sel.value)[2] + (s.tools.length ? L(' ({0} visíveis)', visibleToolCount(s.name)) : ''));
-        sel.addEventListener('change', () => { setMcpLoad(s.name, sel.value); hint.textContent = MCP_LOAD.find((x) => x[0] === sel.value)[2] + (s.tools.length ? L(' ({0} visíveis)', visibleToolCount(s.name)) : ''); toast(`${s.name}: ${MCP_LOAD.find((x) => x[0] === sel.value)[1].toLowerCase()}`); });
-        return h('div.srv-load', null, h('span', null, L('Carregar ferramentas')), sel, hint);
-      })());
-    const keep = (d, key) => { d.open = S.mcpOpen?.has(key) || false; d.addEventListener('toggle', () => { (S.mcpOpen ||= new Set())[d.open ? 'add' : 'delete'](key); }); return d; };
-    if (s.tools.length) card.append(keep(toolsBox(s), s.name + ':tools'));
-    // log sempre recolhido; só abre se a pessoa clicar
-    if (s.log?.trim()) card.append(keep(h('details', null, h('summary', null, ic('chev'), L('Log do servidor ({0} linhas)', s.log.trim().split('\n').length)), h('pre.srv-log', null, s.log.trim().split('\n').slice(-80).join('\n'))), s.name + ':log'));
-    list.append(card);
-  }
+  if (!connectorsPage) return;
+  const local = S.mcp.filter((server) => server.mem);
+  connectorsPage.memory = local.length ? L('Conectores locais rodando: {0}, usando {1} de RAM no total.',
+    local.length, fmtBytes(local.reduce((sum, server) => sum + server.mem, 0))) : '';
+  connectorsPage.items = S.mcp.map(connectorRow);
 }
 
-/** Lista de ferramentas de um conector com chave para esconder cada uma do modelo. */
-function toolsBox(s) {
-  const hidden = new Set(s.hidden || []);
-  const total = s.tools.length;
-  const sumTxt = () => hidden.size ? L('Ferramentas ({0} de {1} visíveis para o modelo)', total - hidden.size, total) : L('Ferramentas ({0})', total);
-  const sumLbl = h('span', null, sumTxt());
-  let filter = S.mcpFilter?.[s.name] || '';
-  let timer = 0;
-  const save = () => {
-    sumLbl.textContent = sumTxt();
-    clearTimeout(timer);
-    timer = setTimeout(async () => {
-      try { const r = await api('/api/mcp/hide', { name: s.name, hidden: [...hidden] }); S.mcp = r.servers; updatePickers(); if (!document.activeElement?.closest('.st-q')) drawMcpList(); }
-      catch (e) { toast(e.message, 'err'); }
-    }, 350);
+function connectorRow(server) {
+  const { name, config } = server;
+  const tools = server.tools || [];
+  const load = mcpLoadOf(name);
+  const trusted = (S.settings.trustedMcp || []).includes(name);
+  const status = statusInfo(server.status);
+  const hidden = server.hidden || [];
+  const shown = tools.filter((tool) => !hidden.includes(tool.name)).length;
+  const command = cmdLine(config || {});
+  const log = server.log?.trim().split('\n');
+  const action = (id, label, icon, run, extra) => ({ id, label, icon: svg(icon), run, ...extra });
+  const actions = [
+    action('trust', L('Confiar no conector'), 'shield', () => {
+      trustMcp(name, !trusted);
+      drawMcpList();
+      toast(trusted ? L('{0}: volta a pedir confirmação', name) : L('{0}: confiável', name));
+    }, { pressed: trusted, title: trusted
+      ? L('Confiável: as ferramentas que alteram algo rodam sem pedir confirmação. Clique para voltar a pedir.')
+      : L('Pede confirmação antes das ferramentas que alteram algo. Clique para confiar neste conector.') }),
+    action('reconnect', L('Reconectar'), 'refresh', () => reconnectConnectors(name)),
+    !config?._plugin && action('edit', L('Editar'), 'edit', () => editServer(name, config)),
+    !config?._plugin && action('remove', L('Remover'), 'trash', () => removeConnector(name)),
+  ].filter(Boolean);
+  return {
+    name, command, actions, load, enabled: server.status !== 'disabled', dot: status.dot,
+    icon: svg(config?.url ? 'globe' : 'terminal'),
+    tags: [
+      { text: server.kind === 'stdio' ? 'local' : server.kind === 'sse' ? 'SSE' : 'HTTP' },
+      config?._plugin && { text: 'plugin ' + config._plugin, title: L('Vem de um plugin: edite ou remova pela página Plugins') },
+      server.mem && { text: L('{0} de RAM', fmtBytes(server.mem)), title: L('Memória em uso pelo processo do conector e pelos que ele abriu') },
+    ].filter(Boolean),
+    status: server.status === 'connected'
+      ? shown === tools.length ? L('{0} ferramentas', tools.length) : L('{0} de {1} ferramentas', shown, tools.length)
+      : server.status === 'connecting' && server.since ? L('conectando... {0} s', Math.max(0, Math.round((Date.now() - server.since) / 1000))) : status.label,
+    error: clipText(server.error || '', 300),
+    loadHint: (MCP_LOAD.find(([id]) => id === load) || MCP_LOAD[0])[2] + (tools.length ? L(' ({0} visíveis)', shown) : ''),
+    log: log ? { label: L('Log do servidor ({0} linhas)', log.length), text: log.slice(-80).join('\n') } : null,
+    tools: {
+      hidden, items: tools.map(({ name, description }) => ({ name, description: clipText(description || '', 220) })),
+      async save(next) {
+        try {
+          S.mcp = (await api('/api/mcp/hide', { name, hidden: next })).servers;
+          updatePickers();
+          refreshMenu('pop-mcp');
+          drawMcpList();
+          return true;
+        } catch (error) { toast(error.message, 'err'); return false; }
+      },
+    },
   };
-  const list = h('div.srv-tools');
-  const matches = (t) => !filter || (t.name + ' ' + (t.description || '')).toLowerCase().includes(filter.toLowerCase());
-  const draw = () => {
-    list.innerHTML = '';
-    const shown = s.tools.filter(matches);
-    for (const t of shown) {
-      const on = !hidden.has(t.name);
-      const i = h('input', { type: 'checkbox', checked: on, onchange: () => { if (i.checked) hidden.delete(t.name); else hidden.add(t.name); row.classList.toggle('off', !i.checked); save(); } });
-      const row = h('label.srv-tool.tg' + (on ? '' : '.off'), null,
-        h('span.st-main', null, h('b', null, t.name), t.description ? h('div', null, t.description.length > 220 ? t.description.slice(0, 220) + '...' : t.description) : null),
-        h('span.switch.sm', null, i, h('span')));
-      list.append(row);
-    }
-    if (!shown.length) list.append(h('div.muted', { style: { padding: '8px 2px', fontSize: '13px' } }, L('Nenhuma ferramenta com esse filtro.')));
-    cnt.textContent = filter ? L('{0} encontradas', shown.length) : '';
-  };
-  const cnt = h('span.muted.st-cnt');
-  const q = h('input.input.sm', { value: filter, placeholder: L('Filtrar (ex.: jeb)'), oninput: () => { filter = q.value.trim(); (S.mcpFilter ||= {})[s.name] = filter; draw(); } });
-  const bulk = (show) => { for (const t of s.tools.filter(matches)) show ? hidden.delete(t.name) : hidden.add(t.name); draw(); save(); };
-  const tools = h('div.st-bar', null, h('span.st-q', null, ic('search'), q), cnt, h('span.spacer'),
-    h('button.btn.ghost.sm', { onclick: () => bulk(true), title: L('Mostra ao modelo todas as ferramentas da lista (respeita o filtro)') }, L('Mostrar todas')),
-    h('button.btn.ghost.sm', { onclick: () => bulk(false), title: L('Esconde do modelo todas as ferramentas da lista (respeita o filtro)') }, L('Esconder todas')));
-  draw();
-  return h('details', null, h('summary', null, ic('chev'), sumLbl),
-    h('div.st-hint', null, L('Ferramentas desligadas não aparecem para o modelo nem no catálogo, e economizam contexto.')), tools, list);
+}
+
+async function reconnectConnectors(name) {
+  for (const server of S.mcp) {
+    if (name ? server.name === name : server.status !== 'disabled') server.status = 'connecting';
+  }
+  drawMcpList();
+  try { await api('/api/mcp/reconnect', name ? { name } : {}); }
+  catch (error) { toast(error.message, 'err'); }
+  await loadMcp();
+}
+
+async function removeConnector(name) {
+  if (!(await confirmBox(L('Remover o conector "{0}"?', name), L('Remover'), true))) return;
+  try {
+    await api('/api/mcp/delete', { name });
+    S.sel.mcp = S.sel.mcp.filter((selected) => selected !== name);
+    saveSel();
+    await loadMcp();
+  } catch (error) { toast(error.message, 'err'); }
 }
 
 async function renderMcpPage() {
-  const pre = $('#mcp-presets'); pre.innerHTML = '';
-  for (const p of PRESETS) {
-    pre.append(h('button.preset', { onclick: () => usePreset(p) },
-      h('div.preset-top', null, ic(p.icon), p.title, h('span.tag', null, p.tag)),
-      h('span.desc', null, p.desc)));
-  }
+  setupMcpPage();
   drawMcpList();
-  loadMcp();
+  await loadMcp();
 }
 
 async function usePreset(p) {
@@ -621,14 +630,39 @@ async function editMcpJson() {
 }
 
 function setupMcpPage() {
-  $('#mcp-new').append(ic('plus'), L('Adicionar conector'));
-  $('#mcp-new').addEventListener('click', () => editServer(null, {}));
-  $('#mcp-json').append(ic('braces'), L('Editar JSON'));
-  $('#mcp-json').addEventListener('click', editMcpJson);
-  $('#mcp-reconnect').append(ic('refresh'), L('Reconectar todos'));
-  $('#mcp-reconnect').addEventListener('click', async () => {
-    S.mcp.forEach((s) => { if (s.status !== 'disabled') s.status = 'connecting'; }); drawMcpList();
-    try { await api('/api/mcp/reconnect', {}); } catch (e) { toast(e.message, 'err'); }
-    loadMcp();
+  if (connectorsPage) return;
+  connectorsPage = window.StudioChat.mountConnectorsPage($('#connectors-page'), {
+    labels: {
+      title: L('Conectores'), lead: L('Servidores MCP que dão ferramentas extras ao modelo: navegador, documentação, Git e o que mais você instalar.'),
+      json: L('Editar JSON'), reconnectAll: L('Reconectar todos'), add: L('Adicionar conector'),
+      quick: L('Adicionar rapidamente'), yours: L('Seus conectores'), empty: L('Nenhum conector ainda. Escolha um da lista acima ou adicione o seu.'),
+      toggle: L('Ligar/desligar'), toggleItem: (name) => L('Ligar ou desligar {0}', name),
+      load: L('Carregar ferramentas'), loadTitle: L('Como as ferramentas deste conector chegam ao modelo'),
+      tools: {
+        toolCount: (n, total) => n === total ? L('Ferramentas ({0})', total) : L('Ferramentas ({0} de {1} visíveis para o modelo)', n, total),
+        hint: L('Ferramentas desligadas não aparecem para o modelo nem no catálogo, e economizam contexto.'),
+        filter: L('Filtrar (ex.: jeb)'), found: (count) => L('{0} encontradas', count),
+        noMatch: L('Nenhuma ferramenta com esse filtro.'), show: L('Mostrar todas'), hide: L('Esconder todas'),
+        showTitle: L('Mostra ao modelo todas as ferramentas da lista (respeita o filtro)'),
+        hideTitle: L('Esconde do modelo todas as ferramentas da lista (respeita o filtro)'),
+      },
+    },
+    icons: { json: svg('braces'), refresh: svg('refresh'), add: svg('plus'), cpu: svg('cpu'), chevron: svg('chev'), search: svg('search') },
+    presets: PRESETS.map((preset) => ({ ...preset, icon: svg(preset.icon), choose: () => usePreset(preset) })), loadModes: MCP_LOAD,
+    actions: {
+      editJson: editMcpJson, create: () => editServer(null, {}), reconnectAll: () => reconnectConnectors(),
+      async toggle(name, enabled) {
+        try {
+          S.mcp = (await api('/api/mcp/toggle', { name, disabled: !enabled })).servers;
+          await loadMcp();
+        } catch (error) { toast(error.message, 'err'); }
+        finally { drawMcpList(); }
+      },
+      setLoad(name, mode) {
+        setMcpLoad(name, mode);
+        drawMcpList();
+        toast(name + ': ' + MCP_LOAD.find(([id]) => id === mode)[1].toLowerCase());
+      },
+    },
   });
 }
