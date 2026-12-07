@@ -317,6 +317,7 @@ function toast(msg, kind = '') {
     const log = toastLog();
     log.push({ t: Date.now(), msg: String(msg).slice(0, 500), kind, from: from ? `${from[2]}:${from[3]}${from[1] ? ' ' + from[1] : ''}` : '' });
     localStorage.setItem(TOAST_LOG_KEY, JSON.stringify(log.slice(-60)));
+    if (typeof refreshNoticeSettings === 'function') refreshNoticeSettings();
   } catch { /* sem armazenamento: só não guarda */ }
   window.StudioChat.showToast($('#toasts'), { message: String(msg), kind, icon: svg(kind === 'err' ? 'alert' : 'check') }, kind === 'err' ? 5000 : 2600);
 }

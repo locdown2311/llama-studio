@@ -69,14 +69,19 @@
 - [x] Auditor, Atualizações, Backup, Nuvem, Isolamento e Workflows com estado reativo.
 - [x] Editor de Workflows em Vue.
 
-## Lote de API externa · 3.3.81
+## Lote integrado no PR #80 · 3.3.81
 
 - [x] Cadastro, configuração, teste, rotação de chaves e distribuição das funções pelas APIs externas em Vue.
 - [x] Controle de concorrência e ordem da equipe de exploradores, com formulários adaptados ao celular.
 
+## Lote de Configurações · 3.3.82
+
+- [x] Recursos automáticos, economia de tokens, avisos recentes e Imagens com IA em Vue.
+- [x] Diálogo de gerenciamento de pacotes do Isolamento, com busca e progresso reativos.
+- [x] Configurações renderizadas a partir dos modelos Vue, com busca pelos dados dos campos.
+
 ## Pendências das demais telas
 
-- [ ] Painéis auxiliares de Configurações, como avisos recentes, recursos automáticos e economia de tokens.
 - [ ] Migrar o conteúdo dos diálogos de edição que ainda usam campos antigos.
 
 ## Fechamento

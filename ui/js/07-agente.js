@@ -1637,7 +1637,10 @@ const TE = { pruneMin: 10, pruneP: 10, pruneM: 2, pruneS: 5, judgeConf: 0.7, red
 function teOn(k) { const v = S.settings[k]; return k === 'microSkills' ? v === true : v !== false; }
 function teKey(conv) { const p = projectOf(conv); return p ? 'p:' + p.id : 'w:' + (wsOf(conv) || '').toLowerCase(); }
 function teGet() { const v = store.get('te', null); return v && typeof v === 'object' ? { prune: {}, facts: {}, ev: {}, rev: {}, ...v } : { prune: {}, facts: {}, ev: {}, rev: {} }; }
-function teSet(st) { store.set('te', st); }
+function teSet(st) {
+  store.set('te', st);
+  if (S.view === 'settings' && $('#set-economy')) refreshEconomySettings();
+}
 
 /* ---- 1. corte de ferramentas ---- */
 function pruneList(conv) {

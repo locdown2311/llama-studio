@@ -78,3 +78,8 @@
 @source './ApiProviderField.vue';
 @source './ApiKeys.vue';
 @source './ApiRoles.vue';
+@source './SettingsRouting.vue';
+@source './SettingsEconomy.vue';
+@source './SettingsNotices.vue';
+@source './ImageAiFields.vue';
+@source './SandboxPackages.vue';

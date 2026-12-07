@@ -421,6 +421,31 @@ function imageAiLabel(c) {
   return a ? L('{0} · API "{1}"', name, a.name || a.id) : L('{0} · escolha a API', name);
 }
 
+function imageAiSettings(initial, save) {
+  return {
+    initial, save, providers: IMAGE_AI(),
+    labels: {
+      provider: L('Imagens com IA'), local: L('Cortar, redimensionar, girar, cores, texto, converter e comprimir funcionam sem nada disso, no próprio PC.'),
+      open: L('Abrir API externa'), account: L('Chave usada (API externa)'), generate: L('Modelo para gerar'), edit: L('Modelo para editar'),
+      test: L('Testar'), progress: L('Gerando uma imagem de teste…'),
+    },
+    icons: { test: svg('play'), add: svg('plus') },
+    open() { closeAllModals(); openSettings('api'); },
+    describe(provider) {
+      const info = IMAGE_AI_INFO[provider];
+      if (!info) return null;
+      return {
+        model: info.model, edit: info.edit, missing: info.need(), note: info.note(),
+        accounts: (S.info.apis || []).filter(info.match).map((a) => ({ id: a.id, text: (a.name || a.id) + (a.hasKey === false ? ' — ' + L('sem chave') : '') })),
+      };
+    },
+    async test({ provider, api: id, model, edit_model }) {
+      const result = await api('/api/image/test', { provider, api: id, model, edit_model });
+      return { image: result.image, text: L('Funcionou ({0} s).', (result.ms / 1000).toFixed(1)) };
+    },
+  };
+}
+
 /** Caixa de configuração: serviço, qual API (chave), modelos e um botão para testar de verdade. `cfg` é alterado no lugar. */
 function imageAiBox(cfg, onChange) {
   const box = h('div.imgai');

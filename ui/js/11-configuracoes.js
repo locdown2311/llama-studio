@@ -18,6 +18,7 @@ function renderSettings() {
   const seg = (options, value, save, extra) => item({ kind: 'segment', options, value, save, ...extra });
   const select = (options, value, save) => item({ kind: 'select', options, value, save });
   const note = (text) => item({ kind: 'note', text });
+  const action = (text, icon, run, className = 'btn') => ({ kind: 'button', text, icon: icon ? svg(icon) : null, class: className, run });
   const sw = (title, description, checked, save) => indexed({ kind: 'toggle', title, description, value: !!checked, save });
   const field = (title, control, description) => indexed({ kind: 'field', title, control, description, hidden: false });
   // cada seção é uma subpágina: o menu à esquerda troca qual aparece
@@ -60,13 +61,13 @@ function renderSettings() {
     group(L('Aprender com a conversa'),
       field(L('Criar habilidades sozinho'), seg([['off', L('Desligado')], ['ask', L('Perguntar')], ['auto', L('Automático')]], st.autoSkill || 'ask', (v) => put({ autoSkill: v })),
         L('Quando uma tarefa dá certo (alterou arquivos ou usou várias ferramentas), o studio tenta resumir o procedimento numa habilidade. Perguntar: mostra a sugestão na conversa para você revisar; Automático: salva direto (dá para apagar depois).')),
-      h('small.muted', null, L('A sugestão nunca entra no catálogo do modelo sem você ativar (no modo Perguntar).'))),
+      note(L('A sugestão nunca entra no catálogo do modelo sem você ativar (no modo Perguntar).'))),
     group(L('Ramos'),
       sw(L('Ramo com pasta própria'), L('Ao ramificar uma conversa, o ramo ganha uma pasta só dele, com o git (worktree, se a pasta for de um repositório; senão, uma cópia sem node_modules e afins). O que o ramo mudar não mexe na original; pela faixa do ramo você vê as mudanças e leva para a original. Precisa do Git instalado.'), S.settings.forkWs !== false, (v) => put({ forkWs: v }))),
     group(L('Perguntas com sugestões'),
       field(L('Quanto o modelo pergunta'), seg([['pouco', L('Só o essencial')], ['', L('Equilibrado')], ['muito', L('Sempre que houver dúvida')]], st.askLevel || '', (v) => put({ askLevel: v })),
         L('Só o essencial: pergunta apenas quando errar sairia caro. Sempre que houver dúvida: confirma abordagem, escopo e formato antes de começar tarefas maiores.')),
-      h('small.muted', null, L('Para desligar as perguntas: Ferramentas → "Perguntar com sugestões", ou numa conversa só pelo menu ⋯ dela.'))),
+      note(L('Para desligar as perguntas: Ferramentas → "Perguntar com sugestões", ou numa conversa só pelo menu ⋯ dela.'))),
     group(L('Segundo plano'),
       HUB ? sw(L('Rodar as tarefas em segundo plano'), L('O agente roda no studio (do PC ou da nuvem), não nesta tela: dá para fechar o app ou apagar a tela, e chega uma notificação quando termina. Padrão: ligado no celular.'), bgMode(), (v) => put({ bgTasks: v })) : null,
       field(L('Tarefa em segundo plano sem resposta'), seg([['', L('Esperar')], ['5', '5 min'], ['15', '15 min'], ['60', L('1 hora')]], String(st.askTimeout || ''), (v) => put({ askTimeout: Number(v) || 0 })),
@@ -96,7 +97,7 @@ function renderSettings() {
   section('tools', L('Ferramentas'), 'hammer', L('O que o modelo pode usar. Também dá para ligar e desligar pela barra do chat.'),
     toolGrid,
     webGroup,
-    group(L('Imagens com IA'), imageAiBox(imgAi, (c) => put({ imageAi: { ...c } })), h('small.muted', null, L('Vale para o chat, com a ferramenta Imagens ligada. Cada robô escolhe o seu em Robôs › Editar.'))),
+    group(L('Imagens com IA'), { kind: 'image-ai', model: imageAiSettings(imgAi, (value) => put({ imageAi: value })) }, note(L('Vale para o chat, com a ferramenta Imagens ligada. Cada robô escolhe o seu em Robôs › Editar.'))),
     group(L('Limites'),
       layout('row',
         field(L('Passos com ferramentas por resposta'), input('input.input', { value: st.maxSteps, inputmode: 'numeric' }, (x) => put({ maxSteps: Number(x.value) || 40 })), L('Limite base. Se a tarefa está avançando (lista de tarefas, arquivos alterados), o studio dá mais passos sozinho, até 3 vezes isso. Repetições sem resultado novo são interrompidas antes.')),
@@ -123,69 +124,19 @@ function renderSettings() {
       sw(L('Subagentes podem escrever'), L('O modelo pode dar a um subagente arquivos ou pastas para criar e editar (só eles; dois subagentes não dividem arquivo). Cada alteração passa pelo auditor e pelas suas permissões, com ponto de restauração. Desligado, os subagentes só leem.'), st.subWrite !== false, (v) => put({ subWrite: v })),
       sw(L('Catálogo de skills'), L('O modelo vê uma linha de cada skill instalada (nome e quando usar) e carrega sozinho a que servir com use_skill, sem você precisar ativar. Desligado, só entram as skills que você ativa ou que o pedido cita.'), st.skillCatalog !== false, (v) => put({ skillCatalog: v }))));
 
-  const autoCur = st.autoRoute === false ? 'desligado' : (st.autoLevel || 'equilibrado');
-  const autoList = h('div.set-choices', null, AUTO_LEVELS.map(([v, l, d]) => {
-    const r = h('input', { type: 'radio', name: 'autoLevel', value: v, checked: v === autoCur });
-    r.addEventListener('change', () => put({ autoLevel: v, autoRoute: v !== 'desligado' }));
-    return h('label.set-choice', null, r, h('span', null, h('b', null, l), h('small', null, d)));
-  }));
-  const missBox = h('div');
-  SET_DRAWS.auto = () => {
-    missBox.innerHTML = '';
-    const missList = (S.routeMisses || []).slice(-10).reverse();
-    if (!missList.length) { missBox.append(h('div.muted.small', null, L('Nenhum erro registrado. No chip "Ativado" da mensagem, o + marca o que faltou ligar; o × marca o que ligou sem precisar.'))); return; }
-    for (const x of missList) {
-      missBox.append(h('div.eco-fact', null,
-        h('span', null, (x.kind === 'faltou' ? L('Faltou: ') : L('Sobrou: ')) + x.text),
-        h('small.muted', null, (x.what || []).join(', ')),
-        h('button.icon-btn', { type: 'button', title: L('Copiar como teste'), 'aria-label': L('Copiar como teste'), html: svg('copy'), onclick: () => {
-          const line = `  ['${String(x.text).replace(/'/g, "\\'")}', [${(x.what || []).filter((w) => TOOL_GROUPS.includes(w)).map((w) => `'${w}'`).join(', ')}]],`;
-          navigator.clipboard?.writeText(line).then(() => toast(L('Linha copiada para tests/rotas.')), () => toast(L('Não consegui copiar.'), 'err'));
-        } }),
-        h('button.icon-btn', { type: 'button', title: L('Apagar'), 'aria-label': L('Apagar'), html: svg('trash'), onclick: () => { S.routeMisses = (S.routeMisses || []).filter((y) => y !== x); store.set('rotas', S.routeMisses); SET_DRAWS.auto(); } })));
-    }
-  };
-  section('auto', L('Recursos automáticos'), 'signpost', L('Pelo pedido, o studio liga sozinho ferramentas, conectores, habilidades e o raciocínio da conversa, sem gastar tokens. Este é o padrão das conversas novas; cada conversa pode mudar pelo botão de placa na barra do chat.'),
-    autoList,
-    h('h4.set-sub', null, L('Erros do roteador')),
-    h('p.muted', null, L('Frases em que o roteador errou, para virarem teste em tests/rotas (copie a linha e cole no arquivo).')),
-    missBox);
+  const routing = routingSettings(put);
+  section('auto', L('Recursos automáticos'), 'signpost', L('Pelo pedido, o studio liga sozinho ferramentas, conectores, habilidades e o raciocínio da conversa, sem gastar tokens. Este é o padrão das conversas novas; cada conversa pode mudar pelo botão de placa na barra do chat.'), { kind: 'routing', model: routing });
 
-  {
-    const box = h('div');
-    const put2 = (o) => { Object.assign(S.settings, o); store.set('settings', S.settings); saved(); };
-    const drawEco = () => {
-      box.innerHTML = '';
-      const c = cur();
-      const k = c ? teKey(c) : null;
-      const st = teGet();
-      const p = k ? st.prune[k] : null;
-      const proj = c ? projectOf(c) : null;
-      const where = proj ? L('No projeto {0}', proj.name) : L('Na pasta {0}', basename(wsOf(c) || S.ws.path || ''));
-      const cut = c ? pruneList(c) : [];
-      box.append(h('h4.set-sub', null, where));
-      box.append(h('div.field', null, h('label', null, L('Ferramentas guardadas')),
-        h('div', null, cut.length ? cut.join(', ') : p ? L('nenhuma ({0} pedidos observados; o corte começa em {1})', p.n, TE.pruneMin) : L('nenhuma ainda')),
-        cut.length ? h('button.btn.sm', { type: 'button', onclick: () => { const s2 = teGet(); delete s2.prune[k]; teSet(s2); if (c) c.pruned = []; drawEco(); } }, L('Restaurar todas')) : null));
-      const facts = (k && st.facts[k]) || [];
-      box.append(h('div.field', null, h('label', null, L('Fatos aprendidos')),
-        facts.length ? h('div.eco-facts', null, facts.map((f) => h('div.eco-fact', null,
-          h('span', null, f.text), h('small.muted', null, (f.convs || []).length >= TE.confirm ? L('ativo') : L('{0}/{1} conversas', (f.convs || []).length, TE.confirm)),
-          h('button.icon-btn', { type: 'button', title: L('Esquecer'), onclick: () => { const s2 = teGet(); s2.facts[k] = (s2.facts[k] || []).filter((x) => x.id !== f.id); teSet(s2); drawEco(); } }, ic('trash')))))
-          : h('div.muted', null, teOn('microSkills') ? L('nenhum ainda (a revisão roda a cada {0} conversas com falhas corrigidas, numa API de fundo)', TE.reviewK) : L('desligado')),
-        (st.ev[k] || []).length ? h('small', null, L('{0} correções esperando a próxima revisão', st.ev[k].length)) : null));
-    };
-    drawEco();
-    section('economy', L('Economia de tokens'), 'dollar', L('O studio aprende com as conversas anteriores do mesmo projeto para gastar menos nas próximas, sem mexer no modelo. Adaptado do TokenEconomizer (Microsoft Research).'),
-      sw(L('Guardar ferramentas sem uso'), L('Ferramentas que ninguém usa no projeto há {0} pedidos (em 2+ conversas) ou há {1} conversas saem da lista enviada ao modelo. Ele pode trazer de volta quando precisar. Cada ferramenta a menos são centenas de tokens em todo pedido.', TE.pruneP, TE.pruneS), teOn('toolPrune'), (v) => put2({ toolPrune: v })),
-      sw(L('Juiz de laços'), L('Quando o agente repete a mesma ação ou o mesmo erro, um modelo rápido (a API do auditor ou de fundo) decide se ele travou. Só então ele recebe uma orientação para mudar de rumo; se continuar, a resposta para. Sem juiz, vale o aviso fixo.'), teOn('loopJudge'), (v) => put2({ loopJudge: v })),
-      sw(L('Aprender fatos do projeto'), L('Correções que o agente faz ("falhou assim, funcionou assado") viram fatos do projeto depois de confirmados em {0} conversas, e entram no começo das próximas. A revisão roda numa API de fundo.', TE.confirm), teOn('microSkills'), (v) => { put2({ microSkills: v }); drawEco(); }),
-      box);
-  }
+  const economy = economySettings();
+  section('economy', L('Economia de tokens'), 'dollar', L('O studio aprende com as conversas anteriores do mesmo projeto para gastar menos nas próximas, sem mexer no modelo. Adaptado do TokenEconomizer (Microsoft Research).'),
+    sw(L('Guardar ferramentas sem uso'), L('Ferramentas que ninguém usa no projeto há {0} pedidos (em 2+ conversas) ou há {1} conversas saem da lista enviada ao modelo. Ele pode trazer de volta quando precisar. Cada ferramenta a menos são centenas de tokens em todo pedido.', TE.pruneP, TE.pruneS), teOn('toolPrune'), (v) => put({ toolPrune: v })),
+    sw(L('Juiz de laços'), L('Quando o agente repete a mesma ação ou o mesmo erro, um modelo rápido (a API do auditor ou de fundo) decide se ele travou. Só então ele recebe uma orientação para mudar de rumo; se continuar, a resposta para. Sem juiz, vale o aviso fixo.'), teOn('loopJudge'), (v) => put({ loopJudge: v })),
+    sw(L('Aprender fatos do projeto'), L('Correções que o agente faz ("falhou assim, funcionou assado") viram fatos do projeto depois de confirmados em {0} conversas, e entram no começo das próximas. A revisão roda numa API de fundo.', TE.confirm), teOn('microSkills'), (v) => { put({ microSkills: v }); refreshEconomySettings(); }),
+    { kind: 'economy', model: economy, search: ['tools', 'facts'].map((name) => ({ key: 'economy-' + name, title: economy.labels[name] })) });
 
   section('safety', L('Segurança'), 'shield', L('Quando o studio pede sua permissão antes de agir.'),
     field(L('Pedir confirmação antes de'), seg([['writes', L('O que altera algo')], ['all', L('Qualquer ferramenta')], ['never', L('Nunca perguntar')]], st.approval, (v) => put({ approval: v })), L('Arquivos, comandos e ações de conectores que alteram algo. Conectores marcados como confiáveis (escudo no cartão do conector) não perguntam.')),
-    h('button.btn.sm', { type: 'button', style: { alignSelf: 'flex-start' }, onclick: () => setView('mcp') }, ic('plug'), L('Confiança e carregamento de cada conector')));
+    action(L('Confiança e carregamento de cada conector'), 'plug', () => setView('mcp'), 'btn sm set-action'));
 
   section('workflows', L('Workflows'), 'code', L('Scripts JS reutilizáveis que o modelo roda com run_workflow: o corpo fica em dados/workflows e só o nome e os parâmetros entram no contexto.'), { kind: 'workflows', model: workflowSettings() });
 
@@ -274,9 +225,8 @@ function renderSettings() {
   }
 
   section('share', L('Compartilhar'), 'share', L('Exporte suas configurações num arquivo para outra pessoa (ou outro PC) importar. Tokens e chaves dos conectores nunca saem: quem importa preenche os dele.'),
-    h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } },
-      h('button.btn', { type: 'button', onclick: exportDialog }, ic('download'), L('Exportar configurações')),
-      h('button.btn', { type: 'button', onclick: () => importDialog() }, ic('folderOpen'), L('Importar um pacote'))));
+    layout('set-actions', action(L('Exportar configurações'), 'download', exportDialog),
+      action(L('Importar um pacote'), 'folderOpen', () => importDialog())));
 
   section('updates', L('Atualizações'), 'refresh', null, { kind: 'updates', model: updateSettings() });
 
@@ -299,7 +249,7 @@ function renderSettings() {
       const v = x.value.trim(); if (!v || v === S.info.llamaUrl) return;
       await api('/api/config', { llamaUrl: v }); S.info.llamaUrl = v; checkHealth(); saved();
     }), L('Muda sozinho quando você salva a página Servidor. Ajuste só se o llama-server roda em outro lugar.')),
-    toastHistory());
+    { kind: 'notices', model: noticeSettings(), search: [{ key: 'notices', title: L('Avisos recentes') }] });
 
   SET_PAGES = pages;
   let cur0 = setPage && pages.some((p) => p.id === setPage) ? setPage : (store.get('setPage') || 'model');
@@ -313,14 +263,13 @@ function renderSettings() {
 const SET_EMBED = [['server', L('Servidor'), 'server'], ['mcp', L('Conectores'), 'plug'], ['plugins', L('Plugins'), 'puzzle'], ['skills', L('Habilidades'), 'sparkles'], ['personas', L('Personalidades'), 'user'], ['tools', L('Utilitários'), 'wrench']];
 const SET_GROUPS = [[L('Conversa'), ['set:model', 'set:replies', 'set:memory', 'set:schedules', 'set:tools', 'set:auto', 'set:context', 'set:economy']], [L('Modelos e recursos'), ['set:api', 'v:server', 'v:mcp', 'v:plugins', 'v:skills', 'set:workflows', 'v:personas', 'v:tools']], [L('Segurança'), ['set:safety', 'set:auditor', 'set:sandbox']], [L('Sistema'), ['set:look', 'set:window', 'set:backup', 'set:cloud', 'set:share', 'set:updates', 'set:advanced', 'set:tests']]];
 let SET_PAGES = [];
-const SET_DRAWS = {};
 let setPage = null;
 function openSettings(page) { setPage = page; setView('settings'); }
 function showSetPage(id) {
   const p = SET_PAGES.find((x) => x.id === id); if (!p) return;
   store.set('setPage', id);
   window.StudioChat.renderSettingsContent($('#settings-form'), { id: 'set-' + id, title: p.title, description: p.desc, body: p.body });
-  SET_DRAWS[id]?.();
+  if (id === 'economy') refreshEconomySettings();
   $('#set-pane').scrollTop = 0;
   drawSetNav('set:' + id);
 }
@@ -330,31 +279,17 @@ const fold = (t) => String(t || '').normalize('NFD').replace(/\p{M}/gu, '').toLo
 let settingsNavigation;
 function setSearchIndex() {
   const out = [];
-  const txt = (el, sel) => el.querySelector(sel)?.textContent || '';
   for (const p of SET_PAGES) {
     if (S.info.cloud && CLOUD_HIDE.includes('set:' + p.id)) continue;
-    out.push({ page: p, el: null, title: p.title, desc: p.desc || '' });
-    const selector = '.tcard, .field, .set-group-title';
+    out.push({ page: p, title: p.title, desc: p.desc || '' });
     const collect = (entries) => entries.forEach((entry) => {
-      if (entry instanceof Element) { collectLegacy(entry); return; }
       if (entry.title && entry.key && !entry.hidden) {
         out.push({ page: p, key: entry.key, title: entry.title, desc: entry.description || '' });
       }
       const hits = typeof entry.search === 'function' ? entry.search() : entry.search;
       for (const hit of hits || []) out.push({ page: p, ...hit });
       if (entry.children) collect(entry.children);
-      if (entry.control instanceof Element) collect([entry.control]);
     });
-    const collectLegacy = (node) => {
-      const controls = [
-        ...(node.matches(selector) ? [node] : []), ...node.querySelectorAll(selector),
-      ];
-      for (const el of controls) {
-        if (el.matches('.set-group-title')) out.push({ page: p, el, title: el.textContent, desc: '' });
-        else if (el.matches('.tcard')) out.push({ page: p, el, title: txt(el, '.tc-title'), desc: txt(el, '.tc-desc') });
-        else { const t = el.querySelector(':scope > label')?.textContent; if (t) out.push({ page: p, el, title: t, desc: el.querySelector(':scope > small')?.textContent || '' }); }
-      }
-    };
     collect(p.body);
   }
   for (const [id, t] of SET_EMBED) if (!(S.info.cloud && CLOUD_HIDE.includes('v:' + id))) out.push({ view: id, title: t, desc: '' });
@@ -375,15 +310,15 @@ function runSetSearch(q0) {
     title: L('Busca'),
     description: hits.length ? L('{0} resultado(s) para "{1}"', hits.length, query) : L('Nada encontrado para "{0}". Tente outra palavra.', query),
     hits: hits.map(({ it }) => ({
-      title: it.title, description: it.desc, where: it.el || it.key ? it.page.title : L('Página'),
+      title: it.title, description: it.desc, where: it.key ? it.page.title : L('Página'),
       open: () => {
         settingsNavigation.query = '';
         if (it.view) { setView(it.view); return; }
         it.prepare?.();
         showSetPage(it.page.id);
-        if (!it.key && !it.el) return;
+        if (!it.key) return;
         const pane = $('#settings-form');
-        const target = () => it.key ? $(`[data-setting="${it.key}"]`, pane) : it.el;
+        const target = () => $(`[data-setting="${it.key}"]`, pane);
         const flash = (match) => {
           const el = match.closest('.tcard, .field, .set-group') || match;
           const details = el.closest('details');
@@ -860,25 +795,107 @@ async function testSettingsApi(id, controller, update) {
 }
 
 /* ------------------------------------------------------------ avisos recentes */
-function toastHistory() {
-  const box = h('div.field');
-  const draw = () => {
-    const errsOnly = box.querySelector('input')?.checked ?? true;
-    const log = toastLog().filter((x) => !errsOnly || x.kind === 'err').reverse();
-    box.innerHTML = '';
-    const only = h('input', { type: 'checkbox', checked: errsOnly, onchange: draw });
-    const copy = h('button.btn.sm', { type: 'button', onclick: () => { navigator.clipboard?.writeText(log.map((x) => `${new Date(x.t).toLocaleString(LOCALE)} [${x.kind || 'ok'}] ${x.msg}${x.from ? '  (' + x.from + ')' : ''}`).join('\n')); toast(L('Copiado')); } }, ic('copy'), L('Copiar'));
-    const clear = h('button.btn.sm', { type: 'button', onclick: () => { try { localStorage.removeItem(TOAST_LOG_KEY); } catch {} draw(); } }, ic('trash'), L('Limpar'));
-    box.append(h('label', null, L('Avisos recentes')),
-      h('div.row', null, h('label.chk', null, only, L('Só erros')), h('span.spacer'), copy, clear),
-      log.length ? h('div.toast-log', null, log.slice(0, 40).map((x) => h('div.toast-log-item' + (x.kind === 'err' ? '.err' : ''), null,
-        h('span.tl-time', null, new Date(x.t).toLocaleTimeString(LOCALE)), h('span.tl-msg', null, x.msg), x.from ? h('span.tl-from', null, x.from) : null)))
-        : h('small.muted', null, L('Nenhum aviso guardado.')),
-      h('small', null, L('Os últimos 60 avisos que apareceram no canto da tela, com a parte do studio que mostrou cada um.')));
+let routeSettingsState, economySettingsState, noticeSettingsState;
+
+function routingSettings(put) {
+  routeSettingsState ||= window.StudioChat.settingsItem({ level: '', entries: [] });
+  routeSettingsState.level = S.settings.autoRoute === false ? 'desligado' : (S.settings.autoLevel || 'equilibrado');
+  refreshRoutingSettings();
+  return {
+    state: routeSettingsState, levels: AUTO_LEVELS, levelLabel: L('Recursos automáticos'),
+    title: L('Erros do roteador'),
+    hint: L('Frases em que o roteador errou, para virarem teste em tests/rotas (copie a linha e cole no arquivo).'),
+    empty: L('Nenhum erro registrado. No chip "Ativado" da mensagem, o + marca o que faltou ligar; o × marca o que ligou sem precisar.'),
+    copy: L('Copiar como teste'), copyIcon: svg('copy'), remove: L('Apagar'), removeIcon: svg('trash'),
+    set(value) { put({ autoLevel: value, autoRoute: value !== 'desligado' }); routeSettingsState.level = value; },
   };
-  draw();
-  return box;
 }
+
+function refreshRoutingSettings() {
+  if (!routeSettingsState) return;
+  routeSettingsState.entries = (S.routeMisses || []).slice(-10).reverse().map((entry, index) => ({
+    key: entry.t + ':' + entry.kind + ':' + index, tools: (entry.what || []).join(', '),
+    text: (entry.kind === 'faltou' ? L('Faltou: ') : L('Sobrou: ')) + entry.text,
+    async copy() {
+      const line = '  [' + JSON.stringify(entry.text) + ', ' + JSON.stringify((entry.what || []).filter((x) => TOOL_GROUPS.includes(x))) + '],';
+      try { await navigator.clipboard.writeText(line); toast(L('Linha copiada para tests/rotas.')); }
+      catch { toast(L('Não consegui copiar.'), 'err'); }
+    },
+    remove() {
+      S.routeMisses = (S.routeMisses || []).filter((value) => value !== entry);
+      store.set('rotas', S.routeMisses);
+      refreshRoutingSettings();
+    },
+  }));
+}
+
+function economySettings() {
+  economySettingsState ||= window.StudioChat.settingsItem({ location: '', tools: '', restore: null, facts: [], empty: '', pending: '' });
+  refreshEconomySettings();
+  return {
+    state: economySettingsState, forgetIcon: svg('trash'),
+    labels: { tools: L('Ferramentas guardadas'), restore: L('Restaurar todas'), facts: L('Fatos aprendidos'), forget: L('Esquecer') },
+  };
+}
+
+function refreshEconomySettings() {
+  if (!economySettingsState) return;
+  const conv = cur();
+  const key = conv ? teKey(conv) : null;
+  const state = teGet();
+  const history = key ? state.prune[key] : null;
+  const project = conv ? projectOf(conv) : null;
+  const pruned = conv ? pruneList(conv) : [];
+  const seen = (state.ev[key] || []).length;
+  Object.assign(economySettingsState, {
+    location: project ? L('No projeto {0}', project.name) : L('Na pasta {0}', basename(wsOf(conv) || S.ws.path || '')),
+    tools: pruned.length ? pruned.join(', ') : history ? L('nenhuma ({0} pedidos observados; o corte começa em {1})', history.n, TE.pruneMin) : L('nenhuma ainda'),
+    restore: pruned.length ? () => {
+      const next = teGet();
+      delete next.prune[key];
+      if (conv) conv.pruned = [];
+      teSet(next);
+    } : null,
+    facts: (state.facts[key] || []).map((fact) => ({
+      id: fact.id, text: fact.text, state: (fact.convs || []).length >= TE.confirm ? L('ativo') : L('{0}/{1} conversas', (fact.convs || []).length, TE.confirm),
+      forget() {
+        const next = teGet();
+        next.facts[key] = (next.facts[key] || []).filter((value) => value.id !== fact.id);
+        teSet(next);
+      },
+    })),
+    empty: teOn('microSkills') ? L('nenhum ainda (a revisão roda a cada {0} conversas com falhas corrigidas, numa API de fundo)', TE.reviewK) : L('desligado'),
+    pending: seen ? L('{0} correções esperando a próxima revisão', seen) : '',
+  });
+}
+
+function noticeSettings() {
+  noticeSettingsState ||= window.StudioChat.settingsItem({ entries: [] });
+  refreshNoticeSettings();
+  return {
+    state: noticeSettingsState,
+    title: L('Avisos recentes'), errorsOnly: L('Só erros'), copyText: L('Copiar'), clearText: L('Limpar'),
+    empty: L('Nenhum aviso guardado.'), hint: L('Os últimos 60 avisos que apareceram no canto da tela, com a parte do studio que mostrou cada um.'),
+    copyIcon: svg('copy'), clearIcon: svg('trash'),
+    async copy(entries) {
+      const value = entries.map((entry) => new Date(entry.t).toLocaleString(LOCALE) + ' [' + (entry.kind || 'ok') + '] ' + entry.msg + (entry.from ? '  (' + entry.from + ')' : '')).join('\n');
+      try { await navigator.clipboard.writeText(value); toast(L('Copiado')); }
+      catch { toast(L('Não consegui copiar.'), 'err'); }
+    },
+    clear() {
+      try { localStorage.removeItem(TOAST_LOG_KEY); } catch { /* sem armazenamento */ }
+      refreshNoticeSettings();
+    },
+  };
+}
+
+function refreshNoticeSettings() {
+  if (!noticeSettingsState) return;
+  noticeSettingsState.entries = toastLog().map((entry, index) => ({
+    ...entry, time: new Date(entry.t).toLocaleTimeString(LOCALE), key: entry.t + ':' + index,
+  })).reverse();
+}
+
 /* ------------------------------------------------------------ backup */
 /* ------------------------------------------------------------ nuvem (studio-hub) */
 function cloudSettings() {
@@ -1025,49 +1042,32 @@ function sandboxSettings() {
 }
 
 /** Pacotes do Linux de uma pasta: os pedidos (com remover) e a busca no Alpine (com instalar). */
-async function sandboxPackages(d) {
-  const list = h('div.pkg-list', null, h('div.muted', null, L('Carregando...')));
-  const results = h('div.pkg-list');
-  const log = h('pre.term.pkg-log', { hidden: true });
-  const qIn = h('input.input', { type: 'search', placeholder: L('Procurar pacote (ex.: gcc, openjdk, ffmpeg)') });
-  let busy = false;
-  const run = async (add, del) => {
-    if (busy) return; busy = true;
-    log.hidden = false; log.textContent = (add.length ? 'apk add ' + add.join(' ') : 'apk del ' + del.join(' ')) + '\n' + L('rodando...');
-    try { const x = await api('/api/sandbox/packages', { name: d.name, add, del }); log.textContent = x.log || 'ok'; toast(add.length ? L('Instalado: {0}', add.join(', ')) : L('Removido: {0}', del.join(', '))); await load(); }
-    catch (e) { log.textContent += '\n' + e.message; toast(e.message, 'err'); }
-    finally { busy = false; }
-  };
-  const load = async () => {
-    try {
-      const x = await api('/api/sandbox/packages', { name: d.name });
-      list.innerHTML = '';
-      list.append(h('small.muted', null, L('{0} pacotes instalados no total; estes foram pedidos (o resto são dependências):', x.installed)));
-      list.append(h('div.pkg-chips', null, x.world.map((p) => h('span.pkg-chip', null, p, h('button.icon-btn.sm', { title: L('Remover {0}', p), 'aria-label': L('Remover {0}', p), html: svg('x'), onclick: async () => { if (await confirmBox(L('Remover {0} deste Linux?', p), L('Remover'), true)) run([], [p]); } })))));
-    } catch (e) { list.innerHTML = ''; list.append(h('div.err', null, e.message)); }
-  };
-  let t = 0;
-  qIn.addEventListener('input', () => {
-    clearTimeout(t);
-    t = setTimeout(async () => {
-      const q = qIn.value.trim();
-      results.innerHTML = '';
-      if (q.length < 2) return;
-      results.append(h('div.muted', null, L('Procurando...')));
-      try {
-        const x = await api('/api/sandbox/packages', { name: d.name, q });
-        results.innerHTML = '';
-        if (!x.items.length) results.append(h('div.muted', null, L('Nada encontrado (sem internet, o índice pode estar velho).')));
-        for (const it of x.items) results.append(h('div.pkg-row', null, h('div.pr-main', null, h('b', null, it.name), h('small.muted', null, `${it.version} · ${it.desc}`)), h('button.btn.sm', { onclick: () => run([it.name], []) }, ic('plus'), L('Instalar'))));
-      } catch (e) { results.innerHTML = ''; results.append(h('div.err', null, e.message)); }
-    }, 350);
-  });
-  const m = modal({
+function sandboxPackages(d) {
+  const request = (patch) => api('/api/sandbox/packages', { name: d.name, ...patch });
+  modal({
     title: L('Pacotes · {0}', d.folder || d.name), wide: true,
-    body: h('div.pkg-box', null, list, qIn, results, log),
-    foot: [h('span.spacer'), h('button.btn', { onclick: () => m.close() }, L('Fechar'))],
+    editor: {
+      type: 'packages',
+      labels: {
+        loading: L('Carregando...'), search: L('Procurar pacote (ex.: gcc, openjdk, ffmpeg)'), searching: L('Procurando...'),
+        empty: L('Nada encontrado (sem internet, o índice pode estar velho).'), add: L('Instalar'), remove: (name) => L('Remover {0}', name), close: L('Fechar'),
+      },
+      icons: { add: svg('plus'), remove: svg('x') },
+      async load() {
+        const result = await request({});
+        return { names: result.world || [], summary: L('{0} pacotes instalados no total; estes foram pedidos (o resto são dependências):', result.installed) };
+      },
+      async search(q) { return (await request({ q })).items || []; },
+      confirmRemove: (name) => confirmBox(L('Remover {0} deste Linux?', name), L('Remover'), true),
+      command: (name, add) => (add ? 'apk add ' : 'apk del ') + name + '\n' + L('rodando...'),
+      async apply(name, add) {
+        const result = await request({ add: add ? [name] : [], del: add ? [] : [name] });
+        toast(add ? L('Instalado: {0}', name) : L('Removido: {0}', name));
+        return result.log || 'ok';
+      },
+      error: (e) => toast(e.message, 'err'),
+    },
   });
-  load();
 }
 
 /* ---- workflows: scripts JS reutilizáveis (dados/workflows/<nome>.mjs) ---- */
