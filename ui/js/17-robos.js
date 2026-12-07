@@ -437,7 +437,7 @@ function imageAiBox(cfg, onChange) {
     const fit = all.filter(info.match);
     if (!fit.length) {
       box.append(h('div.mail-err', null, info.need()),
-        h('div.inline', null, h('button.btn.sm', { type: 'button', onclick: () => { $$('.modal-back').forEach((x) => x.remove()); openSettings('api'); } }, ic('plus'), L('Abrir API externa'))));
+        h('div.inline', null, h('button.btn.sm', { type: 'button', onclick: () => { closeAllModals(); openSettings('api'); } }, ic('plus'), L('Abrir API externa'))));
       return;
     }
     if (!fit.some((a) => a.id === cfg.api)) { cfg.api = fit[0].id; onChange?.(cfg); }

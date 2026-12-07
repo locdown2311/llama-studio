@@ -518,6 +518,7 @@ function convModel(c) {
 async function loadModels() {
   try { S.models = await api('/api/models'); } catch { return; }
   updatePickers();
+  drawGettingStarted();
   if (S.view === 'server') drawModels();
 }
 

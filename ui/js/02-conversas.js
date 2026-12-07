@@ -652,36 +652,42 @@ function gettingSteps() {
   const usedModel = S.convs.some((c) => !c.botId && c.messages.some((m) => m.role === "assistant"));
   const firstWinDone = store.get("firstWinDone", false);
   const steps = [
-    { t: L("Escolher um modelo"), sub: L("Um modelo no PC ou uma API (Groq, NVIDIA…)"), done: !!S.models?.models?.length, go: () => openSettings("api") },
-    { t: L("Fazer o primeiro pedido"), sub: L("Peça qualquer coisa na tela inicial"), done: usedModel, go: () => { newConv(); setView("chat"); focusEditor(true); } },
-    { t: L("Ver o studio explicar sua pasta"), sub: L("Sua primeira vitória: um pedido pronto, só de leitura"), done: firstWinDone, go: () => startFirstWin(), firstWin: true },
-    { t: L("Escolher a pasta de trabalho"), sub: L("Onde o studio lê e salva arquivos"), done: !!S.projects.length || (S.info?.recentWorkspaces || []).length > 1 || !!store.get("wsChosen", false), go: () => { newConv(); setView("chat"); setTimeout(() => $(".home-chip")?.click(), 100); } },
-    { t: L("Criar um robô"), sub: L("Um ajudante que trabalha sozinho no horário dele"), done: !!(S.bots || []).length, go: () => { setView("bots"); botNewDialog(); } },
-    { t: L("Falar com o studio pelo celular"), sub: L("Telegram ou a nuvem"), done: !!GS_TG || !!S.info?.cloud, go: () => { setView("bots"); telegramDialog(); } },
+    { id: 'model', label: L("Escolher um modelo"), description: L("Um modelo no PC ou uma API (Groq, NVIDIA…)"),
+      done: !!S.models?.models?.length, run: () => openSettings("api") },
+    { id: 'request', label: L("Fazer o primeiro pedido"), description: L("Peça qualquer coisa na tela inicial"),
+      done: usedModel, run: () => { newConv(); setView("chat"); focusEditor(true); } },
+    { id: 'first-win', label: L("Ver o studio explicar sua pasta"), description: L("Sua primeira vitória: um pedido pronto, só de leitura"),
+      done: firstWinDone, run: startFirstWin },
+    { id: 'folder', label: L("Escolher a pasta de trabalho"), description: L("Onde o studio lê e salva arquivos"),
+      done: !!S.projects.length || (S.info?.recentWorkspaces || []).length > 1 || !!store.get("wsChosen", false),
+      run: startWorkspaceChoice },
+    { id: 'bot', label: L("Criar um robô"), description: L("Um ajudante que trabalha sozinho no horário dele"),
+      done: !!S.bots?.length, run: () => { setView("bots"); botNewDialog(); } },
+    { id: 'phone', label: L("Falar com o studio pelo celular"), description: L("Telegram ou a nuvem"),
+      done: !!GS_TG || !!S.info?.cloud, run: () => { setView("bots"); telegramDialog(); } },
   ];
-  // quem já usa o studio e nunca fez a vitória guiada já teve a primeira vitória por conta própria: o passo some
-  if (usedModel && !firstWinDone) return steps.filter((s) => !s.firstWin);
-  return steps;
+  // Quem já usou o modelo teve a primeira vitória por conta própria.
+  return usedModel && !firstWinDone ? steps.filter(({ id }) => id !== 'first-win') : steps;
 }
 
 function drawGettingStarted() {
-  const box = $("#getting-started");
-  if (!box) return;
-  if (GS_TG === null) { GS_TG = false; api("/api/telegram").then((r) => { GS_TG = !!r.paired; drawGettingStarted(); }).catch(() => {}); }
-  const steps = gettingSteps();
-  const done = steps.filter((x) => x.done).length;
-  box.hidden = store.get("gsHide", false) || done === steps.length;
-  if (box.hidden) { box.replaceChildren(); return; }
-  const open = !!S.gsOpen;
-  const C = 2 * Math.PI * 6;
-  box.replaceChildren(
-    h("button.gs-head", { type: "button", onclick: () => { S.gsOpen = !open; drawGettingStarted(); } },
-      h("span.gs-ring", { html: `<svg viewBox="0 0 16 16" width="15" height="15"><circle cx="8" cy="8" r="6" fill="none" stroke="var(--line-2)" stroke-width="2.2"/><circle cx="8" cy="8" r="6" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="${(done / steps.length * C).toFixed(2)} ${C.toFixed(2)}" transform="rotate(-90 8 8)"/></svg>` }),
-      h("b", null, L("Primeiros passos")), h("span.spacer"), h("span.gs-n", null, L("{0} de {1}", done, steps.length))),
-    open ? h("div.gs-list", null,
-      ...steps.map((x) => h("button.gs-item" + (x.done ? ".done" : ""), { type: "button", onclick: () => { S.gsOpen = false; x.go(); drawGettingStarted(); } },
-        h("span.gs-box", { html: x.done ? svg("check") : "" }), h("span.conv-text", null, h("span.conv-name", null, x.t), h("span.conv-prev", null, x.sub)))),
-      h("button.gs-hide", { type: "button", onclick: () => { store.set("gsHide", true); drawGettingStarted(); } }, L("Dispensar"))) : null);
+  if (!navigation) return;
+  if (store.get("gsHide", false)) { navigation.gettingStarted = null; return; }
+  if (GS_TG === null) {
+    GS_TG = false;
+    api("/api/telegram").then((r) => { GS_TG = !!r.paired; drawGettingStarted(); }).catch(() => {});
+  }
+  navigation.gettingStarted = gettingSteps();
+}
+
+function startWorkspaceChoice() {
+  newConv();
+  setView("chat");
+  setTimeout(() => {
+    const trigger = $("#home-ws-btn");
+    if (trigger) trigger.click();
+    else chooseWorkspace();
+  }, 100);
 }
 
 /* Primeira vitória (Primeiros passos): uma conversa nova com um pedido
@@ -690,7 +696,7 @@ function drawGettingStarted() {
 async function startFirstWin() {
   if (!S.models?.models?.length) { openSettings("api"); toast(L("Escolha um modelo primeiro — depois eu te mostro a primeira vitória.")); return; }
   const dir = wsOf(cur());
-  if (!dir) { newConv(); setView("chat"); setTimeout(() => $(".home-chip")?.click(), 100); return; }
+  if (!dir) { startWorkspaceChoice(); return; }
   const c = newConv(projectOf(cur())?.id);
   c.firstWin = true;
   setView("chat");
@@ -1035,114 +1041,44 @@ async function editProject(p) {
 
 /* ------------------------------------------------------------ personalidades */
 
+let personasPage;
 function renderPersonasPage() {
-  const grid = $("#persona-grid");
-  grid.innerHTML = "";
-
-  if (!S.personas.length)
-    grid.append(
-      h(
-        "div.empty-card",
-        null,
-        L(
-          "Nenhuma personalidade. Crie uma para mudar o jeito de o modelo trabalhar."
-        )
-      )
-    );
-
-  for (const p of S.personas) {
-    const isDef = S.settings.defaultPersona === p.id;
-
-    grid.append(
-      h(
-        "div.skill.persona",
-        null,
-
-        h(
-          "div.skill-top",
-          null,
-          h(
-            "div.p-avatar",
-            { style: { background: p.color } },
-            (p.name[0] || "?").toUpperCase()
-          ),
-          h("div.skill-name", null, p.name),
-          isDef ? h("span.tag", null, L("padrão")) : null
-        ),
-
-        h("div.skill-desc", null, p.prompt || L("Sem instruções.")),
-
-        h(
-          "div.skill-foot",
-          null,
-
-          h("span", null, L("{0} caracteres", p.prompt.length)),
-          h("span.spacer"),
-
-          !isDef
-            ? h(
-                "button.btn.ghost.sm",
-                {
-                  onclick: () => {
-                    S.settings.defaultPersona = p.id;
-                    store.set("settings", S.settings);
-                    renderPersonasPage();
-                    updatePickers();
-                    toast(L("{0} é a personalidade padrão", p.name));
-                  },
-                },
-                L("Usar como padrão")
-              )
-            : h(
-                "button.btn.ghost.sm",
-                {
-                  onclick: () => {
-                    S.settings.defaultPersona = null;
-                    store.set("settings", S.settings);
-                    renderPersonasPage();
-                    updatePickers();
-                  },
-                },
-                L("Tirar padrão")
-              ),
-
-          h("button.icon-btn.sm", {
-            title: L("Editar"),
-            "aria-label": L("Editar"),
-            html: svg("edit"),
-            onclick: () => editPersona(p),
-          }),
-
-          h("button.icon-btn.sm", {
-            title: L("Apagar"),
-            "aria-label": L("Apagar"),
-            html: svg("trash"),
-            onclick: async () => {
-              if (
-                !(await confirmBox(
-                  L('Apagar a personalidade "{0}"?', p.name),
-                  L("Apagar"),
-                  true
-                ))
-              )
-                return;
-
-              S.personas = S.personas.filter((x) => x.id !== p.id);
-
-              if (S.settings.defaultPersona === p.id) {
-                S.settings.defaultPersona = null;
-                store.set("settings", S.settings);
-              }
-
-              savePersonas();
-              renderPersonasPage();
-              updatePickers();
-            },
-          })
-        )
-      )
-    );
-  }
+  const host = $('#persona-page');
+  if (!host) return;
+  personasPage ||= window.StudioChat.mountPersonasPage(host, {
+    labels: {
+      title: L('Personalidades'),
+      lead: L('Cada personalidade é um jeito de o modelo trabalhar: um prompt de sistema com nome. Escolha por conversa na barra de baixo, ou deixe uma como padrão de um projeto.'),
+      create: L('Nova personalidade'), empty: L('Nenhuma personalidade. Crie uma para mudar o jeito de o modelo trabalhar.'),
+      standard: L('padrão'), noInstructions: L('Sem instruções.'), characters: (n) => L('{0} caracteres', n),
+      useDefault: L('Usar como padrão'), clearDefault: L('Tirar padrão'), edit: L('Editar'), delete: L('Apagar'),
+    },
+    icons: { add: svg('plus'), edit: svg('edit'), delete: svg('trash') },
+    actions: {
+      edit: (item) => editPersona(item ? S.personas.find((p) => p.id === item.id) : null),
+      toggleDefault: (item) => {
+        const selected = S.settings.defaultPersona !== item.id;
+        S.settings.defaultPersona = selected ? item.id : null;
+        store.set('settings', S.settings);
+        renderPersonasPage();
+        updatePickers();
+        if (selected) toast(L('{0} é a personalidade padrão', item.name));
+      },
+      async remove(item) {
+        if (!(await confirmBox(L('Apagar a personalidade "{0}"?', item.name), L('Apagar'), true))) return;
+        S.personas = S.personas.filter((p) => p.id !== item.id);
+        if (S.settings.defaultPersona === item.id) {
+          S.settings.defaultPersona = null;
+          store.set('settings', S.settings);
+        }
+        savePersonas();
+        renderPersonasPage();
+        updatePickers();
+      },
+    },
+  });
+  personasPage.defaultId = S.settings.defaultPersona;
+  personasPage.items = S.personas.map((p) => ({ ...p, prompt: p.prompt || '', initial: (p.name?.[0] || '?').toUpperCase() }));
 }
 
 function editPersona(p) {

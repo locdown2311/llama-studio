@@ -15,14 +15,12 @@ function artDoc(kind, src) {
   return '';
 }
 
-/** O corpo de um artefato (dentro do painel ou da página). */
-function artBody(d) {
-  const kind = d.meta.kind;
-  if (kind === 'markdown') return h('div.art-md.md', { html: md(d.content) });
-  if (kind === 'code') return h('div.art-md.md', { html: md('```' + (d.meta.lang || '') + '\n' + d.content + '\n```') });
-  const f = prevFrame(artDoc(kind, d.content), false);
-  f.classList.add('art-frame');
-  return f;
+function artifactContent(d) {
+  const { id, kind, lang } = d.meta;
+  const key = id + ':' + d.v;
+  if (kind === 'markdown') return { key, html: md(d.content) };
+  if (kind === 'code') return { key, html: md('```' + (lang || '') + '\n' + d.content + '\n```') };
+  return { key, frame: { document: artDoc(kind, d.content), sandbox: PREV_SANDBOX, title: L('Prévia') } };
 }
 
 async function openArtifact(id, v, { quiet } = {}) {
@@ -31,7 +29,9 @@ async function openArtifact(id, v, { quiet } = {}) {
     S.art = { id, v: d.v, data: d };
     // celular na nuvem: o painel lateral não aparece; abre em tela cheia
     if (!quiet && document.documentElement.classList.contains('cloud') && innerWidth <= 640) {
-      modal({ title: d.meta.title, wide: true, body: h('div.art-modal', null, artBody(d)) });
+      const body = h('div.art-modal');
+      const dispose = window.StudioChat.mountArtifactContent(body, artifactContent(d));
+      modal({ title: d.meta.title, wide: true, body, onClose: dispose });
       return;
     }
     if (!quiet) { if (MQ_WS.matches) S.wsDrawer = true; else { store.set('wsHidden', false); document.body.classList.add('ws-force'); S._wsForceId = S.curId; } applyLayout(); }
@@ -81,7 +81,7 @@ function drawArtifactTab() {
       action('download', 'download', L('Baixar'), () => artDownload(d)),
       list,
     ].filter(Boolean),
-    content: { key: meta.id + ':' + d.v, build: () => artBody(d) },
+    content: artifactContent(d),
   };
 }
 
@@ -101,42 +101,69 @@ function artAfterTool(conv, tmsg) {
   openArtifact(a.id, a.v);
 }
 
-/** Página Artefatos: todos, com busca. */
+let artifactsPage;
+let artifactsRequest = 0;
+
+function artifactRow(artifact) {
+  const conv = S.convs.find((c) => c.id === artifact.conv);
+  return {
+    id: artifact.id, title: artifact.title || '', conv: conv?.id,
+    icon: svg(ART_ICON[artifact.kind] || 'file'),
+    detail: [ART_KIND()[artifact.kind] || artifact.kind, L('v{0}', artifact.v), fmtStamp(artifact.updated)].filter(Boolean).join(' · '),
+    conversation: conv ? L('Conversa: {0}', conv.title) : '',
+  };
+}
+
+function openArtifactRow(item) {
+  if (item.conv) { selectConv(item.conv); setView('chat'); }
+  openArtifact(item.id);
+}
+
+async function renameArtifactRow(item) {
+  const title = await promptBox(L('Renomear'), L('Novo nome'), item.title, L('Salvar'));
+  if (!title) return;
+  try {
+    await api('/api/artifacts/rename', { id: item.id, title });
+    artifactsPage.items = artifactsPage.items.map((row) => row.id === item.id ? { ...row, title } : row);
+    if (S.art.id === item.id && S.art.data) {
+      S.art.data.meta.title = title;
+      drawArtifactTab();
+    }
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function removeArtifactRow(item) {
+  if (!(await confirmBox(L('Apagar o artefato "{0}" e todas as versões?', item.title), L('Apagar'), true))) return;
+  try {
+    await api('/api/artifacts/delete', { id: item.id });
+    artifactsPage.items = artifactsPage.items.filter((row) => row.id !== item.id);
+    if (S.art.id === item.id) {
+      S.art = { id: null, v: null, data: null };
+      drawArtifactTab();
+    }
+  } catch (e) { toast(e.message, 'err'); }
+}
+
 async function renderArtifactsPage() {
   const page = $('#view-artifacts .page');
   if (!page) return;
-  page.innerHTML = '';
-  const q = h('input.input', { type: 'search', placeholder: L('Buscar artefatos'), style: { maxWidth: '320px' } });
-  const grid = h('div.art-grid');
-  page.append(h('header.page-head', null, h('div', null, h('h1', null, L('Artefatos')), h('p.lead', null, L('Páginas, documentos, diagramas e códigos que o modelo criou, com as versões.'))), h('div.page-actions', null, q)), grid);
-  let list = [];
-  try { list = (await api('/api/artifacts')).artifacts || []; } catch (e) { grid.append(h('p.muted', null, e.message)); return; }
-  const draw = () => {
-    grid.innerHTML = '';
-    const f = q.value.trim().toLowerCase();
-    const show = list.filter((a) => !f || String(a.title).toLowerCase().includes(f));
-    if (!show.length) { grid.append(h('p.muted', null, list.length ? L('Nada com esse nome.') : L('Nenhum artefato ainda. Peça numa conversa: "faça uma página...", "escreva um relatório...", "desenhe um diagrama...".'))); return; }
-    for (const a of show) {
-      const conv = S.convs.find((c) => c.id === a.conv);
-      grid.append(h('div.art-tile', null,
-        h('button.art-tile-main', { type: 'button', onclick: () => { if (conv) { selectConv(conv.id); setView('chat'); } openArtifact(a.id); } },
-          h('span.art-card-ico', { html: svg(ART_ICON[a.kind] || 'file') }),
-          h('b', null, a.title),
-          h('span.muted', null, (ART_KIND()[a.kind] || a.kind) + ' · ' + L('v{0}', a.v) + ' · ' + fmtStamp(a.updated)),
-          conv ? h('span.muted.small', null, L('Conversa: {0}', conv.title)) : null),
-        h('div.art-tile-acts', null,
-          h('button.icon-btn.sm', { type: 'button', title: L('Renomear'), 'aria-label': L('Renomear'), html: svg('edit'), onclick: async () => {
-            const t = prompt(L('Novo nome'), a.title); if (!t?.trim()) return;
-            try { await api('/api/artifacts/rename', { id: a.id, title: t.trim() }); a.title = t.trim(); draw(); } catch (e) { toast(e.message, 'err'); }
-          } }),
-          h('button.icon-btn.sm', { type: 'button', title: L('Apagar'), 'aria-label': L('Apagar'), html: svg('trash'), onclick: async () => {
-            if (!(await confirmBox(L('Apagar o artefato "{0}" e todas as versões?', a.title), L('Apagar'), true))) return;
-            try { await api('/api/artifacts/delete', { id: a.id }); list = list.filter((x) => x !== a); if (S.art.id === a.id) S.art = { id: null, v: null, data: null }; draw(); } catch (e) { toast(e.message, 'err'); }
-          } }))));
-    }
-  };
-  q.addEventListener('input', draw);
-  draw();
+  artifactsPage ||= window.StudioChat.mountArtifactsPage(page, {
+    labels: {
+      title: L('Artefatos'), lead: L('Páginas, documentos, diagramas e códigos que o modelo criou, com as versões.'),
+      search: L('Buscar artefatos'), loading: L('Carregando...'), noMatch: L('Nada com esse nome.'),
+      empty: L('Nenhum artefato ainda. Peça numa conversa: "faça uma página...", "escreva um relatório...", "desenhe um diagrama...".'),
+      rename: L('Renomear'), delete: L('Apagar'),
+    },
+    icons: { rename: svg('edit'), delete: svg('trash') },
+    actions: { open: openArtifactRow, rename: renameArtifactRow, remove: removeArtifactRow },
+  });
+  const request = ++artifactsRequest;
+  Object.assign(artifactsPage, { loading: true, error: '' });
+  try {
+    const { artifacts } = await api('/api/artifacts');
+    if (request === artifactsRequest) artifactsPage.items = (artifacts || []).map(artifactRow);
+  } catch (e) { if (request === artifactsRequest) artifactsPage.error = e.message; }
+  finally { if (request === artifactsRequest) artifactsPage.loading = false; }
 }
 
 /** Se o modelo criou um artefato e também colou o mesmo código na resposta, o bloco repetido vira uma linha que

@@ -325,9 +325,7 @@ function toast(msg, kind = '') {
     log.push({ t: Date.now(), msg: String(msg).slice(0, 500), kind, from: from ? `${from[2]}:${from[3]}${from[1] ? ' ' + from[1] : ''}` : '' });
     localStorage.setItem(TOAST_LOG_KEY, JSON.stringify(log.slice(-60)));
   } catch { /* sem armazenamento: só não guarda */ }
-  const t = h('div.toast' + (kind ? '.' + kind : ''), null, ic(kind === 'err' ? 'alert' : 'check'), msg);
-  $('#toasts').append(t);
-  setTimeout(() => { t.style.transition = 'opacity .3s'; t.style.opacity = '0'; setTimeout(() => t.remove(), 300); }, kind === 'err' ? 5000 : 2600);
+  window.StudioChat.showToast($('#toasts'), { message: String(msg), kind, icon: svg(kind === 'err' ? 'alert' : 'check') }, kind === 'err' ? 5000 : 2600);
 }
 
 function prefersReducedMotion() { return matchMedia('(prefers-reduced-motion: reduce)').matches; }
@@ -346,77 +344,80 @@ function keepTabInside(event, ...roots) {
   (event.shiftKey ? items.at(-1) : items[0])?.focus();
 }
 
-function modal({ title, body, foot, wide, onClose }) {
+const activeDialogs = [];
+function closeAllModals() {
+  for (const dialog of [...activeDialogs].reverse()) dialog.close();
+}
+
+function modal({ title, body, foot, wide, onClose, mountContent, confirmation, prompt }) {
   const root = $('#modal-root');
   const previousFocus = document.activeElement;
-  const back = h('div.modal-back');
-  const topModal = () => $$('.modal-back:not(.closing)', root).at(-1);
+  const host = h('div', { class: 'tw:contents' });
+  const topModal = () => activeDialogs.at(-1);
   const syncFocus = () => {
     const top = topModal();
     $('#app').inert = !!top;
-    for (const child of root.children) child.inert = child !== top;
+    for (const child of root.children) child.inert = child !== top?.host;
   };
   const close = () => {
-    if (!back.isConnected || back.classList.contains('closing')) return;
-    const wasTop = topModal() === back;
-    if (prefersReducedMotion()) back.remove();
+    const index = activeDialogs.indexOf(dialog);
+    if (index === -1) return;
+    const wasTop = topModal() === dialog;
+    activeDialogs.splice(index, 1);
+    const remove = () => { view.unmount(); host.remove(); };
+    if (prefersReducedMotion()) remove();
     else {
-      back.classList.add('closing');
-      setTimeout(() => back.remove(), 180);
+      view.state.closing = true;
+      setTimeout(remove, 180);
     }
     document.removeEventListener('keydown', onKey);
     syncFocus();
     if (wasTop) {
       if (previousFocus?.isConnected && !previousFocus.closest('[inert]') && previousFocus.getClientRects().length) previousFocus.focus();
-      else (topModal()?.querySelector('.modal') || (S.view === 'chat' ? $('#input') : focusableIn($('.view.active'))[0]))?.focus();
+      else (topModal()?.el || (S.view === 'chat' ? $('#input') : focusableIn($('.view.active'))[0]))?.focus();
     }
     onClose?.();
   };
   const onKey = (e) => {
-    if (topModal() !== back || e.defaultPrevented) return;
+    if (topModal() !== dialog || e.defaultPrevented) return;
     if (e.key === 'Escape') { e.preventDefault(); close(); }
-    if (e.key === 'Tab') keepTabInside(e, m);
+    if (e.key === 'Tab') keepTabInside(e, dialog.el);
   };
-  const m = h('div.modal' + (wide ? '.wide' : ''), { role: 'dialog', tabindex: '-1', 'aria-modal': 'true', 'aria-label': title },
-    h('div.modal-head', null, h('h3', null, title), h('button.icon-btn', { onclick: close, 'aria-label': L('Fechar'), html: svg('x') })),
-    h('div.modal-body', null, body),
-    foot ? h('div.modal-foot', null, foot) : null);
-  back.append(m);
-  back.addEventListener('mousedown', (e) => { if (e.target === back) close(); });
-  root.append(back);
+  const view = window.StudioChat.mountStudioDialog(host, {
+    title, body, foot, wide, close, mountContent, confirmation, prompt,
+    closeLabel: L('Fechar'), closeIcon: svg('x'), cancelLabel: L('Cancelar'),
+  });
+  const dialog = { close, host, el: host.querySelector('.modal') };
+  root.append(host);
+  activeDialogs.push(dialog);
   document.addEventListener('keydown', onKey);
   syncFocus();
-  (focusableIn(m).find((el) => el.matches('input:not([type=checkbox]):not([type=radio]), textarea, select')) || m).focus();
-  return { close, el: m };
+  (focusableIn(dialog.el).find((el) => el.matches('input:not([type=checkbox]):not([type=radio]), textarea, select')) || dialog.el).focus();
+  return dialog;
 }
 
 function confirmBox(text, okLabel = L('Confirmar'), danger = false) {
   return new Promise((resolve) => {
-    let done = false;
-    const m = modal({
-      title: L('Confirmar'), body: h('p', null, text),
-      foot: [
-        h('button.btn', { onclick: () => { done = true; m.close(); resolve(false); } }, L('Cancelar')),
-        h('button.btn' + (danger ? '.danger' : '.primary'), { onclick: () => { done = true; m.close(); resolve(true); } }, okLabel),
-      ],
-      onClose: () => { if (!done) resolve(false); },
+    let accepted = false;
+    const dialog = modal({
+      title: L('Confirmar'),
+      confirmation: { text, labelOK: okLabel, danger, accept: () => { accepted = true; dialog.close(); } },
+      onClose: () => resolve(accepted),
     });
   });
 }
 
 function promptBox(title, label, value = '', okLabel = 'OK') {
   return new Promise((resolve) => {
-    let done = false;
-    const inp = h('input.input.mono', { value });
-    const ok = () => { done = true; m.close(); resolve(inp.value.trim()); };
-    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') ok(); });
-    const m = modal({
-      title, body: h('div.field', null, h('label', null, label), inp),
-      foot: [h('button.btn', { onclick: () => m.close() }, L('Cancelar')), h('button.btn.primary', { onclick: ok }, okLabel)],
-      onClose: () => { if (!done) resolve(null); },
+    let answer = null;
+    const dialog = modal({
+      title,
+      prompt: { id: 'studio-prompt-' + uid(), label, value, labelOK: okLabel, submit: (text) => { answer = text; dialog.close(); } },
+      onClose: () => resolve(answer),
     });
   });
 }
+
 
 /* ============================================================ tipos de arquivo */
 const FT = [

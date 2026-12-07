@@ -12,8 +12,11 @@ function initNavigation() {
     labels: {
       menu: L('Menu'), more: L('Mais'), settings: L('Configurações'), search: L('Pesquisar tarefas'),
       closeMenu: L('Fechar o menu'), collapse: L('Recolher a barra'), resize: L('Arraste para mudar a largura'),
+      gettingStarted: { title: L('Primeiros passos'), progress: (done, total) => L('{0} de {1}', done, total),
+        done: L('Concluído'), dismiss: L('Dispensar') },
     },
-    icons: { close: svg('x'), panel: svg('panel'), search: svg('search'), more: svg('more'), chevron: svg('chev'), settings: svg('gear') },
+    icons: { close: svg('x'), panel: svg('panel'), search: svg('search'), more: svg('more'),
+      chevron: svg('chev'), settings: svg('gear'), check: svg('check') },
     items: {
       main: [['chat', 'newtask', L('Nova tarefa')], ['bots', 'bot' in ICONS ? 'bot' : 'sparkles', L('Robôs')],
         ['addons', 'puzzle', L('Plugins')], ['artifacts', 'layers', L('Artefatos')], ['coord', 'users', L('Equipes')]].map(makeItem),
@@ -24,6 +27,7 @@ function initNavigation() {
       collapse: () => MQ_SIDE.matches ? toggleSide(false) : setSideCollapsed(true),
       search: (query) => { navigation.query = query; renderConvList(); },
       more: () => { navigation.more = !navigation.more; store.set('navMore', navigation.more); },
+      dismissGettingStarted: () => { store.set('gsHide', true); drawGettingStarted(); },
       navigate: (view) => {
         if (view === 'chat') {
           const c = cur();
@@ -93,6 +97,7 @@ async function init() {
   });
   initChatComposer();
   initChatHome();
+  initOnboarding();
   initNavigation();
   initWorkspacePanel();
   translateStatic();
@@ -105,8 +110,6 @@ async function init() {
   }
   $('#bins-check').append(ic('refresh'), L('Procurar versões novas'));
   $('#bins-check').addEventListener('click', () => loadBins(true, true));
-  $('#persona-new').append(ic('plus'), L('Nova personalidade'));
-  $('#persona-new').addEventListener('click', () => editPersona(null));
   initChatHistory();
   initWsResize();
   initWsTabs();

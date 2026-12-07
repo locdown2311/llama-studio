@@ -340,13 +340,13 @@ async function maybeOnboard(force = false) {
 }
 
 const STARTER_REPO = 'unsloth/Qwen3.5-4B-GGUF';
-let setupTask = null, setupStatus = '', setupError = '';
+let localSetup;
+let onboardingOpen = false;
 const setupPause = () => new Promise((resolve) => setTimeout(resolve, 1000));
 
-function reportSetup(text) {
-  setupStatus = text;
-  $('.modal-back:not(.closing) #onb')?.dispatchEvent(new Event('setup-progress'));
-}
+function initOnboarding() { localSetup = window.StudioChat.createOnboardingState(); }
+
+function reportSetup(text) { localSetup.status = text; }
 
 async function waitSetupDownload(url, id, label) {
   for (;;) {
@@ -420,42 +420,51 @@ async function prepareLocalChat() {
 }
 
 function openOnboarding() {
-  if ($('.modal-back:not(.closing) #onb')) return;
-  const status = h('p.onb-status', { role: 'status' });
-  const detail = h('details.onb-error', { hidden: true }, h('summary', null, L('Detalhes do erro')), h('p'));
-  const langRow = h('div.onb-lang', null, ic('globe'),
-    ...[['pt', 'Português'], ['en', 'English']].map(([v, l]) => h('button.chip' + (LANG === v ? '.on' : ''), { type: 'button', onclick: () => { if (v !== LANG) setLang(v); } }, l)));
-  const body = h('div.onb#onb', null, langRow,
-    h('p.onb-lead', null, L('O Studio pode instalar e verificar um modelo de texto para conversar no seu computador. Isso pode baixar alguns GB.')),
-    status, detail,
-    h('details.onb-manual', null, h('summary', null, L('Configurar manualmente')),
-      h('div.onb-models', null,
-        h('button.btn', { type: 'button', onclick: () => { m.close(); setView('server'); } }, L('Abrir motores e modelos')),
-        h('button.btn', { type: 'button', onclick: () => openHf() }, L('Procurar outro modelo')))));
-  const prepare = h('button.btn.primary', { type: 'button', onclick: () => {
-    if (S.health.status === 'ok') { m.close(); focusEditor(); return; }
-    if (setupTask) return;
-    setupError = '';
-    setupTask = prepareLocalChat().catch((e) => { setupError = e.message; })
-      .finally(() => { setupTask = null; reportSetup(''); drawChatReadiness(); });
-    reportSetup(L('Preparando o chat…'));
-  } });
-  const update = () => {
-    const ready = S.health.status === 'ok' && !setupTask;
-    prepare.disabled = !!setupTask;
-    prepare.textContent = ready ? L('Abrir chat') : setupError ? L('Tentar novamente') : L('Preparar o chat');
-    status.textContent = ready ? L('Modelo pronto para conversar.') : setupError ? L('Não foi possível preparar o chat. Verifique a conexão ou tente a configuração manual.') : setupStatus;
-    status.hidden = !status.textContent;
-    detail.hidden = ready || !setupError;
-    detail.querySelector('p').textContent = setupError;
-  };
-  body.addEventListener('setup-progress', update);
-  update();
-  const m = modal({
-    title: L('Boas-vindas ao Llama Studio'), wide: true, body: [body],
-    foot: [h('button.btn', { type: 'button', onclick: () => m.close() }, L('Configurar depois')), prepare],
-    onClose: () => store.set('onboarded', true),
+  if (onboardingOpen) return;
+  onboardingOpen = true;
+  localSetup.ready = S.health.status === 'ok';
+  const title = L('Boas-vindas ao Llama Studio');
+  modal({
+    title, wide: true,
+    mountContent: (element, close) => window.StudioChat.mountOnboarding(element, {
+      state: localSetup, language: LANG, icons: { globe: svg('globe'), close: svg('x') },
+      labels: {
+        title, close: L('Fechar'),
+        lead: L('O Studio pode instalar e verificar um modelo de texto para conversar no seu computador. Isso pode baixar alguns GB.'),
+        details: L('Detalhes do erro'), manual: L('Configurar manualmente'),
+        openServer: L('Abrir motores e modelos'), searchModels: L('Procurar outro modelo'),
+        later: L('Configurar depois'), openChat: L('Abrir chat'), retry: L('Tentar novamente'),
+        prepare: L('Preparar o chat'), ready: L('Modelo pronto para conversar.'),
+        failure: L('Não foi possível preparar o chat. Verifique a conexão ou tente a configuração manual.'),
+      },
+      actions: {
+        close, setLanguage: (lang) => { if (lang !== LANG) setLang(lang); },
+        openServer: () => { close(); setView('server'); },
+        searchModels: () => openHf(),
+        prepare: () => {
+          if (localSetup.busy) return;
+          if (localSetup.ready) { close(); focusEditor(); return; }
+          startLocalSetup();
+        },
+      },
+    }),
+    onClose: () => {
+      onboardingOpen = false;
+      store.set('onboarded', true);
+    },
   });
+}
+
+async function startLocalSetup() {
+  Object.assign(localSetup, { busy: true, error: '', status: L('Preparando o chat…') });
+  try {
+    await prepareLocalChat();
+  } catch (error) {
+    localSetup.error = error.message || String(error);
+  } finally {
+    Object.assign(localSetup, { busy: false, status: '', ready: S.health.status === 'ok' });
+    drawChatReadiness();
+  }
 }
 
 /* ------------------------------------------------------------ Hugging Face */
@@ -960,6 +969,7 @@ async function checkHealth() {
   }
   if (status !== 'ok') S.model = '';
   S.health.status = status;
+  localSetup.ready = status === 'ok';
   const canStart = status === 'offline' && S.llama && !S.llama.running && S.llama.config?.Model;
   // a conversa aberta pode estar usando uma API remota: aí quem manda é o ping dela, não o llama-server
   const w = convModel(cur());

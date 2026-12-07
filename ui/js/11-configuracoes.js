@@ -290,8 +290,7 @@ function openSettings(page) { setPage = page; setView('settings'); }
 function showSetPage(id) {
   const p = SET_PAGES.find((x) => x.id === id); if (!p) return;
   store.set('setPage', id);
-  const f = $('#settings-form'); f.innerHTML = '';
-  f.append(h('section.set-sec', { id: 'set-' + id }, h('h2.set-title', null, p.title), p.desc ? h('p.set-desc', null, p.desc) : null, ...p.body));
+  window.StudioChat.renderSettingsContent($('#settings-form'), { id: 'set-' + id, title: p.title, description: p.desc, body: p.body });
   if (id === 'model') syncThinkLengthControls();
   SET_DRAWS[id]?.();
   $('#set-pane').scrollTop = 0;
@@ -300,15 +299,18 @@ function showSetPage(id) {
 const CLOUD_HIDE = ['v:server', 'set:sandbox', 'set:window', 'set:updates', 'set:cloud'];
 /* Busca: acha qualquer ajuste pelo nome ou pela descrição, sem ligar para acentos */
 const fold = (t) => String(t || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
-let setSearchBox = null;
+let settingsNavigation;
 function setSearchIndex() {
   const out = [];
   const txt = (el, sel) => el.querySelector(sel)?.textContent || '';
   for (const p of SET_PAGES) {
     if (S.info.cloud && CLOUD_HIDE.includes('set:' + p.id)) continue;
     out.push({ page: p, el: null, title: p.title, desc: p.desc || '' });
-    const box = h('div', null, ...p.body); // só para varrer; os nós voltam para p.body ao mostrar a página
-    for (const el of box.querySelectorAll('.tcard, .field, .set-group-title')) {
+    const selector = '.tcard, .field, .set-group-title';
+    const controls = p.body.filter((node) => node instanceof Element).flatMap((node) => [
+      ...(node.matches(selector) ? [node] : []), ...node.querySelectorAll(selector),
+    ]);
+    for (const el of controls) {
       if (el.matches('.set-group-title')) out.push({ page: p, el, title: el.textContent, desc: '' });
       else if (el.matches('.tcard')) out.push({ page: p, el, title: txt(el, '.tc-title'), desc: txt(el, '.tc-desc') });
       else { const t = el.querySelector(':scope > label')?.textContent; if (t) out.push({ page: p, el, title: t, desc: el.querySelector(':scope > small')?.textContent || '' }); }
@@ -320,68 +322,57 @@ function setSearchIndex() {
 function runSetSearch(q0) {
   const q = fold(q0).trim();
   if (!q) { showSetPage(store.get('setPage') || 'model'); return; }
-  if (S.view !== 'settings') { setView('settings'); }
+  if (S.view !== 'settings') setView('settings');
   const words = q.split(/\s+/);
   const hits = setSearchIndex().map((it) => {
-    const t = fold(it.title), d = fold(it.desc);
-    if (!words.every((w) => t.includes(w) || d.includes(w))) return null;
-    return { it, score: (words.every((w) => t.includes(w)) ? 2 : 0) + (t.startsWith(words[0]) ? 1 : 0) };
+    const title = fold(it.title), desc = fold(it.desc);
+    if (!words.every((word) => title.includes(word) || desc.includes(word))) return null;
+    return { it, score: (words.every((word) => title.includes(word)) ? 2 : 0) + (title.startsWith(words[0]) ? 1 : 0) };
   }).filter(Boolean).sort((a, b) => b.score - a.score).slice(0, 40);
-  const f = $('#settings-form'); f.innerHTML = '';
-  const list = h('div.set-results');
-  for (const { it } of hits) {
-    const where = it.view ? L('Página') : it.el ? it.page.title : L('Página');
-    list.append(h('button.set-hit', { type: 'button', onclick: () => {
-      setSearchBox.value = '';
-      if (it.view) { setView(it.view); return; }
-      showSetPage(it.page.id);
-      if (it.el) { const el = it.el.closest('.tcard, .field, .set-group') || it.el; el.scrollIntoView({ block: 'center' }); el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 2200); }
-    } }, h('span.set-hit-t', null, it.title), h('span.set-hit-w', null, where), it.desc ? h('span.set-hit-d', null, it.desc) : null));
-  }
-  f.append(h('section.set-sec', null, h('h2.set-title', null, L('Busca')), h('p.set-desc', null, hits.length ? L('{0} resultado(s) para "{1}"', hits.length, q0.trim()) : L('Nada encontrado para "{0}". Tente outra palavra.', q0.trim())), list));
+  const query = q0.trim();
+  window.StudioChat.renderSettingsContent($('#settings-form'), {
+    title: L('Busca'),
+    description: hits.length ? L('{0} resultado(s) para "{1}"', hits.length, query) : L('Nada encontrado para "{0}". Tente outra palavra.', query),
+    hits: hits.map(({ it }) => ({
+      title: it.title, description: it.desc, where: it.view || !it.el ? L('Página') : it.page.title,
+      open: () => {
+        settingsNavigation.query = '';
+        if (it.view) { setView(it.view); return; }
+        showSetPage(it.page.id);
+        if (!it.el) return;
+        const el = it.el.closest('.tcard, .field, .set-group') || it.el;
+        el.scrollIntoView({ block: 'center' });
+        el.classList.remove('flash');
+        void el.offsetWidth;
+        el.classList.add('flash');
+        setTimeout(() => el.classList.remove('flash'), 2200);
+      },
+    })),
+  });
   $('#set-pane').scrollTop = 0;
-  $$('button', $('#set-nav')).forEach((b) => b.classList.remove('on'));
-  $('.set-nav-select').value = '';
+  Object.assign(settingsNavigation, { active: '', query: q0 });
 }
+
 function drawSetNav(active) {
-  const nav = $('#set-nav');
-  const keepSelectFocus = document.activeElement?.classList.contains('set-nav-select');
-  const keepSearchFocus = document.activeElement === setSearchBox;
-  nav.innerHTML = '';
-  if (!setSearchBox) {
-    setSearchBox = h('input.input.set-search', { type: 'search', 'aria-label': L('Buscar nas configurações'), placeholder: L('Buscar nas configurações'), autocomplete: 'off', spellcheck: false });
-    let t = 0;
-    setSearchBox.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => runSetSearch(setSearchBox.value), 120); });
-    setSearchBox.addEventListener('keydown', (e) => { if (e.key === 'Escape' && setSearchBox.value) { e.stopPropagation(); setSearchBox.value = ''; runSetSearch(''); } if (e.key === 'Enter') { e.preventDefault(); $('#settings-form .set-hit')?.click(); } });
-  }
-  nav.append(h('div.set-search-wrap', null, setSearchBox));
-  const sections = new Map();
-  const select = h('select.select.set-nav-select', { 'aria-label': L('Categoria das configurações') },
-    h('option', { value: '', disabled: true }, L('Resultados da busca')));
-  for (const [title, keys0] of SET_GROUPS) {
-    const keys = S.info.cloud ? keys0.filter((k) => !CLOUD_HIDE.includes(k)) : keys0;
-    const items = keys.map((key) => {
+  settingsNavigation ||= window.StudioChat.mountSettingsNavigation($('#set-nav'), {
+    labels: { search: L('Buscar nas configurações'), category: L('Categoria das configurações'), results: L('Resultados da busca') },
+    search: runSetSearch,
+    openFirstResult: () => $('#settings-form .set-hit')?.click(),
+  });
+  const groups = SET_GROUPS.map(([label, keys]) => ({
+    label,
+    items: keys.filter((key) => !S.info.cloud || !CLOUD_HIDE.includes(key)).map((key) => {
       const [kind, id] = key.split(':');
-      if (kind === 'v') { const [, t, icon] = SET_EMBED.find(([v]) => v === id); return { key, t, icon, go: () => setView(id) }; }
-      const p = SET_PAGES.find((x) => x.id === id);
-      return p && { key, t: p.title, icon: p.icon, go: () => { if (S.view !== 'settings') openSettings(id); else showSetPage(id); } };
-    }).filter(Boolean);
-    if (!items.length) continue;
-    const group = h('optgroup', { label: title });
-    select.append(group);
-    nav.append(h('div.set-nav-group', null, title));
-    for (const it of items) {
-      sections.set(it.key, it.go);
-      group.append(h('option', { value: it.key }, it.t));
-      nav.append(h('button', { type: 'button', class: it.key === active ? 'on' : '', dataset: { id: it.key }, onclick: it.go }, ic(it.icon), h('span', null, it.t)));
-    }
-  }
-  select.value = active;
-  select.onchange = () => { setSearchBox.value = ''; sections.get(select.value)?.(); };
-  nav.append(select);
-  if (keepSelectFocus) select.focus();
-  if (keepSearchFocus) setSearchBox.focus();
-  $('button.on', nav)?.scrollIntoView({ block: 'nearest' });
+      if (kind === 'v') {
+        const [, name, icon] = SET_EMBED.find(([view]) => view === id);
+        return { key, label: name, icon: svg(icon), open: () => setView(id) };
+      }
+      const page = SET_PAGES.find((item) => item.id === id);
+      return page && { key, label: page.title, icon: svg(page.icon),
+        open: () => { if (S.view !== 'settings') openSettings(id); else showSetPage(id); } };
+    }).filter(Boolean),
+  })).filter((group) => group.items.length);
+  Object.assign(settingsNavigation, { active, groups });
 }
 
 /* ------------------------------------------------------------ API externa */

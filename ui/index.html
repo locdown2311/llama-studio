@@ -40,64 +40,10 @@
   </section>
 
   <!-- ===================== HABILIDADES ===================== -->
-  <section class="view" id="view-skills">
-    <div class="page">
-      <header class="page-head">
-        <div>
-          <h1>Habilidades</h1>
-          <p class="lead">Instruções que o modelo segue quando você as ativa. Cada habilidade é uma pasta com um <code>SKILL.md</code>.</p>
-        </div>
-        <div class="page-actions">
-          <button class="btn" id="skill-open-dir"></button>
-          <button class="btn primary" id="skill-new"></button>
-        </div>
-      </header>
-
-      <div class="import-zone" id="skill-drop">
-        <div class="iz-icon"></div>
-        <div class="iz-text">
-          <strong>Importar habilidades</strong>
-          <span>Arraste um .zip, um .skill, um SKILL.md ou uma pasta para cá.</span>
-        </div>
-        <div class="iz-actions">
-          <button class="btn" id="skill-import-path">Escolher no computador</button>
-          <label class="btn file-btn">Enviar arquivo<input type="file" id="skill-zip" accept=".zip,.skill,.md" hidden></label>
-        </div>
-      </div>
-
-      <div class="grid" id="skill-grid"></div>
-
-      <section class="subsection">
-        <h2>Outras pastas de habilidades</h2>
-        <p class="muted">Use habilidades que já estão em outro lugar, como <code>~/.claude/skills</code>, sem copiá-las.</p>
-        <div id="extra-dirs"></div>
-        <button class="btn" id="extra-add">Adicionar pasta</button>
-      </section>
-    </div>
-  </section>
+  <section class="view" id="view-skills"><div class="page" id="skills-page"></div></section>
 
   <!-- ===================== CONECTORES ===================== -->
-  <section class="view" id="view-mcp">
-    <div class="page">
-      <header class="page-head">
-        <div>
-          <h1>Conectores</h1>
-          <p class="lead">Servidores MCP que dão ferramentas extras ao modelo: navegador, documentação, Git e o que mais você instalar.</p>
-        </div>
-        <div class="page-actions">
-          <button class="btn" id="mcp-json"></button>
-          <button class="btn" id="mcp-reconnect"></button>
-          <button class="btn primary" id="mcp-new"></button>
-        </div>
-      </header>
-
-      <h2 class="h-small">Adicionar rapidamente</h2>
-      <div class="presets" id="mcp-presets"></div>
-
-      <h2 class="h-small">Seus conectores</h2>
-      <div class="server-list" id="mcp-list"></div>
-    </div>
-  </section>
+  <section class="view" id="view-mcp"><div class="page" id="connectors-page"></div></section>
 
   <!-- ===================== PLUGINS ===================== -->
   <section class="view" id="view-plugins">
@@ -114,16 +60,7 @@
 
   <!-- ===================== PERSONALIDADES ===================== -->
   <section class="view" id="view-personas">
-    <div class="page">
-      <header class="page-head">
-        <div>
-          <h1>Personalidades</h1>
-          <p class="lead">Cada personalidade é um jeito de o modelo trabalhar: um prompt de sistema com nome. Escolha por conversa na barra de baixo, ou deixe uma como padrão de um projeto.</p>
-        </div>
-        <div class="page-actions"><button class="btn primary" id="persona-new"></button></div>
-      </header>
-      <div class="grid" id="persona-grid"></div>
-    </div>
+    <div class="page" id="persona-page"></div>
   </section>
 
   <!-- ===================== UTILITÁRIOS ===================== -->
@@ -189,16 +126,7 @@
   <section class="view" id="view-publicar"><div class="page publicar-page"></div></section>
 
   <section class="view" id="view-calendar">
-    <div class="page">
-      <header class="page-head">
-        <div>
-          <h1>Calendário</h1>
-          <p class="lead">Posts planejados por dia. Cada post pode ter a própria conversa com o modelo.</p>
-        </div>
-        <div class="page-actions" id="cal-actions"></div>
-      </header>
-      <div id="cal"></div>
-    </div>
+    <div class="page" id="calendar-page"></div>
   </section>
 
   <section class="view" id="view-settings">

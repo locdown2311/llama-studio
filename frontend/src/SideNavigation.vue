@@ -1,7 +1,15 @@
 <script setup>
+import { ref } from 'vue';
 import ConversationRow from './ConversationRow.vue';
+import GettingStarted from './GettingStarted.vue';
 
-defineProps({ state: Object, labels: Object, icons: Object, items: Object, actions: Object });
+const props = defineProps({ state: Object, labels: Object, icons: Object, items: Object, actions: Object });
+const settingsButton = ref(null);
+
+function dismissGettingStarted() {
+  settingsButton.value?.focus({ preventScroll: true });
+  props.actions.dismissGettingStarted();
+}
 </script>
 
 <template>
@@ -77,9 +85,10 @@ defineProps({ state: Object, labels: Object, icons: Object, items: Object, actio
     </template>
   </div>
   <div class="side-foot">
-    <div id="getting-started" class="gs" hidden></div>
+    <GettingStarted v-if="state.gettingStarted" :steps="state.gettingStarted" :labels="labels.gettingStarted"
+      :check-icon="icons.check" @dismiss="dismissGettingStarted" />
     <div id="server-status" class="server-status"></div>
-    <button class="nav-item" :class="{ active: state.active === 'settings' }" type="button" data-view="settings"
+    <button ref="settingsButton" class="nav-item" :class="{ active: state.active === 'settings' }" type="button" data-view="settings"
       :aria-current="state.active === 'settings' ? 'page' : undefined" :title="labels.settings" :aria-label="labels.settings"
       @click="actions.navigate('settings')"><span class="nav-glyph tw:contents" aria-hidden="true" v-html="icons.settings"></span><span>{{ labels.settings }}</span></button>
   </div>

@@ -15,24 +15,25 @@
 - [x] Perguntas do modelo, links da pesquisa e selo do local de execução ([3.3.76, PR #67](https://github.com/locdown2311/llama-studio/pull/67)).
 - [x] Comparação, verificação, espera pela leitura do contexto e cartões de prévia de página e artefato na resposta ([3.3.77, PR #68](https://github.com/locdown2311/llama-studio/pull/68)).
 
-## Tela inicial do chat · 3.3.78
+- [x] Tela inicial reativa com boas-vindas, sugestões, pasta de trabalho, indicação Local/Nuvem e tamanho do raciocínio ([3.3.78, PR #69](https://github.com/locdown2311/llama-studio/pull/69)).
 
-- [x] Boas-vindas e sugestões do modo simples e do modo padrão.
-- [x] Pasta de trabalho, indicação Local/Nuvem e tamanho do raciocínio na tela inicial reativa.
-- [x] Suíte de interface em Chromium com toque emulado a 320 px. Cobertura de sugestões, modo compacto, retorno de foco ao fechar o menu da pasta, modo simples e sincronização do raciocínio.
+## Migração em revisão
 
-## Pendências do chat
+- [x] Lista Primeiros passos, com progresso, expansão e dispensa persistente.
+- [x] Diálogo de configuração inicial, com estados reativos de progresso, erro, nova tentativa e modelo pronto.
+- [x] Validação no Chromium a 320 px, incluindo foco, reabertura durante a instalação e preservação do primeiro rascunho.
+- [x] Estrutura compartilhada de diálogos, confirmação, entrada de texto e notificações.
+- [x] Prévia de artefatos no espaço de trabalho e na modal da nuvem, com versões e sandbox preservados.
+- [x] Galeria de Artefatos, Personalidades, Habilidades, Conectores, Agenda e Publicação.
+- [x] Navegação e busca de Configurações, incluindo o seletor móvel.
 
-- [ ] Migrar a lista Primeiros passos da barra lateral e o diálogo de configuração inicial.
-- [ ] Migrar diálogos, confirmações e notificações compartilhados.
-- [ ] Finalizar a prévia de artefatos no espaço de trabalho.
+## Pendências das demais telas
 
-## Telas fora do chat
-
-- [ ] Configurações e Servidor.
-- [ ] Conectores, Plugins, Habilidades, Personalidades e Utilitários.
-- [ ] Robôs, Vídeos e galeria de Artefatos.
-- [ ] Processos, Coordenação, Agenda e Publicação.
+- [ ] Conteúdo dos formulários de Configurações e Servidor.
+- [ ] Plugins e Utilitários.
+- [ ] Robôs e Vídeos.
+- [ ] Processos e Coordenação.
+- [ ] Migrar o conteúdo dos diálogos de edição que ainda usam campos antigos.
 
 ## Fechamento
 
