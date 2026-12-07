@@ -17,7 +17,7 @@
 
 - [x] Tela inicial reativa com boas-vindas, sugestões, pasta de trabalho, indicação Local/Nuvem e tamanho do raciocínio ([3.3.78, PR #69](https://github.com/locdown2311/llama-studio/pull/69)).
 
-## Migração em revisão
+## Lote integrado no PR #70
 
 - [x] Lista Primeiros passos, com progresso, expansão e dispensa persistente.
 - [x] Diálogo de configuração inicial, com estados reativos de progresso, erro, nova tentativa e modelo pronto.
@@ -27,10 +27,14 @@
 - [x] Galeria de Artefatos, Personalidades, Habilidades, Conectores, Agenda e Publicação.
 - [x] Navegação e busca de Configurações, incluindo o seletor móvel.
 
+## Próximo lote
+
+- [x] Catálogo e gerenciamento de Plugins e lojas, incluindo filtros e detalhes.
+- [x] Utilitários, níveis dos programas, apps opcionais, regras de pastas e histórico de execuções.
+
 ## Pendências das demais telas
 
 - [ ] Conteúdo dos formulários de Configurações e Servidor.
-- [ ] Plugins e Utilitários.
 - [ ] Robôs e Vídeos.
 - [ ] Processos e Coordenação.
 - [ ] Migrar o conteúdo dos diálogos de edição que ainda usam campos antigos.

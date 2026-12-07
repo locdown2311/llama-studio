@@ -29,6 +29,9 @@ import ConnectorsPage from './ConnectorsPage.vue';
 import SettingsNavigation from './SettingsNavigation.vue';
 import SettingsContent from './SettingsContent.vue';
 import PublishPage from './PublishPage.vue';
+import PluginsPage from './PluginsPage.vue';
+import AddonsPage from './AddonsPage.vue';
+import UtilitiesPage from './UtilitiesPage.vue';
 import './chat.css';
 
 export function mountChatHeader(element, { title, ...props }) {
@@ -168,6 +171,26 @@ export function mountPublishPage(element, props) {
     repoName: '', description: '', private: true, lfs: false, result: null,
   });
   createApp(PublishPage, { ...props, state }).mount(element);
+  return state;
+}
+
+export function mountPluginsPage(element, props) {
+  const state = shallowReactive({ plugins: [], markets: [], suggestions: [] });
+  createApp(PluginsPage, { ...props, state }).mount(element);
+  return state;
+}
+
+export function mountAddonsPage(element, props) {
+  const state = shallowReactive({ sections: [] });
+  createApp(AddonsPage, { ...props, state }).mount(element);
+  return state;
+}
+
+export function mountUtilitiesPage(element, props) {
+  const state = shallowReactive({
+    options: [], programs: { items: [] }, rules: { items: [], runs: [], loading: true, error: '' },
+  });
+  createApp(UtilitiesPage, { ...props, state }).mount(element);
   return state;
 }
 

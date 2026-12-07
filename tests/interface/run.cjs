@@ -24,6 +24,7 @@ function testBackend() {
     connectors: [],
     artifacts: [],
     publication: [],
+    plugins: [],
     workspaceDirectories: null,
     notebookCards: [],
     browserCloses: 0,
@@ -48,6 +49,9 @@ function testBackend() {
         case '/api/mcp/hide':
           this.connectors.find((server) => server.name === request.name).hidden = request.hidden;
           return { servers: this.connectors };
+        case '/api/plugins': return { plugins: this.plugins, markets: [], commands: [], agents: [], events: {} };
+        case '/api/bins': return { dir: 'C:/teste/bin', items: [{ id: 'ripgrep', name: 'ripgrep', cmd: 'rg', repo: 'BurntSushi/ripgrep', source: 'studio', version: '14.1.1' }] };
+        case '/api/arrumar': return { rules: [{ id: 'prints', name: 'Organizar capturas', src: 'C:/Capturas', dest: 'Guardadas' }], runs: [] };
         case '/api/context': return { text: '' };
         case '/api/tools': return { tools: [], meta: {}, catalog: '' };
         case '/api/backup': return { settings: { folder: '', everyHours: 0, keep: 10 }, detected: [], backups: [] };
@@ -1500,8 +1504,28 @@ async function run() {
     assert.deepEqual(backend.publication.map(({ step }) => step), ['analyze', 'prepare', 'create', 'push']);
     assert.equal(backend.publication[2].provedor, 'gitlab');
     assert.equal(backend.publication[2].privado, true);
+
+    backend.plugins = [{ id: 'review', name: 'Revisor de exemplo', enabled: true, market: 'local', commands: ['revisar'] }];
+    await page.evaluate(() => setView('addons'));
+    const addons = page.locator('#view-addons .page[data-v-app]');
+    await addons.getByRole('button', { name: 'Plugins do Claude Code', exact: true }).tap();
+    await addons.getByText('Revisor de exemplo').waitFor();
+    assert.equal(await addons.getByRole('heading', { name: 'Conectores', exact: true }).count(), 0);
+    await addons.getByRole('button', { name: 'Configurar', exact: true }).tap();
+    const plugin = page.locator('#plugins-page[data-v-app] .plug').filter({ hasText: 'Revisor de exemplo' });
+    await plugin.getByText('Detalhes', { exact: true }).tap();
+    await plugin.getByText('/revisar').waitFor();
+    await page.evaluate(() => setView('tools'));
+    const utilities = page.locator('#utilities-page[data-v-app]');
+    await utilities.locator('#bins-grid').getByText('ripgrep', { exact: false }).first().waitFor();
+    await utilities.locator('#arr-box').getByText('Organizar capturas', { exact: true }).waitFor();
+    const cacheOption = utilities.getByRole('checkbox', { name: 'Guardar o cache de cada conversa' });
+    const previousCache = await cacheOption.isChecked();
+    await cacheOption.locator('xpath=../..').tap();
+    await page.waitForFunction((previous) => S.settings.kvSave === !previous, previousCache);
+    await cacheOption.locator('xpath=../..').tap();
     assert.deepEqual(errors, []);
-    console.log('Artefatos, Personalidades, Habilidades, Conectores, Agenda, busca de Configurações e Publicação em Vue: ok.');
+    console.log('Artefatos, Personalidades, Habilidades, Conectores, Agenda, Configurações, Publicação, Plugins e Utilitários em Vue: ok.');
   } finally { await browser.close(); }
 }
 
