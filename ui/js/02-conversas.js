@@ -1931,7 +1931,7 @@ function isNimModel() { return !!limitApi(); }
 
 function maybeStartNimPoll() {
   if (!chatComposer) return;
-  if (S.view !== "chat" || !isNimModel()) { stopNimPoll(); chatComposer.requests = null; $("#lim-warn").hidden = true; return; }
+  if (S.view !== "chat" || !isNimModel()) { stopNimPoll(); chatComposer.requests = null; if (composerNotices) composerNotices.limit = null; return; }
   if (NIM.timer) { drawNimMeter(); return; }
   updateNimStatusChat();
   // de segundo em segundo: redesenha a contagem regressiva; consulta o servidor a cada 3 s (1 s com resposta em curso)
@@ -1999,8 +1999,7 @@ const limWait = (s) => (s >= 3600 ? L("{0} h", Math.round(s / 360) / 10) : s >= 
 function drawNimMeter() {
   if (!chatComposer) return;
   const m = limitModel();
-  const warn = $("#lim-warn");
-  if (!m) { chatComposer.requests = null; if (warn) warn.hidden = true; return; }
+  if (!m) { chatComposer.requests = null; if (composerNotices) composerNotices.limit = null; return; }
   // anel: quanto da janela já foi usado (sem limite conhecido, fica vazio e mostra só o contador)
   const txt = m.dayOut ? L("limite do dia") : m.wait ? L("vaga em {0}s", m.wait) : m.refused?.wait ? L("429 · {0}s", m.refused.wait) : m.max ? `${m.used}/${m.max}` : L("{0}/min", m.min);
   chatComposer.requests = {
@@ -2009,14 +2008,13 @@ function drawNimMeter() {
   };
   refreshMenu('pop-limits');
   // aviso acima da caixa de texto: só quando importa
-  if (warn) {
+  if (composerNotices) {
     const msg = m.dayOut ? L("Os pedidos do dia em {0} acabaram. Até a meia-noite UTC as mensagens vão para outra API ou para o modelo local.", m.name)
       : m.wait ? (m.waiting ? L("Na fila de {0}: {1} pedido(s) esperando; vaga em {2} s. Eles saem sozinhos.", m.name, m.waiting, m.wait) : L("Limite por minuto de {0} atingido: o próximo pedido espera {1} s.", m.name, m.wait))
       : m.refused?.wait ? L("{0} recusou o último pedido (erro 429). O studio espera {1} e tenta de novo.", m.name, limWait(m.refused.wait))
       : m.pct >= 80 && m.max ? L("Perto do limite de {0}: {1}/{2}{3}. Os próximos pedidos podem esperar alguns segundos.", m.name, m.used, m.max, m.win === 'day' ? L(" hoje") : m.win === 'min' ? L(" por minuto") : "")
       : "";
-    warn.hidden = !msg;
-    if (msg) { warn.className = "lim-warn " + m.level; warn.replaceChildren(h("span", { html: svg("clock" in ICONS ? "clock" : "info") }), h("span", null, msg)); }
+    composerNotices.limit = msg ? { level: m.level, text: msg } : null;
   }
 }
 

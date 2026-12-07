@@ -12,6 +12,7 @@ import ChatHistoryDialog from './ChatHistoryDialog.vue';
 import SideNavigation from './SideNavigation.vue';
 import WorkspacePanel from './WorkspacePanel.vue';
 import ComposerMenu from './ComposerMenu.vue';
+import ComposerNotices from './ComposerNotices.vue';
 import InternalBrowser from './InternalBrowser.vue';
 import './chat.css';
 
@@ -46,6 +47,15 @@ export function mountChatComposer(element, { initialSend, ...props }) {
     menu: null, mention: null,
   });
   createApp(ChatComposer, { ...props, state }).mount(element);
+  return state;
+}
+
+/** O que fica acima da caixa de mensagem (faixas de status, plano, fila, avisos). Cada chave nula some. */
+export function mountComposerNotices(element, props) {
+  const state = shallowReactive({
+    bg: null, goal: null, spec: null, fork: null, plan: null, queue: null, limit: null, readiness: null, focusReadiness: 0,
+  });
+  createApp(ComposerNotices, { ...props, state }).mount(element);
   return state;
 }
 

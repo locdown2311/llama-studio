@@ -168,8 +168,55 @@ function closeMention() { mention = null; if (chatComposer) chatComposer.mention
 
 /* ------------------------------------------------------------ barra inferior */
 let chatComposer;
+/** As faixas acima da caixa (Vue): segundo plano, meta, especificação, ramo, plano, fila e avisos. */
+let composerNotices;
+
+function initComposerNotices() {
+  const q = (id) => () => { const c = cur(); return [c, c?.queue || [], (c?.queue || []).findIndex((it, i) => (it.id || 'i' + i) === id)]; };
+  composerNotices = window.StudioChat.mountComposerNotices($('#composer-notices'), {
+    icons: menuIcons(),
+    labels: {
+      progress: L('Progresso'), waiting: L('aguardando você'), proceed: L('Seguir com este plano?'), adjust: L('Ajustar'), continue: L('Continuar'),
+      clearPlan: L('Limpar lista'), queue: L('Fila de mensagens'), resume: L('Retomar'), clear: L('Limpar'),
+      nowTitle: L('Entra logo depois do passo atual'), nextStep: L('próximo passo'), waitAgain: L('Voltar a esperar a resposta terminar'),
+      runNext: L('Executar logo depois do passo atual (sem esperar a resposta inteira)'), runNextShort: L('Executar no próximo passo'),
+      up: L('Subir'), editTitle: L('Editar (volta para a caixa de texto)'), edit: L('Editar'), remove: L('Tirar da fila'),
+      configureModel: L('Configurar modelo'),
+    },
+    actions: {
+      planToggle: (open) => {
+        const c = cur(); if (!c) return;
+        const m = store.get('todosShut', {}); m[c.id] = !open;
+        const ks = Object.keys(m); if (ks.length > 300) delete m[ks[0]];
+        store.set('todosShut', m); drawTodos();
+      },
+      planAdjust: () => { const c = cur(); S.planWaits.get(c.id)?.('stop'); S.runs.get(c.id)?.abort(); setEditorText(L('Ajuste o plano: ')); focusEditor(); },
+      planContinue: () => S.planWaits.get(cur()?.id)?.('go'),
+      planClear: () => { const c = cur(); if (c) { c.todos = []; saveConvs(); drawTodos(); } },
+      queueResume: () => nextInQueue(cur(), false),
+      queueClear: () => { const c = cur(); c.queue = []; saveConvs(); drawQueue(); renderComposer(); },
+      queueNow: (id) => {
+        const [c, list, i] = q(id)(); if (i < 0) return;
+        list[i].now = !list[i].now; saveConvs(); drawQueue();
+        if (list[i].now && !running(c)) nextInQueue(c, false);
+      },
+      queueUp: (id) => { const [, list, i] = q(id)(); if (i < 1) return; [list[i - 1], list[i]] = [list[i], list[i - 1]]; saveConvs(); drawQueue(); },
+      queueEdit: (id) => {
+        const [, list, i] = q(id)(); if (i < 0) return;
+        const [it] = list.splice(i, 1); saveConvs(); drawQueue();
+        const ed = editor();
+        if (editorEmpty()) { ed.innerHTML = ''; ed.append(...partsToNodes(it.parts)); }
+        else ed.append(document.createElement('br'), ...partsToNodes(it.parts));
+        ed.focus(); renderComposer();
+      },
+      queueRemove: (id) => { const [, list, i] = q(id)(); if (i < 0) return; list.splice(i, 1); saveConvs(); drawQueue(); renderComposer(); },
+      configureModel: () => (S.info.cloud ? openSettings('api') : openOnboarding()),
+    },
+  });
+}
 
 function initChatComposer() {
+  initComposerNotices();
   chatComposer = window.StudioChat.mountChatComposer($('#composer'), {
     initialSend: { icon: svg('send'), title: L('Enviar (Enter)') },
     labels: {
@@ -331,17 +378,15 @@ function chatReadiness(c = cur()) {
 }
 
 function drawChatReadiness() {
-  const box = $('#chat-readiness');
+  if (!composerNotices) return;
   const state = chatReadiness();
-  box.hidden = !state;
-  if (box.dataset.state === state) return;
-  box.dataset.state = state;
-  if (!state) { box.replaceChildren(); return; }
-  const title = state === 'checking' ? L('Verificando o modelo…') : state === 'loading' ? L('Carregando o modelo…') : L('Nenhum modelo disponível');
-  const canConfigure = state === 'cloud' || state === 'local';
-  box.replaceChildren(h('p', { role: 'status' }, h('strong', null, title),
-    h('small', null, state === 'cloud' ? L('Vincule um provedor para conversar.') : L('Você pode continuar escrevendo.'))),
-    ...(canConfigure ? [h('button.btn.sm', { type: 'button', onclick: () => state === 'cloud' ? openSettings('api') : openOnboarding() }, L('Configurar modelo'))] : []));
+  if (!state) { composerNotices.readiness = null; return; }
+  composerNotices.readiness = {
+    state,
+    title: state === 'checking' ? L('Verificando o modelo…') : state === 'loading' ? L('Carregando o modelo…') : L('Nenhum modelo disponível'),
+    sub: state === 'cloud' ? L('Vincule um provedor para conversar.') : L('Você pode continuar escrevendo.'),
+    canConfigure: state === 'cloud' || state === 'local',
+  };
 }
 
 function activeSel(conv) {

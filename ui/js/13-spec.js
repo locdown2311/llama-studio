@@ -61,21 +61,22 @@ async function specRun(conv, asGoal) {
 
 /** A faixa acima da caixa de mensagem: escrevendo / pronta para executar. */
 function drawSpecBar() {
-  let bar = $('#specbar');
+  if (!composerNotices) return;
   const c = cur();
   const sp = c?.spec;
-  const show = sp && (sp.status === 'drafting' || sp.status === 'ready');
-  if (!show) { bar?.remove(); return; }
-  if (!bar) { bar = h('div.bgbar.specbar#specbar'); $('.composer-wrap')?.prepend(bar); }
-  bar.innerHTML = '';
-  if (sp.status === 'drafting') {
-    bar.append(ic('fileText'), h('span.bg-text', { title: sp.text }, (running(c) || c.bg ? L('Escrevendo a especificação') : L('Especificação: a resposta não trouxe o artefato. Peça de novo ou continue a conversa.')) + (cleanUI() ? '' : ' · ' + sp.text)), h('span.spacer'),
-      h('button.btn.sm', { type: 'button', onclick: () => { c.spec = null; saveConvs(); drawSpecBar(); } }, L('Descartar')));
-    return;
-  }
-  bar.append(ic('fileText'), h('span.bg-text', { title: sp.title }, L('Especificação pronta')), h('span.spacer'),
-    h('button.btn.sm', { type: 'button', onclick: () => openArtifact(sp.artId) }, L('Revisar')),
-    h('button.btn.sm', { type: 'button', title: L('Peça mudanças na conversa antes, se quiser: o modelo atualiza o artefato'), onclick: () => specRun(c, false) }, L('Executar aqui')),
-    h('button.btn.sm.primary', { type: 'button', title: L('Em segundo plano, em rodadas, até os critérios de aceitação passarem'), onclick: () => specRun(c, true) }, L('Executar como meta')),
-    h('button.icon-btn.sm', { type: 'button', title: L('Descartar'), 'aria-label': L('Descartar'), html: svg('x'), onclick: () => { c.spec = null; saveConvs(); drawSpecBar(); } }));
+  if (!sp || (sp.status !== 'drafting' && sp.status !== 'ready')) { composerNotices.spec = null; return; }
+  const discard = () => { c.spec = null; saveConvs(); drawSpecBar(); };
+  composerNotices.spec = sp.status === 'drafting' ? {
+    id: 'specbar', cls: 'specbar', icon: 'fileText', title: sp.text,
+    text: (running(c) || c.bg ? L('Escrevendo a especificação') : L('Especificação: a resposta não trouxe o artefato. Peça de novo ou continue a conversa.')) + (cleanUI() ? '' : ' · ' + sp.text),
+    actions: [{ label: L('Descartar'), run: discard }],
+  } : {
+    id: 'specbar', cls: 'specbar', icon: 'fileText', title: sp.title, text: L('Especificação pronta'),
+    actions: [
+      { label: L('Revisar'), run: () => openArtifact(sp.artId) },
+      { label: L('Executar aqui'), title: L('Peça mudanças na conversa antes, se quiser: o modelo atualiza o artefato'), run: () => specRun(c, false) },
+      { label: L('Executar como meta'), primary: true, title: L('Em segundo plano, em rodadas, até os critérios de aceitação passarem'), run: () => specRun(c, true) },
+      { label: L('Descartar'), icon: 'x', iconOnly: true, run: discard },
+    ],
+  };
 }

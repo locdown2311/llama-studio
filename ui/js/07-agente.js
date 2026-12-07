@@ -1340,11 +1340,9 @@ function drawBgBar() {
   drawForkBar();
   drawGoalBar();
   drawSpecBar();
-  let bar = $('#bgbar');
+  if (!composerNotices) return;
   const c = cur();
-  if (!c?.bg) { bar?.remove(); return; }
-  if (!bar) { bar = h('div.bgbar#bgbar'); $('.composer-wrap')?.prepend(bar); }
-  bar.innerHTML = '';
+  if (!c?.bg) { composerNotices.bg = null; return; }
   const where = window.__hubTarget === 'pc' || (!HUB && !S.info.cloud) ? L('no seu PC') : L('na nuvem');
   // na fila há um tempo e o executor não dá sinal: oferece rodar aqui
   const stuck = c.bg.state === 'queued' && Date.now() - (c.bg.at || 0) > 20000 && BG.executor === false;
@@ -1359,21 +1357,20 @@ function drawBgBar() {
   else if (quiet) text = L('Rodando {0}, mas sem notícias há {1} min.', where, Math.round((Date.now() - j.pat) / 60000));
   else text = (j?.progress || L('Rodando {0}', where)) + ' · ' + took;
   if (c._bgQueue?.length) text += ' · ' + L('{0} mensagem(ns) na fila', c._bgQueue.length);
-  bar.classList.toggle('warn', !!(stuck || quiet));
+  const title = L('Rodando {0}. Pode fechar o app: você recebe um aviso quando terminar.', where);
   // visual limpo com meta ativa: uma faixa só ("Meta · rodada 1 · na fila no seu PC"); o Parar a meta para tudo
-  const gbar = $('#goalbar');
-  if (cleanUI() && gbar && !stuck) {
-    bar.remove();
-    gbar.querySelector('.goal-bg')?.remove();
-    gbar.querySelector('.bg-text')?.after(h('span.goal-bg', { title: L('Rodando {0}. Pode fechar o app: você recebe um aviso quando terminar.', where) }, h('span.spin', { html: svg('loader') }), text));
-    gbar.classList.toggle('warn', !!quiet);
+  if (cleanUI() && composerNotices.goal && !stuck) {
+    composerNotices.bg = null;
+    composerNotices.goal = { ...composerNotices.goal, extra: { text, title }, warn: !!quiet };
     return;
   }
-  bar.append(h('span.spin', { html: svg('loader') }),
-    h('span.bg-text', { title: L('Rodando {0}. Pode fechar o app: você recebe um aviso quando terminar.', where) }, text),
-    h('span.spacer'),
-    stuck ? h('button.btn.sm.primary', { type: 'button', onclick: () => bgRunHere(c) }, L('Rodar nesta tela')) : '',
-    h('button.btn.sm', { type: 'button', onclick: (e) => bgStop(c, e.currentTarget) }, ic('stop'), L('Parar')));
+  composerNotices.bg = {
+    id: 'bgbar', spin: true, text, title, warn: !!(stuck || quiet),
+    actions: [
+      ...(stuck ? [{ label: L('Rodar nesta tela'), primary: true, run: () => bgRunHere(c) }] : []),
+      { label: L('Parar'), icon: 'stop', run: () => bgStop(c) },
+    ],
+  };
 }
 
 const BG = { executor: null, jobs: new Map() };
@@ -1460,7 +1457,7 @@ async function reconcileBg() {
 if (!EXECUTOR) {
   setInterval(() => { if (!document.hidden) reconcileBg(); }, 3000);
   // o tempo na faixa anda a cada segundo
-  setInterval(() => { if (!document.hidden && $('#bgbar')) drawBgBar(); }, 1000);
+  setInterval(() => { if (!document.hidden && (composerNotices?.bg || composerNotices?.goal?.extra)) drawBgBar(); }, 1000);
 }
 
 /* ------------------------------------------------------------ o executor

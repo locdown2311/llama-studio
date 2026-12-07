@@ -310,21 +310,20 @@ function goalDialog() {
 
 /** A faixa da meta, acima da caixa de mensagem. */
 function drawGoalBar() {
-  let bar = $('#goalbar');
+  if (!composerNotices) return;
   const c = cur();
   const g = c?.goal;
-  if (!g || g.status !== 'active') { bar?.remove(); return; }
-  if (!bar) { bar = h('div.bgbar.goalbar#goalbar'); $('.composer-wrap')?.prepend(bar); }
-  bar.innerHTML = '';
-  bar.append(ic('target' in ICONS ? 'target' : 'flag' in ICONS ? 'flag' : 'sparkles'),
-    h('span.bg-text', { title: g.text }, (g.checking ? (g.checking.api ? L('Conferindo a meta com {0}...', g.checking.api) : L('Conferindo a meta...')) : L('Meta · {0}', goalState(g, c))) + ' · ' + g.text),
-    h('span.spacer'),
-    h('button.btn.sm', { type: 'button', onclick: (e) => goalStopBtn(c, e.currentTarget) }, L('Parar a meta')));
+  if (!g || g.status !== 'active') { composerNotices.goal = null; return; }
+  composerNotices.goal = {
+    id: 'goalbar', cls: 'goalbar', icon: 'target' in ICONS ? 'target' : 'flag' in ICONS ? 'flag' : 'sparkles', title: g.text,
+    text: (g.checking ? (g.checking.api ? L('Conferindo a meta com {0}...', g.checking.api) : L('Conferindo a meta...')) : L('Meta · {0}', goalState(g, c))) + ' · ' + g.text,
+    actions: [{ label: L('Parar a meta'), run: () => goalStopBtn(c) }],
+  };
 }
 
 /** Parar: rodando em segundo plano, quem para é o executor (ele grava o fim); aqui, para na hora. */
 function goalStopBtn(c, btn) {
-  if (c.bg) { bgStop(c, btn); toast(L('Parando a meta...')); return; }
+  if (c.bg) { toast(L('Parando a meta...')); return bgStop(c, btn); }
   goalEnd(c, 'stopped', L('Parada por você.'));
   if (running(c)) stop();
 }

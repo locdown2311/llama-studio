@@ -205,15 +205,13 @@ async function forkFolder(orig, c, conv, upto) {
 function forkInfo(c) { const f = c.forkWs; return { root: f.root, base: f.base, kind: f.kind, top: f.top, orig: f.orig }; }
 
 function drawForkBar() {
-  let bar = $('#forkbar');
+  if (!composerNotices) return;
   const c = cur();
-  if (!c?.forkWs) { bar?.remove(); return; }
-  if (!bar) { bar = h('div.bgbar.forkbar#forkbar'); $('.composer-wrap')?.prepend(bar); }
-  bar.innerHTML = '';
-  bar.append(ic('branch' in ICONS ? 'branch' : 'folder'),
-    h('span.bg-text', { title: c.forkWs.dir }, c.forkWs.kind === 'worktree' ? L('Pasta do ramo (git worktree)') : L('Pasta do ramo (cópia)')),
-    h('span.spacer'),
-    h('button.btn.sm', { type: 'button', onclick: () => forkReview(c) }, L('Ver mudanças')));
+  composerNotices.fork = c?.forkWs ? {
+    id: 'forkbar', cls: 'forkbar', icon: 'branch' in ICONS ? 'branch' : 'folder', title: c.forkWs.dir,
+    text: c.forkWs.kind === 'worktree' ? L('Pasta do ramo (git worktree)') : L('Pasta do ramo (cópia)'),
+    actions: [{ label: L('Ver mudanças'), run: () => forkReview(c) }],
+  } : null;
 }
 
 async function forkReview(c) {
