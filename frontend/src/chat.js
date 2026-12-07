@@ -1,4 +1,4 @@
-import { createApp, h, nextTick, render, shallowReactive, shallowRef, watch } from 'vue';
+import { createApp, h, nextTick, reactive, render, shallowReactive, shallowRef, watch, watchEffect } from 'vue';
 import ChatHeader from './ChatHeader.vue';
 import ChatComposer from './ChatComposer.vue';
 import AssistantBubble from './AssistantBubble.vue';
@@ -9,6 +9,8 @@ import ToolStatus from './ToolStatus.vue';
 import ToolGroupIndicator from './ToolGroupIndicator.vue';
 import ChatHistoryRail from './ChatHistoryRail.vue';
 import ChatHistoryDialog from './ChatHistoryDialog.vue';
+import SideNavigation from './SideNavigation.vue';
+import WorkspacePanel from './WorkspacePanel.vue';
 import './chat.css';
 
 export function mountChatHeader(element, { title, ...props }) {
@@ -76,6 +78,32 @@ export function updateMessageView(element, view) {
 }
 
 export const afterChatUpdate = nextTick;
+
+export function mountNavigation(element, { initialMore, ...props }) {
+  const state = shallowReactive({ active: 'chat', more: initialMore, badges: reactive({}), videos: false, compact: false, query: '', rows: [], version: null });
+  createApp(SideNavigation, { ...props, state }).mount(element);
+  return state;
+}
+
+export function mountWorkspace(element, props) {
+  const state = shallowReactive({
+    tab: 'files', explorer: 'tree', hidden: false, inert: false, pathName: '', path: '', hasArtifact: false,
+    browserOpen: false, browserLabel: '', browserTitle: '', selected: '', tree: [], treeError: '',
+    busyRows: [], busyPaths: [], marks: new Map(), markedFolders: new Set(),
+    git: {}, gitWriting: false, changes: {}, notebook: {}, preview: null, artifact: {},
+  });
+  watchEffect(() => {
+    element.classList.toggle('hidden', state.hidden);
+    element.inert = state.inert;
+    element.classList.toggle('tab-activity', state.tab !== 'files');
+    element.classList.toggle('tab-artifact', state.tab === 'artifact');
+    element.classList.toggle('tab-browser', state.tab === 'browser');
+    element.classList.toggle('has-art', state.hasArtifact || state.tab === 'artifact');
+    element.classList.toggle('has-browser', state.browserOpen || state.tab === 'browser');
+  }, { flush: 'sync' });
+  createApp(WorkspacePanel, { ...props, state }).mount(element);
+  return state;
+}
 
 export function mountChatHistory(rail, { jumpTo, labels, onExpand, initialFilter }) {
   const state = shallowReactive({ turns: [], active: null, activity: null, expanded: false, filter: initialFilter });

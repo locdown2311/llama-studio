@@ -19,6 +19,8 @@ function testBackend() {
     gitActions: [],
     attachments: [],
     savedSkills: [],
+    workspaceDirectories: null,
+    notebookCards: [],
     browserCloses: 0,
     browserState: { url: '', has_page: false, takeover: false },
     response(path, query, request) {
@@ -41,7 +43,12 @@ function testBackend() {
         case '/api/backup': return { settings: { folder: '', everyHours: 0, keep: 10 }, detected: [], backups: [] };
         case '/api/videos': return { projects: [], jobs: [], skills: true };
         case '/api/limit-status': return { limited: true, max: 40, used: 12 };
-        case '/api/ws/list': return { items: [{ name: 'relatorio.md', rel: 'relatorio.md', path: 'C:/teste/relatorio.md', size: 12 }] };
+        case '/api/ws/list': return { items: this.workspaceDirectories?.[query.get('path')] ?? [{ name: 'relatorio.md', rel: 'relatorio.md', path: 'C:/teste/relatorio.md', size: 12 }] };
+        case '/api/notebook': return { cards: this.notebookCards, migrated: true };
+        case '/api/artifacts/get': {
+          const v = Number(query.get('v')) || 2;
+          return { v, content: `Conteúdo da versão ${v}`, meta: { id: query.get('id'), kind: 'markdown', title: 'Artefato da conversa', v: 2, versions: [{ v: 1 }, { v: 2 }] } };
+        }
         case '/api/ws/read': return { text: reverted ? 'Antes' : 'Depois' };
         case '/api/browser/state': return this.browserState;
         case '/api/browser/close': {
@@ -835,8 +842,63 @@ async function run() {
     await dialog.getByText('Falha de escrita simulada', { exact: true }).waitFor();
     assert.equal(await historyRun.count(), 0);
     await page.evaluate(() => { delete window.testHistoryToolRow; });
-    assert.deepEqual(errors, []);
     console.log('Relógio reativo, mudança de status e filtros do histórico sem recriar a linha: ok.');
+
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden' });
+    await page.evaluate(() => { cur().title = 'Conversa de navegação Vue'; renderChatTitle(); renderConvList(); });
+    await page.locator('#side-btn').tap();
+    const sidebar = page.locator('#side[data-v-app]');
+    const search = sidebar.locator('#search');
+    await search.fill('navegação vue');
+    const matching = sidebar.locator('.conv').filter({ hasText: 'Conversa de navegação Vue' });
+    await matching.waitFor();
+    assert.equal(await sidebar.locator('.conv').count(), 1);
+    await matching.evaluate((row) => { window.testNavRow = row; });
+    await page.evaluate(() => renderConvList());
+    assert(await matching.evaluate((row) => row === window.testNavRow));
+    assert(await search.evaluate((input) => input === document.activeElement));
+    await matching.tap();
+    await page.locator('#toggle-ws').tap();
+
+    const workspaceVue = page.locator('#ws[data-v-app]');
+    backend.workspaceDirectories = {
+      '.': [{ name: 'anexos', rel: 'anexos', path: 'C:/teste/anexos', dir: true }],
+      anexos: [{ name: 'registro.txt', rel: 'anexos/registro.txt', path: 'C:/teste/anexos/registro.txt', size: 5 }],
+    };
+    await workspaceVue.getByRole('tab', { name: 'Arquivos', exact: true }).tap();
+    await workspaceVue.getByRole('button', { name: 'Árvore', exact: true }).tap();
+    await workspaceVue.getByRole('button', { name: 'Atualizar', exact: true }).tap();
+    const folder = workspaceVue.locator('#ws-tree .node.dir').filter({ hasText: 'anexos' });
+    await folder.tap();
+    const file = workspaceVue.locator('#ws-tree .node').filter({ hasText: 'registro.txt' });
+    await file.tap();
+    assert.equal(await folder.getAttribute('aria-expanded'), 'true');
+    assert(await file.evaluate((el) => el.classList.contains('sel')));
+    await workspaceVue.locator('#ws-preview pre').getByText('Antes', { exact: true }).waitFor();
+    await workspaceVue.locator('#ws-preview').getByRole('button', { name: 'Fechar', exact: true }).tap();
+    assert.equal(await file.evaluate((el) => el.classList.contains('sel')), false);
+
+    backend.notebookCards = [
+      { id: 1, title: 'Hipótese do relatório', status: 'hipótese', at: 1 },
+      { id: 2, title: 'Teste de rede', status: 'hipótese', at: 2 },
+    ];
+    await workspaceVue.getByRole('tab', { name: 'Caderno', exact: true }).tap();
+    const notebook = workspaceVue.locator('#ws-notebook');
+    const filterNotebook = notebook.getByRole('textbox', { name: 'Filtrar cartões', exact: true });
+    await filterNotebook.fill('relatório');
+    await notebook.getByText('Hipótese do relatório', { exact: true }).waitFor();
+    assert.equal(await notebook.getByText('Teste de rede', { exact: true }).count(), 0);
+    assert(await filterNotebook.evaluate((input) => input === document.activeElement));
+    await page.evaluate(() => openArtifact('teste-vue', 1, { quiet: true }));
+    const artifact = workspaceVue.locator('#ws-artifact');
+    await artifact.getByText('Conteúdo da versão 1', { exact: true }).waitFor();
+    await artifact.getByRole('combobox', { name: 'Versão', exact: true }).selectOption('2');
+    await artifact.getByText('Conteúdo da versão 2', { exact: true }).waitFor();
+    assert.equal(await workspaceVue.getByRole('tab', { name: 'Artefato', exact: true }).getAttribute('aria-selected'), 'true');
+    await page.evaluate(() => { delete window.testNavRow; });
+    assert.deepEqual(errors, []);
+    console.log('Navegação, busca, árvore, prévia, caderno e versões de artefatos reativos no celular: ok.');
   } finally { await browser.close(); }
 }
 

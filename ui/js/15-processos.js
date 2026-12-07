@@ -28,13 +28,7 @@ function procsCount(d) {
 }
 
 function drawProcsBadge() {
-  const b = $('.nav-item[data-view="procs"]');
-  if (!b) return;
-  const n = procsCount(PROCS.data);
-  let badge = b.querySelector('.nav-badge');
-  if (!n) { badge?.remove(); return; }
-  if (!badge) { badge = h('span.nav-badge'); b.append(badge); }
-  badge.textContent = n;
+  if (navigation) navigation.badges.procs = procsCount(PROCS.data);
 }
 
 function procRow(icon, title, sub, state, acts) {

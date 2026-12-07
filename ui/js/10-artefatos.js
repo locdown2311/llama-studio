@@ -59,31 +59,30 @@ async function artDownload(d) {
 
 /** A aba Artefato do painel lateral. */
 function drawArtifactTab() {
-  const box = $('#ws-artifact');
-  if (!box) return;
-  box.innerHTML = '';
   const d = S.art.data;
+  workspacePanel.hasArtifact = !!d;
+  const action = (id, icon, label, run) => ({ id, icon: svg(icon), label, run });
+  const list = action('all', 'layers', L('Todos os artefatos'), () => setView('artifacts'));
   if (!d) {
-    box.append(h('div.art-empty.muted', null, L('Quando o modelo criar uma página, um documento ou um diagrama, ele aparece aqui.')),
-      h('button.btn.sm', { type: 'button', onclick: () => setView('artifacts') }, ic('layers'), L('Todos os artefatos')));
+    workspacePanel.artifact = { empty: L('Quando o modelo criar uma página, um documento ou um diagrama, ele aparece aqui.'), list };
     return;
   }
-  const m = d.meta;
-  const vsel = h('select.select.sm', { title: L('Versão') }, (m.versions || []).slice().reverse().map((x) => h('option', { value: x.v }, L('v{0}', x.v) + (x.note ? ' · ' + x.note.slice(0, 40) : ''))));
-  vsel.value = String(d.v);
-  vsel.addEventListener('change', () => openArtifact(m.id, Number(vsel.value), { quiet: true }));
-  const btn = (icon, title, fn) => h('button.icon-btn.sm', { type: 'button', title, 'aria-label': title, html: svg(icon), onclick: fn });
-  box.append(
-    h('div.art-head', null,
-      ic(ART_ICON[m.kind] || 'file'),
-      h('div.art-title', null, h('b', { title: m.title }, m.title), h('span.muted', null, ART_KIND()[m.kind] || m.kind)),
-      vsel,
-      ['html', 'svg', 'mermaid'].includes(m.kind) ? btn('expand', L('Tela cheia'), () => prevFull(artDoc(m.kind, d.content), m.title)) : null,
-      btn('copy', L('Copiar'), () => { navigator.clipboard?.writeText(d.content); toast(L('Copiado')); }),
-      btn('download', L('Baixar'), () => artDownload(d)),
-      btn('layers', L('Todos os artefatos'), () => setView('artifacts'))),
-    ...(d.v === m.v ? [] : [h('div.art-old', null, L('Você está vendo a versão {0} de {1}.', d.v, m.v), h('button.btn.sm', { type: 'button', onclick: () => openArtifact(m.id, null, { quiet: true }) }, L('Ver a mais nova')))]),
-    h('div.art-body', null, artBody(d)));
+  const meta = d.meta;
+  workspacePanel.artifact = {
+    title: meta.title, kind: ART_KIND()[meta.kind] || meta.kind, icon: svg(ART_ICON[meta.kind] || 'file'),
+    version: d.v, versionLabel: L('Versão'),
+    versions: (meta.versions || []).slice().reverse().map((v) => ({ id: v.v, text: L('v{0}', v.v) + (v.note ? ' · ' + v.note.slice(0, 40) : '') })),
+    selectVersion: (version) => openArtifact(meta.id, version, { quiet: true }),
+    oldVersion: d.v === meta.v ? '' : L('Você está vendo a versão {0} de {1}.', d.v, meta.v),
+    latest: () => openArtifact(meta.id, null, { quiet: true }), latestLabel: L('Ver a mais nova'),
+    actions: [
+      ['html', 'svg', 'mermaid'].includes(meta.kind) ? action('full', 'expand', L('Tela cheia'), () => prevFull(artDoc(meta.kind, d.content), meta.title)) : null,
+      action('copy', 'copy', L('Copiar'), () => { navigator.clipboard?.writeText(d.content); toast(L('Copiado')); }),
+      action('download', 'download', L('Baixar'), () => artDownload(d)),
+      list,
+    ].filter(Boolean),
+    content: { key: meta.id + ':' + d.v, build: () => artBody(d) },
+  };
 }
 
 /** O cartão do artefato no resultado da ferramenta. */

@@ -121,6 +121,7 @@ function navRevealWs() {
 async function navToggle(open) {
   if (navClosing) return;
   NAV.open = open === undefined ? !(NAV.open && S.wsTab === 'browser' && $('#ws').offsetWidth > 0) : !!open;
+  workspacePanel.browserOpen = NAV.open;
   chatHeader?.setBrowserOpen(NAV.open);
   if (NAV.open) {
     navPlace();
@@ -136,8 +137,8 @@ async function navToggle(open) {
     navEl?.remove();
     navEl = null;
     Object.assign(NAV, { url: '', typed: '', title: '', takeover: false, vw: 0, vh: 0, stream: '', streaming: false, shotAt: 0, streamFail: 0 });
+    workspacePanel.browserLabel = ''; workspacePanel.browserTitle = '';
     if (S.wsTab === 'browser') setWsTab(navPrevTab === 'browser' ? 'files' : navPrevTab);
-    else $('#ws').classList.remove('has-browser');
     try { await api('/api/browser/close', {}); }
     catch (error) { toast(L('Não foi possível fechar o navegador: {0}', error.message), 'err'); }
     finally { navClosing = false; }
@@ -149,7 +150,7 @@ let navTimer = 0;
 function navOnShow() {
   if (navClosing) return;
   navPlace();
-  if (!NAV.open) { NAV.open = true; chatHeader?.setBrowserOpen(true); }
+  if (!NAV.open) { NAV.open = true; workspacePanel.browserOpen = true; chatHeader?.setBrowserOpen(true); }
   navShow();
   navRefresh(true);
   clearInterval(navTimer);
@@ -222,13 +223,9 @@ function navShow() {
     dock._frame.src = 'about:blank';
   }
   // a aba mostra o site aberto
-  const tab = $('.ws-tabs button[data-tab="browser"]');
-  if (tab) {
-    let host = ''; try { host = new URL(NAV.url).host; } catch { /* sem página */ }
-    const label = has ? (NAV.title || host || L('Navegador')).slice(0, 28) : L('Navegador');
-    tab.title = has ? (NAV.title ? NAV.title + ' — ' : '') + NAV.url : L('Navegador');
-    const l = tab.querySelector('.wt-l'); if (l) l.textContent = label;
-  }
+  let host = ''; try { host = new URL(NAV.url).host; } catch { /* sem página */ }
+  workspacePanel.browserLabel = has ? (NAV.title || host || L('Navegador')).slice(0, 28) : '';
+  workspacePanel.browserTitle = has ? (NAV.title ? NAV.title + ' — ' : '') + NAV.url : '';
   navStreamSync();
 }
 

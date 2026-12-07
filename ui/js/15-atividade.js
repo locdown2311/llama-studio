@@ -96,11 +96,15 @@ async function undoChange(c, g) {
   if (wsOf(c) === S.ws.path) refreshTree();
   await refreshChanges(c, true);
 }
-function changeBadge(status, description) {
+function changeBadgeInfo(status, description) {
   const badges = { new: ['A', L('Novo')], edit: ['M', L('Alterado')], removed: ['D', L('Removido')], conflict: ['!', L('Conflito')] };
   const [mark, label] = badges[status];
-  const name = description || label;
-  return h('span.change-badge.' + status, { role: 'img', title: name, 'aria-label': name }, mark);
+  return { kind: status, mark, label: description || label };
+}
+
+function changeBadge(status, description) {
+  const { mark, label } = changeBadgeInfo(status, description);
+  return h('span.change-badge.' + status, { role: 'img', title: label, 'aria-label': label }, mark);
 }
 
 function changesSection(c, groups = chgGroups(c), { preview = false } = {}) {
@@ -368,8 +372,7 @@ function fitWsDrawer() {
   document.body.style.setProperty('--ws-drawer-height', `${Math.max(0, top - 4)}px`);
 }
 
-function applyLayout() {
-  const narrow = MQ_WS.matches;
+function placeSideButton() {
   const sideButton = $('#side-btn');
   const sideButtonParent = S.view === 'chat' && MQ_CHAT_HEADER.matches ? $('#chat-header') : $('#app');
   if (sideButton.parentElement !== sideButtonParent) {
@@ -377,12 +380,19 @@ function applyLayout() {
     sideButtonParent.prepend(sideButton);
     if (restoreFocus) sideButton.focus({ preventScroll: true });
   }
+  return sideButton;
+}
+
+function applyLayout() {
+  const narrow = MQ_WS.matches;
+  const sideButton = placeSideButton();
   if (!MQ_SIDE.matches) S.sideDrawer = false;
   const drawer = S.sideDrawer ? 'side' : narrow && S.wsDrawer ? 'ws' : '';
   if (drawer && !activeDrawer) drawerReturnFocus = document.activeElement;
   const hid = narrow ? !S.wsDrawer : store.get('wsHidden', false);
-  $('#ws').classList.toggle('hidden', hid);
   const autoHid = !narrow && document.body.classList.contains('conv-empty') && !document.body.classList.contains('ws-force');
+  workspacePanel.hidden = hid;
+  workspacePanel.inert = hid || autoHid;
   chatHeader?.setWorkspaceOpen(!hid && !autoHid);
   sideButton.setAttribute('aria-expanded', String(S.sideDrawer));
   // no computador a barra pode ficar recolhida (botão no topo dela; o de menu traz de volta)
@@ -394,17 +404,9 @@ function applyLayout() {
 
   $('#side').inert = (MQ_SIDE.matches && !S.sideDrawer) || drawer === 'ws';
   sideButton.inert = !!drawer;
-  $('#ws').inert = hid || autoHid;
   for (const view of $$('.view')) view.inert = drawer === 'side';
   for (const child of $$('#chat > :not(.composer-wrap)')) child.inert = drawer === 'ws';
-  const menuClose = $('#side-collapse');
-  const compact = String(MQ_SIDE.matches);
-  if (menuClose.dataset.compact !== compact) {
-    const label = compact === 'true' ? L('Fechar o menu') : L('Recolher a barra');
-    menuClose.dataset.compact = compact;
-    menuClose.title = label; menuClose.setAttribute('aria-label', label);
-    menuClose.replaceChildren(ic(compact === 'true' ? 'x' : 'panel'));
-  }
+  navigation.compact = MQ_SIDE.matches;
   if (drawer !== activeDrawer && !$('#app').inert) {
     if (drawer) $(drawer === 'side' ? '#side-collapse' : '#ws-close').focus({ preventScroll: true });
     else {
@@ -482,7 +484,5 @@ function closeDrawers() { if (S.sideDrawer || S.wsDrawer) { S.sideDrawer = false
 
 function initWsTabs() {
   initScrollFollow();
-  $$('.ws-tabs button').forEach((b) => b.addEventListener('click', () => setWsTab(b.dataset.tab)));
-  $$('#ws-made [data-explorer]').forEach((button) => button.addEventListener('click', () => setExplorerMode(button.dataset.explorer)));
   setWsTab(store.get('wsTab', 'files') === 'artifact' ? 'files' : store.get('wsTab', 'files'));
 }

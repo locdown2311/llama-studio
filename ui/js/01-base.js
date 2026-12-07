@@ -673,9 +673,10 @@ function narrowScrollTo(sel) {
 function setView(v) {
   if (S.view === 'bots' && v !== 'bots') setBotFileTarget(null);
   S.view = v;
+  if (navigation) navigation.active = v;
+  placeSideButton();
   if (S.sideDrawer) toggleSide(false);
   if (v !== 'chat' && S.wsDrawer) closeDrawers();
-  $$('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === v && v !== 'chat'));
   const inSet = v === 'settings' || SET_EMBED.some(([id]) => id === v);
   $$('.view').forEach((s) => s.classList.toggle('active', s.id === (inSet ? 'view-settings' : 'view-' + v)));
   if (inSet) {

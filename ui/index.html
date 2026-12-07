@@ -15,46 +15,7 @@
 <div id="app">
   <button class="square-btn" id="side-btn" title="Menu" aria-label="Abrir o menu" aria-controls="side" aria-expanded="false"></button>
   <div id="scrim" hidden></div>
-  <aside id="side">
-    <div class="side-top">
-      <div class="logo"><span class="logo-mark">L</span>llama studio</div>
-      <span class="ver" id="app-ver"></span>
-      <button class="icon-btn sm" id="side-collapse" type="button" title="Recolher a barra" aria-label="Recolher a barra"></button>
-    </div>
-    <div id="side-resize" title="Arraste para mudar a largura"></div>
-    <label class="search">
-      <span class="search-ico"></span>
-      <input id="search" placeholder="Pesquisar tarefas" autocomplete="off">
-      <kbd>Ctrl K</kbd>
-    </label>
-    <nav class="nav" aria-label="Menu">
-      <button class="nav-item" id="nav-new" data-view="chat"></button>
-      <button class="nav-item" data-view="bots"></button>
-      <button class="nav-item" data-view="addons"></button>
-      <button class="nav-item" data-view="artifacts"></button>
-      <button class="nav-item" data-view="mcp" hidden></button>
-      <button class="nav-item" data-view="coord"></button>
-      <button class="nav-item nav-more-btn" id="nav-more" type="button" aria-expanded="false"></button>
-      <div class="nav-more" id="nav-more-list" hidden>
-        <button class="nav-item" data-view="calendar"></button>
-        <button class="nav-item" data-view="procs"></button>
-        <button class="nav-item" data-view="publicar"></button>
-        <button class="nav-item" data-view="videos" hidden></button>
-      </div>
-      <!-- ficam dentro de Configurações (a barra tem só os lugares) -->
-      <button class="nav-item" data-view="skills" hidden></button>
-      <button class="nav-item" data-view="plugins" hidden></button>
-      <button class="nav-item" data-view="personas" hidden></button>
-      <button class="nav-item" data-view="tools" hidden></button>
-      <button class="nav-item" data-view="server" hidden></button>
-    </nav>
-    <div class="side-scroll" id="conv-list"></div>
-    <div class="side-foot">
-      <div class="gs" id="getting-started" hidden></div>
-      <div class="server-status" id="server-status"></div>
-      <button class="nav-item" data-view="settings"></button>
-    </div>
-  </aside>
+  <aside id="side"></aside>
 
   <!-- ===================== CHAT ===================== -->
   <section class="view active" id="view-chat">
@@ -78,40 +39,7 @@
       </div>
     </main>
 
-    <aside id="ws">
-      <div class="ws-head">
-        <div class="ws-tabs" role="tablist">
-          <button role="tab" data-tab="files">Arquivos</button>
-          <button role="tab" data-tab="notebook">Caderno</button>
-          <button role="tab" data-tab="artifact">Artefato</button>
-          <button role="tab" data-tab="browser">Navegador</button>
-        </div>
-        <button class="icon-btn sm" id="ws-close" title="Fechar" aria-label="Fechar o painel"></button>
-      </div>
-      <div id="ws-resize" title="Arraste para mudar a largura"></div>
-      <div class="ws-folder">
-        <button class="ws-path" id="ws-path" title="Trocar a pasta"></button>
-        <div class="ws-actions">
-          <button class="icon-btn sm" id="ws-refresh" title="Atualizar" aria-label="Atualizar"></button>
-          <button class="icon-btn sm" id="ws-open" title="Abrir no Explorer" aria-label="Abrir no Explorer"></button>
-        </div>
-      </div>
-      <div class="ws-made" id="ws-made">
-        <div class="seg" role="group">
-          <button type="button" data-explorer="tree" aria-pressed="true">Árvore</button>
-          <button type="button" data-explorer="changes" aria-pressed="false">Mudanças</button>
-          <button type="button" data-explorer="git" aria-pressed="false">Git</button>
-        </div>
-      </div>
-      <div class="ws-busy" id="ws-busy" hidden></div>
-      <div class="ws-tree" id="ws-tree"></div>
-      <div class="ws-activity ws-changes" id="ws-changes" hidden></div>
-      <div class="ws-activity ws-git" id="ws-git" hidden></div>
-      <div class="ws-preview" id="ws-preview"></div>
-      <div class="ws-activity" id="ws-notebook" hidden></div>
-      <div class="ws-activity ws-artifact" id="ws-artifact" hidden></div>
-      <div class="ws-browser" id="ws-browser" hidden></div>
-    </aside>
+    <aside id="ws"></aside>
   </section>
 
   <!-- ===================== HABILIDADES ===================== -->

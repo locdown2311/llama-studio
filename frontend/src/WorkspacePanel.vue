@@ -1,0 +1,79 @@
+<script setup>
+import { computed } from 'vue';
+import WorkspaceFileTree from './WorkspaceFileTree.vue';
+import WorkspaceGit from './WorkspaceGit.vue';
+import WorkspaceChanges from './WorkspaceChanges.vue';
+import WorkspaceNotebook from './WorkspaceNotebook.vue';
+import WorkspacePreview from './WorkspacePreview.vue';
+import WorkspaceArtifact from './WorkspaceArtifact.vue';
+
+const props = defineProps({ state: Object, labels: Object, icons: Object, actions: Object, tabs: Array, modes: Array });
+const visibleTabs = computed(() => props.tabs.filter(({ id }) => {
+  if (id === 'artifact') return props.state.hasArtifact || props.state.tab === id;
+  if (id === 'browser') return props.state.browserOpen || props.state.tab === id;
+  return true;
+}));
+</script>
+
+<template>
+  <div class="ws-head tw:flex">
+    <div class="ws-tabs tw:flex tw:flex-1" role="tablist" :aria-label="labels.workspace">
+      <button v-for="tab in visibleTabs" :key="tab.id" type="button" role="tab" :data-tab="tab.id"
+        :class="{ on: state.tab === tab.id }" :aria-selected="state.tab === tab.id" :aria-label="tab.label"
+        :title="tab.id === 'browser' ? state.browserTitle || tab.label : tab.label" @click="actions.selectTab(tab.id)">
+        <span class="wt-i" aria-hidden="true" v-html="tab.icon"></span>
+        <span class="wt-l">{{ tab.id === 'browser' ? state.browserLabel || tab.label : tab.label }}</span>
+        <span v-if="tab.id === 'browser'" class="wt-x" role="button" tabindex="0" :title="labels.closeBrowser"
+          :aria-label="labels.closeBrowser" @click.stop="actions.closeBrowser" @keydown.enter.stop.prevent="actions.closeBrowser"
+          @keydown.space.stop.prevent="actions.closeBrowser" v-html="icons.close"></span>
+      </button>
+    </div>
+    <button id="ws-close" class="icon-btn sm" type="button" :title="labels.close" :aria-label="labels.closePanel"
+      @click="actions.close" v-html="icons.close"></button>
+  </div>
+  <div id="ws-resize" :title="labels.resize"></div>
+  <div class="ws-folder">
+    <button id="ws-path" class="ws-path" type="button" :title="labels.changePath" @click="actions.choose">
+      <span class="tw:contents" aria-hidden="true" v-html="icons.folder"></span>
+      <span class="ws-path-main"><span class="ws-path-name tw:block">{{ state.pathName }}</span><span class="ws-path-full tw:block">{{ state.path }}</span></span>
+      <span class="swap" aria-hidden="true" v-html="icons.chevron"></span>
+    </button>
+    <div class="ws-actions">
+      <button id="ws-refresh" class="icon-btn sm" type="button" :title="labels.refresh" :aria-label="labels.refresh" @click="actions.refresh" v-html="icons.refresh"></button>
+      <button id="ws-open" class="icon-btn sm" type="button" :title="labels.open" :aria-label="labels.open" @click="actions.open" v-html="icons.external"></button>
+    </div>
+  </div>
+  <div id="ws-made" class="ws-made">
+    <div class="seg" role="group" :aria-label="labels.explorer">
+      <button v-for="mode in modes" :key="mode.id" type="button" :data-explorer="mode.id" :aria-pressed="state.explorer === mode.id"
+        @click="actions.selectMode(mode.id)">{{ mode.label }}</button>
+    </div>
+  </div>
+  <div id="ws-busy" class="ws-busy" :hidden="!state.busyRows.length">
+    <div class="ws-busy-head"><span class="tw:contents" aria-hidden="true" v-html="icons.lock"></span>{{ labels.busy }}</div>
+    <button v-for="row in state.busyRows" :key="row.id" type="button" class="busy-row" :class="row.mode"
+      :title="row.path" @click="actions.reveal(row.path)">
+      <span class="tw:contents" aria-hidden="true" v-html="row.icon"></span>
+      <span class="busy-main"><b>{{ row.name }}</b><small>{{ row.text }}</small></span>
+    </button>
+  </div>
+  <div id="ws-tree" class="ws-tree" :hidden="state.explorer !== 'tree'">
+    <WorkspaceFileTree :state="state" :actions="actions" :labels="labels" />
+  </div>
+  <div id="ws-changes" class="ws-activity ws-changes" :hidden="state.explorer !== 'changes'">
+    <WorkspaceChanges :model="state.changes" />
+  </div>
+  <div id="ws-git" class="ws-activity ws-git" :hidden="state.explorer !== 'git'">
+    <WorkspaceGit :model="state.git" :writing="state.gitWriting" />
+  </div>
+  <div id="ws-preview" class="ws-preview" :class="{ open: state.preview }">
+    <WorkspacePreview v-if="state.preview" :key="state.preview.id" :model="state.preview" />
+  </div>
+  <div id="ws-notebook" class="ws-activity" :hidden="state.tab !== 'notebook'">
+    <WorkspaceNotebook :model="state.notebook" />
+  </div>
+  <div id="ws-artifact" class="ws-activity ws-artifact" :hidden="state.tab !== 'artifact'">
+    <WorkspaceArtifact :model="state.artifact" />
+  </div>
+  <div id="ws-browser" class="ws-browser" :hidden="state.tab !== 'browser'"></div>
+</template>

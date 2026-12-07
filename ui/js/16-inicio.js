@@ -2,6 +2,71 @@
 'use strict';
 
 let chatHeader;
+let navigation;
+let workspacePanel;
+
+function initNavigation() {
+  const makeItem = ([id, icon, label]) => ({ id, icon: svg(icon), label });
+  navigation = window.StudioChat.mountNavigation($('#side'), {
+    initialMore: store.get('navMore', false),
+    labels: {
+      menu: L('Menu'), more: L('Mais'), settings: L('Configurações'), search: L('Pesquisar tarefas'),
+      closeMenu: L('Fechar o menu'), collapse: L('Recolher a barra'), resize: L('Arraste para mudar a largura'),
+    },
+    icons: { close: svg('x'), panel: svg('panel'), search: svg('search'), more: svg('more'), chevron: svg('chev'), settings: svg('gear') },
+    items: {
+      main: [['chat', 'newtask', L('Nova tarefa')], ['bots', 'bot' in ICONS ? 'bot' : 'sparkles', L('Robôs')],
+        ['addons', 'puzzle', L('Plugins')], ['artifacts', 'layers', L('Artefatos')], ['coord', 'users', L('Equipes')]].map(makeItem),
+      more: [['calendar', 'calendar', L('Calendário')], ['procs', 'cpu', L('Processos')], ['publicar', 'git', L('Publicar')],
+        ['videos', 'film', L('Vídeos')]].map(makeItem),
+    },
+    actions: {
+      collapse: () => MQ_SIDE.matches ? toggleSide(false) : setSideCollapsed(true),
+      search: (query) => { navigation.query = query; renderConvList(); },
+      more: () => { navigation.more = !navigation.more; store.set('navMore', navigation.more); },
+      navigate: (view) => {
+        if (view === 'chat') {
+          const c = cur();
+          if (!c || c.messages.length || (S.info.conversationWorkspaces && !usesConversationWorkspace(c))) newConv();
+        }
+        setView(view);
+      },
+    },
+  });
+  applyVideosNav();
+}
+
+function initWorkspacePanel() {
+  workspacePanel = window.StudioChat.mountWorkspace($('#ws'), {
+    labels: {
+      workspace: L('Espaço de trabalho'), close: L('Fechar'), closePanel: L('Fechar o painel'), closeBrowser: L('Fechar o navegador'),
+      resize: L('Arraste para mudar a largura'), changePath: L('Trocar a pasta'), refresh: L('Atualizar'),
+      open: L('Abrir no Explorer'), explorer: L('Arquivos'), busy: L('Em uso agora'), emptyTree: L('Pasta vazia. Peça ao modelo para criar algo aqui.'),
+    },
+    icons: { close: svg('x'), folder: svg('folderOpen'), chevron: svg('chev'), refresh: svg('refresh'), external: svg('external'), lock: svg('lock') },
+    tabs: [['files', 'folder', L('Arquivos')], ['notebook', 'book', L('Caderno')], ['artifact', 'eye', L('Artefato')],
+      ['browser', 'globe', L('Navegador')]].map(([id, icon, label]) => ({ id, icon: svg(icon), label })),
+    modes: [['tree', L('Árvore')], ['changes', L('Mudanças')], ['git', L('Git')]].map(([id, label]) => ({ id, label })),
+    actions: {
+      close: closeDrawers,
+      closeBrowser: () => navToggle(false),
+      selectTab: setWsTab,
+      selectMode: setExplorerMode,
+      choose: chooseWorkspace,
+      refresh: () => {
+        S.ws.fresh.clear(); refreshTree();
+        if (S.ws.explorer === 'changes' && cur()?.messages.length) refreshChanges(cur(), true);
+        syncGitExplorer(true);
+      },
+      open: () => api('/api/reveal', { path: '.', ws: S.ws.path }),
+      reveal: revealInTree,
+      openFile: openTreeItem,
+      drag: startTreeDrag,
+      attach: (item) => { if (!item.dir) addRef({ name: item.name, path: item.path, dir: false }); },
+      busyMark: treeBusyIndicator,
+    },
+  });
+}
 
 async function init() {
   chatHeader = window.StudioChat.mountChatHeader($('#chat-header'), {
@@ -27,6 +92,8 @@ async function init() {
     toggleWorkspace: toggleWs,
   });
   initChatComposer();
+  initNavigation();
+  initWorkspacePanel();
   translateStatic();
   applyTheme();
   for (const [v] of SET_EMBED) {
@@ -35,59 +102,19 @@ async function init() {
     $('#set-pane').append(h('div.set-embed', { dataset: { v }, hidden: true }, page));
     sec.remove();
   }
-  const navIcons = { chat: 'newtask', addons: 'puzzle', skills: 'sparkles', mcp: 'plug', plugins: 'puzzle', personas: 'user', tools: 'wrench', server: 'server', settings: 'gear', calendar: 'calendar', videos: 'film', artifacts: 'layers', procs: 'cpu', coord: 'users', publicar: 'git', bots: 'bot' in ICONS ? 'bot' : 'sparkles' };
-  const navLabels = { chat: L('Nova tarefa'), addons: L('Plugins'), skills: L('Habilidades'), mcp: L('Conectores'), plugins: L('Plugins'), personas: L('Personalidades'), tools: L('Utilitários'), server: L('Servidor'), settings: L('Configurações'), calendar: L('Calendário'), videos: L('Vídeos'), artifacts: L('Artefatos'), procs: L('Processos'), coord: L('Equipes'), publicar: L('Publicar'), bots: L('Robôs') };
-  $$('.nav-item[data-view]').forEach((b) => {
-    b.innerHTML = svg(navIcons[b.dataset.view]) + `<span>${navLabels[b.dataset.view]}</span>`;
-    b.title = navLabels[b.dataset.view]; b.setAttribute('aria-label', navLabels[b.dataset.view]);
-    b.addEventListener('click', () => {
-      if (b.dataset.view === 'chat') {
-        const c = cur();
-        if (!c || c.messages.length || (S.info.conversationWorkspaces && !usesConversationWorkspace(c))) newConv();
-        setView('chat');
-      }
-      else setView(b.dataset.view);
-    });
-  });
-  // "Mais": calendário, processos e vídeos, abre e fecha (lembra); abre sozinho se a página aberta está ali
-  const more = $('#nav-more'), moreList = $('#nav-more-list');
-  const setMore = (on) => { moreList.hidden = !on; more.setAttribute('aria-expanded', String(on)); more.classList.toggle('open', on); store.set('navMore', on); };
-  more.innerHTML = svg('more') + `<span>${L('Mais')}</span>` + svg('chev');
-  more.addEventListener('click', () => setMore(moreList.hidden));
-  setMore(store.get('navMore', false));
-  applyVideosNav();
-  $('.search-ico').innerHTML = svg('search');
-  $('#search').addEventListener('input', () => renderConvList());
   $('#bins-check').append(ic('refresh'), L('Procurar versões novas'));
   $('#bins-check').addEventListener('click', () => loadBins(true, true));
   $('#persona-new').append(ic('plus'), L('Nova personalidade'));
   $('#persona-new').addEventListener('click', () => editPersona(null));
   initChatHistory();
-  $('#ws-refresh').innerHTML = svg('refresh');
-  // abas do painel: ícone sempre, nome só na aba aberta (cabe num painel estreito)
-  const WS_TAB_IC = { files: 'folder', notebook: 'book', artifact: 'eye', browser: 'globe' };
-  $$('.ws-tabs button[data-tab]').forEach((b) => {
-    const ico = WS_TAB_IC[b.dataset.tab]; if (!ico) return;
-    const t = b.textContent.trim();
-    b.title = t; b.setAttribute('aria-label', t);
-    b.replaceChildren(h('span.wt-i', { html: svg(ico) }), h('span.wt-l', null, t));
-    // o navegador fecha pela própria aba (o × aparece com o mouse em cima ou com a aba aberta)
-    if (b.dataset.tab === 'browser') b.append(h('span.wt-x', { role: 'button', tabindex: 0, title: L('Fechar o navegador'), 'aria-label': L('Fechar o navegador'), html: svg('x'),
-      onclick: (e) => { e.stopPropagation(); navToggle(false); },
-      onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); navToggle(false); } } }));
-  });
   initWsResize();
-  $('#ws-open').innerHTML = svg('external');
   initWsTabs();
   applyLayout();
   for (const media of [MQ_WS, MQ_SIDE, MQ_CHAT_HEADER]) media.addEventListener('change', applyLayout);
   $('#scrim').addEventListener('click', closeDrawers);
   $('#side-btn').innerHTML = svg('menu');
   $('#side-btn').addEventListener('click', () => (MQ_SIDE.matches ? toggleSide() : setSideCollapsed(false)));
-  $('#side-collapse').addEventListener('click', () => (MQ_SIDE.matches ? toggleSide(false) : setSideCollapsed(true)));
   initSideResize();
-  $('#ws-close').innerHTML = svg('x');
-  $('#ws-close').addEventListener('click', closeDrawers);
   document.addEventListener('keydown', (e) => {
     if (!activeDrawer || $('#app').inert) return;
     if (e.key === 'Escape') { e.preventDefault(); closeDrawers(); }
@@ -96,15 +123,6 @@ async function init() {
       else keepTabInside(e, $('.composer-wrap'), $('#ws'));
     }
   });
-  $('#ws-refresh').addEventListener('click', () => {
-    S.ws.fresh.clear();
-    refreshTree();
-    if (S.ws.explorer === 'changes' && cur()?.messages.length) refreshChanges(cur(), true);
-    syncGitExplorer(true);
-  });
-  $('#ws-open').addEventListener('click', () => api('/api/reveal', { path: '.', ws: S.ws.path }));
-  $('#ws-path').addEventListener('click', chooseWorkspace);
-
   const botsView = $('#view-bots');
   botsView.addEventListener('dragover', (e) => {
     if (isBotFileDrag(e) && !e.target.closest('[data-bot-drop]')) {
@@ -143,15 +161,13 @@ async function init() {
 
   try {
     S.info = await api('/api/state');
-    if (S.info.cloud) $$('.nav-item[data-view="server"]').forEach((b) => b.remove());
     document.documentElement.classList.toggle('cloud', !!S.info.cloud);
     applySimple();
     // idioma: o programa guarda o escolhido (instalador ou menu); a interface segue, e o programa aprende o da interface
     if (S.info.lang && S.info.lang !== LANG && !S.settings.lang) { setLang(S.info.lang); return; }
     if (!S.info.lang || (S.settings.lang && S.info.lang !== S.settings.lang)) api('/api/config', { lang: LANG }).catch(() => {});
     S.ws.path = wsOf(cur()) || S.info.workspace;
-    $('#app-ver').textContent = 'v' + (S.info.uiVersion || S.info.version || '');
-    $('#app-ver').title = L('Programa {0}, interface {1}', S.info.version, S.info.uiVersion);
+    navigation.version = { text: 'v' + (S.info.uiVersion || S.info.version || ''), title: L('Programa {0}, interface {1}', S.info.version, S.info.uiVersion) };
   } catch (e) {
     toast(L('Não consegui falar com o auxiliar: ') + e.message, 'err');
   }

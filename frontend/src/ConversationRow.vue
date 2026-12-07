@@ -1,0 +1,41 @@
+<script setup>
+import { nextTick, ref } from 'vue';
+
+const props = defineProps({ item: { type: Object, required: true } });
+const editing = ref(false);
+const draft = ref('');
+const field = ref(null);
+
+async function edit() {
+  if (editing.value) return;
+  draft.value = props.item.name;
+  editing.value = true;
+  await nextTick();
+  field.value?.focus();
+  field.value?.select();
+}
+
+function finish(save) {
+  if (!editing.value) return;
+  editing.value = false;
+  if (save) props.item.rename(draft.value.trim());
+}
+</script>
+
+<template>
+  <div class="conv" :class="{ active: item.active, nested: item.nested }" :title="item.title"
+    tabindex="0" :aria-current="item.active ? 'page' : undefined" @click="item.open" @keydown.enter.self="item.open"
+    @dblclick="edit" @contextmenu.prevent="item.context">
+    <span v-if="item.colors.length" class="conv-tags"><i v-for="(color, index) in item.colors" :key="index" :style="{ background: color }"></i></span>
+    <span v-if="item.icon" class="conv-ico" aria-hidden="true" v-html="item.icon"></span>
+    <span class="conv-text">
+      <input v-if="editing" ref="field" v-model="draft" :aria-label="item.renameLabel" @click.stop @dblclick.stop
+        @keydown.enter.stop.prevent="finish(true)" @keydown.esc.stop.prevent="finish(false)" @blur="finish(true)">
+      <span v-else class="conv-name">{{ item.name }}</span>
+      <span v-if="item.preview" class="conv-prev">{{ item.preview }}</span>
+    </span>
+    <span v-if="item.status" class="conv-st" :class="item.status.kind" :title="item.status.title">{{ item.status.text }}</span>
+    <button v-for="button in item.buttons" :key="button.id" type="button" class="icon-btn"
+      :title="button.label" :aria-label="button.label" @click.stop="button.run" v-html="button.icon"></button>
+  </div>
+</template>
