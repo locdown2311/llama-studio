@@ -187,10 +187,24 @@ function renderSettings() {
     field(L('Pedir confirmação antes de'), seg([['writes', L('O que altera algo')], ['all', L('Qualquer ferramenta')], ['never', L('Nunca perguntar')]], st.approval, (v) => put({ approval: v })), L('Arquivos, comandos e ações de conectores que alteram algo. Conectores marcados como confiáveis (escudo no cartão do conector) não perguntam.')),
     h('button.btn.sm', { type: 'button', style: { alignSelf: 'flex-start' }, onclick: () => setView('mcp') }, ic('plug'), L('Confiança e carregamento de cada conector')));
 
-  section('workflows', L('Workflows'), 'code', L('Scripts JS reutilizáveis que o modelo roda com run_workflow: o corpo fica em dados/workflows e só o nome e os parâmetros entram no contexto.'), ...workflowsPage());
+  section('workflows', L('Workflows'), 'code', L('Scripts JS reutilizáveis que o modelo roda com run_workflow: o corpo fica em dados/workflows e só o nome e os parâmetros entram no contexto.'), { kind: 'workflows', model: workflowSettings() });
 
+  const auditPolicy = input('textarea.textarea.mono', { rows: 10, value: st.auditPolicy || AUDIT_POLICY },
+    ({ value }) => put({ auditPolicy: value.trim() === AUDIT_POLICY.trim() ? '' : value }));
+  const auditOptions = layout('form',
+    sw(L('Ações seguras passam direto'), L('Criar e editar arquivos na pasta (sempre há ponto de restauração) e comandos que só compilam, testam ou leem dentro dela são aprovados sem chamar o modelo: a ação não espera e o cache da conversa não se perde.'), st.auditReversible !== false, (v) => put({ auditReversible: v })),
+    sw(L('Confiar numa ferramenta depois de 3 aprovações'), L('Na mesma conversa, uma ferramenta que o auditor já aprovou 3 vezes com risco baixo passa direto, a não ser que os argumentos tenham algo perigoso (apagar, formatar, matar processo...).'), st.auditLearn !== false, (v) => put({ auditLearn: v })),
+    sw(L('Auditar também as ferramentas de conectores'), L('Debuggers, bancos de dados e APIs também passam por ele. As que só leem passam direto.'), st.auditMcp, (v) => put({ auditMcp: v })),
+    field(L('O auditor aprova sozinho'), select([['baixo', L('Só risco baixo')], ['medio', L('Até risco médio')]], st.auditMax || 'baixo', (x) => put({ auditMax: x.value })), L('Acima disso, ou se ele tiver dúvida, a ação espera você com a análise dele, mesmo em "Nunca perguntar".')),
+    field(L('Política do auditor'), auditPolicy, L('Regras que ele segue para decidir. Escreva o que é seguro e o que deve sempre passar por você.')),
+    { kind: 'button', class: 'btn sm tw:self-start', text: L('Restaurar a padrão'), run() {
+      auditPolicy.value = AUDIT_POLICY;
+      store.set('settings', Object.assign(S.settings, { auditPolicy: '' }));
+      toast(L('Política padrão restaurada'));
+    } });
+  auditOptions.hidden = !st.auditor;
   section('auditor', L('Auditor'), 'eye', L('Um subagente que lê cada ação, avalia o risco e aprova sozinho o que é seguro. Funciona até em "Nunca perguntar".'),
-    auditorSection());
+    sw(L('Auditor de ações'), L('Um subagente avalia o risco de cada ação e aprova sozinho o que é seguro.'), st.auditor, (v) => { put({ auditor: v }); auditOptions.hidden = !v; }), auditOptions);
 
   section('context', L('Contexto'), 'brain', L('O que o modelo recebe no começo e o que fazer quando a conversa fica longa demais.'),
     group(L('Pré-leitura'),
@@ -235,18 +249,27 @@ function renderSettings() {
 
   section('api', L('API externa'), 'globe', S.info.cloud ? L('Escolha um provedor, informe a chave e selecione um modelo para conversar na nuvem.') : L('Provedores de IA na internet para tirar trabalho do modelo local, cada função no que você escolher. Auditor e exploradores pela API não ocupam slot do llama-server, então a conversa nunca perde o cache por causa deles. Se a API falhar (sem internet, limite do plano grátis), volta para o modelo local.'), h('div.api-stats-row', null, h('button.btn.sm', { type: 'button', onclick: () => showModelStats() }, ic('scale'), L('Desempenho dos modelos')), h('small.muted', null, L('Erros nas ferramentas, respostas vazias, repetições e tempo de cada modelo, pelas suas conversas.'))), apiSection(put, field2, saved));
 
-  const sb = h('div.backup-box', null, h('div.muted', null, L('Carregando...')));
-  drawSandbox(sb);
-  section('sandbox', L('Isolamento'), 'box', L('Opcional: os comandos dos agentes rodam num Linux próprio de cada pasta de trabalho (WSL2), que só enxerga essa pasta. O resto do disco e os programas do Windows ficam de fora. Os comandos comuns já vêm instalados, e o que faltar o agente baixa com apk add.'), sb);
+  const sandbox = sandboxSettings();
+  section('sandbox', L('Isolamento'), 'box', L('Opcional: os comandos dos agentes rodam num Linux próprio de cada pasta de trabalho (WSL2), que só enxerga essa pasta. O resto do disco e os programas do Windows ficam de fora. Os comandos comuns já vêm instalados, e o que faltar o agente baixa com apk add.'), {
+    kind: 'sandbox', model: sandbox, search: ['distro', 'packages', 'enabled', 'network'].map((name) => ({
+      key: 'sandbox-' + name, title: sandbox.labels[name], desc: sandbox.labels[name + 'Hint'] || '',
+    })),
+  });
 
-  const bk = h('div.backup-box', null, h('div.muted', null, L('Carregando...')));
-  drawBackup(bk);
-  section('backup', L('Backup'), 'archive', L('Uma cópia das conversas, personalidades, projetos, prompts, configurações, habilidades e conectores numa pasta. Use a pasta do Google Drive para computador e ela vai para a nuvem sozinha.'), bk);
+  const backup = backupSettings();
+  section('backup', L('Backup'), 'archive', L('Uma cópia das conversas, personalidades, projetos, prompts, configurações, habilidades e conectores numa pasta. Use a pasta do Google Drive para computador e ela vai para a nuvem sozinha.'), {
+    kind: 'backup', model: backup, search: ['folder', 'every', 'keep', 'keys'].map((name) => ({
+      key: 'backup-' + name, title: backup.labels[name], desc: backup.labels[name + 'Hint'] || '',
+    })),
+  });
 
   if (!S.info.cloud) {
-    const cl = h('div.backup-box', null, h('div.muted', null, L('Carregando...')));
-    drawCloud(cl);
-    section('cloud', L('Nuvem'), 'cloud', L('Use este studio pelo celular ou por qualquer navegador. Com o PC ligado, tudo roda aqui (modelo local, ferramentas, arquivos); desligado, sua conta continua na nuvem com as conversas sincronizadas e uma pasta própria, só com as APIs.'), cl);
+    const cloud = cloudSettings();
+    section('cloud', L('Nuvem'), 'cloud', L('Use este studio pelo celular ou por qualquer navegador. Com o PC ligado, tudo roda aqui (modelo local, ferramentas, arquivos); desligado, sua conta continua na nuvem com as conversas sincronizadas e uma pasta própria, só com as APIs.'), {
+      kind: 'cloud', model: cloud, search: ['url', 'email', 'password', 'device', 'code', 'enabled'].map((name) => ({
+        key: 'cloud-' + name, title: cloud.labels[name], desc: cloud.labels[name + 'Hint'] || '',
+      })),
+    });
   }
 
   section('share', L('Compartilhar'), 'share', L('Exporte suas configurações num arquivo para outra pessoa (ou outro PC) importar. Tokens e chaves dos conectores nunca saem: quem importa preenche os dele.'),
@@ -254,7 +277,7 @@ function renderSettings() {
       h('button.btn', { type: 'button', onclick: exportDialog }, ic('download'), L('Exportar configurações')),
       h('button.btn', { type: 'button', onclick: () => importDialog() }, ic('folderOpen'), L('Importar um pacote'))));
 
-  section('updates', L('Atualizações'), 'refresh', null, updateSection());
+  section('updates', L('Atualizações'), 'refresh', null, { kind: 'updates', model: updateSettings() });
 
   if (st.advanced) {
     const esc = st.escalate || {};
@@ -316,6 +339,7 @@ function setSearchIndex() {
       if (entry.title && entry.key && !entry.hidden) {
         out.push({ page: p, key: entry.key, title: entry.title, desc: entry.description || '' });
       }
+      for (const hit of entry.search || []) out.push({ page: p, ...hit });
       if (entry.children) collect(entry.children);
       if (entry.control instanceof Element) collect([entry.control]);
     });
@@ -354,14 +378,29 @@ function runSetSearch(q0) {
         settingsNavigation.query = '';
         if (it.view) { setView(it.view); return; }
         showSetPage(it.page.id);
-        const match = it.key ? $(`[data-setting="${it.key}"]`, $('#settings-form')) : it.el;
-        if (!match) return;
-        const el = match.closest('.tcard, .field, .set-group') || match;
-        el.scrollIntoView({ block: 'center' });
-        el.classList.remove('flash');
-        void el.offsetWidth;
-        el.classList.add('flash');
-        setTimeout(() => el.classList.remove('flash'), 2200);
+        if (!it.key && !it.el) return;
+        const pane = $('#settings-form');
+        const target = () => it.key ? $(`[data-setting="${it.key}"]`, pane) : it.el;
+        const flash = (match) => {
+          const el = match.closest('.tcard, .field, .set-group') || match;
+          el.scrollIntoView({ block: 'center' });
+          el.classList.remove('flash');
+          void el.offsetWidth;
+          el.classList.add('flash');
+          setTimeout(() => el.classList.remove('flash'), 2200);
+        };
+        const match = target();
+        if (match) { flash(match); return; }
+        const section = $('#set-' + it.page.id, pane);
+        if (!section) return;
+        const observer = new MutationObserver(() => {
+          const match = target();
+          if (!match || !section.contains(match)) return;
+          observer.disconnect();
+          flash(match);
+        });
+        observer.observe(section, { childList: true, subtree: true });
+        setTimeout(() => observer.disconnect(), 4000);
       },
     })),
   });
@@ -768,190 +807,148 @@ function toastHistory() {
 }
 /* ------------------------------------------------------------ backup */
 /* ------------------------------------------------------------ nuvem (studio-hub) */
-async function drawCloud(box) {
-  let r;
-  try { r = await api('/api/cloud'); } catch (e) { box.innerHTML = ''; box.append(h('div.err', null, e.message)); return; }
-  if (!box.isConnected && box.dataset.drawn) return;
-  box.dataset.drawn = '1';
-  box.innerHTML = '';
-  const call = async (path, body, btn) => {
-    if (btn) btn.disabled = true;
-    try { await api(path, body || {}); } catch (e) { toast(e.message, 'err'); }
-    drawCloud(box);
+function cloudSettings() {
+  return {
+    labels: {
+      loading: L('Carregando...'), url: L('Endereço da nuvem'), urlHint: L('O endereço do seu studio-hub (o mesmo que você abre no celular).'),
+      email: L('E-mail da conta'), password: L('Senha'), passwordHint: L('Só para vincular: o PC recebe um token próprio e a senha não fica guardada.'),
+      device: L('Nome deste PC'), code: L('Código de duas etapas'), codePlaceholder: L('só se a conta tiver duas etapas'),
+      codeHint: L('O código do app autenticador, ou um de recuperação.'),
+      link: L('Vincular este PC'), linking: L('Vinculando...'), account: L('Conta'), enabled: L('Receber o chat de outros aparelhos'),
+      enabledHint: L('Ligado, quem entra na sua conta usa este PC por inteiro: modelo, ferramentas, comandos e arquivos. Desligue quando não quiser acesso remoto.'),
+      sync: L('Sincronizar agora'), pushApis: L('Enviar minhas APIs para a nuvem'), unlink: L('Desvincular'),
+    },
+    icons: { cloud: svg('cloud'), sync: svg('refresh') },
+    active: () => S.view === 'settings' && !!$('#set-cloud'),
+    error: (error) => toast(error.message, 'err'),
+    async load() {
+      const r = await api('/api/cloud');
+      const status = r.connected ? '● ' + L('Conectado') + (r.secs != null ? ' · ' + cloudAgo(r.secs) : '')
+        : r.enabled ? '● ' + (r.error || L('Conectando...')) : '○ ' + L('Desligado');
+      return { ...r, status, deviceText: L('Este PC: {0}', r.device || '-'), poll: r.linked ? 5000 : 0,
+        requestsText: r.connected ? L('{0} pedidos pelo túnel', r.requests) : '',
+        syncText: r.syncAgo != null ? L('Última sincronização há {0}', cloudAgo(r.syncAgo)) : '',
+      };
+    },
+    async link({ url, email, password, code, device }) {
+      await api('/api/cloud/link', { url: url.trim(), email: email.trim(), password, code: code.trim(), device: device.trim() });
+      toast(L('PC vinculado à nuvem'));
+    },
+    enable: (on) => api('/api/cloud/enable', { on }),
+    async sync() {
+      const result = await api('/api/cloud/sync', {});
+      toast(L('Sincronizado: {0} trazidas, {1} enviadas', result.pulled, result.pushed));
+    },
+    async pushApis() {
+      const n = (S.info.apis || []).length;
+      if (!n) { toast(L('Nenhuma API configurada neste PC.'), 'err'); return; }
+      if (!await confirmBox(L('Enviar as {0} APIs deste PC, com as chaves, para o studio da nuvem? As de mesmo nome lá são substituídas. Se o studio da nuvem estiver ligado, ele reinicia.', n), L('Enviar'))) return;
+      const result = await api('/api/cloud/push-apis', {});
+      toast(L('{0} APIs enviadas para a nuvem.', result.count));
+    },
+    async unlink() {
+      if (!await confirmBox(L('Desvincular este PC? Ele para de receber o chat de outros aparelhos e de sincronizar. As conversas continuam aqui e na nuvem.'), L('Desvincular'), true)) return;
+      await api('/api/cloud/unlink', {});
+    },
   };
-  if (!r.linked) {
-    const url = h('input.input.mono', { value: r.url || '', placeholder: 'https://studio.seudominio.com' });
-    const email = h('input.input', { type: 'email', value: r.email || '', autocomplete: 'email' });
-    const pass = h('input.input', { type: 'password', autocomplete: 'current-password' });
-    const dev = h('input.input', { value: r.device || '', placeholder: L('Nome deste PC') });
-    const code = h('input.input.mono', { inputmode: 'numeric', autocomplete: 'one-time-code', placeholder: L('só se a conta tiver duas etapas') });
-    const go = h('button.btn.primary', { type: 'button', onclick: async () => {
-      go.disabled = true; go.textContent = L('Vinculando...');
-      try { await api('/api/cloud/link', { url: url.value.trim(), email: email.value.trim(), password: pass.value, code: code.value.trim(), device: dev.value.trim() }); toast(L('PC vinculado à nuvem')); }
-      catch (e) { toast(e.message, 'err'); }
-      drawCloud(box);
-    } }, ic('cloud'), L('Vincular este PC'));
-    box.append(
-      field2(L('Endereço da nuvem'), url, L('O endereço do seu studio-hub (o mesmo que você abre no celular).')),
-      h('div.row', null, field2(L('E-mail da conta'), email), field2(L('Senha'), pass, L('Só para vincular: o PC recebe um token próprio e a senha não fica guardada.'))),
-      h('div.row', null, field2(L('Nome deste PC'), dev), field2(L('Código de duas etapas'), code, L('O código do app autenticador, ou um de recuperação.'))),
-      h('div.backup-now', null, go));
-    return;
-  }
-  const state = r.connected
-    ? h('span', { style: { color: 'var(--ok)' } }, '● ', L('Conectado'), r.secs != null ? ' · ' + cloudAgo(r.secs) : '')
-    : r.enabled ? h('span', { style: { color: r.error ? 'var(--err)' : 'var(--muted)' } }, '● ', r.error || L('Conectando...')) : h('span.muted', null, '○ ', L('Desligado'));
-  const on = h('input', { type: 'checkbox', checked: r.enabled });
-  on.addEventListener('change', () => call('/api/cloud/enable', { on: on.checked }));
-  const sync = h('button.btn', { type: 'button', onclick: async () => {
-    sync.disabled = true;
-    try { const x = await api('/api/cloud/sync', {}); toast(L('Sincronizado: {0} trazidas, {1} enviadas', x.pulled, x.pushed)); } catch (e) { toast(e.message, 'err'); }
-    drawCloud(box);
-  } }, ic('refresh'), L('Sincronizar agora'));
-  const apis = h('button.btn', { type: 'button', onclick: async () => {
-    const n = (S.info.apis || []).length;
-    if (!n) { toast(L('Nenhuma API configurada neste PC.'), 'err'); return; }
-    if (!(await confirmBox(L('Enviar as {0} APIs deste PC, com as chaves, para o studio da nuvem? As de mesmo nome lá são substituídas. Se o studio da nuvem estiver ligado, ele reinicia.', n), L('Enviar')))) return;
-    apis.disabled = true;
-    try { const x = await api('/api/cloud/push-apis', {}); toast(L('{0} APIs enviadas para a nuvem.', x.count)); } catch (e) { toast(e.message, 'err'); }
-    apis.disabled = false;
-  } }, ic('cloud'), L('Enviar minhas APIs para a nuvem'));
-  const unlink = h('button.btn', { type: 'button', onclick: async () => {
-    if (!(await confirmBox(L('Desvincular este PC? Ele para de receber o chat de outros aparelhos e de sincronizar. As conversas continuam aqui e na nuvem.'), L('Desvincular'), true))) return;
-    call('/api/cloud/unlink', {}, unlink);
-  } }, L('Desvincular'));
-  box.append(
-    h('div.field', null, h('label', null, L('Conta')), h('div', null, h('b', null, r.email || '-'), h('span.muted', null, ' · ', r.url)), h('small', null, L('Este PC: {0}', r.device || '-'))),
-    h('label.tcard', null, h('span.tc-main', null, h('span.tc-title', null, L('Receber o chat de outros aparelhos')), h('span.tc-desc', null, L('Ligado, quem entra na sua conta usa este PC por inteiro: modelo, ferramentas, comandos e arquivos. Desligue quando não quiser acesso remoto.'))), h('span.switch', null, on, h('span'))),
-    h('div.backup-now', null, state, r.connected ? h('small.muted', null, L('{0} pedidos pelo túnel', r.requests)) : null),
-    h('div.backup-now', null, sync, apis, unlink, r.syncAgo != null ? h('small.muted', null, L('Última sincronização há {0}', cloudAgo(r.syncAgo))) : null));
-  // atualiza o estado enquanto a página estiver aberta
-  setTimeout(() => { if (box.isConnected) drawCloud(box); }, 5000);
 }
 function cloudAgo(s) { return s < 60 ? L('{0} s', s) : s < 3600 ? L('{0} min', Math.floor(s / 60)) : L('{0} h {1} min', Math.floor(s / 3600), Math.floor(s / 60) % 60); }
 function field2(label, ctl, hint) { return h('div.field', null, h('label', null, label), ctl, hint ? h('small', null, hint) : null); }
 
-async function drawBackup(box) {
-  let r;
-  try { r = await api('/api/backup'); } catch (e) { box.innerHTML = ''; box.append(h('div.err', null, e.message)); return; }
-  const s = r.settings;
-  box.innerHTML = '';
-  const set = async (patch) => { try { r = await api('/api/backup/settings', patch); drawBackup(box); } catch (e) { toast(e.message, 'err'); } };
-  const folder = h('input.input.mono', { value: s.folder, placeholder: r.detected[0] || L('Escolha uma pasta') });
-  folder.addEventListener('change', () => set({ folder: folder.value.trim() }));
-  const pick = h('button.btn', { type: 'button', onclick: async () => { const p = await pickPath({ title: L('Pasta do backup'), mode: 'dir', start: s.folder || S.info.home }); if (p) set({ folder: p }); } }, L('Procurar'));
-  const drive = r.detected.length && r.detected[0] !== s.folder
-    ? h('button.btn.sm', { type: 'button', onclick: () => set({ folder: r.detected[0] }) }, ic('cloud'), L('Usar o Google Drive ({0})', r.detected[0])) : null;
-  const every = h('select.select', null, [[0, L('Só quando eu pedir')], [6, L('A cada 6 horas')], [12, L('A cada 12 horas')], [24, L('Uma vez por dia')], [168, L('Uma vez por semana')]].map(([v, l]) => h('option', { value: v }, l)));
-  every.value = String(s.everyHours);
-  every.addEventListener('change', () => set({ everyHours: Number(every.value) }));
-  const keep = h('input.input', { value: s.keep, inputmode: 'numeric', style: { maxWidth: '90px' } });
-  keep.addEventListener('change', () => set({ keep: Number(keep.value) || 10 }));
-  const keys = h('input', { type: 'checkbox', checked: s.includeKeys });
-  keys.addEventListener('change', () => set({ includeKeys: keys.checked }));
-  const now = h('button.btn.primary', { type: 'button', disabled: !s.folder, onclick: async () => {
-    now.disabled = true; now.textContent = L('Fazendo o backup...');
-    try { const x = await api('/api/backup/now', {}); toast(L('Backup feito: {0} ({1} arquivos)', x.file, x.files)); } catch (e) { toast(e.message, 'err'); }
-    drawBackup(box);
-  } }, ic('archive'), L('Fazer backup agora'));
-  const last = s.last ? new Date(s.last * 1000).toLocaleString(LOCALE, { dateStyle: 'short', timeStyle: 'short' }) : L('nunca');
-  box.append(
-    h('div.field', null, h('label', null, L('Pasta')), h('div', { style: { display: 'flex', gap: '8px' } }, folder, pick),
-      h('small', null, L('Se o Google Drive para computador está instalado, use uma pasta dentro de "Meu Drive" (ex.: G:\\Meu Drive\\Llama Studio).')), drive),
-    h('div.row', null, h('div.field', null, h('label', null, L('Automático')), every), h('div.field', null, h('label', null, L('Manter os últimos')), keep)),
-    h('label.tcard', null, h('span.tc-main', null, h('span.tc-title', null, L('Incluir as chaves das APIs e os segredos dos conectores')), h('span.tc-desc', null, L('Desligado, o backup sai sem chaves (mais seguro na nuvem); ao restaurar, as chaves atuais continuam.'))), h('span.switch', null, keys, h('span'))),
-    h('div.backup-now', null, now, h('small.muted', null, L('Último backup: {0}', last)), s.lastError ? h('small.err', null, s.lastError) : null));
-  if (r.backups.length) {
-    box.append(h('div.set-group-title', null, L('Backups na pasta')), h('div.backup-list', null, r.backups.map((b) => h('div.backup-row', null,
-      ic('archive'), h('div.br-main', null, h('b', null, b.file), h('small.muted', null, `${fmtSize(b.size)} · ${new Date(b.mtime * 1000).toLocaleString(LOCALE, { dateStyle: 'short', timeStyle: 'short' })}`)),
-      h('button.btn.sm', { type: 'button', onclick: async () => {
-        if (!(await confirmBox(L('Restaurar {0}? As conversas, personalidades, prompts e configurações voltam para como estavam nesse backup. Antes, o studio guarda uma cópia do estado atual em dados\\backups.', b.file), L('Restaurar'), true))) return;
-        try {
-          await uiFlush();
-          const x = await api('/api/backup/restore', { file: b.file });
-          toast(L('Restaurado ({0} arquivos). Recarregando...', x.restored));
-          setTimeout(() => location.reload(), 900);
-        } catch (e) { toast(e.message, 'err'); }
-      } }, L('Restaurar'))))));
-  }
+function backupSettings() {
+  const date = (time) => new Date(time * 1000).toLocaleString(LOCALE, { dateStyle: 'short', timeStyle: 'short' });
+  return {
+    labels: {
+      loading: L('Carregando...'), folder: L('Pasta'), folderPlaceholder: L('Escolha uma pasta'), browse: L('Procurar'),
+      folderHint: L('Se o Google Drive para computador está instalado, use uma pasta dentro de "Meu Drive" (ex.: G:\\Meu Drive\\Llama Studio).'),
+      drive: (path) => L('Usar o Google Drive ({0})', path), every: L('Automático'), keep: L('Manter os últimos'),
+      keys: L('Incluir as chaves das APIs e os segredos dos conectores'),
+      keysHint: L('Desligado, o backup sai sem chaves (mais seguro na nuvem); ao restaurar, as chaves atuais continuam.'),
+      create: L('Fazer backup agora'), list: L('Backups na pasta'), restore: L('Restaurar'),
+    },
+    icons: { backup: svg('archive'), drive: svg('cloud') },
+    intervals: [[0, L('Só quando eu pedir')], [6, L('A cada 6 horas')], [12, L('A cada 12 horas')], [24, L('Uma vez por dia')], [168, L('Uma vez por semana')]],
+    async load() {
+      const r = await api('/api/backup');
+      return { ...r, last: L('Último backup: {0}', r.settings.last ? date(r.settings.last) : L('nunca')),
+        backups: r.backups.map((backup) => ({ file: backup.file, detail: fmtSize(backup.size) + ' · ' + date(backup.mtime) })),
+      };
+    },
+    save: (patch) => api('/api/backup/settings', patch),
+    browse: (folder) => pickPath({ title: L('Pasta do backup'), mode: 'dir', start: folder || S.info.home }),
+    error: (error) => toast(error.message, 'err'),
+    async create() {
+      const r = await api('/api/backup/now', {});
+      toast(L('Backup feito: {0} ({1} arquivos)', r.file, r.files));
+    },
+    async restore(file) {
+      if (!await confirmBox(L('Restaurar {0}? As conversas, personalidades, prompts e configurações voltam para como estavam nesse backup. Antes, o studio guarda uma cópia do estado atual em dados\\backups.', file), L('Restaurar'), true)) return;
+      await uiFlush();
+      const r = await api('/api/backup/restore', { file });
+      toast(L('Restaurado ({0} arquivos). Recarregando...', r.restored));
+      setTimeout(() => location.reload(), 900);
+    },
+  };
 }
 
 /* ------------------------------------------------------------ isolamento (Linux no WSL) */
-let SANDBOX_POLL = 0;
-async function drawSandbox(box) {
-  let r;
-  try { r = await api('/api/sandbox'); } catch (e) { box.innerHTML = ''; box.append(h('div.err', null, e.message)); return; }
-  if (!box.isConnected && box.dataset.drawn) return;
-  box.dataset.drawn = '1';
-  box.innerHTML = '';
-  const set = async (patch) => { try { await api('/api/sandbox/settings', patch); drawSandbox(box); } catch (e) { toast(e.message, 'err'); } };
-  const job = r.job || {};
-  clearTimeout(SANDBOX_POLL);
-  if (job.running) SANDBOX_POLL = setTimeout(() => { if (box.isConnected) drawSandbox(box); }, 2000);
-  const tcard = (title, desc, checked, onchange, disabled) => {
-    const cb = h('input', { type: 'checkbox', checked, disabled: !!disabled });
-    cb.addEventListener('change', () => onchange(cb.checked));
-    return h('label.tcard', null, h('span.tc-main', null, h('span.tc-title', null, title), h('span.tc-desc', null, desc)), h('span.switch', null, cb, h('span')));
-  };
-  if (!r.windows) { box.append(h('p.muted', null, L('O isolamento usa o WSL2 e só existe no Windows.'))); return; }
-  if (!r.wsl) {
-    box.append(h('div.vid-warn', null, ic('alert'), h('div', null,
-      h('b', null, L('O WSL2 não está instalado.')), ' ',
-      L('Abra o PowerShell como administrador, rode o comando abaixo e reinicie o PC. Depois volte aqui.'),
-      h('pre.term', null, 'wsl --install --no-distribution'))));
-    return;
-  }
-  const steps = h('div.sb-state', null,
-    h('div.sb-line', null, ic('check'), L('WSL: {0}', r.wslVersion || L('instalado'))),
-    h('div.sb-line', null, r.ready ? ic('check') : ic('x'), r.ready ? L('Linux base pronto: um arquivo ({0}, {1}), não uma distro do WSL. Cada pasta ganha a sua distro a partir dele no primeiro comando.', r.basePath, fmtSize(r.baseSize)) : L('Linux base ainda não preparado')));
-  const distro = h('select.select', null, (r.distros_available || []).map((d) => h('option', { value: d.id }, d.name)));
-  distro.value = r.distro || 'alpine';
-  distro.addEventListener('change', () => set({ distro: distro.value }));
-  const sel = (r.distros_available || []).find((d) => d.id === distro.value);
-  const apt = sel?.pm === 'apt';
-  const differs = r.ready && (r.baseDistro || 'alpine') !== distro.value;
-  const pkgs = h('input.input.mono', { value: r.packages || '', placeholder: distro.value === 'kali-linux' ? L('ex.: kali-linux-headless (as ferramentas do Kali, alguns GB) nmap sqlmap') : apt ? L('ex.: build-essential default-jdk ffmpeg') : L('ex.: gcc g++ make openjdk17 dotnet8-sdk') });
-  pkgs.addEventListener('change', () => set({ packages: pkgs.value }));
-  const prep = h('button.btn' + (r.ready ? '' : '.primary'), { type: 'button', disabled: job.running, onclick: async () => {
-    if (r.ready && !(await confirmBox(L('Preparar de novo o Linux base? As pastas que já têm o Linux delas continuam com o antigo; para usar o novo, apague-as abaixo.'), L('Preparar')))) return;
-    try { await api('/api/sandbox/prepare', {}); drawSandbox(box); } catch (e) { toast(e.message, 'err'); }
-  } }, ic('download'), r.ready ? L('Preparar de novo') : L('Preparar (baixa ~150 MB)'));
-  box.append(...[
-    steps,
-    job.running ? h('div.sb-job', null, h('span.spin', { html: svg('loader') }), h('span', null, job.step)) : null,
-    !job.running && job.error ? h('div.err.small', null, L('A preparação falhou: {0}', job.error)) : null,
-    h('div.field', null, h('label', null, L('Distribuição')), distro,
-      h('small', null, distro.value === 'alpine' ? L('Alpine: a mais leve (~150 MB com os comandos).') : distro.value === 'kali-linux' ? L('Kali Linux: base Debian com os repositórios do Kali; as ferramentas de segurança vêm pelos pacotes (ex.: kali-linux-headless).') : L('{0}: maior (algumas centenas de MB), com apt e os pacotes do Debian/Ubuntu.', sel?.name || distro.value)),
-      differs ? h('small.err', null, L('A base pronta é {0}. Clique em Preparar de novo para usar {1}; as pastas que já têm Linux continuam com o antigo até você apagá-las.', (r.distros_available || []).find((d) => d.id === r.baseDistro)?.name || r.baseDistro, sel?.name || distro.value)) : null),
-    h('div.field', null, h('label', null, L('Pacotes a mais na preparação')), pkgs,
-      h('small', null, apt ? L('Já vêm: {0}. Nomes do apt (packages.debian.org, packages.ubuntu.com, pkg.kali.org).', r.aptPackages) : L('Já vêm: {0}. Os nomes são os do Alpine (pkgs.alpinelinux.org).', r.defaultPackages))),
-    h('div.backup-now', null, prep),
-    tcard(L('Rodar os comandos dos agentes no Linux isolado'), L('Cada pasta de trabalho ganha o Linux dela na primeira vez que um comando roda (alguns segundos). O agente passa a usar comandos Linux, e a pasta aparece como /workspace. As ferramentas de arquivo continuam como estão.'), r.enabled, (v) => set({ enabled: v }), !r.ready && !r.enabled),
-    tcard(L('Sem internet nos comandos'), L('Os comandos não acessam a rede (nem o apk add). As APIs e o navegador do studio não mudam.'), r.noNet, (v) => set({ noNet: v }))].filter(Boolean));
-  // pastas: as que têm Linux, as desligadas e a pasta de trabalho atual
+function sandboxSettings() {
   const key = (f) => String(f || '').replace(/[\\/]+$/, '').toLowerCase();
-  const rows = new Map();
-  for (const d of r.distros || []) rows.set(key(d.folder) || d.name, { folder: d.folder, name: d.name });
-  for (const f of r.off || []) if (!rows.has(key(f))) rows.set(key(f), { folder: f });
-  for (const f of [S.info.workspace, ...(S.projects || []).map((p) => p.dir)]) if (f && !rows.has(key(f))) rows.set(key(f), { folder: f });
-  const offSet = new Set((r.off || []).map(key));
-  if (rows.size) {
-    box.append(h('div.set-group-title', null, L('Pastas de trabalho')), h('div.backup-list', null, [...rows.values()].map((d) => {
-      const isOff = d.folder && offSet.has(key(d.folder));
-      const sw = h('input', { type: 'checkbox', checked: !isOff, disabled: !d.folder, title: L('Isolamento nesta pasta') });
-      sw.addEventListener('change', () => set({ folder: d.folder, off: !sw.checked }));
-      return h('div.backup-row', null,
-        ic('box'),
-        h('div.br-main', null, h('b', null, d.folder || d.name),
-          h('small.muted', null, isOff ? L('isolamento desligado: os comandos rodam no PowerShell') : d.name ? d.name : L('o Linux é criado no primeiro comando'))),
-        d.name ? h('button.btn.sm', { type: 'button', onclick: () => sandboxPackages(d) }, ic('download'), L('Pacotes')) : null,
-        d.name ? h('button.btn.sm', { type: 'button', onclick: async () => {
-          if (!(await confirmBox(L('Apagar o Linux de {0}? O que foi instalado lá dentro se perde (a pasta de trabalho não muda). Ele é recriado no próximo comando.', d.folder || d.name), L('Apagar'), true))) return;
-          try { await api('/api/sandbox/remove', { name: d.name }); drawSandbox(box); } catch (e) { toast(e.message, 'err'); }
-        } }, L('Apagar')) : null,
-        h('label.switch', { title: L('Isolamento nesta pasta') }, sw, h('span')));
-    })));
-  }
+  return {
+    labels: {
+      loading: L('Carregando...'), windows: L('O isolamento usa o WSL2 e só existe no Windows.'), wslMissing: L('O WSL2 não está instalado.'),
+      wslHelp: L('Abra o PowerShell como administrador, rode o comando abaixo e reinicie o PC. Depois volte aqui.'),
+      distro: L('Distribuição'), packages: L('Pacotes a mais na preparação'), prepare: L('Preparar (baixa ~150 MB)'), reprepare: L('Preparar de novo'),
+      enabled: L('Rodar os comandos dos agentes no Linux isolado'),
+      enabledHint: L('Cada pasta de trabalho ganha o Linux dela na primeira vez que um comando roda (alguns segundos). O agente passa a usar comandos Linux, e a pasta aparece como /workspace. As ferramentas de arquivo continuam como estão.'),
+      network: L('Sem internet nos comandos'), networkHint: L('Os comandos não acessam a rede (nem o apk add). As APIs e o navegador do studio não mudam.'),
+      folders: L('Pastas de trabalho'), managePackages: L('Pacotes'), remove: L('Apagar'), folderIsolation: L('Isolamento nesta pasta'),
+    },
+    icons: { check: svg('check'), x: svg('x'), alert: svg('alert'), download: svg('download'), loading: svg('loader'), box: svg('box') },
+    active: () => S.view === 'settings' && !!$('#set-sandbox'),
+    error: (error) => toast(error.message, 'err'),
+    save: (patch) => api('/api/sandbox/settings', patch),
+    openPackages: (row) => sandboxPackages(row),
+    async prepare(ready) {
+      if (ready && !await confirmBox(L('Preparar de novo o Linux base? As pastas que já têm o Linux delas continuam com o antigo; para usar o novo, apague-as abaixo.'), L('Preparar'))) return;
+      await api('/api/sandbox/prepare', {});
+    },
+    async remove(row) {
+      if (!await confirmBox(L('Apagar o Linux de {0}? O que foi instalado lá dentro se perde (a pasta de trabalho não muda). Ele é recriado no próximo comando.', row.folder || row.name), L('Apagar'), true)) return;
+      await api('/api/sandbox/remove', { name: row.name });
+    },
+    async load() {
+      const r = await api('/api/sandbox');
+      const distro = r.distro || 'alpine';
+      const distros = r.distros_available || [];
+      const name = (id) => distros.find((d) => d.id === id)?.name || id;
+      const apt = distros.find((d) => d.id === distro)?.pm === 'apt';
+      const rows = new Map();
+      for (const d of r.distros || []) rows.set(key(d.folder) || d.name, { folder: d.folder, name: d.name });
+      for (const folder of [...(r.off || []), S.info.workspace, ...(S.projects || []).map((p) => p.dir)]) {
+        if (folder && !rows.has(key(folder))) rows.set(key(folder), { folder });
+      }
+      const off = new Set((r.off || []).map(key));
+      const job = r.job || {};
+      return {
+        ...r, distro, distros, job, packages: r.packages || '', poll: job.running ? 2000 : 0,
+        wslText: L('WSL: {0}', r.wslVersion || L('instalado')),
+        baseText: r.ready ? L('Linux base pronto: um arquivo ({0}, {1}), não uma distro do WSL. Cada pasta ganha a sua distro a partir dele no primeiro comando.', r.basePath, fmtSize(r.baseSize)) : L('Linux base ainda não preparado'),
+        jobError: job.error ? L('A preparação falhou: {0}', job.error) : '',
+        distroHint: distro === 'alpine' ? L('Alpine: a mais leve (~150 MB com os comandos).') : distro === 'kali-linux' ?
+          L('Kali Linux: base Debian com os repositórios do Kali; as ferramentas de segurança vêm pelos pacotes (ex.: kali-linux-headless).') :
+          L('{0}: maior (algumas centenas de MB), com apt e os pacotes do Debian/Ubuntu.', name(distro)),
+        distroDiffers: r.ready && (r.baseDistro || 'alpine') !== distro ?
+          L('A base pronta é {0}. Clique em Preparar de novo para usar {1}; as pastas que já têm Linux continuam com o antigo até você apagá-las.', name(r.baseDistro), name(distro)) : '',
+        packagesExample: apt ? L('ex.: build-essential default-jdk ffmpeg') : L('ex.: gcc g++ make openjdk17 dotnet8-sdk'),
+        packagesHint: apt ? L('Já vêm: {0}. Nomes do apt (packages.debian.org, packages.ubuntu.com, pkg.kali.org).', r.aptPackages) :
+          L('Já vêm: {0}. Os nomes são os do Alpine (pkgs.alpinelinux.org).', r.defaultPackages),
+        folders: [...rows.entries()].map(([id, row]) => ({ ...row, id, off: off.has(key(row.folder)), detail: off.has(key(row.folder)) ?
+          L('isolamento desligado: os comandos rodam no PowerShell') : row.name || L('o Linux é criado no primeiro comando'),
+        })),
+      };
+    },
+  };
 }
 
 /** Pacotes do Linux de uma pasta: os pedidos (com remover) e a busca no Alpine (com instalar). */
@@ -1001,42 +998,48 @@ async function sandboxPackages(d) {
 }
 
 /* ---- workflows: scripts JS reutilizáveis (dados/workflows/<nome>.mjs) ---- */
-function workflowsPage() {
-  const list = h('div.sched-list');
-  const draw = async () => {
-    list.innerHTML = '';
-    let w = [];
-    try { w = (await api('/api/workflows')).workflows || []; } catch { /* sem servidor */ }
-    if (!w.length) { list.append(h('div.muted.small', null, L('Nenhum workflow salvo. Um workflow é um script JS reutilizável que o modelo roda com run_workflow; peça numa conversa: "salve como workflow o que você acabou de fazer".'))); return; }
-    for (const x of w) {
-      list.append(h('div.sched-item', null,
-        h('div.sched-main', null,
-          h('div.sched-name', null, x.name),
-          h('div.sched-sub.muted', null, [x.description, (x.params || []).length ? L('parâmetros: {0}', x.params.map((p) => p.name).join(', ')) : '', L('{0} linhas', x.lines)].filter(Boolean).join(' · '))),
-        h('div.sched-acts', null,
-          h('button.icon-btn.sm', { type: 'button', title: L('Editar'), 'aria-label': L('Editar'), html: svg('edit'), onclick: () => editWorkflow(x) }),
-          h('button.icon-btn.sm', { type: 'button', title: L('Apagar'), 'aria-label': L('Apagar'), html: svg('trash'), onclick: async () => {
-            if (!(await confirmBox(L('Apagar o workflow "{0}"?', x.name), L('Apagar'), true))) return;
-            try { await api('/api/workflows/delete', { name: x.name }); draw(); } catch (e) { toast(e.message, 'err'); }
-          } }))));
-    }
+function workflowSettings() {
+  const error = (e) => toast(e.message, 'err');
+  return {
+    labels: {
+      add: L('Novo workflow'), edit: L('Editar'), remove: L('Apagar'), loading: L('Carregando...'),
+      empty: L('Nenhum workflow salvo. Um workflow é um script JS reutilizável que o modelo roda com run_workflow; peça numa conversa: "salve como workflow o que você acabou de fazer".'),
+      hint: L('O corpo roda no mesmo worker do execute_code: `await tool(nome, args)`, `console.log` e `return`. Só JavaScript (sem Node/Python). O modelo cria e edita com save_workflow.'),
+    },
+    icons: { add: svg('plus'), edit: svg('edit'), remove: svg('trash') },
+    error,
+    async load() {
+      const { workflows = [] } = await api('/api/workflows');
+      return workflows.map((entry) => ({ ...entry, details: [entry.description,
+        entry.params?.length ? L('parâmetros: {0}', entry.params.map((p) => p.name).join(', ')) : '',
+        L('{0} linhas', entry.lines),
+      ].filter(Boolean).join(' · ') }));
+    },
+    async edit(entry, refresh) {
+      try {
+        const item = entry && (entry.text == null ? { ...entry, ...(await api('/api/workflows/get', { name: entry.name })) } : entry);
+        modal({
+          title: item ? L('Editar workflow') : L('Novo workflow'), wide: true,
+          editor: {
+            type: 'workflow', name: item?.name || '',
+            text: item?.text ?? "---\nname: meu-workflow\ndescription: O que ele faz\nparams:\n  pasta: Pasta onde trabalhar\n---\nconst { entries } = JSON.parse(await tool('list_directory', { path: params.pasta }));\nreturn entries.length + ' itens';",
+            labels: { name: L('Nome'), file: L('Arquivo (frontmatter e corpo)'), close: L('Fechar'), save: L('Salvar') },
+            async save(name, text) {
+              try {
+                await api('/api/workflows', { name, text });
+                refresh();
+                toast(L('Workflow salvo.'));
+                return true;
+              } catch (e) { error(e); return false; }
+            },
+          },
+        });
+      } catch (e) { error(e); }
+    },
+    async remove(entry, refresh) {
+      if (!await confirmBox(L('Apagar o workflow "{0}"?', entry.name), L('Apagar'), true)) return;
+      try { await api('/api/workflows/delete', { name: entry.name }); refresh(); }
+      catch (e) { error(e); }
+    },
   };
-  const editWorkflow = async (x) => {
-    // a lista vem sem o texto (fica leve): busca o arquivo inteiro antes de abrir o editor
-    if (x && x.text == null) {
-      try { x = { ...x, ...(await api('/api/workflows/get', { name: x.name })) }; } catch (e) { toast(e.message, 'err'); return; }
-    }
-    const name = h('input.input', { value: x?.name || '', placeholder: 'meu-workflow' });
-    const ta = h('textarea.textarea', { rows: 16, spellcheck: 'false' }, x ? x.text : "---\nname: meu-workflow\ndescription: O que ele faz\nparams:\n  pasta: Pasta onde trabalhar\n---\nconst { entries } = JSON.parse(await tool('list_directory', { path: params.pasta }));\nreturn entries.length + ' itens';");
-    let m;
-    m = modal({ title: x ? L('Editar workflow') : L('Novo workflow'), wide: true, body: h('div', null, h('div.field', null, h('label', null, L('Nome')), name), h('div.field', null, h('label', null, L('Arquivo (frontmatter e corpo)')), ta)), foot: [
-      h('button.btn', { onclick: () => m.close() }, L('Fechar')),
-      h('button.btn.primary', { onclick: async () => {
-        try { await api('/api/workflows', { name: name.value.trim(), text: ta.value }); m.close(); draw(); toast(L('Workflow salvo.')); } catch (e) { toast(e.message, 'err'); }
-      } }, L('Salvar')),
-    ] });
-  };
-  draw();
-  return [h('div.page-actions', null, h('button.btn.primary', { type: 'button', onclick: () => editWorkflow(null) }, ic('plus'), L('Novo workflow'))), list,
-    h('small.muted', null, L('O corpo roda no mesmo worker do execute_code: `await tool(nome, args)`, `console.log` e `return`. Só JavaScript (sem Node/Python). O modelo cria e edita com save_workflow.'))];
 }
