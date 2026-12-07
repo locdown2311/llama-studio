@@ -100,3 +100,6 @@
 @source './GitCommitEditor.vue';
 @source './SharePackage.vue';
 @source './UtilityReport.vue';
+@source './ModelCatalog.vue';
+@source './ModelBenchmark.vue';
+@source './ServerUpdate.vue';
