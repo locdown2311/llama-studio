@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from 'vue';
 import HistoryActivityRow from './HistoryActivityRow.vue';
+import CheckpointChanges from './CheckpointChanges.vue';
 
 const props = defineProps({ state: Object, labels: Object, jumpTo: Function, setExpanded: Function });
 const visibleRows = computed(() => {
@@ -18,12 +19,6 @@ const visibleRows = computed(() => {
   return rows;
 });
 
-const vChanges = {
-  mounted(element, { value }) { if (value) element.replaceChildren(...value.nodes()); },
-  updated(element, { value, oldValue }) {
-    if (value?.key !== oldValue?.key) element.replaceChildren(...(value?.nodes() || []));
-  },
-};
 </script>
 
 <template>
@@ -48,7 +43,8 @@ const vChanges = {
               {{ filter.label }}<span v-if="state.activity.counts[filter.id]" class="act-fn">{{ state.activity.counts[filter.id] }}</span>
             </button>
           </div>
-          <div v-show="state.filter === 'all'" v-changes="state.activity.changes" class="tw:contents"></div>
+          <CheckpointChanges v-if="state.activity.changes" v-show="state.filter === 'all'"
+            :key="state.activity.changes.id" :model="state.activity.changes" />
           <div v-if="visibleRows.length" class="act">
             <template v-for="row in visibleRows" :key="row.id">
               <div v-if="row.items" class="act-par">

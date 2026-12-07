@@ -79,7 +79,7 @@ function setExplorerMode(mode) {
 }
 
 let explorerStamp = '';
-function drawExplorerChanges(force = false) {
+function drawExplorerChanges() {
   if (S.wsTab !== 'files' || S.ws.explorer !== 'changes' || $('#ws').inert) return;
   const c = cur();
   if (c?.messages.length) refreshChanges(c);
@@ -90,7 +90,7 @@ function drawExplorerChanges(force = false) {
   const loading = c && S.chg.loading?.key === chgKey(c);
   const error = c && S.chg.key === chgKey(c) ? S.chg.error : '';
   const stamp = JSON.stringify([c?.id, S.ws.path, groups.map((g) => [g.first.id, g.last.id, g.last.missing]), results, src, loading, error]);
-  if (!force && stamp === explorerStamp) return;
+  if (stamp === explorerStamp) return;
   explorerStamp = stamp;
 
   const file = (it) => ({
@@ -103,7 +103,7 @@ function drawExplorerChanges(force = false) {
   const outputs = results.filter((it) => !it.change);
   workspacePanel.changes = {
     note: loading ? L('Carregando alterações…') : error ? L('Não foi possível carregar as alterações.') : '',
-    patches: groups.length ? { build: () => [changesSection(c, groups, { preview: true })].filter(Boolean) } : null,
+    patches: c ? checkpointChanges(c, groups, { preview: true }) : null,
     empty: !loading && !error && !groups.length && !files.length ? L('Nenhum arquivo alterado nesta conversa.') : '',
     sections: [
       ...(files.length ? [{ id: 'files', title: L('Outros arquivos da conversa'), files: files.map(file) }] : []),

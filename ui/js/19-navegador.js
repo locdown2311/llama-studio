@@ -39,31 +39,46 @@ function navKeyKind(e) {
 }
 
 let navEl = null;
+let navUi = null;
 /** O painel do navegador mora na aba "Navegador" do painel da direita (como no Codex): barra com voltar,
  *  avançar, recarregar e o endereço; a página ocupa o resto da altura. */
 function navDock() {
   if (navEl) return navEl;
-  const ib = (icon, title, fn) => h('button.nav-ib', { type: 'button', title, 'aria-label': title, html: svg(icon), onclick: fn });
-  const back = ib('arrowLeft', L('Voltar'), () => navHist('back'));
-  const fwd = ib('arrowRight', L('Avançar'), () => navHist('forward'));
-  const reload = ib('refresh', L('Recarregar'), () => navHist('reload'));
-  const url = h('input.nav-url', { type: 'text', spellcheck: false, placeholder: L('Digite um endereço'), 'aria-label': L('URL do navegador interno'),
-    onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); navGo(url.value); url.blur(); } if (e.key === 'Escape') { url.value = NAV.url; url.blur(); } },
-    onfocus: () => url.select() });
-  const more = ib('more', L('Mais opções'), (e) => navMenu(e.currentTarget));
-  const frame = h('iframe.browser-frame', { sandbox: 'allow-scripts allow-same-origin allow-forms allow-popups allow-modals', title: L('Navegador interno'), referrerpolicy: 'no-referrer' });
-  const shot = h('img.browser-shot', { alt: L('Página do navegador interno'), draggable: false, hidden: true,
-    onerror: () => { if (!NAV.streaming) return; NAV.streaming = false; NAV.streamFail = Date.now(); navRefreshShot(); } });
-  const empty = h('div.browser-empty', null,
-    h('span.browser-empty-ico', { html: svg('globe') }),
-    h('b', null, L('Navegador interno')),
-    h('span.muted.browser-empty-msg'));
-  const live = h('span.nav-live', { title: L('Mostrando a tela do navegador do agente') }, L('Ao vivo'));
-  const takeBar = h('div.nav-takebar', { hidden: true }, h('span', null, L('Você está com o mouse: o agente está pausado. Esc devolve.')), h('button.btn.sm', { type: 'button', onclick: () => navTakeover(false) }, L('Devolver ao agente')));
-  const view = h('div.browser-view', null, frame, shot, empty);
-  const bar = h('div.nav-bar', null, back, fwd, reload, h('div.nav-url-wrap', null, live, url), more);
-  navEl = h('div.browser-dock', null, bar, view, takeBar);
-  Object.assign(navEl, { _emptyMsg: empty.querySelector('.browser-empty-msg'), _url: url, _frame: frame, _shot: shot, _empty: empty, _live: live, _takeBar: takeBar, _back: back, _fwd: fwd });
+  navEl = h('div.browser-dock');
+  navUi = window.StudioChat.mountInternalBrowser(navEl, {
+    mode: NAV.mode,
+    labels: {
+      back: L('Voltar'), forward: L('Avançar'), reload: L('Recarregar'),
+      address: L('URL do navegador interno'), placeholder: L('Digite um endereço'),
+      live: L('Ao vivo'), liveTitle: L('Mostrando a tela do navegador do agente'), more: L('Mais opções'),
+      page: L('Página'), pageDetail: L('A página de verdade, rápida (sites que bloqueiam ficam em branco)'),
+      liveDetail: L('A tela do navegador do agente, como ele vê'),
+      release: L('Devolver ao agente'), takeover: L('Assumir o mouse'),
+      takeoverDetail: L('Você clica e digita na tela ao vivo; o agente espera'),
+      system: L('Abrir no navegador do sistema'), close: L('Fechar o navegador'),
+      browser: L('Navegador interno'), pageImage: L('Página do navegador interno'),
+      failed: L('A página não abriu. Confira o endereço (e se o servidor está ligado).'),
+      empty: L('Digite um endereço acima ou peça ao agente para abrir uma página. Ele navega aqui e você acompanha.'),
+      takeoverMessage: L('Você está com o mouse: o agente está pausado. Esc devolve.'),
+    },
+    icons: {
+      back: svg('arrowLeft'), forward: svg('arrowRight'), reload: svg('refresh'), more: svg('more'),
+      page: svg('globe'), live: svg('eye'), external: svg('external'), close: svg('x'),
+    },
+    actions: {
+      history: navHist, go: navGo, mode: navMode, takeover: navTakeover,
+      close: () => navToggle(false),
+      system: () => window.open(NAV.url, '_blank', 'noopener'),
+      shotError: () => {
+        if (!NAV.streaming) return;
+        NAV.streaming = false;
+        NAV.streamFail = Date.now();
+        navRefreshShot();
+      },
+    },
+  });
+  const shot = $('.browser-shot', navEl);
+  Object.assign(navEl, { _frame: $('.browser-frame', navEl), _shot: shot });
   // entrada do usuário no modo Ao vivo com o mouse assumido
   const pos = (e) => { const r = shot.getBoundingClientRect(); return navToPage(e.clientX - r.left, e.clientY - r.top, r.width, r.height, NAV.vw, NAV.vh); };
   let lastMove = 0;
@@ -75,7 +90,6 @@ function navDock() {
     navInput({ op: 'mouse', kind: 'moved', ...pos(e) });
   });
   shot.addEventListener('wheel', (e) => { if (!NAV.takeover) return; e.preventDefault(); navInput({ op: 'mouse', kind: 'wheel', ...pos(e), dx: e.deltaX, dy: e.deltaY }); }, { passive: false });
-  shot.tabIndex = 0;
   shot.addEventListener('keydown', (e) => {
     if (!NAV.takeover) return;
     if (e.key === 'Escape') { e.preventDefault(); navTakeover(false); return; }
@@ -84,24 +98,6 @@ function navDock() {
     navInput(kind === 'text' ? { op: 'text', text: e.key } : { op: 'key', key: e.key });
   });
   return navEl;
-}
-
-/** Menu "…": modo da exibição, assumir o mouse, abrir fora, fechar. */
-function navMenu(anchor) {
-  $$('.nav-menu').forEach((m) => m.remove());
-  const r = anchor.getBoundingClientRect();
-  let menu = null;
-  const item = (icon, t, sub, fn, on) => h('button.menu-item' + (on ? '.on' : ''), { type: 'button', onclick: () => { menu.remove(); fn(); } }, ic(icon), h('span.mi-main', null, t, sub ? h('span.mi-sub', null, sub) : null));
-  menu = h('div.ctx-menu.nav-menu', { style: { right: Math.max(8, innerWidth - r.right) + 'px', top: r.bottom + 4 + 'px' } },
-    item('globe', L('Página'), L('A página de verdade, rápida (sites que bloqueiam ficam em branco)'), () => navMode('page'), NAV.mode === 'page'),
-    item('eye', L('Ao vivo'), L('A tela do navegador do agente, como ele vê'), () => navMode('live'), NAV.mode === 'live'),
-    h('div.menu-sep'),
-    item('eye', NAV.takeover ? L('Devolver ao agente') : L('Assumir o mouse'), L('Você clica e digita na tela ao vivo; o agente espera'), () => navTakeover(!NAV.takeover)),
-    NAV.url ? item('external', L('Abrir no navegador do sistema'), '', () => window.open(NAV.url, '_blank', 'noopener')) : null,
-    h('div.menu-sep'),
-    item('x', L('Fechar o navegador'), '', () => navToggle(false)));
-  document.body.append(menu);
-  setTimeout(() => document.addEventListener('mousedown', function off(e) { if (!menu.contains(e.target)) { menu.remove(); document.removeEventListener('mousedown', off); } }), 0);
 }
 
 function navPlace() {
@@ -134,6 +130,8 @@ async function navToggle(open) {
     clearInterval(navTimer);
     clearTimeout(navCursorHide);
     navStreamSync();
+    navUi?.unmount();
+    navUi = null;
     navEl?.remove();
     navEl = null;
     Object.assign(NAV, { url: '', typed: '', title: '', takeover: false, vw: 0, vh: 0, stream: '', streaming: false, shotAt: 0, streamFail: 0 });
@@ -175,7 +173,9 @@ function navTakeover(on) {
     if (dock !== navEl || !NAV.open) return;
     NAV.takeover = !!r.takeover;
     navShow();
-    if (NAV.takeover) navEl?._shot.focus(); else navRefresh(true);
+    if (NAV.takeover) {
+      window.StudioChat.afterChatUpdate(() => { if (dock === navEl && NAV.takeover) dock?._shot.focus(); });
+    } else navRefresh(true);
   }).catch((e) => toast(e.message, 'err'));
 }
 
@@ -187,7 +187,6 @@ async function navRefresh(forceShot) {
     const changed = (st.url || '') !== NAV.url;
     NAV.url = st.url || ''; NAV.title = st.title || ''; NAV.vw = st.w || 0; NAV.vh = st.h || 0;
     NAV.takeover = !!st.takeover; NAV.stream = st.stream || '';
-    if (document.activeElement !== dock._url) dock._url.value = /^chrome-error:/.test(NAV.url) ? (NAV.typed || '') : NAV.url;
     navShow();
     if (NAV.mode === 'live' && (forceShot || changed) && st.has_page) navRefreshShot();
   } catch (e) { /* navegador ainda fechado */ }
@@ -208,15 +207,10 @@ function navShow() {
   const dock = navEl; if (!dock) return;
   const failed = /^chrome-error:/.test(NAV.url);
   const has = !!NAV.url && NAV.url !== 'about:blank' && !failed;
-  dock._empty.hidden = has;
-  dock._empty.classList.toggle('err', failed);
-  dock._emptyMsg.textContent = failed ? L('A página não abriu. Confira o endereço (e se o servidor está ligado).') : L('Digite um endereço acima ou peça ao agente para abrir uma página. Ele navega aqui e você acompanha.');
-  dock._frame.hidden = !has || NAV.mode !== 'page';
-  dock._shot.hidden = !has || NAV.mode !== 'live';
-  dock._live.hidden = NAV.mode !== 'live' || !has;
-  dock._takeBar.hidden = !NAV.takeover;
-  dock._shot.classList.toggle('takeover', NAV.takeover);
-  dock._back.disabled = dock._fwd.disabled = !has;
+  Object.assign(navUi.state, {
+    hasPage: has, failed, mode: NAV.mode, takeover: NAV.takeover,
+    url: NAV.url, address: failed ? NAV.typed || '' : NAV.url,
+  });
   if (has && NAV.mode === 'page' && dock._frame.dataset.url !== NAV.url) { dock._frame.dataset.url = NAV.url; dock._frame.src = NAV.url; }
   else if ((!has || NAV.mode !== 'page') && dock._frame.dataset.url) {
     delete dock._frame.dataset.url;
