@@ -2171,7 +2171,7 @@ function renderMessages(onlyLast) {
 
   if (
     onlyLast &&
-    (lastBlock.type === "ai" || lastBlock.type === "user") &&
+    lastBlock.type === "ai" &&
     box.lastElementChild === lastWrap &&
     lastWrap?.dataset.start == lastBlock.start &&
     box.querySelectorAll(":scope > [data-start]").length === blocks.length
@@ -2235,6 +2235,7 @@ function renderMessages(onlyLast) {
       const isLast = i === blocks.length - 1;
       if (b.type === "error") { items.push(errorItem(b, conv, isLast)); return; }
       if (b.type === "notice") { items.push(noticeItem(b, conv)); return; }
+      if (b.type === "user") { items.push(userItem(b.msgs[0], b.start, conv)); return; }
       const sig = isLast ? null : blockSig(b, gsig);
       const prev = old.get(String(b.start));
       let node;
@@ -2535,7 +2536,6 @@ function runOnChip(res) {
 }
 
 function renderBlock(b, conv, isLast) {
-  if (b.type === "user") return renderUser(b.msgs[0], b.start, conv);
   return renderAI(b, conv, isLast);
 }
 
@@ -2558,77 +2558,33 @@ function userBubblePart(p) {
   };
 }
 
-function renderUser(m, idx, conv) {
+/** Uma pergunta da conversa como dados para o componente UserTurn. */
+function userItem(m, idx, conv) {
   // meta: mostra só o objetivo (ou o que falta, nas rodadas seguintes); as instruções ao modelo ficam a um clique
   const goal = cleanUI() && m.goal ? goalBubble(m) : null;
   const parts = goal ? [] : m.parts?.length ? m.parts.map(userBubblePart) : [{ text: m.content || "" }];
-  const bubble = messageView("user", { goal, parts });
-
-  const imgRefs = (m.refs || []).filter(isImgRef);
-
-  const thumbs = imgRefs.length
-    ? h(
-        "div.u-imgs",
-        null,
-        imgRefs.map((r) => {
-          const data = S.imgData.get(r.path);
-
-          if (data === undefined)
-            loadImg(r.path, wsOf(conv)).then(() => scheduleRender());
-
-          return data
-            ? h("img.u-img", {
-                src: data,
-                alt: r.name,
-                title: r.path,
-                onclick: () =>
-                  api("/api/reveal", { path: r.path, ws: wsOf(conv) }).catch(
-                    () => {}
-                  ),
-              })
-            : null;
-        })
-      )
-    : null;
-
+  const images = [];
+  for (const r of (m.refs || []).filter(isImgRef)) {
+    const data = S.imgData.get(r.path);
+    if (data === undefined) loadImg(r.path, wsOf(conv)).then(() => scheduleRender());
+    if (data) images.push({ src: data, alt: r.name, title: r.path, open: () => api("/api/reveal", { path: r.path, ws: wsOf(conv) }).catch(() => {}) });
+  }
   // imagem descrita por outra API (o modelo da conversa não enxerga)
   const descs = m.imgDesc ? Object.values(m.imgDesc) : [];
-  const descNote = descs.length
-    ? h(
-        "div.u-imgdesc",
-        { title: descs.map((d) => d.text || d.err).join("\n\n---\n\n") },
-        ic("image"),
-        descs.some((d) => d.err) && !descs.some((d) => d.text)
-          ? L("{0} não conseguiu descrever a imagem", descs[0].by)
-          : L("Imagem descrita por {0} para o modelo da conversa", descs.find((d) => d.text)?.by || "")
-      )
-    : null;
-
-  return h(
-    "div.msg.msg-user",
-    { dataset: { start: idx } },
-
-    h("div.stamp", null, fmtStamp(m.ts)),
-
-    m.peer
-      ? h(
-          "button.u-peer",
-          { type: "button", title: L("Abrir a conversa que mandou"), onclick: () => selectConv(m.peer.id) },
-          ic("chat"),
-          L("Mensagem da conversa «{0}»", m.peer.title)
-        )
-      : null,
-
-    thumbs,
-    descNote,
-
-    bubble,
-
-
-    autoChip(conv, m),
-
-    userMessageActions(m, idx, conv)
-  );
+  return {
+    kind: "user", key: "b" + idx, start: idx, stamp: fmtStamp(m.ts),
+    peer: m.peer ? { title: L("Abrir a conversa que mandou"), label: L("Mensagem da conversa «{0}»", m.peer.title), open: () => selectConv(m.peer.id) } : null,
+    images,
+    desc: descs.length ? {
+      title: descs.map((d) => d.text || d.err).join("\n\n---\n\n"),
+      text: descs.some((d) => d.err) && !descs.some((d) => d.text)
+        ? L("{0} não conseguiu descrever a imagem", descs[0].by)
+        : L("Imagem descrita por {0} para o modelo da conversa", descs.find((d) => d.text)?.by || ""),
+    } : null,
+    bubble: { goal, parts },
+    auto: autoChipData(conv, m),
+    actions: userMessageActions(m, idx, conv),
+  };
 }
 
 function messageAction(id, icon, text, run, options) {
@@ -2649,7 +2605,7 @@ function userMessageActions(m, idx, conv) {
       title: L('Desfaz as alterações de arquivo feitas depois desta mensagem e volta a conversa até aqui'),
     }));
   }
-  return messageView('actions', { actions, mobile: { icon: svg('more'), label: L('Ações da mensagem'), action: edit } });
+  return { actions, mobile: { icon: svg('more'), label: L('Ações da mensagem'), action: edit } };
 }
 
 async function rewindTo(conv, idx) {

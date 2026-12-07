@@ -292,7 +292,8 @@ function undoAuto(conv, msg) {
   saveConvs(); renderMessages(); updatePickers();
   toast(L('Recursos automáticos desta mensagem removidos para as próximas respostas'));
 }
-function autoChip(conv, m) {
+/** O que o pedido ligou sozinho (conectores, habilidades, ferramentas), para o chip embaixo da pergunta. */
+function autoChipData(conv, m) {
   const a = m.auto; if (!a || typeof a !== 'object' || a.undone) return null;
   const names = [
     ...(a.mcp || []),
@@ -301,10 +302,12 @@ function autoChip(conv, m) {
   ];
   if (!names.length && !a.block?.length) return null;
   if (a.block?.includes('computer')) names.push(L('sem controle da tela'));
-  return h('div.auto-chip', { title: L('Ligado automaticamente pelo pedido{0}. Vale para esta conversa.', a.profiles?.length ? ` (${a.profiles.join(', ')})` : '') },
-    ic('sparkles'), h('span', null, L('Ativado: ') + names.join(', ')),
-    h('button', { title: L('Faltou ligar algo'), 'aria-label': L('Faltou ligar algo'), html: svg('plus'), onclick: () => pickMissing(conv, m) }),
-    h('button', { title: L('Desfazer'), 'aria-label': L('Desfazer'), html: svg('x'), onclick: () => undoAuto(conv, m) }));
+  return {
+    title: L('Ligado automaticamente pelo pedido{0}. Vale para esta conversa.', a.profiles?.length ? ` (${a.profiles.join(', ')})` : ''),
+    text: L('Ativado: ') + names.join(', '),
+    missingLabel: L('Faltou ligar algo'), undoLabel: L('Desfazer'),
+    missing: () => pickMissing(conv, m), undo: () => undoAuto(conv, m),
+  };
 }
 
 /** Guarda um erro do roteador (faltou ligar / ligou demais) para virar frase de teste. */
