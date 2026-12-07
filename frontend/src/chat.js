@@ -13,6 +13,8 @@ import SideNavigation from './SideNavigation.vue';
 import WorkspacePanel from './WorkspacePanel.vue';
 import ComposerMenu from './ComposerMenu.vue';
 import ComposerNotices from './ComposerNotices.vue';
+import MessageList from './messages/MessageList.vue';
+import ToEndButton from './messages/ToEndButton.vue';
 import InternalBrowser from './InternalBrowser.vue';
 import './chat.css';
 
@@ -99,6 +101,19 @@ export function updateMessageView(element, view) {
 }
 
 export const afterChatUpdate = nextTick;
+
+/** Desenha a lista da conversa de forma síncrona (render() aplica as mudanças e roda os ganchos antes de voltar),
+ *  então o código que mede a rolagem logo depois encontra o DOM atualizado. */
+export function renderMessageList(element, props) {
+  render(h(MessageList, props), element);
+}
+
+/** Botão "Ir para o fim"; devolve o estado { show, live }. */
+export function mountToEnd(element, props) {
+  const state = shallowReactive({ show: false, live: false });
+  createApp(ToEndButton, { ...props, state }).mount(element);
+  return state;
+}
 
 export function createCheckpointState(sectionOpen) {
   return reactive({ sectionOpen, open: new Set(), diffs: new Map() });

@@ -790,8 +790,8 @@ async function run() {
       ] };
       await maybeAutoSkill(conv, { writes: 1 });
       const note = conv.messages.at(-1);
-      const card = renderBlock({ type: 'notice', msgs: [note], start: 0 }, conv, false);
-      return { offered: conv.skillOffered, notice: note?.content, retry: card.querySelector('button')?.textContent.trim() };
+      const card = noticeItem({ type: 'notice', msgs: [note], start: 0 }, conv);
+      return { offered: conv.skillOffered, notice: note?.content, retry: card.actions[0]?.label };
     });
     assert.equal(failure.offered, undefined);
     assert.match(failure.notice, /não foi salva/);
@@ -800,8 +800,8 @@ async function run() {
     assert.equal(attempts.length, 4);
     const legacy = await page.evaluate(() => {
       const note = { role: 'notice', skill: true, content: 'Sugestão anterior' };
-      const card = renderBlock({ type: 'notice', msgs: [note], start: 0 }, { skillDraft: { name: 'rascunho-antigo', body: '# Rascunho' } }, false);
-      return [...card.querySelectorAll('button')].map((button) => button.textContent.trim());
+      const card = noticeItem({ type: 'notice', msgs: [note], start: 0 }, { skillDraft: { name: 'rascunho-antigo', body: '# Rascunho' } });
+      return card.actions.map((a) => a.label);
     });
     assert(legacy.includes('Revisar') && !legacy.includes('Ativar'));
     summaryNeverFinishes = true;
@@ -979,6 +979,46 @@ async function run() {
     await page.evaluate(() => { delete window.testFirstParagraph; delete window.testCodePre; delete window.testCodePreview; });
     console.log('Balões Vue com streaming fragmentado, leitura acima e retorno ao fim no celular: ok.');
     console.log('Blocos Vue, cópia, prévia isolada e ações da mensagem no celular: ok.');
+
+    // Lista da conversa em Vue: reaproveita os blocos pela chave, "anteriores" sem pular, erro, aviso e compactação
+    await page.evaluate(() => {
+      const c = newConv();
+      for (let i = 0; i < 34; i++) c.messages.push({ role: 'user', content: 'Pergunta ' + i, ts: Date.now() }, { role: 'assistant', content: 'Resposta ' + i });
+      c.compactCut = 60; c.compactions = 1; c.summary = 'Resumo **compactado** da conversa.';
+      c.messages.push({ role: 'notice', icon: 'sparkles', content: 'Aviso no meio da conversa' }, { role: 'error', content: 'Falha simulada' });
+      renderChat();
+    });
+    const list = page.locator('#messages');
+    assert.equal(await list.locator(':scope > [data-start]').count(), 30);
+    await list.locator(':scope > .msg-more button', { hasText: 'Mostrar' }).waitFor();
+    await list.locator(':scope > .notice-line', { hasText: 'Aviso no meio da conversa' }).waitFor();
+    await list.locator(':scope > .err-box button', { hasText: 'Tentar de novo' }).waitFor();
+    const kept = await page.evaluate(() => {
+      const first = document.querySelector('#messages > .msg-block[data-kind="user"]');
+      window.testKeptBlock = first.firstElementChild;
+      renderMessages(false);
+      return document.querySelector('#messages > .msg-block[data-kind="user"]').firstElementChild === window.testKeptBlock;
+    });
+    assert(kept, 'o redesenho completo reaproveita o mesmo nó do bloco');
+    const compactMark = list.locator(':scope > details.compact-mark');
+    await compactMark.locator('summary').click();
+    await compactMark.locator('.md strong', { hasText: 'compactado' }).waitFor();
+    const beforeMore = await page.evaluate(() => {
+      const box = $('#messages');
+      box.scrollTop = 0;
+      const el = box.querySelector(':scope > [data-start]');
+      return { start: el.dataset.start, top: el.getBoundingClientRect().top };
+    });
+    await list.locator(':scope > .msg-more button', { hasText: 'Mostrar' }).click();
+    await page.waitForFunction(() => document.querySelectorAll('#messages > [data-start]').length > 30);
+    const after = await page.evaluate((start) => document.querySelector(`#messages > [data-start="${start}"]`).getBoundingClientRect().top, beforeMore.start);
+    assert(Math.abs(after - beforeMore.top) <= 2, `"Mostrar anteriores" manteve a leitura (${beforeMore.top} → ${after})`);
+    assert.equal(await list.locator(':scope > [data-start]').count(), 60);
+    assert.match(await list.locator(':scope > .msg-more button').textContent(), /10/);
+    await page.evaluate(() => { S.runs.set(cur().id, { abort() {} }); renderMessages(false); });
+    assert.equal(await list.locator(':scope > .err-box button').count(), 0, 'sem "Tentar de novo" enquanto roda');
+    await page.evaluate(() => { S.runs.delete(cur().id); renderMessages(false); });
+    console.log('Lista Vue da conversa: blocos reaproveitados, anteriores sem pular, erro, aviso e compactação: ok.');
 
     await page.evaluate(() => {
       const c = newConv();
