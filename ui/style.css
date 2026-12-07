@@ -1135,13 +1135,12 @@ body.tree-dragging, body.tree-dragging * { cursor: grabbing !important; user-sel
 .args-top .arg-l { font-weight: 600; font-size: 13px; }
 .seg.sm button { padding: 4px 10px; font-size: 12px; }
 .args-form { display: flex; flex-direction: column; gap: 6px; }
-.args-form[hidden], .args-ed textarea[hidden] { display: none; }
 .args-sec { border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
 .args-sec > summary { display: flex; align-items: center; gap: 7px; padding: 9px 12px; cursor: pointer; list-style: none; font-size: 13px; font-weight: 600; color: var(--text); }
 .args-sec > summary::-webkit-details-marker { display: none; }
 .args-sec > summary svg { width: 14px; height: 14px; color: var(--muted); }
-.args-sec > summary svg:first-child { transition: transform .15s; }
-.args-sec[open] > summary svg:first-child { transform: rotate(90deg); }
+.args-sec > summary .arg-chevron svg { transition: transform .15s; }
+.args-sec[open] > summary .arg-chevron svg { transform: rotate(90deg); }
 .args-sec > summary .tag { margin-left: auto; font-weight: 500; font-size: 11px; }
 .args-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px 14px; padding: 4px 12px 14px; }
 .arg { display: flex; flex-direction: column; gap: 4px; min-width: 0; }

@@ -90,6 +90,10 @@
 
 - [x] Edição de projetos, fontes da base de conhecimento, manual e cartões do caderno em Vue.
 
+## Lote de perfis de modelo · 3.3.85
+
+- [x] Editor de perfis locais em Vue, com sliders e edição de argumentos em controles visuais ou texto.
+
 ## Pendências das demais telas
 
 - [ ] Migrar o conteúdo dos diálogos de edição que ainda usam campos antigos.

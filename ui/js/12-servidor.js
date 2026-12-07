@@ -194,110 +194,35 @@ function buildArgs(vals, restStr) {
   return [parts.join(' '), rest].filter(Boolean).join(' ');
 }
 
-/**
- * Controle deslizante com limites. Sem valor = "padrão" do llama-server (apagado);
- * mexer define o valor, e o x volta ao padrão. opts = lista de valores permitidos.
- */
-function slider(d, value, { optional = true } = {}) {
-  const opts = d.opts;
-  const min = opts ? 0 : d.min; const max = opts ? opts.length - 1 : d.max;
-  const step = opts ? 1 : (d.step || (Number.isInteger(d.min) && Number.isInteger(d.max) && d.max > 4 ? 1 : 0.05));
-  const toPos = (v) => {
-    if (!opts) return Math.min(max, Math.max(min, Number(v)));
-    const n = Number(v); let best = 0;
-    opts.forEach((o, i) => { if (Math.abs(o - n) < Math.abs(opts[best] - n)) best = i; });
-    return best;
+/** Campos do editor Vue, com conversão compartilhada entre a visualização e o texto. */
+function modelArguments() {
+  return {
+    labels: {
+      title: L('Argumentos do llama-server'), default: L('padrão'), reset: L('Voltar ao padrão do llama-server'), resetIcon: svg('x'),
+      browse: L('Procurar'), count: (n) => L('{0} definida{1}', n, n > 1 ? 's' : ''),
+      other: L('Outros argumentos'), otherPlaceholder: L('Outras opções do llama-server, como no terminal'),
+      otherHint: L('Opções que não estão acima ficam aqui, sem mudança. Lista completa: llama-server --help.'),
+    },
+    icons: { chevron: svg('chev'), info: svg('info' in ICONS ? 'info' : 'alert') },
+    modes: [['form', L('Opções')], ['text', L('Texto')]],
+    groups: ARG_GROUPS.map(([id, title, icon]) => ({
+      id, title, icon: svg(icon in ICONS ? icon : 'gear'),
+      fields: ARG_DEFS.filter((field) => field.g === id).map((field) => ({
+        key: field.k, type: field.t, title: field.l, hint: field.d, options: field.o,
+        range: field.t === 'num' && (field.opts || field.max !== undefined) ? {
+          min: field.min, max: field.max, step: field.step, opts: field.opts, def: field.def, optional: true,
+          format: field.fmt || ((value) => value.toLocaleString(LOCALE, { maximumFractionDigits: 2 })),
+        } : null,
+      })),
+    })),
+    parse(raw) {
+      const { vals, rest } = parseServerArgs(raw);
+      return { values: vals, other: rest.map(quoteArg).join(' ') };
+    },
+    build: buildArgs,
+    browse: (file) => pickPath({ title: L('Escolher o mmproj (.gguf)'), mode: 'file', start: file ? file.replace(/[\\/][^\\/]*$/, '') : S.info.home }),
+    error: (error) => toast(error.message, 'err'),
   };
-  const decimals = String(step).split('.')[1]?.length || 0;
-  const fromPos = (p) => (opts ? opts[p] : Number((Math.round(Number(p) / step) * step).toFixed(decimals)));
-  const show = (v) => (d.fmt ? d.fmt(v) : decimals ? Number(v).toFixed(decimals).replace('.', ',') : Number(v).toLocaleString(LOCALE));
-  let set = value !== undefined && value !== null && String(value).trim() !== '' && !isNaN(Number(String(value).replace(',', '.')));
-  const start = set ? Number(String(value).replace(',', '.')) : (d.def ?? (opts ? opts[0] : min));
-  const range = h('input', { type: 'range', min, max, step, value: toPos(start) });
-  const out = h('output.sld-v');
-  const reset = optional ? h('button.sld-x', { type: 'button', title: L('Voltar ao padrão do llama-server'), 'aria-label': L('Voltar ao padrão'), html: svg('x') }) : null;
-  const el = h('div.sld', null, range, out, reset);
-  const paint = () => {
-    const pct = (Number(range.value) - min) / (max - min || 1) * 100;
-    range.style.setProperty('--p', pct + '%');
-    el.classList.toggle('unset', !set);
-    out.textContent = set ? show(fromPos(Number(range.value))) : L('padrão');
-    out.title = set ? '' : L('Não definido: o llama-server usa o próprio padrão{0}', d.def !== undefined ? ' (' + show(d.def) + ')' : '');
-  };
-  range.addEventListener('input', () => { set = true; paint(); });
-  reset?.addEventListener('click', () => { set = false; range.value = toPos(d.def ?? min); paint(); });
-  paint();
-  return { el, get: () => (set ? String(fromPos(Number(range.value))) : ''), set: (v) => { set = true; range.value = toPos(v); paint(); } };
-}
-
-/** Editor visual dos argumentos extras, com troca para texto. */
-function argsEditor(initial) {
-  let raw = initial || '';
-  let mode = 'form';
-  const box = h('div.args-ed');
-  const seg = h('div.seg.sm', null,
-    h('button', { type: 'button', onclick: () => setMode('form') }, L('Opções')),
-    h('button', { type: 'button', onclick: () => setMode('text') }, L('Texto')));
-  const ta = h('textarea.textarea.mono', { rows: 4 });
-  const form = h('div.args-form');
-  let read = () => raw;
-
-  const drawForm = () => {
-    const { vals, rest } = parseServerArgs(raw);
-    form.innerHTML = '';
-    const getters = [];
-    for (const [g, title, icon] of ARG_GROUPS) {
-      const defs = ARG_DEFS.filter((d) => d.g === g);
-      const setCount = defs.filter((d) => vals[d.k] !== undefined && vals[d.k] !== false).length;
-      const body = h('div.args-grid');
-      for (const d of defs) {
-        let input; const v = vals[d.k];
-        if (d.t === 'bool') {
-          input = h('input', { type: 'checkbox', checked: !!v });
-          getters.push(() => [d.k, input.checked]);
-          body.append(h('label.arg.arg-bool', { title: d.d }, h('span.switch.sm', null, input, h('span')), h('span.arg-main', null, h('span.arg-l', null, d.l), h('span.arg-d', null, d.d))));
-          continue;
-        }
-        if (d.t === 'sel') {
-          input = h('select.select', null, h('option', { value: '' }, L('padrão')), ...[...new Set([...(v && !d.o.includes(v) ? [v] : []), ...d.o])].map((o) => h('option', { value: o }, o)));
-          input.value = v ?? '';
-        } else if (d.t === 'file') {
-          input = h('input.input.mono', { value: v ?? '', placeholder: 'nenhum' });
-        } else if (d.t === 'num' && (d.opts || d.max !== undefined)) {
-          const sl = slider(d, v);
-          input = sl.el;
-          getters.push(() => [d.k, sl.get()]);
-        } else {
-          input = h('input.input' + (d.t === 'num' ? '.mono' : ''), { value: v ?? '', placeholder: L('padrão'), inputmode: d.t === 'num' ? 'decimal' : undefined });
-        }
-        if (!input.classList.contains('sld')) getters.push(() => [d.k, input.value.trim().replace(/,/g, d.t === 'num' ? '.' : ',')]);
-        const pick = d.t === 'file' ? h('button.btn.sm', { type: 'button', onclick: async () => {
-          const p = await pickPath({ title: L('Escolher o mmproj (.gguf)'), mode: 'file', start: input.value ? input.value.replace(/[\\/][^\\/]*$/, '') : S.info.home });
-          if (p) input.value = p;
-        } }, L('Procurar')) : null;
-        body.append(h('div.arg' + (d.t === 'file' || d.t === 'text' ? '.wide' : ''), null,
-          h('label.arg-l', { title: d.d }, d.l, h('span.arg-help', { title: d.d, html: svg('info' in ICONS ? 'info' : 'alert') })),
-          pick ? h('div.inline', null, input, pick) : input,
-          h('span.arg-d', null, d.d)));
-      }
-      const det = h('details.args-sec', { open: setCount > 0 || g === 'gpu' }, h('summary', null, ic('chev'), ic(icon in ICONS ? icon : 'gear'), h('span', null, title), setCount ? h('span.tag', null, L('{0} definida{1}', setCount, setCount > 1 ? 's' : '')) : null), body);
-      form.append(det);
-    }
-    const restIn = h('textarea.textarea.mono', { rows: 2, value: rest.map(quoteArg).join(' '), placeholder: L('Outras opções do llama-server, como no terminal') });
-    form.append(h('div.args-sec.rest', null, h('div.arg-l', null, L('Outros argumentos')), restIn, h('span.arg-d', null, L('Opções que não estão acima ficam aqui, sem mudança. Lista completa: llama-server --help.'))));
-    read = () => buildArgs(Object.fromEntries(getters.map((g) => g())), restIn.value);
-  };
-  const setMode = (m) => {
-    raw = mode === 'form' ? read() : ta.value;
-    mode = m;
-    seg.children[0].classList.toggle('on', m === 'form');
-    seg.children[1].classList.toggle('on', m === 'text');
-    if (m === 'form') { drawForm(); form.hidden = false; ta.hidden = true; }
-    else { ta.value = raw; form.hidden = true; ta.hidden = false; }
-  };
-  box.append(h('div.args-top', null, h('span.arg-l', null, L('Argumentos do llama-server')), h('span.spacer'), seg), form, ta);
-  setMode('form');
-  return { el: box, get: () => (mode === 'form' ? read() : ta.value).trim() };
 }
 
 /* ------------------------------------------------------------ motores do llama.cpp */
@@ -699,50 +624,55 @@ function openBench(m) {
 }
 
 async function saveModels(list) {
-  try { S.models = await api('/api/models', { models: list }); } catch (e) { toast(e.message, 'err'); return; }
+  try { S.models = await api('/api/models', { models: list }); } catch (e) { toast(e.message, 'err'); return false; }
   drawModels(); updatePickers();
+  return true;
 }
 
 function editModel(m, path) {
-  const d = S.models.defaults || {};
-  const base = m || { id: 'm' + Date.now().toString(36), name: path ? path.split(/[\\/]/).pop().replace(/\.gguf$/i, '').replace(/-\d{5}-of-\d{5}$/, '') : '', model: path || '', context: d.context || 32768, cpuMoe: d.cpuMoe || 0, threads: d.threads || 0, extraArgs: d.extraArgs || '' };
-  const inp = (v, extra = {}) => h('input.input.mono', { value: v ?? '', ...extra });
-  const name = h('input.input', { value: base.name, placeholder: L('ex.: Qwen 35B rápido') });
-  const file = inp(base.model, { placeholder: L('C:\\modelos\\modelo.gguf') });
-  const CTX_OPTS = [2048, 4096, 8192, 16384, 24576, 32768, 49152, 65536, 98304, 131072, 196608, 262144];
-  const ctx = slider({ opts: CTX_OPTS, fmt: (v) => (v >= 1024 ? v / 1024 + 'k' : v) }, base.context || 32768, { optional: false });
-  const moe = slider({ min: 0, max: 99, fmt: (v) => (v == 0 ? L('nenhuma') : v) }, base.cpuMoe || 0, { optional: false });
-  const thr = slider({ min: 0, max: Math.max(4, navigator.hardwareConcurrency || 16), fmt: (v) => (v == 0 ? L('automático') : v) }, base.threads || 0, { optional: false });
-  const extra = argsEditor(base.extraArgs);
-  const pick = h('button.btn', { type: 'button', onclick: async () => {
-    const p = await pickPath({ title: L('Escolher o modelo (.gguf)'), mode: 'file', start: file.value ? file.value.replace(/[\\/][^\\/]*$/, '') : S.info.home });
-    if (p) { file.value = p; if (!name.value.trim()) name.value = p.split(/[\\/]/).pop().replace(/\.gguf$/i, ''); }
-  } }, L('Procurar'));
-  const field = (l, i, small) => h('div.field', null, h('label', null, l), i, small ? h('small', null, small) : null);
-  const md = modal({
+  const defaults = S.models.defaults || {};
+  const base = m || { id: 'm' + Date.now().toString(36), name: path ? basename(path).replace(/\.gguf$/i, '').replace(/-\d{5}-of-\d{5}$/, '') : '', model: path || '',
+    context: defaults.context || 32768, cpuMoe: defaults.cpuMoe || 0, threads: defaults.threads || 0, extraArgs: defaults.extraArgs || '' };
+  const contexts = [2048, 4096, 8192, 16384, 24576, 32768, 49152, 65536, 98304, 131072, 196608, 262144];
+  const maxThreads = Math.max(4, navigator.hardwareConcurrency || 16);
+  modal({
     title: m ? L('Editar {0}', m.name) : L('Adicionar modelo'), wide: true,
-    body: [h('div.form', null,
-      field(L('Nome'), name),
-      h('div.field', null, h('label', null, L('Arquivo (.gguf)')), h('div.inline', null, file, pick)),
-      h('div.row.sld-row', null, field(L('Contexto (tokens)'), ctx.el, L('Mais contexto = conversas mais longas, mais memória.')), field(L('Camadas MoE na CPU'), moe.el, L('Só para modelos MoE: tira camadas de especialistas da GPU.')), field(L('Threads'), thr.el, L('Núcleos da CPU usados.'))),
-      extra.el)],
-    foot: [h('button.btn', { onclick: () => md.close() }, L('Cancelar')), h('button.btn.primary', { onclick: async () => {
-      const p = { ...base, name: name.value.trim() || L('Modelo'), model: file.value.trim().replace(/^"|"$/g, ''), context: Number(ctx.get()), cpuMoe: Number(moe.get()), threads: Number(thr.get()), extraArgs: extra.get() };
-      if (!p.model) { toast(L('Escolha o arquivo do modelo.'), 'err'); return; }
-      const list = S.models.models.filter((x) => x.id !== p.id);
-      const at = S.models.models.findIndex((x) => x.id === p.id);
-      list.splice(at < 0 ? list.length : at, 0, p);
-      md.close();
-      await saveModels(list);
-      if (p.id === S.models.active) {
-        if (S.llama?.running) {
-          if (await confirmBox(L('Recarregar {0} agora para aplicar as mudanças?', p.name), L('Recarregar'))) { try { await activateModel(p.id); } catch (e) { toast(e.message, 'err'); } }
-          else toast(L('Salvo. Vale na próxima vez que o modelo for carregado.'));
-        } else {
-          try { S.llama = await api('/api/llama/config', { config: { Model: p.model, Context: p.context, CpuMoe: p.cpuMoe, Threads: p.threads, ExtraArgs: p.extraArgs } }); } catch { /* ok */ }
+    editor: {
+      type: 'model', arguments: modelArguments(), error: (error) => toast(error.message, 'err'),
+      initial: { ...base, name: base.name || '', model: base.model || '', context: Number(base.context) || 32768,
+        cpuMoe: Number(base.cpuMoe) || 0, threads: Number(base.threads) || 0, extraArgs: base.extraArgs || '' },
+      labels: { name: L('Nome'), nameExample: L('ex.: Qwen 35B rápido'), file: L('Arquivo (.gguf)'), fileExample: L('C:\\modelos\\modelo.gguf'),
+        browse: L('Procurar'), cancel: L('Cancelar'), save: m ? L('Salvar') : L('Adicionar') },
+      ranges: [
+        { key: 'context', title: L('Contexto (tokens)'), hint: L('Mais contexto = conversas mais longas, mais memória.'), opts: contexts, format: (v) => v / 1024 + 'k' },
+        { key: 'cpuMoe', title: L('Camadas MoE na CPU'), hint: L('Só para modelos MoE: tira camadas de especialistas da GPU.'), min: 0, max: 99, format: (v) => v || L('nenhuma') },
+        { key: 'threads', title: L('Threads'), hint: L('Núcleos da CPU usados.'), min: 0, max: maxThreads, format: (v) => v || L('automático') },
+      ],
+      async browse(current) {
+        const pick = await pickPath({ title: L('Escolher o modelo (.gguf)'), mode: 'file', start: current ? current.replace(/[\\/][^\\/]*$/, '') : S.info.home });
+        return pick ? { path: pick, name: basename(pick).replace(/\.gguf$/i, '') } : null;
+      },
+      async save(draft, close) {
+        const profile = { ...draft, name: draft.name.trim() || L('Modelo'), model: draft.model.trim().replace(/^"|"$/g, ''), extraArgs: draft.extraArgs.trim() };
+        if (!profile.model) throw new Error(L('Escolha o arquivo do modelo.'));
+        const list = S.models.models.filter((entry) => entry.id !== profile.id);
+        const at = S.models.models.findIndex((entry) => entry.id === profile.id);
+        list.splice(at < 0 ? list.length : at, 0, profile);
+        if (!await saveModels(list)) return false;
+        close();
+        if (profile.id === S.models.active) {
+          if (S.llama?.running) {
+            if (await confirmBox(L('Recarregar {0} agora para aplicar as mudanças?', profile.name), L('Recarregar'))) {
+              try { await activateModel(profile.id); } catch (error) { toast(error.message, 'err'); }
+            } else toast(L('Salvo. Vale na próxima vez que o modelo for carregado.'));
+          } else {
+            try { S.llama = await api('/api/llama/config', { config: { Model: profile.model, Context: profile.context, CpuMoe: profile.cpuMoe, Threads: profile.threads, ExtraArgs: profile.extraArgs } }); }
+            catch { /* o perfil já foi salvo */ }
+          }
         }
-      }
-    } }, m ? L('Salvar') : L('Adicionar'))],
+        return true;
+      },
+    },
   });
 }
 

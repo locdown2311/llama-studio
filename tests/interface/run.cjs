@@ -68,7 +68,9 @@ function testBackend() {
         case '/api/hf/files': return { files: [{ quant: 'Q4_K_M', name: 'Modelo de teste', parts: ['modelo.gguf'], size: 10 }] };
         case '/api/hf/download': downloaded = true; return modelJob;
         case '/api/hf/downloads': return { jobs: downloaded ? [modelJob] : [] };
-        case '/api/models': return { models: downloaded ? [model] : [], active: ready ? model.id : '' };
+        case '/api/models':
+          if (request?.models) this.savedModelProfiles = request.models;
+          return { models: this.savedModelProfiles || (downloaded ? [model] : []), active: ready ? model.id : '' };
         case '/api/models/activate': ready = true; return { state: 'ready', config: {} };
         case '/api/skills': return { skills: this.skills };
         case '/api/skills/save': this.savedSkills.push(request); return { id: request.name };
@@ -205,7 +207,7 @@ async function run() {
           '/api/videos/captions-save',
           '/api/backup/settings', '/api/sandbox/settings', '/api/config', '/api/mcp/upsert', '/api/stat',
         ].includes(pathname);
-        const response = backend.response(pathname, searchParams, hasJson ? route.request().postDataJSON() : undefined);
+        const response = backend.response(pathname, searchParams, hasJson || (pathname === '/api/models' && route.request().method() === 'POST') ? route.request().postDataJSON() : undefined);
         if (/\/(llama|engines|models|hf)/.test(pathname)) setupTrace.push([pathname, response]);
         return route.fulfill({ json: response });
       }
@@ -1771,6 +1773,25 @@ async function run() {
     await server.getByRole('button', { name: 'Salvar', exact: true }).tap();
     await page.locator('#toasts').getByText('Configuração salva').waitFor();
     assert.equal(backend.serverConfig.Port, 1239);
+    await page.evaluate(() => editModel(null, 'C:/teste/perfil-vue.gguf'));
+    const context = dialog.getByRole('slider', { name: 'Contexto (tokens)', exact: true });
+    await context.press('Home');
+    await context.press('ArrowRight');
+    assert.equal(await context.getAttribute('aria-valuetext'), '4k');
+    await dialog.getByRole('button', { name: 'Texto', exact: true }).tap();
+    const args = dialog.getByRole('textbox', { name: 'Argumentos do llama-server', exact: true });
+    await args.fill('--gpu-layers 20 --opcao-extra "dois termos"');
+    await dialog.getByRole('button', { name: 'Opções', exact: true }).tap();
+    const gpu = dialog.getByRole('slider', { name: 'Camadas na GPU', exact: true });
+    assert.equal(await gpu.getAttribute('aria-valuetext'), '20');
+    await gpu.press('ArrowRight');
+    await dialog.getByRole('button', { name: 'Texto', exact: true }).tap();
+    assert.equal(await args.inputValue(), '-ngl 21 --opcao-extra "dois termos"');
+    await dialog.getByRole('button', { name: 'Adicionar', exact: true }).tap();
+    await dialog.waitFor({ state: 'hidden' });
+    const saved = backend.savedModelProfiles.find(({ name }) => name === 'perfil-vue');
+    assert.equal(saved.context, 4096);
+    assert.equal(saved.extraArgs, '-ngl 21 --opcao-extra "dois termos"');
     assert.deepEqual(errors, []);
     console.log('Servidor em Vue: modelos, log incremental, rascunho e gravação do formulário: ok.');
 
