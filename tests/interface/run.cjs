@@ -368,8 +368,17 @@ async function run() {
     await page.setViewportSize({ width: 320, height: 740 });
     for (const [view, selector] of [['bots', '.bot-tpls'], ['videos', '.vid-new'], ['settings', '.set-nav-select']]) {
       await page.evaluate((v) => setView(v), view);
-      const box = await page.locator(selector).boundingBox();
-      assert(box && box.x >= 0 && box.x + box.width <= 321, `${view}: ${JSON.stringify(box)}`);
+      // A atualização periódica de Robôs pode substituir a galeria entre localizar e medir.
+      // Vídeos também pode demorar a montar enquanto carrega os dados.
+      const measurement = await page.waitForFunction(({ view, selector }) => {
+        const element = document.querySelector(`#view-${view}.active ${selector}`);
+        if (!element?.getClientRects().length) return null;
+        const { left, right, width, height } = element.getBoundingClientRect();
+        return width > 0 && height > 0 ? { left, right } : null;
+      }, { view, selector }, { timeout: 8000 });
+      const box = await measurement.jsonValue();
+      await measurement.dispose();
+      assert(box.left >= 0 && box.right <= 321, `${view}: ${JSON.stringify(box)}`);
     }
     await page.getByRole('combobox', { name: 'Categoria das configurações' }).selectOption('set:api');
     await page.locator('#set-api').waitFor();
