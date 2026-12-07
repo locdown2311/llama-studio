@@ -62,7 +62,7 @@ async function open(action) {
           <span>{{ field.label }}<small v-if="field.hint" class="muted">{{ field.hint }}</small></span>
         </label>
         <div v-else class="field">
-          <label v-if="field.label" :id="`${id}-${field.key}-label`" :for="['segment', 'colors'].includes(field.type) ? undefined : `${id}-${field.key}`">{{ field.label }}</label>
+          <label v-if="field.label" :id="`${id}-${field.key}-label`" :for="['segment', 'colors', 'checks'].includes(field.type) ? undefined : `${id}-${field.key}`">{{ field.label }}</label>
           <div v-if="field.type === 'segment'" class="seg tw:flex-wrap" role="group" :aria-labelledby="`${id}-${field.key}-label`">
             <button v-for="[value, title] in field.options" :key="value" type="button" :class="{ on: values[field.key] === value }" :disabled="pending"
               :aria-pressed="values[field.key] === value" @click="update(field, value)">{{ title }}</button>
@@ -70,6 +70,9 @@ async function open(action) {
           <div v-else-if="field.type === 'colors'" class="tag-swatches" role="group" :aria-labelledby="`${id}-${field.key}-label`">
             <button v-for="color in field.options" :key="color" type="button" :class="{ on: values[field.key] === color }" :disabled="pending"
               :style="{ background: color }" :aria-label="color" :aria-pressed="values[field.key] === color" @click="update(field, color)"></button>
+          </div>
+          <div v-else-if="field.type === 'checks'" class="chk-grid" role="group" :aria-labelledby="`${id}-${field.key}-label`">
+            <label v-for="[value, label] in field.options" :key="value" class="chk"><input v-model="values[field.key]" type="checkbox" :value="value" :disabled="pending"><span>{{ label }}</span></label>
           </div>
           <textarea v-else-if="field.type === 'textarea'" :id="`${id}-${field.key}`" class="textarea" :class="field.class" v-bind="field.attrs"
             :value="values[field.key] ?? ''" :disabled="pending" @input="update(field, $event.target.value)"></textarea>

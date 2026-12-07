@@ -540,18 +540,19 @@ function coordActApply(conv, x) {
 }
 
 function coordEditDialog(conv, t) {
-  const ta = h('textarea.textarea', { rows: 8 }, t.detail || '');
-  const m = modal({ title: L('Editar o pedido de [{0}] {1}', t.id, t.title), wide: true, body: h('div.form', null, ta),
-    foot: [h('button.btn', { type: 'button', onclick: () => m.close() }, L('Cancelar')),
-      h('button.btn.primary', { type: 'button', onclick: () => { coordAct(conv, { act: 'edit', task: t.id, detail: ta.value }); m.close(); } }, L('Salvar'))] });
+  formDialog({
+    title: L('Editar o pedido de [{0}] {1}', t.id, t.title), wide: true,
+    values: { detail: t.detail || '' }, fields: [{ key: 'detail', label: L('Pedido'), type: 'textarea', attrs: { rows: 8 } }],
+    save({ detail }) { coordAct(conv, { act: 'edit', task: t.id, detail }); return true; },
+  });
 }
 
 function coordMsgDialog(conv, t) {
-  const ta = h('textarea.textarea', { rows: 3, placeholder: L('Ex.: use a função X em vez de reescrever') });
-  const m = modal({ title: L('Recado para [{0}] {1}', t.id, t.title), body: h('div.form', null, ta, h('small.muted', null, L('Ele recebe no próximo passo.'))),
-    foot: [h('button.btn', { type: 'button', onclick: () => m.close() }, L('Cancelar')),
-      h('button.btn.primary', { type: 'button', onclick: () => { const v = ta.value.trim(); if (v) coordAct(conv, { act: 'mail', task: t.id, text: v }); m.close(); } }, L('Mandar'))] });
-  setTimeout(() => ta.focus(), 30);
+  formDialog({
+    title: L('Recado para [{0}] {1}', t.id, t.title), submit: L('Mandar'),
+    values: { text: '' }, fields: [{ key: 'text', label: L('Recado'), type: 'textarea', attrs: { rows: 3, placeholder: L('Ex.: use a função X em vez de reescrever') }, hint: L('Ele recebe no próximo passo.') }],
+    save({ text }) { if (text.trim()) coordAct(conv, { act: 'mail', task: t.id, text: text.trim() }); return true; },
+  });
 }
 
 /** Detalhe de uma tarefa: pedido, cada tentativa (quem, passos, relatório) e a revisão. */

@@ -448,30 +448,17 @@ function gitFileModel(ws, file, staged, revision) {
 
 function openGitCommit(ws, repo, count) {
   if (gitWriting) return;
-  const message = h('textarea.textarea#git-commit-message', { rows: 4 });
-  const error = h('p.err', { role: 'status', hidden: true });
-  const commit = h('button.btn.primary', { type: 'button', disabled: true }, L('Criar commit'));
-  const submit = async (event) => {
-    event.preventDefault();
-    if (commit.disabled || gitWriting) return;
-    commit.disabled = true;
-    error.hidden = true;
-    try {
-      const result = await writeGit(ws, 'commit', { message: message.value, stagedVersion: repo.stagedVersion });
-      dialog.close();
-      toast(result.commit ? L('Commit {0} criado.', result.commit) : L('Commit criado.'));
-    } catch (failure) {
-      error.textContent = failure.message;
-      error.hidden = false;
-    } finally { commit.disabled = !message.value.trim(); }
-  };
-  message.addEventListener('input', () => { if (!gitWriting) commit.disabled = !message.value.trim(); });
-  commit.addEventListener('click', submit);
-  const dialog = modal({
+  modal({
     title: L('Criar commit'),
-    body: h('div.git-commit-form', null, h('p', null, L('Branch {0} · arquivos preparados: {1}', repo.branch, count)),
-      h('label', { for: message.id }, L('Mensagem do commit')), message, error),
-    foot: [h('button.btn', { type: 'button', onclick: () => dialog.close() }, L('Cancelar')), commit],
+    editor: {
+      type: 'gitCommit',
+      summary: L('Branch {0} · arquivos preparados: {1}', repo.branch, count),
+      label: L('Mensagem do commit'), cancel: L('Cancelar'), submit: L('Criar commit'),
+      async commit(message) {
+        const result = await writeGit(ws, 'commit', { message, stagedVersion: repo.stagedVersion });
+        toast(result.commit ? L('Commit {0} criado.', result.commit) : L('Commit criado.'));
+      },
+    },
   });
 }
 
@@ -558,60 +545,45 @@ async function setWorkspace(p, c = cur()) {
 /* ------------------------------------------------------------ seletor de caminhos */
 function pickPath({ title, mode = 'dir', start }) {
   return new Promise((resolve) => {
-    let curPath = start || ''; let selected = null; let done = false;
-    const sep = S.info.sep || '\\';
-    const home = S.info.home || '';
-    const list = h('div.picker-list');
-    const crumbs = h('div.crumbs');
-    const input = h('input.input.mono', { value: curPath, placeholder: L('Cole um caminho e tecle Enter') });
-    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(input.value.trim().replace(/^"|"$/g, '')); });
-    const places = h('div.picker-places', null,
-      h('button', { onclick: () => go(home) }, L('Início')),
-      h('button', { onclick: () => go(home + sep + L('Desktop')) }, L('Área de trabalho')),
-      h('button', { onclick: () => go(home + sep + L('Downloads')) }, L('Downloads')),
-      h('button', { onclick: () => go(home + sep + L('Documents')) }, L('Documentos')),
-      h('button', { onclick: () => go('') }, L('Unidades')),
-      (S.info.recentWorkspaces || []).slice(0, 4).map((p) => h('button', { onclick: () => go(p), title: p }, basename(p))));
-
-    const okBtn = h('button.btn.primary', { onclick: () => finish(mode === 'dir' ? (selected || curPath) : selected) }, mode === 'dir' ? L('Usar esta pasta') : L('Selecionar'));
-
-    async function go(p) {
-      try {
-        const r = await api('/api/browse?files=' + (mode === 'dir' ? '0' : '1') + '&path=' + encodeURIComponent(p || ''));
-        curPath = r.path; selected = null; input.value = r.path;
-        crumbs.innerHTML = '';
-        if (r.path) {
-          const parts = r.path.split(/[\\/]/).filter(Boolean);
-          let acc = r.path.startsWith('/') ? '' : '';
-          crumbs.append(h('button', { onclick: () => go('') }, L('Unidades')));
-          parts.forEach((part, i) => {
-            acc = i === 0 ? (r.path.startsWith('/') ? '/' + part : part + sep) : acc + (acc.endsWith(sep) ? '' : sep) + part;
-            const target = acc;
-            crumbs.append(h('i', null, '/'), h('button', { onclick: () => go(target) }, part));
-          });
-        }
-        list.innerHTML = '';
-        if (r.parent !== null && r.path) list.append(h('div.pk.d', { ondblclick: () => go(r.parent), onclick: () => go(r.parent) }, ic('up'), '..'));
-        for (const it of r.items) {
-          const row = h('div.pk' + (it.dir ? '.d' : ''), null, ic(it.dir ? 'folder' : ftype(it.name).icon), h('span', { style: { flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, it.name), !it.dir ? h('span', { style: { fontSize: '12px', color: 'var(--muted)' } }, fmtSize(it.size)) : null);
-          row.addEventListener('click', () => {
-            $$('.pk.sel', list).forEach((x) => x.classList.remove('sel'));
-            row.classList.add('sel'); selected = it.path;
-            if (!it.dir && mode === 'file') okBtn.textContent = L('Selecionar');
-          });
-          row.addEventListener('dblclick', () => { if (it.dir) go(it.path); else finish(it.path); });
-          list.append(row);
-        }
-        if (!r.items.length) list.append(h('div.tree-empty', null, mode === 'dir' ? L('Sem subpastas aqui.') : L('Pasta vazia.')));
-      } catch (e) { toast(e.message, 'err'); }
-    }
-    function finish(p) { if (!p) { toast(L('Selecione um item.')); return; } done = true; m.close(); resolve(p); }
-    const m = modal({
-      title, wide: true,
-      body: [places, input, crumbs, list],
-      foot: [h('span.muted', { style: { marginRight: 'auto', fontSize: '13px' } }, mode === 'dir' ? L('Clique duas vezes para entrar numa pasta.') : L('Clique duas vezes para escolher.')), h('button.btn', { onclick: () => m.close() }, L('Cancelar')), okBtn],
-      onClose: () => { if (!done) resolve(null); },
+    const sep = S.info.sep || '\\', home = S.info.home || '';
+    const units = L('Unidades');
+    const place = (name, path) => ({ name, path });
+    let accepted = false;
+    modal({
+      title, wide: true, onClose: () => { if (!accepted) resolve(null); },
+      editor: {
+        type: 'path', mode, start: start || '',
+        places: [
+          place(L('Início'), home), place(L('Área de trabalho'), home + sep + L('Desktop')),
+          place(L('Downloads'), home + sep + L('Downloads')), place(L('Documentos'), home + sep + L('Documents')), place(units, ''),
+          ...(S.info.recentWorkspaces || []).slice(0, 4).map((path) => place(basename(path), path)),
+        ],
+        icons: { parent: svg('up'), open: svg('chev') },
+        labels: {
+          path: L('Caminho'), placeholder: L('Cole um caminho e tecle Enter'), loading: L('Carregando...'),
+          empty: mode === 'dir' ? L('Sem subpastas aqui.') : L('Pasta vazia.'), parent: L('Pasta anterior'),
+          open: (name) => L('Abrir pasta {0}', name),
+          confirm: mode === 'dir' ? L('Usar esta pasta') : L('Selecionar'), cancel: L('Cancelar'),
+          hint: L('Use a seta ao lado de uma pasta para abri-la.'),
+        },
+        async browse(path, signal) {
+          const query = new URLSearchParams({ path, files: mode === 'dir' ? '0' : '1' });
+          const result = await api('/api/browse?' + query, undefined, { signal });
+          const crumbs = result.path ? [place(units, '')] : [];
+          let prefix = result.path.startsWith('\\\\') ? '\\\\' : result.path.startsWith('/') ? '/' : '';
+          for (const part of result.path.split(/[\\/]/).filter(Boolean)) {
+            if (prefix && !prefix.endsWith(sep)) prefix += sep;
+            prefix += part;
+            if (/^[a-z]:$/i.test(prefix)) prefix += sep;
+            crumbs.push(place(part, prefix));
+          }
+          return { path: result.path, parent: result.parent, crumbs, items: result.items.map((entry) => ({
+            name: entry.name, path: entry.path, directory: entry.dir, icon: svg(entry.dir ? 'folder' : ftype(entry.name).icon),
+            size: entry.dir ? '' : fmtSize(entry.size),
+          })) };
+        },
+        confirm(path) { accepted = true; resolve(path); },
+      },
     });
-    go(curPath);
   });
 }

@@ -328,26 +328,24 @@ function pickMissing(conv, msg) {
   const offG = TOOL_GROUPS.filter((g) => !haveG.has(g) && g !== 'interface' && g !== 'video');
   const offM = S.mcp.filter((s) => !haveM.has(s.name));
   const offS = S.skills.filter((s) => !haveS.has(s.id));
-  const sel = { groups: new Set(), mcp: new Set(), skills: new Set() };
-  const chk = (kind, id, label) => {
-    const i = h('input', { type: 'checkbox' });
-    i.addEventListener('change', () => (i.checked ? sel[kind].add(id) : sel[kind].delete(id)));
-    return h('label.chk', null, i, h('span', null, label));
-  };
-  let m;
-  m = modal({ title: L('O que faltou ligar?'), wide: true, body: h('div.form', null,
-    h('p.muted', null, L('Marque o que o pedido precisava e o roteador não ligou. Fica registrado em Configurações › Recursos automáticos para virar frase de teste.')),
-    offG.length ? h('div.field', null, h('label', null, L('Grupos de ferramentas')), h('div.chk-grid', null, offG.map((g) => chk('groups', g, TOOL_INFO[g]?.title || g)))) : null,
-    offM.length ? h('div.field', null, h('label', null, L('Conectores')), h('div.chk-grid', null, offM.map((s) => chk('mcp', s.name, s.name)))) : null,
-    offS.length ? h('div.field', null, h('label', null, L('Habilidades')), h('div.chk-grid', null, offS.map((s) => chk('skills', s.id, s.name)))) : null),
-    foot: [h('button.btn', { onclick: () => m.close() }, L('Cancelar')),
-      h('button.btn.primary', { onclick: () => {
-        const groups = [...sel.groups], mcp = [...sel.mcp], skills = [...sel.skills];
-        if (!groups.length && !mcp.length && !skills.length) { m.close(); return; }
-        const r = enableTools({ conv }, { groups, mcp, skills });
-        recordRouteMiss('faltou', msg ? plainOf(msg) : '', [...groups, ...mcp, ...skills]);
-        m.close(); toast(r.content); renderMessages();
-      } }, L('Ligar e registrar'))] });
+  formDialog({
+    title: L('O que faltou ligar?'), wide: true, submit: L('Ligar e registrar'),
+    description: L('Marque o que o pedido precisava e o roteador não ligou. Fica registrado em Configurações › Recursos automáticos para virar frase de teste.'),
+    values: { groups: [], mcp: [], skills: [] },
+    fields: [
+      { key: 'groups', label: L('Grupos de ferramentas'), options: offG.map((g) => [g, TOOL_INFO[g]?.title || g]) },
+      { key: 'mcp', label: L('Conectores'), options: offM.map((s) => [s.name, s.name]) },
+      { key: 'skills', label: L('Habilidades'), options: offS.map((s) => [s.id, s.name]) },
+    ].filter((field) => field.options.length).map((field) => ({ ...field, type: 'checks' })),
+    save({ groups, mcp, skills }) {
+      if (!groups.length && !mcp.length && !skills.length) return true;
+      const r = enableTools({ conv }, { groups, mcp, skills });
+      recordRouteMiss('faltou', msg ? plainOf(msg) : '', [...groups, ...mcp, ...skills]);
+      toast(r.content);
+      renderMessages();
+      return true;
+    },
+  });
 }
 
 /* ============================================================ lista de tarefas do modelo */

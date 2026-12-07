@@ -123,6 +123,11 @@ function testBackend() {
         case '/api/ws/list': return { items: this.workspaceDirectories?.[query.get('path')] ?? [{ name: 'relatorio.md', rel: 'relatorio.md', path: 'C:/teste/relatorio.md', size: 12 }] };
         case '/api/notebook': return { cards: this.notebookCards, migrated: true };
         case '/api/stat': return { exists: true, dir: true, path: request.path };
+        case '/api/browse': {
+          const path = query.get('path') || '';
+          if (path === 'C:\\teste\\sub') return { path, parent: 'C:\\teste', items: [{ path: `${path}\\exemplo.txt`, name: 'exemplo.txt', dir: false, size: 120 }] };
+          return { path: 'C:\\teste', parent: '', items: [{ path: 'C:\\teste\\sub', name: 'sub', dir: true }] };
+        }
         case '/api/artifacts': return { artifacts: this.artifacts };
         case '/api/artifacts/rename':
           this.artifacts.find(({ id }) => id === request.id).title = request.title;
@@ -1946,6 +1951,13 @@ async function run() {
     await dialog.getByText('Mandei uma mensagem de teste.', { exact: true }).waitFor();
     assert(backend.telegramTested);
     await dialog.getByRole('button', { name: 'Fechar', exact: true }).last().tap();
+    await page.evaluate(() => { window.pickedWorkspaceEntry = pickPath({ title: 'Selecionar arquivo de teste', mode: 'file', start: 'C:\\teste' }); });
+    await dialog.getByRole('button', { name: 'Abrir pasta sub', exact: true }).tap();
+    const entry = dialog.getByRole('button', { name: /^exemplo\.txt/ });
+    await entry.tap();
+    await dialog.getByRole('button', { name: 'Selecionar', exact: true }).tap();
+    assert.equal(await page.evaluate(() => window.pickedWorkspaceEntry), 'C:\\teste\\sub\\exemplo.txt');
+    await dialog.waitFor({ state: 'hidden' });
     assert.deepEqual(errors, []);
     assert.deepEqual(errors, []);
     console.log('Vídeos em Vue: prévia preservada durante render, rascunho e seleção de mídia: ok.');

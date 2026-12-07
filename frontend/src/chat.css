@@ -96,3 +96,5 @@
 @source './RobotOptions.vue';
 @source './RobotEmailAccounts.vue';
 @source './RobotTelegram.vue';
+@source './PathPicker.vue';
+@source './GitCommitEditor.vue';

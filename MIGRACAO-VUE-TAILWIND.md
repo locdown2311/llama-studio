@@ -108,6 +108,11 @@
 
 - [x] Diálogos reativos de contas de e-mail, incluindo Gmail, IMAP e Outlook, e de conexão e pareamento do Telegram.
 
+## Lote de diálogos do explorador · 3.3.89
+
+- [x] Seletor de caminhos, formulário de commit e correções de recursos automáticos em Vue.
+- [x] Formulários de edição do pedido e de recado da Coordenação em Vue.
+
 ## Pendências das demais telas
 
 - [ ] Migrar o conteúdo dos diálogos de edição que ainda usam campos antigos.
