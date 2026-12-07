@@ -276,26 +276,24 @@ function prevIsLastTouch(conv, toolCallId, path) {
 
 /** O cartão embaixo da ferramenta que escreveu a página. No chat a página não roda sozinha: o cartão leva ao
  *  painel de arquivos, à tela cheia ou a uma aba; "Visualizar aqui" mostra no chat só quando a pessoa pede. */
-function prevToolCard(tc, path, conv) {
+/** Cartão da página que o agente escreveu, para o PagePreviewCard (Vue). */
+function prevCardData(tc, path, conv) {
   const ws = wsOf(conv);
   const key = 'ws:' + tc.id;
-  const view = PREV.view.has(key);
-  const card = h('div.prev-card' + (view ? '' : '.closed'), null,
-    h('div.prev-card-head', null,
-      h('span.prev-card-ico', { html: svg('eye') }),
-      h('span.prev-card-name', { title: path }, basename(path)),
-      h('span.spacer'),
-      h('button.prev-tool', { type: 'button', title: L('Abrir no painel de arquivos'), 'aria-label': L('Abrir no painel de arquivos'), html: svg('folder'), onclick: () => { if (!$('#ws').offsetWidth) toggleWs(); setWsTab('files'); openOutput({ path }, conv); } }),
-      view ? h('button.prev-tool.prev-pick', { type: 'button', title: L('Comentar um elemento'), 'aria-label': L('Comentar um elemento'), html: svg('chat'), onclick: (e) => prevPick(e.currentTarget.closest('.prev-card').querySelector('.html-prev')) }) : null,
-      !view ? null : h('button.prev-tool', { type: 'button', title: L('Atualizar'), 'aria-label': L('Atualizar'), html: svg('refresh'), onclick: (e) => { const b = e.currentTarget.closest('.prev-card').querySelector('.html-prev'); if (b) { delete b.dataset.mounted; b.innerHTML = ''; mountPreviews(); } } }),
-      h('button.prev-tool', { type: 'button', title: L('Tela cheia'), 'aria-label': L('Tela cheia'), html: svg('expand'), onclick: async () => { try { prevFull(await prevFromWorkspace(path, ws), basename(path)); } catch (x) { toast(x.message, 'err'); } } }),
-      h('button.prev-tool', { type: 'button', title: L('Abrir numa aba'), 'aria-label': L('Abrir numa aba'), html: svg('external'), onclick: async () => { try { prevTab(await prevFromWorkspace(path, ws), basename(path)); } catch (x) { toast(x.message, 'err'); } } }),
-      h('button.prev-tool', {
-        type: 'button', title: view ? L('Esconder a prévia') : L('Visualizar aqui'), 'aria-label': L('Prévia'), html: svg(view ? 'up' : 'eye'),
-        onclick: () => { if (PREV.view.has(key)) PREV.view.delete(key); else PREV.view.add(key); scheduleRender(); },
-      })),
-    view ? h('div.html-prev', { dataset: { keep: key, ws: ws, path } }) : '');
-  return card;
+  const fail = (x) => toast(x.message, 'err');
+  return {
+    key, ws, path, name: basename(path), view: PREV.view.has(key),
+    labels: {
+      files: L('Abrir no painel de arquivos'), pick: L('Comentar um elemento'), refresh: L('Atualizar'), full: L('Tela cheia'),
+      tab: L('Abrir numa aba'), hide: L('Esconder a prévia'), show: L('Visualizar aqui'), preview: L('Prévia'),
+    },
+    openFiles: () => { if (!$('#ws').offsetWidth) toggleWs(); setWsTab('files'); openOutput({ path }, conv); },
+    pick: (box) => box && prevPick(box),
+    mount: () => mountPreviews(),
+    full: async () => { try { prevFull(await prevFromWorkspace(path, ws), basename(path)); } catch (x) { fail(x); } },
+    tab: async () => { try { prevTab(await prevFromWorkspace(path, ws), basename(path)); } catch (x) { fail(x); } },
+    setView: (on) => { if (on) PREV.view.add(key); else PREV.view.delete(key); },
+  };
 }
 
 /** Monta os iframes das prévias visíveis que ainda não têm (depois de cada redesenho). */

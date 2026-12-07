@@ -2067,17 +2067,7 @@ function releaseBlock(node) {
 function drawMessageList(box, items, more) {
   // primeira vez: o que o HTML trouxe sai, a lista passa a ser do Vue
   if (!box._vnode) box.replaceChildren();
-  window.StudioChat.renderMessageList(box, { items, more, icons: menuIcons(), release: releaseBlock, place: placeLegacy });
-}
-
-/** Põe (ou atualiza no lugar) um pedaço ainda feito pelo código antigo dentro de um elemento do Vue: o primeiro
- *  desenho adota o nó; os seguintes fazem morph, então nada é recriado (streaming, seleção, prévias). */
-function placeLegacy(host, node) {
-  const old = host.firstElementChild;
-  if (old === node) return;
-  if (!node) { if (old) { releaseBlock(old); old.remove(); } return; }
-  if (!old) host.append(unfreeze(node));
-  else morph(old, node);
+  window.StudioChat.renderMessageList(box, { items, more, icons: menuIcons(), release: releaseBlock });
 }
 
 // itens prontos dos blocos que não mudaram (pela assinatura): o Vue nem redesenha o componente deles
@@ -2339,71 +2329,29 @@ function fmtLeft(s) {
   return s >= 90 ? L("~{0} min", Math.round(s / 60)) : L("~{0}s", s);
 }
 
-function waitProgress(msg) {
+/** A espera pela primeira palavra, para o WaitProgress (Vue): sem números (barra indeterminada) ou a leitura do contexto. */
+function waitData(msg) {
   const pp = promptProgress(msg);
-
   const secs = msg?._t0 ? Math.floor((Date.now() - msg._t0) / 1000) : 0;
-
   waitTicker();
-
   if (!pp) {
-    return h(
-      "div.wprog.indet",
-      null,
-      h("div.wprog-bar", null, h("i")),
-
-      h(
-        "div.wprog-txt",
-        null,
-        msg?._retry
-          ? msg._retry
-          : msg?._pp
-          ? L("Contexto já estava pronto; começando a responder")
-          : L("Preparando a resposta"),
-        secs >= 2 ? L(" · {0}s", secs) : ""
-      )
-    );
+    return {
+      pct: null,
+      text: (msg?._retry ? msg._retry : msg?._pp ? L("Contexto já estava pronto; começando a responder") : L("Preparando a resposta")) + (secs >= 2 ? L(" · {0}s", secs) : ""),
+    };
   }
-
   const pct = Math.round(pp.frac * 100);
-
-  const txt =
-    pp.frac >= 1
-      ? L("Contexto lido; começando a responder")
-      : L(
-          "Lendo o contexto: {0} de {1} tokens · {2}%{3}",
-          pp.done.toLocaleString(LOCALE),
-          pp.all.toLocaleString(LOCALE),
-          pct,
-          pp.left
-            ? L(" · faltam ") + fmtLeft(pp.left)
-            : secs >= 2
-            ? L(" · {0}s", secs)
-            : ""
-        );
-
+  const text = pp.frac >= 1
+    ? L("Contexto lido; começando a responder")
+    : L("Lendo o contexto: {0} de {1} tokens · {2}%{3}", pp.done.toLocaleString(LOCALE), pp.all.toLocaleString(LOCALE), pct,
+      pp.left ? L(" · faltam ") + fmtLeft(pp.left) : secs >= 2 ? L(" · {0}s", secs) : "");
   // releitura grande: diz por quê (o cache só vale até onde o pedido é igual ao anterior)
-
   const big = pp.all > Math.max(2000, (pp.all + pp.cached) * 0.3);
-
-  const why =
-    big && pp.frac < 1 && msg._why ? L("Relendo porque {0}.", msg._why) : "";
-
-  return h(
-    "div.wprog" + (pp.frac >= 1 ? ".full" : ""),
-    {
-      title: pp.cached
-        ? L(
-            "{0} tokens já estavam no cache e não precisam ser lidos de novo.",
-            pp.cached.toLocaleString(LOCALE)
-          )
-        : L("Nada veio do cache: o pedido inteiro é lido."),
-    },
-
-    h("div.wprog-bar", null, h("i", { style: { width: pct + "%" } })),
-    h("div.wprog-txt", null, txt),
-    why ? h("div.wprog-why", null, why) : null
-  );
+  return {
+    pct: Math.min(100, pct), text,
+    why: big && pp.frac < 1 && msg._why ? L("Relendo porque {0}.", msg._why) : "",
+    title: pp.cached ? L("{0} tokens já estavam no cache e não precisam ser lidos de novo.", pp.cached.toLocaleString(LOCALE)) : L("Nada veio do cache: o pedido inteiro é lido."),
+  };
 }
 
 /* sem atualização do servidor por um tempo (modelo pensando no prompt), o relógio continua andando */
@@ -2834,7 +2782,7 @@ function aiItem(b, conv, isLast) {
         !last.tool_calls?.length &&
         toolMsgs.length));
 
-  if (waiting) steps.push({ key: "w:progress", cls: "k-wait now", dot: true, meta: { kind: "wait" }, node: waitProgress(last) });
+  if (waiting) steps.push({ key: "w:progress", cls: "k-wait now", dot: true, meta: { kind: "wait" }, wait: waitData(last) });
 
   // turno terminado com resposta final: o rastro inteiro vira uma linha ("Trabalhou 2 min · 14 passos · 3
   // arquivos") que abre ao clicar; o que importa (a resposta) fica em destaque
@@ -2899,8 +2847,8 @@ function aiItem(b, conv, isLast) {
     status, summary, timeline, final: finalResponse,
     interrupted: interrupted ? L("Execução interrompida.") : "",
     foot,
-    ab: !live ? abPanel(conv, b) : null,
-    verify: !live ? verifyPanel(conv, b) : null,
+    ab: !live ? abData(conv, b) : null,
+    verify: !live ? verifyData(conv, b) : null,
     // sugestões de continuação: só na última resposta, com a conversa parada
     followups: !live && last?.followups?.length && conv.messages.at(-1) === last && !running(conv)
       ? last.followups.map((t) => ({ text: t, title: L("Enviar este pedido"), run: () => useFollowup(conv, t) })) : null,
@@ -3286,9 +3234,9 @@ function toolItem(tc, res, live) {
   const pvPath = prevToolPath(name, args, res);
   return {
     id: key, status, cls, open, head, body, web: webData(name, res),
-    preview: pvPath && prevIsLastTouch(cur(), tc.id, pvPath) ? prevToolCard(tc, pvPath, cur()) : null,
+    preview: pvPath && prevIsLastTouch(cur(), tc.id, pvPath) ? prevCardData(tc, pvPath, cur()) : null,
     // artefato criado ou atualizado: um cartão que abre no painel
-    artifact: name === "artifact" && res?.data?.artifact ? artCard(res.data.artifact) : null,
+    artifact: name === "artifact" && res?.data?.artifact ? artData(res.data.artifact) : null,
     toggle: (on) => { if (on) { S.openTools.add(key); followBottom = false; } else S.openTools.delete(key); },
   };
 }

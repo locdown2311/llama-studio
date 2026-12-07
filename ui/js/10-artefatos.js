@@ -86,11 +86,12 @@ function drawArtifactTab() {
 }
 
 /** O cartão do artefato no resultado da ferramenta. */
-function artCard(a) {
-  return h('button.art-card', { type: 'button', onclick: (e) => { e.stopPropagation(); openArtifact(a.id, a.v); } },
-    h('span.art-card-ico', { html: svg(ART_ICON[a.kind] || 'file') }),
-    h('span.art-card-main', null, h('b', null, a.title), h('span.muted', null, (ART_KIND()[a.kind] || a.kind) + ' · ' + L('v{0}', a.v))),
-    h('span.art-card-open', null, L('Abrir')));
+/** Cartão de artefato criado ou atualizado, para o ArtifactCard (Vue). */
+function artData(a) {
+  return {
+    icon: svg(ART_ICON[a.kind] || 'file'), title: a.title, sub: (ART_KIND()[a.kind] || a.kind) + ' · ' + L('v{0}', a.v),
+    openLabel: L('Abrir'), open: () => openArtifact(a.id, a.v),
+  };
 }
 
 /** Resultado novo de artifact na conversa aberta: mostra no painel. */

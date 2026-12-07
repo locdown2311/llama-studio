@@ -1,12 +1,11 @@
 <script setup>
 import ThinkStep from './ThinkStep.vue';
 import ToolCard from './ToolCard.vue';
-import { useLegacyPatch } from '../messages/legacy.js';
+import WaitProgress from '../messages/panels/WaitProgress.vue';
 
 // Um passo da linha do tempo: o ponto com o ícone e o conteúdo (raciocínio, fala, espera ou o cartão da
-// ferramenta, que ainda vem do código antigo e é atualizado no lugar).
+// ferramenta).
 defineProps({ step: { type: Object, required: true }, icons: { type: Object, required: true } });
-const vLegacy = useLegacyPatch();
 const vMarkdown = {
   mounted(el, { value }) { value.patch(el, value); },
   updated(el, { value, oldValue }) { if (value.html !== oldValue.html) value.patch(el, value); },
@@ -21,7 +20,7 @@ const vMarkdown = {
       <div v-else-if="step.say" v-markdown="step.say" class="md"></div>
       <div v-else-if="step.text" class="tl-wait">{{ step.text }}</div>
       <ToolCard v-else-if="step.tool" :tool="step.tool" :icons="icons" />
-      <div v-else-if="step.node" v-legacy="step.node" class="tw:contents"></div>
+      <WaitProgress v-else-if="step.wait" :wait="step.wait" />
     </div>
   </div>
 </template>

@@ -94,37 +94,39 @@ function abUndo(conv, last) {
 }
 
 /** O painel embaixo da resposta: a B (ou o andamento) e os botões de escolha. */
-function abPanel(conv, b) {
+/** O painel de comparação (A e B), para o AbPanel (Vue). */
+function abData(conv, b) {
   const last = abLastAssistant(b);
   const ab = last?.ab;
   if (!ab) return null;
-  const head = h('div.ab-head', null, ic('scale'), h('b', null, ab.auto ? L('Qual resposta ficou melhor?') : L('Comparação')),
-    h('small.muted', null, L('A: {0} · B: {1}', ab.a.by, ab.b.by)));
-  if (ab.status === 'running') {
-    return h('div.ab-panel', null, head, h('div.ab-b.md', { html: md(ab.b.text || L('_{0} está escrevendo..._', ab.b.by)) }),
-      h('div.ab-acts', null, h('button.btn.sm', { onclick: () => AB_RUNS.get(last)?.abort() }, L('Cancelar'))));
-  }
-  if (ab.status === 'error') {
-    return h('div.ab-panel', null, head, h('div.small.err', null, L('A comparação falhou: {0}', ab.err || '?')),
-      h('div.ab-acts', null, h('button.btn.sm', { onclick: () => { delete last.ab; saveConvs(); scheduleRender(); } }, L('Fechar'))));
-  }
+  const hide = () => { delete last.ab; saveConvs(); scheduleRender(); };
+  const base = { title: ab.auto ? L('Qual resposta ficou melhor?') : L('Comparação'), by: L('A: {0} · B: {1}', ab.a.by, ab.b.by) };
+  if (ab.status === 'running')
+    return { ...base, writing: md(ab.b.text || L('_{0} está escrevendo..._', ab.b.by)), actions: [{ label: L('Cancelar'), run: () => AB_RUNS.get(last)?.abort() }] };
+  if (ab.status === 'error')
+    return { ...base, error: L('A comparação falhou: {0}', ab.err || '?'), actions: [{ label: L('Fechar'), run: hide }] };
   if (ab.status !== 'pending') {
     const won = ab.status === 'tie' ? L('Empate') : ab.status === 'a' ? L('Ficou a A ({0})', ab.a.by) : L('Ficou a B ({0})', ab.b.by);
-    return h('div.ab-done', null, ic('scale'), h('small.muted', null, won),
-      ab.status === 'b' && ab.a.text != null ? h('button.chip', { onclick: () => abUndo(conv, last) }, L('Voltar para a A')) : null,
-      h('button.chip', { onclick: () => { delete last.ab; saveConvs(); scheduleRender(); } }, L('Ocultar')));
+    return { done: { text: won, actions: [
+      ...(ab.status === 'b' && ab.a.text != null ? [{ label: L('Voltar para a A'), run: () => abUndo(conv, last) }] : []),
+      { label: L('Ocultar'), run: hide },
+    ] } };
   }
-  return h('div.ab-panel', null, head,
-    ab.tools ? h('small.muted', null, L('A B foi gerada só com o texto da conversa, sem ferramentas.')) : null,
-    h('div.ab-cols', null,
-      h('div.ab-col', null, h('div.ab-tag', null, 'A'), h('div.md', { html: md(splitThink(last.content || '').text) })),
-      h('div.ab-col', null, h('div.ab-tag.b', null, 'B'), h('div.md', { html: md(ab.b.text) }))),
-    h('div.ab-acts', null,
-      h('button.btn.sm', { onclick: () => abChoose(conv, last, 'a') }, L('A é melhor')),
-      h('button.btn.sm', { onclick: () => abChoose(conv, last, 'tie') }, L('Empate')),
-      h('button.btn.sm.primary', { onclick: () => abChoose(conv, last, 'b') }, L('B é melhor')),
-      h('span.spacer'),
-      ab.auto ? h('button.link.small', { onclick: () => { S.settings.abAuto = false; store.set('settings', S.settings); delete last.ab; saveConvs(); scheduleRender(); toast(L('Não vou mais perguntar sozinho. Dá para comparar pelo botão Comparar de cada resposta.')); } }, L('Não perguntar mais')) : null));
+  return {
+    ...base,
+    note: ab.tools ? L('A B foi gerada só com o texto da conversa, sem ferramentas.') : '',
+    a: md(splitThink(last.content || '').text), b: md(ab.b.text),
+    actions: [
+      { label: L('A é melhor'), run: () => abChoose(conv, last, 'a') },
+      { label: L('Empate'), run: () => abChoose(conv, last, 'tie') },
+      { label: L('B é melhor'), primary: true, run: () => abChoose(conv, last, 'b') },
+      { spacer: true, label: '·' },
+      ...(ab.auto ? [{ label: L('Não perguntar mais'), link: true, run: () => {
+        S.settings.abAuto = false; store.set('settings', S.settings); hide();
+        toast(L('Não vou mais perguntar sozinho. Dá para comparar pelo botão Comparar de cada resposta.'));
+      } }] : []),
+    ],
+  };
 }
 
 /** Placar das comparações, por modelo. */
@@ -237,15 +239,16 @@ function sendFollowup(conv, text, extra) {
 
 const VERIFY_LABEL = () => ({ ok: L('com fonte'), parcial: L('em parte'), sem_fonte: L('sem fonte'), contradiz: L('contradiz a fonte') });
 
-function verifyPanel(conv, b) {
+/** A verificação das afirmações contra as páginas lidas, para o VerifyPanel (Vue). */
+function verifyData(conv, b) {
   const last = abLastAssistant(b);
   const v = last?.verify;
   if (!v) return null;
-  if (v.status === 'running') return h('div.verify.small.muted', null, h('span', { html: svg('loader', 'spin') }), L('Conferindo as afirmações contra as páginas lidas...'),
-    h('button.link.small', { onclick: () => VERIFY_RUNS.get(last)?.abort() }, L('Cancelar')));
-  if (v.status === 'error') return h('div.verify.small.muted', null, ic('alert'), L('Não deu para conferir: {0}', v.err),
-    h('button.link.small', { onclick: () => { delete last.verify; verifyClaims(conv, b); } }, L('Tentar de novo')),
-    h('button.link.small', { onclick: () => { delete last.verify; saveConvs(); scheduleRender(); } }, L('Ocultar')));
+  if (v.status === 'running') return { running: { text: L('Conferindo as afirmações contra as páginas lidas...'), cancelLabel: L('Cancelar'), cancel: () => VERIFY_RUNS.get(last)?.abort() } };
+  if (v.status === 'error') return { error: { text: L('Não deu para conferir: {0}', v.err), actions: [
+    { label: L('Tentar de novo'), run: () => { delete last.verify; verifyClaims(conv, b); } },
+    { label: L('Ocultar'), run: () => { delete last.verify; saveConvs(); scheduleRender(); } },
+  ] } };
   const n = (s) => v.claims.filter((c) => c.status === s).length;
   const bad = v.claims.filter((c) => c.status === 'sem_fonte' || c.status === 'contradiz');
   const lab = VERIFY_LABEL();
@@ -264,21 +267,16 @@ function verifyPanel(conv, b) {
     : v.claims.length ? L('{0} afirmações com fonte', v.claims.length) : L('nenhuma afirmação verificável');
   const order = { contradiz: 0, sem_fonte: 1, parcial: 2, ok: 3 };
   const claims = clean ? [...v.claims].sort((a, c) => (order[a.status] ?? 9) - (order[c.status] ?? 9)) : v.claims;
-  return h('details.verify' + (bad.length ? '.warn' : '.good') + (clean ? '.v-clean' : ''), {
-      open: clean ? S.openTools.has(key) : bad.length > 0,
-      ontoggle: clean ? (e) => { if (e.target.open) S.openTools.add(key); else S.openTools.delete(key); } : null,
-    },
-    clean
-      ? h('summary', null, ic(probs ? 'alert' : 'check'), h('span', null, L('Verificação')), h('span.v-sum', null, cleanSum), h('span.v-chev', { html: svg('chev') }))
-      : h('summary', null, ic(bad.length ? 'alert' : 'check'), h('b', null, L('Verificação')), h('span.muted', null, ` ${sum || L('nenhuma afirmação verificável')}`)),
-    h('ul.verify-list', null, claims.map((c) => h('li.v-' + c.status, { title: lab[c.status] }, clean ? h('span.v-dot') : h('span.v-tag', null, lab[c.status]), h('span', null, c.claim),
-      c.note ? h('small.muted', null, ' — ' + c.note) : null,
-      c.source && /^https?:/.test(c.source) ? h('a.small', { href: c.source, target: '_blank', rel: 'noopener' }, ' ↗') : null))),
-    h('div.verify-acts', null,
-      v.claims.some((c) => c.status !== 'ok') ? h(clean ? 'button.link.small' : 'button.btn.sm', { onclick: fix, disabled: running(conv) }, L('Pedir correção')) : null,
-      h('small.muted', null, v.by ? L('conferido por {0}', v.by) : ''),
-      h('span.spacer'),
-      h('button.link.small', { onclick: () => { delete last.verify; verifyClaims(conv, b); } }, L('Conferir de novo'))));
+  return { result: {
+    clean, bad: bad.length > 0, problems: probs > 0, title: L('Verificação'),
+    summary: clean ? cleanSum : sum || L('nenhuma afirmação verificável'),
+    open: clean ? S.openTools.has(key) : bad.length > 0,
+    setOpen: clean ? (o) => { if (o) S.openTools.add(key); else S.openTools.delete(key); } : null,
+    claims: claims.map((c) => ({ status: c.status, label: lab[c.status], claim: c.claim, note: c.note || '', source: c.source && /^https?:/.test(c.source) ? c.source : '' })),
+    fix: v.claims.some((c) => c.status !== 'ok') ? { label: L('Pedir correção'), disabled: running(conv), run: fix } : null,
+    by: v.by ? L('conferido por {0}', v.by) : '',
+    again: { label: L('Conferir de novo'), run: () => { delete last.verify; verifyClaims(conv, b); } },
+  } };
 }
 
 /* ============================================================ desempenho por modelo */
