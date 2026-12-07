@@ -462,7 +462,7 @@ function serverDownloadRow(job) {
   const remaining = eta > 3600 ? L('{0} h {1} min', Math.floor(eta / 3600), Math.round(eta % 3600 / 60))
     : eta > 60 ? L('{0} min', Math.round(eta / 60)) : eta ? L('{0} s', eta) : '';
   const description = job.status === 'downloading'
-    ? L('{0} de {1} · {2}{3}', fmtBytes(job.done), fmtBytes(job.total), job.rate ? fmtBytes(job.rate) + '/s' : 'conectando...',
+    ? L('{0} de {1} · {2}{3}', fmtBytes(job.done), fmtBytes(job.total), job.rate ? fmtBytes(job.rate) + '/s' : L('conectando...'),
       remaining ? L(' · falta ') + remaining : '')
     : job.status === 'done' ? L('Baixado e adicionado à lista')
       : job.status === 'canceled' ? L('Cancelado (o que já baixou fica guardado para continuar depois)') : (job.error || L('Erro'));

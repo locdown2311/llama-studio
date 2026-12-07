@@ -55,7 +55,7 @@ onBeforeUnmount(() => request?.abort());
 </script>
 
 <template>
-  <div class="modal-body tw:min-h-0">
+  <div class="modal-body">
     <form :id="model.id" class="form" @submit.prevent="generate">
       <p class="muted tw:m-0">{{ model.labels.description }}</p>
       <div class="field">
@@ -80,7 +80,7 @@ onBeforeUnmount(() => request?.abort());
       </div>
     </form>
   </div>
-  <footer class="modal-foot tw:shrink-0 tw:flex-wrap">
+  <footer class="modal-foot tw:flex-wrap">
     <button type="submit" :form="model.id" class="btn" :disabled="!!busy || !draft.file.trim()">
       {{ busy === 'generate' ? model.labels.generating : model.labels.generate }}
     </button>

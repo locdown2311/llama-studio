@@ -48,7 +48,7 @@ previewImage();
 </script>
 
 <template>
-  <div class="modal-body tw:min-h-0">
+  <div class="modal-body">
     <form :id="id" class="form" @submit.prevent="persist()">
       <div class="row">
         <div class="field">
@@ -91,7 +91,7 @@ previewImage();
       </label>
     </form>
   </div>
-  <footer class="modal-foot tw:shrink-0">
+  <footer class="modal-foot">
     <button v-if="model.remove" class="btn danger tw:mr-auto" type="button" :disabled="busy" @click="remove">{{ model.labels.remove }}</button>
     <button class="btn" type="button" :disabled="busy" @click="persist(true)"><span class="tw:contents" v-html="model.icons.chat"></span>{{ model.labels.chat }}</button>
     <button class="btn" type="button" @click="close">{{ model.labels.cancel }}</button>

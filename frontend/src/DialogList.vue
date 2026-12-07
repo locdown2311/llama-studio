@@ -3,7 +3,7 @@ defineProps({ model: { type: Object, required: true }, close: { type: Function, 
 </script>
 
 <template>
-  <div class="modal-body tw:min-h-0">
+  <div class="modal-body">
     <p class="muted small">{{ model.description }}</p>
     <div :class="model.listClass">
       <p v-if="!model.state.items.length" class="muted">{{ model.empty }}</p>
@@ -21,7 +21,7 @@ defineProps({ model: { type: Object, required: true }, close: { type: Function, 
       </div>
     </div>
   </div>
-  <footer class="modal-foot tw:shrink-0">
+  <footer class="modal-foot">
     <button class="btn" type="button" @click="model.create"><span class="tw:contents" v-html="model.createIcon"></span>{{ model.createLabel }}</button>
     <span class="spacer"></span><button class="btn" type="button" @click="close">{{ model.closeLabel }}</button>
   </footer>

@@ -140,7 +140,7 @@
 - [x] Migrar a criação, busca e gerenciamento de assinaturas no Caderno.
 - [x] Migrar o placar, as estatísticas de modelos e o teste de paralelo das APIs com resultados progressivos.
 
-## Lote de diálogos e prévias · 3.3.95
+## Lote integrado no PR #95 · 3.3.95
 
 - [x] Migrar a resolução de anexos, as prévias de páginas, a revisão de ramificações e a saída de processos.
 - [x] Integrar histórico, artefatos, modelos de robôs e configuração inicial diretamente ao diálogo Vue.
@@ -149,7 +149,9 @@
 
 - [x] Remover a montagem intermediária de diálogos e o componente `LegacyContent`.
 - [x] Consolidar o layout do detalhe de tarefas e remover os seletores antigos identificados na migração dos diálogos.
-- [ ] Consolidar estilos compartilhados e remover regras CSS obsoletas.
-- [ ] Validar no PC e no celular, com atenção a foco, streaming, rolagem e movimento reduzido.
+- [x] Consolidar os estilos compartilhados de corpo e rodapé dos diálogos e remover os seletores obsoletos da interface anterior.
+- [x] Validar foco, streaming, rolagem e movimento reduzido no executável Windows com WebView2 e um modelo HTTP simulado.
+- [x] Cobrir as chaves literais de tradução em inglês no CI e verificar a troca português → inglês → português no Chromium a 320 px e no executável Windows.
+- [ ] Repetir a validação móvel em um celular físico. A suíte do Chromium cobre a interface móvel simulada.
 
 Os componentes ficam em `frontend/src`. O bundle é gerado com `npm --prefix frontend run build`. A suíte de interface roda com `node tests/interface/run.cjs` e usa o Chromium do Playwright.

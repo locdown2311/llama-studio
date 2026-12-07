@@ -17,7 +17,7 @@ const DICT = LANG === 'en' && typeof I18N_EN === 'object' ? I18N_EN : null;
 document.documentElement.lang = LANG === 'en' ? 'en' : 'pt-BR';
 
 function L(s, ...args) {
-  let out = (DICT && DICT[s]) || s;
+  let out = DICT && Object.hasOwn(DICT, s) ? DICT[s] || s : s;
   if (args.length) out = out.replace(/\{(\d+)\}/g, (m, i) => (args[i] ?? ''));
   return out;
 }
@@ -28,11 +28,12 @@ function translateStatic(root = document.body) {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
     const raw = n.nodeValue; const k = raw.trim();
-    if (k && DICT[k]) n.nodeValue = raw.replace(k, DICT[k]);
+    if (k && Object.hasOwn(DICT, k) && DICT[k]) n.nodeValue = raw.replace(k, DICT[k]);
   }
   for (const el of root.querySelectorAll('[title],[placeholder],[aria-label],[data-placeholder]')) {
     for (const a of ['title', 'placeholder', 'aria-label', 'data-placeholder']) {
-      const v = el.getAttribute(a); if (v && DICT[v.trim()]) el.setAttribute(a, DICT[v.trim()]);
+      const v = el.getAttribute(a)?.trim();
+      if (v && Object.hasOwn(DICT, v) && DICT[v]) el.setAttribute(a, DICT[v]);
     }
   }
   document.title = L(document.title);

@@ -103,7 +103,7 @@ onBeforeUnmount(() => { clearTimeout(timer); lifetime.abort(); });
 </script>
 
 <template>
-  <div class="modal-body tw:min-h-0">
+  <div class="modal-body">
     <div class="mail-dlg">
       <p class="muted small">{{ model.labels.description }}</p>
       <div class="mail-accs">
@@ -151,5 +151,5 @@ onBeforeUnmount(() => { clearTimeout(timer); lifetime.abort(); });
       </form>
     </div>
   </div>
-  <footer class="modal-foot tw:shrink-0"><button type="button" class="btn" @click="close">{{ model.labels.close }}</button></footer>
+  <footer class="modal-foot"><button type="button" class="btn" @click="close">{{ model.labels.close }}</button></footer>
 </template>

@@ -52,7 +52,7 @@ onBeforeUnmount(() => lifetime.abort());
 </script>
 
 <template>
-  <div class="modal-body tw:min-h-0">
+  <div class="modal-body">
     <div class="form">
       <input v-model="query" type="search" class="input" :placeholder="model.labels.search" :aria-label="model.labels.search">
       <p v-if="loading" class="muted tw:m-0" role="status">{{ model.labels.loading }}</p>
@@ -84,7 +84,7 @@ onBeforeUnmount(() => lifetime.abort());
       </template>
     </div>
   </div>
-  <footer class="modal-foot tw:shrink-0">
+  <footer class="modal-foot">
     <button type="button" class="btn" @click="close">{{ model.labels.close }}</button>
   </footer>
 </template>

@@ -24,7 +24,7 @@ async function save() {
 </script>
 
 <template>
-  <div class="modal-body tw:min-h-0">
+  <div class="modal-body">
     <div class="cap-edit">
       <p class="muted small">{{ model.labels.hint }}</p>
       <input v-model="filter" type="search" class="input" :aria-label="model.labels.filter" :placeholder="model.labels.filter">
@@ -40,7 +40,7 @@ async function save() {
       </div>
     </div>
   </div>
-  <footer class="modal-foot tw:shrink-0">
+  <footer class="modal-foot">
     <small class="muted" aria-live="polite">{{ edits.length ? model.labels.changed(edits.length) : '' }}</small>
     <span class="spacer"></span>
     <button class="btn" type="button" @click="close">{{ model.labels.cancel }}</button>

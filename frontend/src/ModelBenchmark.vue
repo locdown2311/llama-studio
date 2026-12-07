@@ -85,7 +85,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="modal-body tw:min-h-0">
+  <div class="modal-body">
     <div class="bench">
       <template v-if="!status?.running && !rows.length && !result && !status?.error">
         <p>{{ labels.description }}</p>
@@ -124,7 +124,7 @@ onBeforeUnmount(() => {
       <pre v-if="status?.log?.length && (status.running || status.error)" class="bench-log">{{ status.log.slice(-6).join('\n') }}</pre>
     </div>
   </div>
-  <footer class="modal-foot tw:shrink-0">
+  <footer class="modal-foot">
     <button class="btn" type="button" :disabled="starting || closing" @click="closeOrCancel">{{ labels.close }}</button>
     <button class="btn primary" type="button" :disabled="loading || starting || closing || status?.running" @click="start">
       {{ result || status?.error ? labels.again : labels.start }}

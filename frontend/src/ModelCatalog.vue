@@ -106,7 +106,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="modal-body tw:min-h-0">
+  <div class="modal-body">
     <form v-if="!repo" class="hf-search" @submit.prevent="search">
       <span class="tw:grid" aria-hidden="true" v-html="model.icons.search"></span>
       <input ref="input" v-model="query" class="input tw:min-w-0" :placeholder="labels.search" :aria-label="labels.search">
@@ -169,5 +169,5 @@ onBeforeUnmount(() => {
       <small class="muted tw:break-all">{{ labels.directory(info.dir) }}</small>
     </details>
   </div>
-  <footer class="modal-foot tw:shrink-0"><button type="button" class="btn" @click="close">{{ labels.close }}</button></footer>
+  <footer class="modal-foot"><button type="button" class="btn" @click="close">{{ labels.close }}</button></footer>
 </template>

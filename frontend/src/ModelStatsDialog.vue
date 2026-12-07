@@ -25,7 +25,7 @@ onBeforeUnmount(() => lifetime.abort());
 </script>
 
 <template>
-  <div class="modal-body tw:min-h-0">
+  <div class="modal-body">
     <p v-if="model.description" class="muted small tw:mt-0">{{ model.description }}</p>
     <div v-if="ordered.length" class="mstats-wrap" tabindex="0">
       <table class="ab-table" :class="{ mstats: model.wide }">
@@ -47,7 +47,7 @@ onBeforeUnmount(() => lifetime.abort());
       <input v-model="checked" type="checkbox" @change="model.toggle.set(checked)"><span>{{ model.toggle.label }}</span>
     </label>
   </div>
-  <footer class="modal-foot tw:shrink-0 tw:flex-wrap">
+  <footer class="modal-foot tw:flex-wrap">
     <button v-for="action in model.actions" :key="action.label" type="button" class="btn"
       :disabled="busy.has(action.label)" @click="act(action.label, () => action.run(close))">
       <span v-if="action.icon" class="tw:contents" aria-hidden="true" v-html="action.icon"></span>{{ action.label }}

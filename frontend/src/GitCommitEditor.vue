@@ -17,7 +17,7 @@ async function save() {
 </script>
 
 <template>
-  <div class="modal-body tw:min-h-0">
+  <div class="modal-body">
     <form :id="model.id" class="git-commit-form" @submit.prevent="save">
       <p>{{ model.summary }}</p>
       <label for="git-commit-message">{{ model.label }}</label>
@@ -25,7 +25,7 @@ async function save() {
       <p v-if="error" class="err" role="alert">{{ error }}</p>
     </form>
   </div>
-  <footer class="modal-foot tw:shrink-0">
+  <footer class="modal-foot">
     <button class="btn" type="button" @click="close">{{ model.cancel }}</button>
     <button class="btn primary" type="submit" :form="model.id" :disabled="busy || !draft.trim()">{{ model.submit }}</button>
   </footer>

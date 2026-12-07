@@ -51,11 +51,12 @@ jobs:
       - name: Testar os recursos automáticos
         run: node tests/rotas/run.mjs
 
-      - name: Conferir a ordem dos arquivos da interface
+      - name: Conferir a ordem e as traduções da interface
         working-directory: tests/ordem
         run: |
           npm ci --no-audit --no-fund
           node run.cjs
+          node traducoes.cjs
 
       - name: Compilar
         run: cargo build --release --locked
