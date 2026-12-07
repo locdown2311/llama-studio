@@ -5,20 +5,21 @@ const walk = require('acorn-walk');
 
 const ui = path.resolve(__dirname, '../../ui');
 const parse = (file) => acorn.parse(fs.readFileSync(file, 'utf8'), { ecmaVersion: 'latest', locations: true });
-const catalogs = [['en', 'I18N_EN'], ['zh-CN', 'I18N_ZH_CN']].map(([language, identifier]) => {
-  const dictionary = new Map();
-  walk.simple(parse(path.join(ui, `i18n/${language}.js`)), {
-    VariableDeclarator(node) {
-      if (node.id.name !== identifier) return;
-      for (const { key, value } of node.init.properties) dictionary.set(key.value, value.value);
-    },
-  });
-  return { language, dictionary };
-});
-
+const languages = ['en', 'zh-CN'];
 const placeholders = (text) => [...new Set(text.match(/\{\d+\}/g) || [])].sort().join(',');
 const keys = new Set();
 const problems = [];
+const catalog = new Map();
+walk.simple(parse(path.join(ui, 'i18n/messages.js')), {
+  VariableDeclarator(node) {
+    if (node.id.name !== 'STUDIO_MESSAGES') return;
+    for (const { key, value } of node.init.properties) {
+      if (catalog.has(key.value)) problems.push(`Catálogo: chave duplicada ${JSON.stringify(key.value)}`);
+      catalog.set(key.value, new Map(value.properties.map((entry) => [entry.key.value, entry.value.value])));
+    }
+  },
+});
+
 const dir = path.join(ui, 'js');
 for (const file of fs.readdirSync(dir).filter((entry) => entry.endsWith('.js'))) {
   walk.simple(parse(path.join(dir, file)), {
@@ -27,8 +28,8 @@ for (const file of fs.readdirSync(dir).filter((entry) => entry.endsWith('.js')))
       if (node.callee.name !== 'L' || key?.type !== 'Literal' || typeof key.value !== 'string') return;
       keys.add(key.value);
       const location = `${file}:${node.loc.start.line}`;
-      for (const { language, dictionary } of catalogs) {
-        const translated = dictionary.get(key.value);
+      for (const language of languages) {
+        const translated = catalog.get(key.value)?.get(language);
         if (!translated) problems.push(`${location}: falta tradução em ${language} para ${JSON.stringify(key.value)}`);
         else if (placeholders(key.value) !== placeholders(translated)) problems.push(`${location}: parâmetros divergentes em ${language} para ${JSON.stringify(key.value)}`);
       }
