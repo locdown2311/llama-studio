@@ -70,7 +70,8 @@ const menuFor = (state, id) => (state.menu?.id === id ? state.menu : null);
       <button id="send" class="send" type="button" :style="{ '--p': state.progress }"
         :class="{ stop: state.send.stop, queue: state.send.queue, stopping: state.send.stopping,
           ring: state.ring.waiting, 'ring-indet': state.ring.indeterminate }"
-        :title="state.send.title" :aria-label="state.send.title" @click="actions.send" v-html="state.send.icon"></button>
+        :title="state.send.title" :aria-label="state.send.title"
+        @pointerdown="actions.holdSend" @click="actions.send" v-html="state.send.icon"></button>
     </div>
   </div>
   <MentionMenu :mention="state.mention" :icons="icons" @choose="actions.chooseMention" @manage="actions.manageMention" />

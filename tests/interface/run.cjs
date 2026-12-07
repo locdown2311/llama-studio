@@ -235,9 +235,18 @@ async function run() {
       throw new Error(`Configuração inicial falhou: ${JSON.stringify({ ...details, trace: setupTrace.slice(-20), errors })}`, { cause: error });
     });
     await dialog.getByRole('button', { name: 'Abrir chat' }).tap();
-    await page.locator('#send').tap();
+    await dialog.waitFor({ state: 'hidden' });
+    await page.waitForFunction(() => document.activeElement.id === 'input' && !chatReadiness());
+    const sendBox = await page.locator('#send').boundingBox();
+    assert(sendBox);
+    await page.mouse.move(sendBox.x + sendBox.width / 2, sendBox.y + sendBox.height / 2);
+    await page.mouse.down();
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'input');
+    await page.mouse.up();
     await page.locator('#messages').getByText('Resposta de teste.', { exact: true }).waitFor().catch(async (error) => {
-      throw new Error(`Resposta não apareceu: ${JSON.stringify({ chat: await page.locator('#messages').innerText(), requests: backend.requests, errors })}`, { cause: error });
+      const input = await page.evaluate(() => ({ draft: editor().textContent, focus: document.activeElement.id, readiness: chatReadiness() }));
+      throw new Error(`Resposta não apareceu: ${JSON.stringify({ chat: await page.locator('#messages').innerText(), requests: backend.requests, input, errors })}`, { cause: error });
     });
     await page.waitForFunction(() => !running(cur()));
     assert.equal(await homeLength.isVisible(), false);

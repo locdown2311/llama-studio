@@ -255,7 +255,12 @@ function initChatComposer() {
       plan: togglePlan,
       options: () => togglePop('#bar-more', updatePickers),
       mic: () => VOICE.on ? stopDictation() : startDictation(),
-      send: () => send(),
+      // Desfocar no pointerdown encolhe a caixa antes de o toque chegar ao botão.
+      holdSend: (event) => { if (document.activeElement === editor()) event.preventDefault(); },
+      send: (event) => {
+        if (document.activeElement === editor()) event.currentTarget.focus({ preventScroll: true });
+        return send();
+      },
     },
   });
   initDictation();
