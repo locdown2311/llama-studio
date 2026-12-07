@@ -18,9 +18,18 @@ import PathPicker from './PathPicker.vue';
 import GitCommitEditor from './GitCommitEditor.vue';
 import SharePackage from './SharePackage.vue';
 import UtilityReport from './UtilityReport.vue';
+import ModelCatalog from './ModelCatalog.vue';
+import ModelBenchmark from './ModelBenchmark.vue';
+import ServerUpdate from './ServerUpdate.vue';
 
 defineProps({ model: { type: Object, required: true }, state: { type: Object, required: true } });
-const editors = { persona: PersonaEditor, captions: CaptionEditor, post: PostEditor, schedule: ScheduleEditor, packages: SandboxPackages, form: DialogForm, list: DialogList, project: ProjectEditor, manual: ProjectManual, model: ModelProfileEditor, skill: SkillEditor, robot: RobotEditor, email: RobotEmailAccounts, telegram: RobotTelegram, path: PathPicker, gitCommit: GitCommitEditor, share: SharePackage, utilityReport: UtilityReport };
+const editors = {
+  persona: PersonaEditor, captions: CaptionEditor, post: PostEditor, schedule: ScheduleEditor,
+  packages: SandboxPackages, form: DialogForm, list: DialogList, project: ProjectEditor, manual: ProjectManual,
+  model: ModelProfileEditor, skill: SkillEditor, robot: RobotEditor, email: RobotEmailAccounts, telegram: RobotTelegram,
+  path: PathPicker, gitCommit: GitCommitEditor, share: SharePackage, utilityReport: UtilityReport,
+  modelCatalog: ModelCatalog, modelBenchmark: ModelBenchmark, serverUpdate: ServerUpdate,
+};
 </script>
 
 <template>

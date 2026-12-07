@@ -65,9 +65,29 @@ function testBackend() {
           return { suggest: 'cpu', currentExists: engineActive, installed: installed ? [engine] : [], jobs: installed ? [engineJob] : [], available: query.has('check') ? [{ id: 'cpu' }] : [] };
         case '/api/engines/install': installed = true; return [engineJob];
         case '/api/engines/use': engineActive = true; return {};
-        case '/api/hf/files': return { files: [{ quant: 'Q4_K_M', name: 'Modelo de teste', parts: ['modelo.gguf'], size: 10 }] };
-        case '/api/hf/download': downloaded = true; return modelJob;
+        case '/api/hf':
+          if (request) this.hfToken = request.token;
+          return { dir: 'C:/teste/modelos', hasToken: !!this.hfToken };
+        case '/api/hf/search': return { models: query.get('q') === 'sem resultado' ? [] : [{ id: 'equipe/modelo-GGUF', downloads: 1200, likes: 20 }] };
+        case '/api/hf/files': return {
+          files: [{ quant: 'Q4_K_M', name: 'Modelo de teste', parts: ['modelo.gguf'], size: 10 }],
+          mmproj: query.get('repo') === 'equipe/modelo-GGUF' ? [{ path: 'mmproj.gguf', quant: 'F16', size: 5 }] : [],
+        };
+        case '/api/hf/download':
+          downloaded = true;
+          this.hfDownload = request;
+          return modelJob;
         case '/api/hf/downloads': return { jobs: downloaded ? [modelJob] : [] };
+        case '/api/bench': return this.bench || { running: false };
+        case '/api/bench/start':
+          this.benchProfile = request.id;
+          this.bench = { running: true, model: model.name, done: 1, total: 2, rows: [{ ub: 512, t: 4, pp: 1, ts: 10 }] };
+          return this.bench;
+        case '/api/bench/cancel':
+          this.benchCanceled = true;
+          this.bench = { running: false };
+          return this.bench;
+        case '/api/update/exe': this.updateRestarted = true; return {};
         case '/api/models':
           if (request?.models) this.savedModelProfiles = request.models;
           return { models: this.savedModelProfiles || (downloaded ? [model] : []), active: ready ? model.id : '' };
@@ -241,7 +261,8 @@ async function run() {
           '/api/backup/settings', '/api/sandbox/settings', '/api/config', '/api/mcp/upsert', '/api/stat',
           '/api/email/add', '/api/email/outlook/start', '/api/email/outlook/poll',
           '/api/share/save', '/api/share/apply', '/api/arrumar/apply',
-        ].includes(pathname);
+          '/api/hf/download', '/api/bench/start',
+        ].includes(pathname) || (pathname === '/api/hf' && route.request().method() === 'POST');
         const response = backend.response(pathname, searchParams, hasJson || (pathname === '/api/models' && route.request().method() === 'POST') ? route.request().postDataJSON() : undefined);
         if (/\/(llama|engines|models|hf)/.test(pathname)) setupTrace.push([pathname, response]);
         return route.fulfill({ json: response });
@@ -1998,6 +2019,54 @@ async function run() {
     await dialog.waitFor({ state: 'hidden' });
     assert.equal(backend.folderMove.rule.id, 'prints');
     console.log('Diálogos Vue de importação, exportação e organização de pastas a 320 px: ok.');
+
+    await page.evaluate(() => openHf());
+    const hfQuery = dialog.getByRole('textbox', { name: /^Buscar modelos GGUF/ });
+    await hfQuery.fill('sem resultado');
+    await dialog.getByText('Nada encontrado.', { exact: true }).waitFor();
+    await hfQuery.fill('modelo');
+    await hfQuery.press('Enter');
+    await dialog.getByRole('button', { name: 'equipe/modelo-GGUF' }).tap();
+    const projector = dialog.getByRole('checkbox', { name: /^Incluir o projetor/ });
+    await projector.uncheck();
+    await dialog.locator('summary').tap();
+    const hfToken = dialog.getByLabel(/^Token do Hugging Face/);
+    await hfToken.fill('hf_teste');
+    await dialog.getByRole('button', { name: 'Salvar', exact: true }).tap();
+    await dialog.getByPlaceholder(/^Token salvo/).waitFor();
+    assert.equal(backend.hfToken, 'hf_teste');
+    assert(await dialog.locator('.modal-body').evaluate((element) => element.scrollWidth <= element.clientWidth + 1));
+    await dialog.getByRole('button', { name: 'Baixar', exact: true }).tap();
+    await dialog.waitFor({ state: 'hidden' });
+    assert.deepEqual(backend.hfDownload, { repo: 'equipe/modelo-GGUF', name: 'Modelo de teste', parts: ['modelo.gguf'], size: 10, mmproj: '' });
+
+    await page.evaluate(() => openBench({ id: 'local', name: 'Modelo de teste' }));
+    await dialog.getByRole('button', { name: 'Começar', exact: true }).tap();
+    await dialog.getByText('Medindo... 1 de 2', { exact: true }).waitFor();
+    assert.equal(backend.benchProfile, 'local');
+    backend.bench = {
+      running: false, model: 'Modelo de teste',
+      result: { ub: 512, threads: 4, pp: 10, tg: 5, beforePp: 8, beforeTg: 5, combos: [{ ub: 512, t: 4, pp: 10, tg: 5 }] },
+    };
+    await dialog.getByText('Gravado: ubatch 512, 4 threads', { exact: true }).waitFor();
+    await dialog.getByRole('button', { name: 'Medir de novo', exact: true }).tap();
+    await dialog.getByText('Medindo... 1 de 2', { exact: true }).waitFor();
+    await dialog.getByRole('button', { name: 'Fechar', exact: true }).last().tap();
+    await dialog.getByRole('button', { name: 'Parar', exact: true }).tap();
+    await dialog.waitFor({ state: 'hidden' });
+    assert(backend.benchCanceled);
+
+    await page.evaluate(() => {
+      S.info.native = true;
+      S.update = { latest: 'teste-novo', exe: 'teste', ui: 'teste', url: 'https://github.com/', notes: '## Novidades de teste', exeUpdate: true, uiUpdate: true };
+      openUpdate();
+    });
+    await dialog.getByRole('heading', { name: 'Novidades de teste' }).waitFor();
+    await dialog.getByRole('button', { name: 'Atualizar e reiniciar' }).tap();
+    await dialog.getByRole('status').getByText(/^A versão nova está abrindo/).waitFor();
+    assert(backend.updateRestarted);
+    await dialog.getByRole('button', { name: 'Fechar', exact: true }).tap();
+    console.log('Diálogos do Servidor em Vue a 320 px: catálogo, token, download, benchmark, cancelamento e reinício simulados: ok.');
     assert.deepEqual(errors, []);
     console.log('Vídeos em Vue: prévia preservada durante render, rascunho e seleção de mídia: ok.');
   } finally { await browser.close(); }

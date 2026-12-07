@@ -510,117 +510,49 @@ async function hfDownload(repo, f, mmproj) {
 }
 
 function openHf(initial = '') {
-  let timer = 0; let seq = 0;
-  const q = h('input.input', { placeholder: L('Buscar modelos GGUF (ex.: qwen3 coder, gemma 3, llama 3.1 8b)'), autofocus: true, value: initial });
-  const list = h('div.hf-list');
-  const back = h('button.btn.ghost.sm', { hidden: true, onclick: () => { back.hidden = true; q.parentElement.hidden = false; run(); } }, ic('chev'), L('Voltar à busca'));
-  back.querySelector('svg').style.transform = 'rotate(180deg)';
-  const tokenBox = h('details.hf-token', null, h('summary', null, L('Token do Hugging Face (só para modelos restritos)')));
-  api('/api/hf').then((i) => {
-    const t = h('input.input.mono', { type: 'password', placeholder: i.hasToken ? L('Token salvo (digite para trocar)') : 'hf_...' });
-    tokenBox.append(h('div.inline', null, t, h('button.btn', { onclick: async () => { await api('/api/hf', { token: t.value }); t.value = ''; toast(L('Token salvo')); } }, L('Salvar'))),
-      h('small.muted', null, L('Os modelos são salvos em {0}', i.dir)));
-  }).catch(() => {});
-  const run = async () => {
-    const my = ++seq;
-    list.innerHTML = ''; list.append(h('div.hf-empty', null, h('span', { html: svg('loader', 'spin'), style: { display: 'grid' } }), 'Buscando...'));
-    let r; try { r = await api('/api/hf/search?q=' + encodeURIComponent(q.value.trim())); } catch (e) { if (my === seq) { list.innerHTML = ''; list.append(h('div.hf-empty.err', null, e.message)); } return; }
-    if (my !== seq) return;
-    list.innerHTML = '';
-    if (!r.models.length) { list.append(h('div.hf-empty', null, L('Nada encontrado.'))); return; }
-    for (const m of r.models) {
-      const [owner, name] = m.id.split('/');
-      list.append(h('button.hf-repo', { onclick: () => openRepo(m.id) },
-        h('div.hf-r-main', null, h('div.hf-r-name', null, name || m.id), h('div.hf-r-owner', null, owner)),
-        h('span.hf-r-stat', { title: L('Downloads') }, ic('download'), fmtNum(m.downloads)),
-        h('span.hf-r-stat', { title: L('Curtidas') }, ic('heart' in ICONS ? 'heart' : 'sparkles'), fmtNum(m.likes)),
-        h('span', { html: svg('chev'), style: { display: 'grid', color: 'var(--muted)' } })));
-    }
-  };
-  const openRepo = async (repo) => {
-    ++seq; back.hidden = false; q.parentElement.hidden = true;
-    list.innerHTML = ''; list.append(h('div.hf-empty', null, h('span', { html: svg('loader', 'spin'), style: { display: 'grid' } }), L('Lendo os arquivos...')));
-    let r; try { r = await api('/api/hf/files?repo=' + encodeURIComponent(repo)); } catch (e) { list.innerHTML = ''; list.append(h('div.hf-empty.err', null, e.message)); return; }
-    list.innerHTML = '';
-    list.append(h('div.hf-head', null, h('b', null, repo), h('a.bin-link', { href: 'https://huggingface.co/' + repo, target: '_blank', rel: 'noopener' }, ic('external'), L('página'))));
-    let mm = null;
-    if (r.mmproj.length) {
-      const pick = r.mmproj.find((x) => /F16/i.test(x.quant)) || r.mmproj[0];
-      const cb = h('input', { type: 'checkbox', checked: true, onchange: () => { mm = cb.checked ? pick : null; } });
-      mm = pick;
-      list.append(h('label.hf-mm', null, cb, h('span', null, L('Incluir o projetor de visão ({0}, {1}) para o modelo ver imagens', pick.path.split('/').pop(), fmtBytes(pick.size)))));
-    }
-    if (!r.files.length) list.append(h('div.hf-empty', null, L('Este repositório não tem arquivos .gguf.')));
-    const rec = r.files.find((f) => f.quant === 'Q4_K_M') || r.files.find((f) => /^Q4/.test(f.quant));
-    for (const f of r.files) {
-      list.append(h('div.hf-file', null,
-        h('span.hf-q', null, f.quant || '?'),
-        h('div.hf-f-main', null, h('div.hf-f-name', null, f.name, f === rec ? h('span.tag.ok', null, L('bom equilíbrio')) : null),
-          h('div.hf-f-sub', null, fmtBytes(f.size), f.parts.length > 1 ? L(' · {0} partes', f.parts.length) : '')),
-        h('button.btn.sm' + (f === rec ? '.primary' : ''), { onclick: () => { md.close(); hfDownload(repo, f, mm); } }, ic('download'), L('Baixar'))));
-    }
-  };
-  q.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(run, 350); });
-  q.addEventListener('keydown', (e) => { if (e.key === 'Enter') { clearTimeout(timer); run(); } });
-  const md = modal({ title: L('Modelos do Hugging Face'), wide: true, body: [h('div.hf-search', null, h('span', { html: svg('search'), style: { display: 'grid' } }), q), back, list, tokenBox], foot: [h('button.btn', { onclick: () => md.close() }, L('Fechar'))] });
-  setTimeout(() => q.focus(), 50);
-  if (/^[\w.-]+\/[\w.-]+$/.test(initial)) openRepo(initial); else run();
+  modal({ title: L('Modelos do Hugging Face'), wide: true, editor: {
+    type: 'modelCatalog', initial, api, download: hfDownload, count: fmtNum,
+    tokenSaved: () => toast(L('Token salvo')), error: (err) => toast(err.message, 'err'),
+    projectorLabel: (file) => L('Incluir o projetor de visão ({0}, {1}) para o modelo ver imagens', file.path.split('/').pop(), fmtBytes(file.size)),
+    fileSize: (file) => fmtBytes(file.size) + (file.parts.length > 1 ? L(' · {0} partes', file.parts.length) : ''),
+    icons: { search: svg('search'), loading: svg('loader', 'spin'), download: svg('download'), likes: svg('heart' in ICONS ? 'heart' : 'sparkles') },
+    labels: {
+      search: L('Buscar modelos GGUF (ex.: qwen3 coder, gemma 3, llama 3.1 8b)'), back: L('Voltar à busca'),
+      repoPage: L('página'), reading: L('Lendo os arquivos...'), searching: L('Buscando...'),
+      empty: L('Nada encontrado.'), noFiles: L('Este repositório não tem arquivos .gguf.'),
+      downloads: L('Downloads'), likes: L('Curtidas'), recommended: L('bom equilíbrio'), download: L('Baixar'),
+      token: L('Token do Hugging Face (só para modelos restritos)'), savedToken: L('Token salvo (digite para trocar)'),
+      directory: (dir) => L('Os modelos são salvos em {0}', dir), save: L('Salvar'), close: L('Fechar'),
+    },
+  } });
 }
 
 function fmtNum(n) { return n >= 1e6 ? (n / 1e6).toFixed(1).replace('.', ',') + ' mi' : n >= 1000 ? Math.round(n / 1000) + ' mil' : String(n); }
 
 /* ------------------------------------------------------------ otimizar para o PC (llama-bench) */
-function openBench(m) {
-  const body = h('div.bench');
-  let timer = 0; let started = false;
-  const fmt = (x) => (x ? x.toFixed(1).replace('.', ',') : '–');
-  const draw = (st) => {
-    body.innerHTML = '';
-    if (!started && !st?.running) {
-      body.append(h('p', null, L('Mede a velocidade de {0} no seu computador com algumas combinações de microlote (ubatch) e threads, e grava a mais rápida neste modelo.', m.name)),
-        h('ul.bench-notes', null, h('li', null, L('O llama-server fica parado durante o teste (alguns minutos) e volta sozinho no fim.')),
-          h('li', null, L('Conta metade a velocidade de leitura do prompt e metade a de geração, que é o que mais pesa num agente.'))));
-      return;
-    }
-    if (st.error) body.append(h('div.eng-err', null, ic('alert'), st.error));
-    if (st.running) {
-      const pct = st.total ? st.done / st.total * 100 : 0;
-      body.append(h('div.bench-prog', null, h('span', { html: svg('loader', 'spin') }), h('span', null, L('Medindo... {0} de {1}', st.done, st.total))), h('div.dl-bar', null, h('i', { style: { width: pct + '%' } })));
-    }
-    const r = st.result;
-    if (r) {
-      const gain = (a, b) => (a && b ? ` (${a >= b ? '+' : ''}${Math.round((a / b - 1) * 100)}%)` : '');
-      body.append(h('div.bench-win', null, ic('check'), h('div', null, h('b', null, L('Gravado: ubatch {0}, {1} threads', r.ub, r.threads)),
-        h('div', null, L('Leitura do prompt {0} tok/s{1} · geração {2} tok/s{3}', fmt(r.pp), gain(r.pp, r.beforePp), fmt(r.tg), gain(r.tg, r.beforeTg))))));
-    }
-    const combos = r?.combos || [];
-    const rows = combos.length ? combos : [];
-    if (!rows.length && st.rows?.length) {
-      const map = new Map();
-      for (const x of st.rows) { const k = x.ub + '|' + x.t; const o = map.get(k) || { ub: x.ub, t: x.t }; if (x.pp) o.pp = x.ts; else o.tg = x.ts; map.set(k, o); }
-      rows.push(...map.values());
-    }
-    if (rows.length) {
-      const best = r ? rows.find((x) => x.ub === r.ub && x.t === r.threads) : null;
-      body.append(h('table.bench-t', null, h('thead', null, h('tr', null, h('th', null, 'ubatch'), h('th', null, 'threads'), h('th', null, L('leitura (tok/s)')), h('th', null, L('geração (tok/s)')))),
-        h('tbody', null, rows.map((x) => h('tr' + (x === best ? '.best' : ''), null, h('td', null, String(x.ub)), h('td', null, String(x.t)), h('td', null, fmt(x.pp)), h('td', null, fmt(x.tg)))))));
-    }
-    if (st.log?.length && (st.running || st.error)) body.append(h('pre.bench-log', null, st.log.slice(-6).join('\n')));
-  };
-  const poll = async () => {
-    let st; try { st = await api('/api/bench'); } catch { return; }
-    draw(st);
-    if (st.running) timer = setTimeout(poll, 1000);
-    else { goBtn.disabled = false; goBtn.textContent = L('Medir de novo'); if (st.result) { loadModels(); try { S.llama = await api('/api/llama'); } catch { /* ok */ } } }
-  };
-  const goBtn = h('button.btn.primary', { onclick: async () => {
-    try { started = true; goBtn.disabled = true; draw(await api('/api/bench/start', { id: m.id })); poll(); } catch (e) { toast(e.message, 'err'); goBtn.disabled = false; }
-  } }, L('Começar'));
-  draw(null);
-  api('/api/bench').then((st) => { if (st.running) { started = true; goBtn.disabled = true; poll(); } }).catch(() => {});
-  const md = modal({ title: L('Otimizar {0} para o seu PC', m.name), wide: true, body: [body],
-    onClose: () => clearTimeout(timer),
-    foot: [h('button.btn', { onclick: async () => { const st = await api('/api/bench').catch(() => ({})); if (st.running && await confirmBox(L('Parar a medição?'), L('Parar'), true)) await api('/api/bench/cancel', {}); md.close(); } }, L('Fechar')), goBtn] });
+function openBench(model) {
+  modal({ title: L('Otimizar {0} para o seu PC', model.name), wide: true, editor: {
+    type: 'modelBenchmark', api, profile: model.id, name: model.name,
+    confirmStop: () => confirmBox(L('Parar a medição?'), L('Parar'), true),
+    async finished() {
+      loadModels();
+      try { S.llama = await api('/api/llama'); } catch { /* o servidor ainda pode estar voltando */ }
+    },
+    icons: { error: svg('alert'), loading: svg('loader', 'spin'), check: svg('check') },
+    labels: {
+      description: L('Mede a velocidade de {0} no seu computador com algumas combinações de microlote (ubatch) e threads, e grava a mais rápida neste modelo.', model.name),
+      notes: [
+        L('O llama-server fica parado durante o teste (alguns minutos) e volta sozinho no fim.'),
+        L('Conta metade a velocidade de leitura do prompt e metade a de geração, que é o que mais pesa num agente.'),
+      ],
+      progress: (done, total) => L('Medindo... {0} de {1}', done, total),
+      activeModel: (name) => L('Modelo em medição: {0}', name),
+      result: (ub, threads) => L('Gravado: ubatch {0}, {1} threads', ub, threads),
+      speed: (pp, ppGain, tg, tgGain) => L('Leitura do prompt {0} tok/s{1} · geração {2} tok/s{3}', pp, ppGain, tg, tgGain),
+      columns: ['ubatch', 'threads', L('leitura (tok/s)'), L('geração (tok/s)')],
+      close: L('Fechar'), start: L('Começar'), again: L('Medir de novo'),
+    },
+  } });
 }
 
 async function saveModels(list) {
@@ -878,38 +810,37 @@ function drawUpdateBadge() {
 }
 
 function openUpdate() {
-  const u = S.update; if (!u) return;
-  const running = S.llama?.running;
-  let m;
-  const busy = (b, label) => { b.disabled = true; b.textContent = label; };
-  const uiBtn = u.uiUpdate ? h('button.btn' + (u.exeUpdate ? '' : '.primary'), { onclick: async (e) => {
-    busy(e.currentTarget, 'Baixando...');
-    try { const r = await api('/api/update/ui', {}); toast(L('Interface {0} instalada. Recarregando...', r.version)); setTimeout(() => location.reload(), 700); }
-    catch (err) { toast(err.message, 'err'); m.close(); }
-  } }, u.exeUpdate ? L('Só a interface') : L('Atualizar interface')) : null;
-  const exeBtn = u.exeUpdate ? h('button.btn.primary', { onclick: async (e) => {
-    busy(e.currentTarget, 'Baixando...');
-    try {
-      await api('/api/update/exe', {});
-      m.close();
-      modal({ title: L('Reiniciando'), body: h('p', null, L('A versão nova está abrindo. Esta janela vai fechar sozinha.')) });
-      if (!S.info.native) {
-        // no navegador: espera a versão nova responder e recarrega
-        const t0 = Date.now();
-        const wait = async () => { try { const a = await api('/api/app'); if (a.version !== u.exe) return location.reload(); } catch { /* ainda reiniciando */ } if (Date.now() - t0 < 60000) setTimeout(wait, 1000); };
-        setTimeout(wait, 2500);
-      }
-    } catch (err) { toast(err.message, 'err'); m.close(); }
-  } }, L('Atualizar e reiniciar')) : null;
-  m = modal({
-    title: L('Atualização {0}', u.latest),
-    body: [
-      h('p.muted', { style: { marginTop: 0 } }, L('Você usa o programa {0} com a interface {1}.', u.exe, u.ui)),
-      u.notes ? h('div.md.update-notes', { html: md(u.notes) }) : null,
-      u.exeUpdate && running ? h('p', { style: { color: 'var(--warn)', fontSize: '13.5px' } }, L('O llama-server reinicia junto e vai recarregar o modelo.')) : null,
-    ],
-    foot: [h('a.btn.ghost', { href: u.url, target: '_blank', style: { marginRight: 'auto' } }, L('Ver no GitHub')), h('button.btn', { onclick: () => m.close() }, L('Depois')), uiBtn, exeBtn],
-  });
+  const u = S.update;
+  if (!u) return;
+  modal({ title: L('Atualização {0}', u.latest), editor: {
+    type: 'serverUpdate', url: u.url, linkLabel: L('Ver no GitHub'), closeLabel: L('Depois'), busyLabel: L('Baixando...'),
+    description: L('Você usa o programa {0} com a interface {1}.', u.exe, u.ui),
+    notes: u.notes ? md(u.notes) : '',
+    warning: u.exeUpdate && S.llama?.running ? L('O llama-server reinicia junto e vai recarregar o modelo.') : '',
+    actions: [
+      u.uiUpdate && { id: 'ui', label: u.exeUpdate ? L('Só a interface') : L('Atualizar interface'), primary: !u.exeUpdate, async run() {
+        const result = await api('/api/update/ui', {});
+        toast(L('Interface {0} instalada. Recarregando...', result.version));
+        setTimeout(() => location.reload(), 700);
+      } },
+      u.exeUpdate && { id: 'exe', label: L('Atualizar e reiniciar'), primary: true, async run(close) {
+        await api('/api/update/exe', {});
+        close();
+        modal({ title: L('Reiniciando'), editor: {
+          type: 'serverUpdate', restarting: true, description: L('A versão nova está abrindo. Esta janela vai fechar sozinha.'),
+        } });
+        if (!S.info.native) {
+          const deadline = Date.now() + 60000;
+          const wait = async () => {
+            try { if ((await api('/api/app')).version !== u.exe) return location.reload(); }
+            catch { /* o programa ainda está reiniciando */ }
+            if (Date.now() < deadline) setTimeout(wait, 1000);
+          };
+          setTimeout(wait, 2500);
+        }
+      } },
+    ].filter(Boolean),
+  } });
 }
 
 function updateSettings() {

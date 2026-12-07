@@ -118,9 +118,13 @@
 - [x] Migrar a seleção de conteúdo e habilidades na exportação, a importação com resolução de conflitos e credenciais e os respectivos resultados.
 - [x] Migrar a prévia de organização de pastas e o comando de mover arquivos, com estado de execução reativo.
 
+## Lote de diálogos do Servidor · 3.3.91
+
+- [x] Migrar a busca no Hugging Face, a seleção de arquivos e projetor de visão, e a configuração do token.
+- [x] Migrar o benchmark com progresso, cancelamento e resultados, e os diálogos de atualização e reinício.
+
 ## Pendências das demais telas
 
-- [ ] Migrar o catálogo e os downloads do Hugging Face, o benchmark e o aviso de reinício.
 - [ ] Migrar a configuração, as permissões e o catálogo de plugins.
 - [ ] Migrar a criação de coordenações, os detalhes de tarefas e a revisão de mudanças pendentes.
 - [ ] Migrar os diálogos de aprendizado, investigação, assinaturas e comparação de modelos.
