@@ -1878,6 +1878,28 @@ async function run() {
     await dialog.getByRole('button', { name: 'Criar habilidade', exact: true }).tap();
     await dialog.waitFor({ state: 'hidden' });
     assert.equal(backend.savedSkills.at(-1).id, 'habilidade-vue');
+    await page.setViewportSize({ width: 320, height: 740 });
+    await page.evaluate(() => { setView('bots'); botEditDialog(null); });
+    await dialog.getByLabel('Nome', { exact: true }).fill('Robô reativo');
+    await dialog.getByLabel('Tarefa de quando acorda', { exact: true }).fill('Conferir novos documentos.');
+    const watchTrigger = dialog.getByRole('button', { name: /Quando algo acontecer/ });
+    await watchTrigger.tap();
+    await dialog.getByRole('combobox', { name: 'Condição', exact: true }).selectOption('folder');
+    const watchedFolder = dialog.getByRole('textbox', { name: /^pasta \(ex\.:/ });
+    await watchedFolder.fill('C:/teste/entrada');
+    await dialog.getByRole('button', { name: /Dias da semana/ }).tap();
+    await dialog.getByRole('button', { name: 'Seg', exact: true }).tap();
+    await watchTrigger.tap();
+    assert.equal(await watchedFolder.inputValue(), 'C:/teste/entrada');
+    await dialog.locator('.bot-adv summary').tap();
+    await dialog.getByLabel('Palavra-chave no Telegram').fill('arquivo, #PDF');
+    assert(await dialog.locator('.modal-body').evaluate((element) => element.scrollWidth <= element.clientWidth + 1));
+    await dialog.getByRole('button', { name: 'Criar robô', exact: true }).tap();
+    await dialog.waitFor({ state: 'hidden' });
+    const robot = await page.evaluate(() => S.bots.find((entry) => entry.name === 'Robô reativo'));
+    assert.deepEqual(robot.when, { kind: 'watch', checks: [{ type: 'folder', target: 'C:/teste/entrada', pattern: '' }] });
+    assert(robot.groups.includes('read'));
+    assert.equal(robot.tgTag, '#arquivo, #pdf');
     assert.deepEqual(errors, []);
     console.log('Vídeos em Vue: prévia preservada durante render, rascunho e seleção de mídia: ok.');
   } finally { await browser.close(); }

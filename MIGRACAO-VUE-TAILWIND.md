@@ -94,9 +94,15 @@
 
 - [x] Editor de perfis locais em Vue, com sliders e edição de argumentos em controles visuais ou texto.
 
-## Lote de Habilidades · 3.3.86
+## Lote integrado no PR #86 · 3.3.86
 
 - [x] Editor de Habilidades e ferramentas em Vue, com parâmetros, código, edição JSON e resultado de teste reativos.
+- [x] Integração na `main` do editor de perfis de modelo do PR #85.
+
+## Lote de Robôs · 3.3.87
+
+- [x] Editor de Robôs em Vue, incluindo gatilhos, agrupamento de ferramentas, regras, limites, avisos e encaminhamentos.
+- [x] Teste a 320 px com preservação do gatilho de pasta, validação das regras implícitas e normalização das palavras-chave.
 
 ## Pendências das demais telas
 
