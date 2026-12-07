@@ -1091,20 +1091,19 @@ function workflowSettings() {
     async edit(entry, refresh) {
       try {
         const item = entry && (entry.text == null ? { ...entry, ...(await api('/api/workflows/get', { name: entry.name })) } : entry);
-        modal({
-          title: item ? L('Editar workflow') : L('Novo workflow'), wide: true,
-          editor: {
-            type: 'workflow', name: item?.name || '',
-            text: item?.text ?? "---\nname: meu-workflow\ndescription: O que ele faz\nparams:\n  pasta: Pasta onde trabalhar\n---\nconst { entries } = JSON.parse(await tool('list_directory', { path: params.pasta }));\nreturn entries.length + ' itens';",
-            labels: { name: L('Nome'), file: L('Arquivo (frontmatter e corpo)'), close: L('Fechar'), save: L('Salvar') },
-            async save(name, text) {
-              try {
-                await api('/api/workflows', { name, text });
-                refresh();
-                toast(L('Workflow salvo.'));
-                return true;
-              } catch (e) { error(e); return false; }
-            },
+        formDialog({
+          title: item ? L('Editar workflow') : L('Novo workflow'), wide: true, cancel: L('Fechar'),
+          values: { name: item?.name || '',
+            text: item?.text ?? "---\nname: meu-workflow\ndescription: O que ele faz\nparams:\n  pasta: Pasta onde trabalhar\n---\nconst { entries } = JSON.parse(await tool('list_directory', { path: params.pasta }));\nreturn entries.length + ' itens';" },
+          fields: [
+            { key: 'name', label: L('Nome'), attrs: { placeholder: 'meu-workflow' } },
+            { key: 'text', label: L('Arquivo (frontmatter e corpo)'), type: 'textarea', class: 'mono', attrs: { rows: 16, spellcheck: false } },
+          ],
+          async save(values) {
+            await api('/api/workflows', { name: values.name.trim(), text: values.text });
+            refresh();
+            toast(L('Workflow salvo.'));
+            return true;
           },
         });
       } catch (e) { error(e); }

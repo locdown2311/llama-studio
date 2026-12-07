@@ -529,106 +529,89 @@ function linesToObj(text, sepRe) {
 }
 
 function editServer(oldName, config = {}, suggestedName = '') {
-  let kind = config.url ? 'remote' : 'local';
-  let tab = 'form';
-  const name = h('input.input', { value: oldName || suggestedName, placeholder: L('ex.: navegador') });
-  const command = h('input.input.mono', { value: config.command || '', placeholder: L('npx, uvx, python, node, caminho\\do\\programa.exe') });
-  const args = h('textarea.textarea.mono', { rows: 4, value: (config.args || []).join('\n'), placeholder: L('Um argumento por linha\n-y\n@pacote/servidor-mcp') });
-  const env = h('textarea.textarea.mono', { rows: 3, value: Object.entries(config.env || {}).map(([k, v]) => `${k}=${v}`).join('\n'), placeholder: L('CHAVE=valor (uma por linha)') });
-  const cwd = h('input.input.mono', { value: config.cwd || '', placeholder: L('Opcional') });
-  const url = h('input.input.mono', { value: config.url || '', placeholder: L('https://exemplo.com/mcp') });
-  const transport = h('select.select', null, h('option', { value: '' }, L('Automático (HTTP, depois SSE)')), h('option', { value: 'http' }, L('Streamable HTTP')), h('option', { value: 'sse' }, L('SSE (antigo)')));
-  transport.value = (config.type || '').toLowerCase() === 'sse' ? 'sse' : (config.type ? 'http' : '');
-  const headers = h('textarea.textarea.mono', { rows: 3, value: Object.entries(config.headers || {}).map(([k, v]) => `${k}: ${v}`).join('\n'), placeholder: L('Authorization: Bearer seu-token') });
-  const json = h('textarea.textarea.mono', { rows: 14, placeholder: '{\n  "mcpServers": {\n    "meu-servidor": {\n      "command": "npx",\n      "args": ["-y", "pacote"]\n    }\n  }\n}' });
-  json.style.minHeight = '300px';
-
-  const localBox = h('div.form', null,
-    h('div.field', null, h('label', null, L('Comando')), command),
-    h('div.field', null, h('label', null, L('Argumentos')), args),
-    h('div.row', null, h('div.field', null, h('label', null, L('Variáveis de ambiente')), env), h('div.field', null, h('label', null, L('Pasta de execução')), cwd)));
-  const remoteBox = h('div.form', null,
-    h('div.field', null, h('label', null, 'URL'), url),
-    h('div.field', null, h('label', null, L('Transporte')), transport),
-    h('div.field', null, h('label', null, L('Cabeçalhos')), headers));
-  const kindSeg = h('div.seg', null,
-    h('button', { type: 'button', onclick: () => { kind = 'local'; sync(); } }, L('Local (comando)')),
-    h('button', { type: 'button', onclick: () => { kind = 'remote'; sync(); } }, L('Remoto (URL)')));
-  const formBox = h('div.form', null, h('div.field', null, h('label', null, L('Nome')), name), h('div.field', null, h('label', null, L('Tipo')), kindSeg), localBox, remoteBox);
-  const jsonBox = h('div.form', null, h('p.muted', { style: { margin: 0, fontSize: '13.5px' } }, L('Cole a configuração de outro app (Claude Desktop, Cherry Studio, Cursor...). Aceita o bloco "mcpServers" inteiro ou só um servidor.')), json);
-  const tabs = !oldName ? h('div.seg', { style: { marginBottom: '16px' } },
-    h('button', { type: 'button', onclick: () => { tab = 'form'; sync(); } }, L('Formulário')),
-    h('button', { type: 'button', onclick: () => { tab = 'json'; sync(); } }, L('Colar JSON'))) : null;
-
-  function sync() {
-    kindSeg.children[0].classList.toggle('on', kind === 'local');
-    kindSeg.children[1].classList.toggle('on', kind === 'remote');
-    localBox.style.display = kind === 'local' ? '' : 'none';
-    remoteBox.style.display = kind === 'remote' ? '' : 'none';
-    if (tabs) { tabs.children[0].classList.toggle('on', tab === 'form'); tabs.children[1].classList.toggle('on', tab === 'json'); }
-    formBox.style.display = tab === 'form' ? '' : 'none';
-    jsonBox.style.display = tab === 'json' ? '' : 'none';
-    saveBtn.textContent = tab === 'json' ? L('Importar') : (oldName ? L('Salvar e reconectar') : L('Adicionar e conectar'));
-  }
-
-  const saveBtn = h('button.btn.primary', { onclick: async () => {
-    saveBtn.disabled = true;
-    try {
-      if (tab === 'json') {
-        const r = await api('/api/mcp/import', { text: json.value });
-        S.sel.mcp = [...new Set([...S.sel.mcp, ...r.added])]; saveSel();
-        toast(L('Adicionado: {0}', r.added.join(', ')));
-      } else {
-        const n = name.value.trim();
-        if (!n) throw new Error(L('Dê um nome ao servidor.'));
-        let cfg;
-        if (kind === 'local') {
-          if (!command.value.trim()) throw new Error('Informe o comando.');
-          cfg = { command: command.value.trim(), args: args.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean) };
-          const e = linesToObj(env.value, /^([^=]+)=(.*)$/); if (Object.keys(e).length) cfg.env = e;
-          if (cwd.value.trim()) cfg.cwd = cwd.value.trim();
-        } else {
-          if (!url.value.trim()) throw new Error('Informe a URL.');
-          cfg = { url: url.value.trim() };
-          if (transport.value) cfg.type = transport.value;
-          const hd = linesToObj(headers.value, /^([^:]+):(.*)$/); if (Object.keys(hd).length) cfg.headers = hd;
-        }
-        if (config.disabled) cfg.disabled = true;
-        if (config.disabledTools?.length) cfg.disabledTools = config.disabledTools;
-        toast(L('Conectando a ') + n + '...');
-        m.close();
-        const r = await api('/api/mcp/upsert', { name: n, oldName, config: cfg });
-        S.mcp = r.servers;
-        const st = r.servers.find((s) => s.name === n);
-        if (st?.status === 'connected') {
-          S.sel.mcp = [...new Set([...S.sel.mcp.filter((x) => x !== oldName), n])]; saveSel();
-          toast(L('{0}: {1} ferramentas disponíveis', n, st.tools.length));
-        } else if (st?.status === 'error') toast(`${n}: ${st.error}`, 'err');
-      }
-      m.close();
-      loadMcp();
-    } catch (e) { toast(e.message, 'err'); } finally { saveBtn.disabled = false; }
-  } });
-
-  const m = modal({
+  const inForm = (values) => values.tab === 'form';
+  const local = (values) => inForm(values) && values.kind === 'local';
+  const remote = (values) => inForm(values) && values.kind === 'remote';
+  formDialog({
     title: oldName ? L('Editar {0}', oldName) : L('Adicionar conector MCP'), wide: true,
-    body: [tabs, formBox, jsonBox],
-    foot: [h('button.btn', { onclick: () => m.close() }, L('Cancelar')), saveBtn],
+    submit: ({ tab }) => tab === 'json' ? L('Importar') : oldName ? L('Salvar e reconectar') : L('Adicionar e conectar'),
+    values: {
+      tab: 'form', kind: config.url ? 'remote' : 'local', name: oldName || suggestedName, command: config.command || '',
+      args: (config.args || []).join('\n'), env: Object.entries(config.env || {}).map(([key, value]) => key + '=' + value).join('\n'),
+      cwd: config.cwd || '', url: config.url || '', transport: (config.type || '').toLowerCase() === 'sse' ? 'sse' : config.type ? 'http' : '',
+      headers: Object.entries(config.headers || {}).map(([key, value]) => key + ': ' + value).join('\n'), json: '',
+    },
+    fields: [
+      !oldName && { key: 'tab', label: L('Modo'), type: 'segment', options: [['form', L('Formulário')], ['json', L('Colar JSON')]] },
+      { key: 'name', label: L('Nome'), when: inForm, attrs: { placeholder: L('ex.: navegador') } },
+      { key: 'kind', label: L('Tipo'), type: 'segment', when: inForm, options: [['local', L('Local (comando)')], ['remote', L('Remoto (URL)')]] },
+      { key: 'command', label: L('Comando'), class: 'mono', when: local, attrs: { placeholder: L('npx, uvx, python, node, caminho\\do\\programa.exe') } },
+      { key: 'args', label: L('Argumentos'), type: 'textarea', class: 'mono', when: local, attrs: { rows: 4, placeholder: L('Um argumento por linha\n-y\n@pacote/servidor-mcp') } },
+      { key: 'env', label: L('Variáveis de ambiente'), type: 'textarea', class: 'mono', when: local, attrs: { rows: 3, placeholder: L('CHAVE=valor (uma por linha)'), autocomplete: 'off' } },
+      { key: 'cwd', label: L('Pasta de execução'), class: 'mono', when: local, attrs: { placeholder: L('Opcional') } },
+      { key: 'url', label: 'URL', class: 'mono', when: remote, attrs: { placeholder: L('https://exemplo.com/mcp') } },
+      { key: 'transport', label: L('Transporte'), type: 'select', when: remote, options: [['', L('Automático (HTTP, depois SSE)')], ['http', L('Streamable HTTP')], ['sse', L('SSE (antigo)')]] },
+      { key: 'headers', label: L('Cabeçalhos'), type: 'textarea', class: 'mono', when: remote, attrs: { rows: 3, placeholder: L('Authorization: Bearer seu-token'), autocomplete: 'off' } },
+      { key: 'json-note', label: L('Cole a configuração de outro app (Claude Desktop, Cherry Studio, Cursor...). Aceita o bloco "mcpServers" inteiro ou só um servidor.'), type: 'note', when: (values) => values.tab === 'json' },
+      { key: 'json', label: 'JSON', type: 'textarea', class: 'mono', when: (values) => values.tab === 'json',
+        attrs: { rows: 14, spellcheck: false, placeholder: '{\n  "mcpServers": {\n    "meu-servidor": {\n      "command": "npx",\n      "args": ["-y", "pacote"]\n    }\n  }\n}' } },
+    ].filter(Boolean),
+    async save(values) {
+      if (values.tab === 'json') {
+        const result = await api('/api/mcp/import', { text: values.json });
+        S.sel.mcp = [...new Set([...S.sel.mcp, ...result.added])];
+        saveSel();
+        toast(L('Adicionado: {0}', result.added.join(', ')));
+      } else {
+        const name = values.name.trim();
+        if (!name) throw new Error(L('Dê um nome ao servidor.'));
+        let next;
+        if (values.kind === 'local') {
+          if (!values.command.trim()) throw new Error(L('Informe o comando.'));
+          next = { command: values.command.trim(), args: values.args.split(/\r?\n/).map((argument) => argument.trim()).filter(Boolean) };
+          const env = linesToObj(values.env, /^([^=]+)=(.*)$/);
+          if (Object.keys(env).length) next.env = env;
+          if (values.cwd.trim()) next.cwd = values.cwd.trim();
+        } else {
+          if (!values.url.trim()) throw new Error(L('Informe a URL.'));
+          next = { url: values.url.trim() };
+          if (values.transport) next.type = values.transport;
+          const headers = linesToObj(values.headers, /^([^:]+):(.*)$/);
+          if (Object.keys(headers).length) next.headers = headers;
+        }
+        if (config.disabled) next.disabled = true;
+        if (config.disabledTools?.length) next.disabledTools = config.disabledTools;
+        toast(L('Conectando a ') + name + '...');
+        const result = await api('/api/mcp/upsert', { name, oldName, config: next });
+        S.mcp = result.servers;
+        const connector = result.servers.find((entry) => entry.name === name);
+        if (connector?.status === 'connected') {
+          S.sel.mcp = [...new Set([...S.sel.mcp.filter((entry) => entry !== oldName), name])];
+          saveSel();
+          toast(L('{0}: {1} ferramentas disponíveis', name, connector.tools.length));
+        } else if (connector?.status === 'error') toast(name + ': ' + connector.error, 'err');
+      }
+      loadMcp();
+      return true;
+    },
   });
-  sync();
 }
 
 async function editMcpJson() {
-  const { text } = await api('/api/mcp/config');
-  const ta = h('textarea.textarea.mono', { value: text, rows: 22 });
-  ta.style.minHeight = '420px';
-  const m = modal({
-    title: 'mcp.json', wide: true,
-    body: [h('p.muted', { style: { marginTop: 0, fontSize: '13.5px' } }, L('Mesmo formato do Claude Desktop. Use "disabled": true para desligar um servidor sem apagar.')), ta],
-    foot: [h('button.btn', { onclick: () => m.close() }, L('Cancelar')), h('button.btn.primary', { onclick: async () => {
-      try { await api('/api/mcp/config', { text: ta.value }); m.close(); toast(L('Configuração salva')); loadMcp(); } catch (e) { toast(e.message, 'err'); }
-    } }, L('Salvar e reconectar'))],
-  });
+  try {
+    const { text } = await api('/api/mcp/config');
+    formDialog({
+      title: 'mcp.json', wide: true, submit: L('Salvar e reconectar'),
+      description: L('Mesmo formato do Claude Desktop. Use "disabled": true para desligar um servidor sem apagar.'),
+      values: { text }, fields: [{ key: 'text', label: 'JSON', type: 'textarea', class: 'mono', attrs: { rows: 22, spellcheck: false } }],
+      async save(values) {
+        await api('/api/mcp/config', { text: values.text });
+        toast(L('Configuração salva'));
+        loadMcp();
+        return true;
+      },
+    });
+  } catch (error) { toast(error.message, 'err'); }
 }
 
 function setupMcpPage() {

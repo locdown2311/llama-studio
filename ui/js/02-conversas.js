@@ -425,193 +425,65 @@ function tagMenu(c, x, y) {
 }
 
 async function editTag(t) {
-  const name = h("input.input", {
-    value: t?.name || "",
-    placeholder: L("Ex.: Trabalho, Instagram, Engenharia reversa"),
-  });
-
-  let color = t?.color || TAG_COLORS[S.tags.length % TAG_COLORS.length];
-
-  const sw = h(
-    "div.tag-swatches",
-    null,
-    TAG_COLORS.map((col) =>
-      h("button", {
-        type: "button",
-        class: col === color ? "on" : "",
-        style: { background: col },
-        "aria-label": col,
-        onclick: (e) => {
-          color = col;
-          $$("button", sw).forEach((b) =>
-            b.classList.toggle("on", b === e.currentTarget)
-          );
-        },
-      })
-    )
-  );
-
   return new Promise((resolve) => {
-    let m;
-
-    const save = () => {
-      const n = name.value.trim();
-
-      if (!n) {
-        toast(L("Dê um nome à etiqueta."), "err");
-        return;
-      }
-
-      let out = t;
-
-      if (t) Object.assign(t, { name: n, color });
-      else {
-        out = { id: uid(), name: n, color };
-        S.tags.push(out);
-      }
-
-      saveTags();
-      renderConvList();
-      m.close();
-      resolve(out);
-    };
-
-    name.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") save();
-    });
-
-    m = modal({
-      title: t ? L("Editar etiqueta") : L("Nova etiqueta"),
-      body: [
-        h("div.field", null, h("label", null, L("Nome")), name),
-        h("div.field", null, h("label", null, L("Cor")), sw),
+    let accepted = false;
+    formDialog({
+      title: t ? L('Editar etiqueta') : L('Nova etiqueta'), submit: t ? L('Salvar') : L('Criar'),
+      values: { name: t?.name || '', color: t?.color || TAG_COLORS[S.tags.length % TAG_COLORS.length] },
+      fields: [
+        { key: 'name', label: L('Nome'), attrs: { placeholder: L('Ex.: Trabalho, Instagram, Engenharia reversa') } },
+        { key: 'color', label: L('Cor'), type: 'colors', options: TAG_COLORS },
       ],
-
-      foot: [
-        h(
-          "button.btn",
-          {
-            onclick: () => {
-              m.close();
-              resolve(null);
-            },
-          },
-          L("Cancelar")
-        ),
-        h(
-          "button.btn.primary",
-          { onclick: save },
-          t ? L("Salvar") : L("Criar")
-        ),
-      ],
+      onClose: () => { if (!accepted) resolve(null); },
+      save(draft, close) {
+        const name = draft.name.trim();
+        if (!name) throw new Error(L('Dê um nome à etiqueta.'));
+        const values = { name, color: draft.color };
+        const out = t ? Object.assign(t, values) : { id: uid(), ...values };
+        if (!t) S.tags.push(out);
+        saveTags();
+        renderConvList();
+        accepted = true;
+        close();
+        resolve(out);
+        return true;
+      },
     });
-
-    setTimeout(() => name.focus(), 30);
   });
 }
 
 function manageTags() {
-  const list = h("div.tag-list");
-
+  const state = window.StudioChat.settingsItem({ items: [] });
   const draw = () => {
-    list.innerHTML = "";
-
-    if (!S.tags.length)
-      list.append(h("p.muted", null, L("Nenhuma etiqueta ainda.")));
-
-    for (const t of S.tags) {
-      const n = S.convs.filter((c) => c.tags?.includes(t.id)).length;
-
-      list.append(
-        h(
-          "div.tag-row",
-          null,
-          h("i.fm-dot", { style: { background: t.color } }),
-          h("span", null, t.name),
-          h(
-            "small.muted",
-            null,
-            `${n} ${n === 1 ? L("conversa") : L("conversas")}`
-          ),
-
-          h("button.icon-btn.sm", {
-            title: L("Editar"),
-            "aria-label": L("Editar"),
-            html: svg("edit"),
-            onclick: async () => {
-              await editTag(t);
-              draw();
-            },
-          }),
-
-          h("button.icon-btn.sm", {
-            title: L("Apagar"),
-            "aria-label": L("Apagar"),
-            html: svg("trash"),
-            onclick: async () => {
-              if (
-                !(await confirmBox(
-                  L(
-                    'Apagar a etiqueta "{0}"? As conversas continuam, só perdem a etiqueta.',
-                    t.name
-                  ),
-                  L("Apagar"),
-                  true
-                ))
-              )
-                return;
-
-              S.tags = S.tags.filter((x) => x.id !== t.id);
-
-              for (const c of S.convs)
-                if (c.tags?.includes(t.id))
-                  c.tags = c.tags.filter((x) => x !== t.id);
-
-              if (S.tagFilter === t.id) {
-                S.tagFilter = null;
-                store.set("tagFilter", null);
-              }
-
-              saveTags();
-              saveConvs();
-              renderConvList();
-              draw();
-            },
-          })
-        )
-      );
-    }
-  };
-
-  draw();
-
-  const m = modal({
-    title: L("Etiquetas"),
-    body: [
-      h(
-        "p.muted",
-        { style: { marginTop: 0 } },
-        L(
-          "Etiquetas de cor organizam as conversas. Clique com o botão direito numa conversa para marcar."
-        )
-      ),
-      list,
-    ],
-
-    foot: [
-      h(
-        "button.btn",
-        {
-          onclick: async () => {
-            await editTag(null);
+    state.items = S.tags.map((tag) => {
+      const n = S.convs.filter((conv) => conv.tags?.includes(tag.id)).length;
+      return {
+        id: tag.id, title: tag.name, color: tag.color,
+        description: n + ' ' + (n === 1 ? L('conversa') : L('conversas')),
+        actions: [
+          { label: L('Editar'), icon: svg('edit'), run: async () => { await editTag(tag); draw(); } },
+          { label: L('Apagar'), icon: svg('trash'), async run() {
+            if (!await confirmBox(L('Apagar a etiqueta "{0}"? As conversas continuam, só perdem a etiqueta.', tag.name), L('Apagar'), true)) return;
+            S.tags = S.tags.filter((entry) => entry.id !== tag.id);
+            for (const conv of S.convs) if (conv.tags?.includes(tag.id)) conv.tags = conv.tags.filter((id) => id !== tag.id);
+            if (S.tagFilter === tag.id) { S.tagFilter = null; store.set('tagFilter', null); }
+            saveTags();
+            saveConvs();
+            renderConvList();
             draw();
-          },
-        },
-        ic("plus"),
-        L("Nova etiqueta")
-      ),
-      h("button.btn.primary", { onclick: () => m.close() }, L("Fechar")),
-    ],
+          } },
+        ],
+      };
+    });
+  };
+  draw();
+  modal({
+    title: L('Etiquetas'), editor: {
+      type: 'list', state, listClass: 'tag-list', rowClass: 'tag-row',
+      description: L('Etiquetas de cor organizam as conversas. Clique com o botão direito numa conversa para marcar.'),
+      empty: L('Nenhuma etiqueta ainda.'), closeLabel: L('Fechar'), createLabel: L('Nova etiqueta'), createIcon: svg('plus'),
+      async create() { await editTag(null); draw(); },
+    },
   });
 }
 

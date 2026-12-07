@@ -278,34 +278,28 @@ function goalItems(f) {
 /** A janela para começar uma meta (o mesmo que /meta com os argumentos, sem decorar a sintaxe). */
 function goalDialog() {
   const conv0 = cur();
-  const goal = h('textarea.textarea', { rows: 4, placeholder: L('Ex.: Deixar o site responsivo no celular e sem erros no console') });
-  const check = h('input.input', { placeholder: L('Ex.: npm test   (opcional)'), autocomplete: 'off', spellcheck: false });
-  const rounds = h('input.input', { type: 'number', min: 0, max: 1000, value: S.settings.goalMax ?? GOAL_MAX, style: { maxWidth: '110px' } });
-  const here = h('input', { type: 'checkbox' });
-  let m;
-  const go = async () => {
-    const text = goal.value.trim();
-    if (!text) { goal.focus(); toast(L('Escreva o objetivo.'), 'err'); return; }
-    const conv = cur() || newConv();
-    if (running(conv) || conv.bg) { toast(L('Espere esta resposta terminar para começar uma meta.'), 'err'); return; }
-    m.close();
-    const item = goalStart(conv, { text, check: check.value.trim(), here: here.checked, max: goalClamp(rounds.value === '' ? GOAL_MAX : Number(rounds.value)) });
-    await submit(conv, item);
-  };
-  goal.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); go(); } });
-  m = modal({
-    title: L('Nova meta'),
-    body: h('div.form', null,
-      h('p.muted.small', { style: { margin: '0 0 4px' } }, L('O agente trabalha sozinho, em rodadas: monta um plano, faz, confere e continua até alcançar o objetivo. Roda em segundo plano (dá para fechar o app) e avisa quando terminar.')),
-      h('div.field', null, h('label', null, L('Objetivo')), goal, h('small', null, L('Quanto mais concreto, melhor: diga como saber que está pronto.'))),
-      h('div.field', null, h('label', null, L('Comando de conferência')), check, h('small', null, L('Opcional. Roda no fim de cada rodada na pasta da conversa; a meta só termina quando ele passar (código 0). Ex.: npm test, cargo build, pytest.'))),
-      h('div.row', null,
-        h('div.field', null, h('label', null, L('Máximo de rodadas')), rounds, h('small', null, L('0 = sem limite'))),
-        h('label.kb-on', { style: { alignSelf: 'flex-end', paddingBottom: '8px' } }, here, h('span', null, L('Rodar nesta tela (em vez de segundo plano)')))),
-      conv0 && !running(conv0) && conv0.messages.length ? h('small.muted', null, L('Começa nesta conversa, com o que ela já tem.')) : null),
-    foot: [h('button.btn', { onclick: () => m.close() }, L('Cancelar')), h('button.btn.primary', { onclick: go }, ic('play'), L('Começar'))],
+  formDialog({
+    title: L('Nova meta'), submit: L('Começar'), icon: svg('play'), submitShortcut: true,
+    description: L('O agente trabalha sozinho, em rodadas: monta um plano, faz, confere e continua até alcançar o objetivo. Roda em segundo plano (dá para fechar o app) e avisa quando terminar.'),
+    hint: conv0 && !running(conv0) && conv0.messages.length ? L('Começa nesta conversa, com o que ela já tem.') : '',
+    values: { goal: '', check: '', rounds: S.settings.goalMax ?? GOAL_MAX, here: false },
+    fields: [
+      { key: 'goal', label: L('Objetivo'), type: 'textarea', attrs: { rows: 4, placeholder: L('Ex.: Deixar o site responsivo no celular e sem erros no console') }, hint: L('Quanto mais concreto, melhor: diga como saber que está pronto.') },
+      { key: 'check', label: L('Comando de conferência'), attrs: { placeholder: L('Ex.: npm test   (opcional)'), autocomplete: 'off', spellcheck: false }, hint: L('Opcional. Roda no fim de cada rodada na pasta da conversa; a meta só termina quando ele passar (código 0). Ex.: npm test, cargo build, pytest.') },
+      { key: 'rounds', label: L('Máximo de rodadas'), type: 'number', attrs: { min: 0, max: 1000 }, hint: L('0 = sem limite') },
+      { key: 'here', label: L('Rodar nesta tela (em vez de segundo plano)'), type: 'checkbox' },
+    ],
+    async save(values, close) {
+      const text = values.goal.trim();
+      if (!text) throw new Error(L('Escreva o objetivo.'));
+      const conv = cur() || newConv();
+      if (running(conv) || conv.bg) throw new Error(L('Espere esta resposta terminar para começar uma meta.'));
+      close();
+      const item = goalStart(conv, { text, check: values.check.trim(), here: values.here, max: goalClamp(values.rounds === '' ? GOAL_MAX : Number(values.rounds)) });
+      await submit(conv, item);
+      return true;
+    },
   });
-  setTimeout(() => goal.focus(), 50);
 }
 
 /** A faixa da meta, acima da caixa de mensagem. */

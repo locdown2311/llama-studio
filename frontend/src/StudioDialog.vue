@@ -4,11 +4,12 @@ import PersonaEditor from './PersonaEditor.vue';
 import CaptionEditor from './CaptionEditor.vue';
 import PostEditor from './PostEditor.vue';
 import ScheduleEditor from './ScheduleEditor.vue';
-import WorkflowEditor from './WorkflowEditor.vue';
 import SandboxPackages from './SandboxPackages.vue';
+import DialogForm from './DialogForm.vue';
+import DialogList from './DialogList.vue';
 
 defineProps({ model: { type: Object, required: true }, state: { type: Object, required: true } });
-const editors = { persona: PersonaEditor, captions: CaptionEditor, post: PostEditor, schedule: ScheduleEditor, workflow: WorkflowEditor, packages: SandboxPackages };
+const editors = { persona: PersonaEditor, captions: CaptionEditor, post: PostEditor, schedule: ScheduleEditor, packages: SandboxPackages, form: DialogForm, list: DialogList };
 </script>
 
 <template>

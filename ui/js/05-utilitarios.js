@@ -303,43 +303,52 @@ async function arrPreview(r) {
   foot: [h('button.btn', { onclick: () => m.close() }, L('Fechar')), p.count ? h('button.btn.primary', { onclick: async () => { const x = await api('/api/arrumar/apply', { rule: r }); m.close(); toast(L('{0} arquivo(s) movidos{1}. Dá para desfazer em Últimas execuções.', x.moves.length, x.errors.length ? L(', {0} erro(s)', x.errors.length) : '')); drawArr(); } }, L('Mover {0}', p.count)) : null] });
 }
 function arrEdit(r, rules, saveRules) {
-  const isNew = !r; r = r || { id: uid(), enabled: true, auto: false };
-  const desc = h('textarea.textarea', { rows: 2, placeholder: L('Ex.: capturas de tela da pasta Imagens vão para Capturas, separadas por ano e mês') });
-  const f = {
-    name: h('input.input', { value: r.name || '' }),
-    src: h('input.input.mono', { value: r.src || '' }),
-    patterns: h('input.input.mono', { value: r.patterns || '', placeholder: '*.png;*.jpg' }),
-    contains: h('input.input', { value: r.contains || '', placeholder: 'opcional' }),
-    minAgeDays: h('input.input', { value: r.minAgeDays || '', placeholder: '0', inputmode: 'numeric' }),
-    dest: h('input.input.mono', { value: r.dest || '', placeholder: 'Capturas\\{ano}\\{mesnome}' }),
-  };
-  const auto = h('input', { type: 'checkbox', checked: !!r.auto });
-  const ask = h('button.btn', { type: 'button', onclick: async () => {
-    if (!desc.value.trim()) { toast(L('Descreva a regra.')); return; }
-    ask.disabled = true; ask.textContent = 'Montando...';
-    try {
-      const out = await sideAsk(null, L('Converta o pedido do usuário numa regra para mover arquivos. Responda só JSON: {"name": "nome curto", "src": "pasta de origem (caminho absoluto do Windows)", "patterns": "curingas separados por ;", "contains": "texto no nome ou vazio", "minAgeDays": número, "dest": "destino relativo à origem ou absoluto; pode usar {ano} {mes} {mesnome} {dia} {ext}"}.'),
-        L('Pasta do usuário: {0}\nPastas comuns: Downloads, Documents (Documentos), Pictures (Imagens), Desktop (Área de Trabalho), Videos, Music.\nPedido: {1}', S.info.home, desc.value.trim()), { maxTokens: 160 });
-      const j = JSON.parse(out.match(/\{[\s\S]*\}/)?.[0] || '{}');
-      for (const k of Object.keys(f)) if (j[k] != null && j[k] !== '') f[k].value = j[k];
-    } catch (e) { toast(L('Não consegui montar: ') + e.message, 'err'); }
-    ask.disabled = false; ask.textContent = L('Montar com o modelo');
-  } }, L('Montar com o modelo'));
-  const m = modal({ title: isNew ? L('Nova regra') : L('Editar regra'), wide: true, body: h('div.form', null,
-    h('div.field', null, h('label', null, L('Descreva (opcional)')), desc, h('div', { style: { marginTop: '6px' } }, ask)),
-    h('div.field', null, h('label', null, L('Nome')), f.name),
-    h('div.field', null, h('label', null, L('Pasta de origem')), h('div', { style: { display: 'flex', gap: '8px' } }, f.src, h('button.btn', { type: 'button', onclick: async () => { const p = await pickPath({ title: L('Pasta de origem'), mode: 'dir', start: f.src.value || S.info.home }); if (p) f.src.value = p; } }, L('Procurar')))),
-    h('div.row', null, h('div.field', null, h('label', null, L('Arquivos')), f.patterns), h('div.field', null, h('label', null, L('Nome contém')), f.contains), h('div.field', null, h('label', null, L('Idade mínima (dias)')), f.minAgeDays)),
-    h('div.field', null, h('label', null, L('Destino')), f.dest, h('small', null, L('Relativo à origem ou caminho completo. {ano}, {mes}, {mesnome}, {dia} e {ext} vêm da data e do tipo do arquivo. Só a própria pasta é lida (sem subpastas).'))),
-    h('label.tcard', null, h('span.tc-main', null, h('span.tc-title', null, L('Automática')), h('span.tc-desc', null, L('Roda sozinha a cada 5 minutos enquanto o studio estiver aberto.'))), h('span.switch', null, auto, h('span')))),
-  foot: [h('button.btn', { onclick: () => m.close() }, L('Cancelar')), h('button.btn.primary', { onclick: async () => {
-    for (const k of Object.keys(f)) r[k] = k === 'minAgeDays' ? Number(f[k].value) || 0 : f[k].value.trim();
-    r.auto = auto.checked;
-    if (!r.src || !r.dest) { toast(L('Preencha a origem e o destino.'), 'err'); return; }
-    if (!r.name) r.name = basename(r.src) + ' → ' + r.dest;
-    if (isNew) rules.push(r);
-    if (await saveRules()) { m.close(); arrPreview(r); } else if (isNew) rules.pop();
-  } }, L('Salvar e ver prévia'))] });
+  const isNew = !r;
+  r ||= { id: uid(), enabled: true, auto: false };
+  const formKeys = ['name', 'src', 'patterns', 'contains', 'minAgeDays', 'dest'];
+  formDialog({
+    title: isNew ? L('Nova regra') : L('Editar regra'), wide: true, submit: L('Salvar e ver prévia'),
+    values: { description: '', ...Object.fromEntries(formKeys.map((key) => [key, String(r[key] || '')])), auto: !!r.auto },
+    fields: [
+      { key: 'description', label: L('Descreva (opcional)'), type: 'textarea', attrs: { rows: 2, placeholder: L('Ex.: capturas de tela da pasta Imagens vão para Capturas, separadas por ano e mês') },
+        action: { label: L('Montar com o modelo'), loading: L('Montando...'), async run(draft) {
+          if (!draft.description.trim()) { toast(L('Descreva a regra.')); return; }
+          try {
+            const response = await sideAsk(null, L('Converta o pedido do usuário numa regra para mover arquivos. Responda só JSON: {"name": "nome curto", "src": "pasta de origem (caminho absoluto do Windows)", "patterns": "curingas separados por ;", "contains": "texto no nome ou vazio", "minAgeDays": número, "dest": "destino relativo à origem ou absoluto; pode usar {ano} {mes} {mesnome} {dia} {ext}"}.'), L('Pasta do usuário: {0}\nPastas comuns: Downloads, Documents (Documentos), Pictures (Imagens), Desktop (Área de Trabalho), Videos, Music.\nPedido: {1}', S.info.home, draft.description.trim()), { maxTokens: 160 });
+            const values = JSON.parse(response.match(/\{[\s\S]*\}/)?.[0] || '{}');
+            for (const key of formKeys) if (values[key] != null && values[key] !== '') draft[key] = String(values[key]);
+          } catch (error) { toast(L('Não consegui montar: ') + error.message, 'err'); }
+        } } },
+      { key: 'name', label: L('Nome') },
+      { key: 'src', label: L('Pasta de origem'), class: 'mono', action: { label: L('Procurar'), async run(draft) {
+        const path = await pickPath({ title: L('Pasta de origem'), mode: 'dir', start: draft.src || S.info.home });
+        if (path) draft.src = path;
+      } } },
+      { key: 'patterns', label: L('Arquivos'), class: 'mono', attrs: { placeholder: '*.png;*.jpg' } },
+      { key: 'contains', label: L('Nome contém'), attrs: { placeholder: L('Opcional') } },
+      { key: 'minAgeDays', label: L('Idade mínima (dias)'), attrs: { placeholder: '0', inputmode: 'numeric' } },
+      { key: 'dest', label: L('Destino'), class: 'mono', attrs: { placeholder: 'Capturas\\{ano}\\{mesnome}' },
+        hint: L('Relativo à origem ou caminho completo. {ano}, {mes}, {mesnome}, {dia} e {ext} vêm da data e do tipo do arquivo. Só a própria pasta é lida (sem subpastas).') },
+      { key: 'auto', label: L('Automática'), type: 'checkbox', hint: L('Roda sozinha a cada 5 minutos enquanto o studio estiver aberto.') },
+    ],
+    async save(draft, close) {
+      const values = Object.fromEntries(formKeys.map((key) => [key, key === 'minAgeDays' ? Number(draft[key]) || 0 : draft[key].trim()]));
+      if (!values.src || !values.dest) throw new Error(L('Preencha a origem e o destino.'));
+      if (!values.name) values.name = basename(values.src) + ' → ' + values.dest;
+      const savedRule = { ...r, ...values, auto: draft.auto };
+      const index = rules.indexOf(r);
+      if (isNew) rules.push(savedRule);
+      else rules[index] = savedRule;
+      if (!await saveRules()) {
+        if (isNew) rules.pop();
+        else rules[index] = r;
+        return false;
+      }
+      close();
+      arrPreview(savedRule);
+      return true;
+    },
+  });
 }
 
 /* ------------------------------------------------------------ calendário de conteúdo */

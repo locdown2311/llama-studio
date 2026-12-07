@@ -74,11 +74,17 @@
 - [x] Cadastro, configuração, teste, rotação de chaves e distribuição das funções pelas APIs externas em Vue.
 - [x] Controle de concorrência e ordem da equipe de exploradores, com formulários adaptados ao celular.
 
-## Lote de Configurações · 3.3.82
+## Lote integrado no PR #81 · 3.3.82
 
 - [x] Recursos automáticos, economia de tokens, avisos recentes e Imagens com IA em Vue.
 - [x] Diálogo de gerenciamento de pacotes do Isolamento, com busca e progresso reativos.
 - [x] Configurações renderizadas a partir dos modelos Vue, com busca pelos dados dos campos.
+
+## Lote de diálogos · 3.3.83
+
+- [x] Gerenciadores e editores de etiquetas e prompts, incluindo preenchimento de variáveis por teclado.
+- [x] Formulários de nova meta, conectores MCP e regras de pastas em Vue, com rascunhos preservados ao trocar o tipo de conector.
+- [x] Nome e ações dos conectores em duas linhas em telas estreitas.
 
 ## Pendências das demais telas
 
