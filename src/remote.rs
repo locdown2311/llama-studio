@@ -298,7 +298,12 @@ fn apply_think(o: &mut serde_json::Map<String, Value>, c: &ApiProvider, mode: Op
             }
         }
     } else {
-        o.insert("reasoning_effort".into(), json!(match mode { "on" => effort.filter(|e| matches!(*e, "low" | "medium" | "high")).unwrap_or("high"), "eco" => "low", _ => "none" }));
+        let effort = match mode {
+            "on" => effort.filter(|e| matches!(*e, "low" | "medium" | "high" | "xhigh")).unwrap_or("high"),
+            "eco" => "low",
+            _ => "none",
+        };
+        o.insert("reasoning_effort".into(), json!(effort));
     }
 }
 
@@ -703,6 +708,8 @@ mod t {
         let mut o2 = serde_json::Map::new();
         apply_think(&mut o2, &c2, Some("on"), Some("medium"));
         assert_eq!(o2.get("reasoning_effort"), Some(&json!("medium")));
+        apply_think(&mut o2, &c2, Some("on"), Some("xhigh"));
+        assert_eq!(o2.get("reasoning_effort"), Some(&json!("xhigh")));
         apply_think(&mut o2, &c2, Some("on"), Some("xyz"));
         assert_eq!(o2.get("reasoning_effort"), Some(&json!("high")));
     }

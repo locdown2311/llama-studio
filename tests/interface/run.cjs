@@ -351,10 +351,15 @@ async function run() {
     const sliderBox = await modelLength.boundingBox();
     assert(sliderBox && sliderBox.y >= 0 && sliderBox.x + sliderBox.width <= 320);
     await modelLength.press('ArrowLeft');
-    assert.equal(await homeLength.getAttribute('aria-valuetext'), 'Longo');
+    assert.equal(await homeLength.getAttribute('aria-valuetext'), 'Extra longo');
+    assert.deepEqual(await page.evaluate(() => {
+      const initial = requestExtras({ think: 'on' });
+      const later = requestExtras({ think: 'on', _step: 1 });
+      return [store.get('settings', {}).thinkLen, initial.reasoning_budget_tokens, initial._effort, later.reasoning_budget_tokens];
+    }), ['xhigh', 16384, 'xhigh', 8192]);
     await page.evaluate(() => { closePops(); openSettings('model'); });
     const reasoning = page.getByRole('group', { name: 'Tamanho do raciocínio', exact: true });
-    assert.equal(await reasoning.getByRole('button', { name: 'Longo', exact: true }).getAttribute('aria-pressed'), 'true');
+    assert.equal(await reasoning.getByRole('button', { name: 'Extra longo', exact: true }).getAttribute('aria-pressed'), 'true');
     await reasoning.getByRole('button', { name: 'Curto', exact: true }).tap();
     await page.setViewportSize({ width: 320, height: 740 });
     await page.evaluate(() => setView('chat'));
