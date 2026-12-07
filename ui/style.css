@@ -142,6 +142,8 @@ svg { display: block; flex: none; width: 16px; height: 16px; }
 .side-empty { padding: 10px 12px; color: var(--muted); font-size: 13px; }
 
 .server-status { display: flex; align-items: center; gap: 10px; margin: 8px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); font-size: 13px; }
+.server-status .ss-open { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.server-status .ss-title, .server-status .ss-sub { display: block; }
 .server-status .ss-main { min-width: 0; flex: 1; }
 .server-status .ss-title { font-weight: 500; }
 .server-status .ss-sub { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); }
@@ -908,10 +910,15 @@ body.tree-dragging, body.tree-dragging * { cursor: grabbing !important; user-sel
 .update-notes { max-height: 320px; overflow: auto; padding: 12px 14px; background: var(--code-bg); border-radius: 10px; font-size: 13.5px; }
 
 /* ------------------------------------------------------------ tela de abertura */
-#splash[hidden] { display: none; }
 #splash { position: fixed; inset: 0; z-index: 150; display: grid; place-items: center; padding: 20px;
-  background: radial-gradient(ellipse at 50% 35%, var(--accent-soft), var(--bg) 60%); opacity: 0; transition: opacity .35s; }
-#splash.show { opacity: 1; }
+  background: radial-gradient(ellipse at 50% 35%, var(--accent-soft), var(--bg) 60%); opacity: 1; transition: opacity .35s; }
+#splash.splash-enter-from, #splash.splash-leave-to { opacity: 0; }
+#splash .sp-row { display: flex; }
+#splash .sp-actions { flex-wrap: wrap; }
+@media (prefers-reduced-motion: reduce) {
+  #splash, #splash .sp-bar i, #splash .sp-mark { transition: none; animation: none; }
+  #splash .sp-steps li.now::before { animation: none; }
+}
 .sp-card { width: min(520px, 100%); text-align: center; }
 .sp-mark { width: 64px; height: 64px; margin: 0 auto 16px; border-radius: 18px; background: var(--accent); color: #fff; display: grid; place-items: center;
   font-weight: 700; font-size: 30px; box-shadow: 0 10px 30px color-mix(in srgb, var(--accent) 35%, transparent); animation: sp-breathe 2.4s ease-in-out infinite; }

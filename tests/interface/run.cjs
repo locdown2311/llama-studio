@@ -56,7 +56,13 @@ function testBackend() {
           return {};
         }
         case '/api/remote/models': return { models: ['modelo-vue', 'reserva-vue'] };
-        case '/api/llama': return { state: ready ? 'ready' : 'stopped', config: this.serverConfig, url: 'http://127.0.0.1:1235' };
+        case '/api/llama': return {
+          state: this.modelLoadState || (ready ? 'ready' : 'stopped'),
+          running: this.modelLoadState === 'loading', config: this.serverConfig, url: 'http://127.0.0.1:1235',
+        };
+        case '/api/llama/start':
+          this.modelLoadState = 'loading';
+          return this.response('/api/llama');
         case '/api/llama/config':
           this.serverConfig = { ...this.serverConfig, ...request.config };
           return { state: ready ? 'ready' : 'stopped', config: this.serverConfig, url: 'http://127.0.0.1:' + this.serverConfig.Port };
@@ -342,7 +348,7 @@ async function run() {
 
     const homeLength = page.locator('#home-extras').getByRole('slider', { name: 'Tamanho do raciocínio' });
     const modelLength = page.locator('#pop-model').getByRole('slider', { name: 'Tamanho do raciocínio' });
-    await homeLength.waitFor();
+    await homeLength.waitFor().catch((cause) => { throw new Error(`Slider inicial indisponível: ${errors.join('\n')}`, { cause }); });
     assert.equal(await homeLength.getAttribute('aria-valuetext'), 'Médio');
     await homeLength.press('End');
     await page.setViewportSize({ width: 320, height: 520 });
@@ -2125,11 +2131,34 @@ async function run() {
     await dialog.waitFor({ state: 'hidden' });
     assert(backend.benchCanceled);
 
+    const priorLog = backend.serverLog;
+    const priorConfig = backend.serverConfig;
+    backend.serverLog = ['load_tensors: pesos carregando'];
+    backend.serverConfig = { ...priorConfig, Model: 'modelo.gguf' };
+    backend.modelLoadState = 'loading';
+    await page.evaluate(async () => { await checkHealth(); showSplash(); });
+    const loadingView = page.locator('#splash');
+    await loadingView.getByRole('progressbar', { name: /Carregando os pesos/ }).waitFor();
+    await loadingView.getByText(backend.serverLog[0], { exact: true }).waitFor();
+    backend.modelLoadState = 'stopped';
+    await loadingView.getByRole('status').getByText(/parou durante a carga/).waitFor();
+    await loadingView.getByRole('button', { name: 'Tentar novamente' }).tap();
+    await loadingView.getByRole('progressbar').waitFor();
+    assert.equal(backend.modelLoadState, 'loading');
+    backend.modelLoadState = 'ready';
+    await loadingView.waitFor({ state: 'detached' });
+    backend.serverConfig = priorConfig;
+    backend.serverLog = priorLog;
+    delete backend.modelLoadState;
+
     await page.evaluate(() => {
       S.info.native = true;
       S.update = { latest: 'teste-novo', exe: 'teste', ui: 'teste', url: 'https://github.com/', notes: '## Novidades de teste', exeUpdate: true, uiUpdate: true };
-      openUpdate();
+      drawUpdateBadge();
+      toggleSide(true);
     });
+    await page.locator('#server-status .ss-title').getByText('llama-server pronto').waitFor();
+    await page.getByRole('button', { name: /Versão teste-novo disponível/ }).tap();
     await dialog.getByRole('heading', { name: 'Novidades de teste' }).waitFor();
     await dialog.getByRole('button', { name: 'Atualizar e reiniciar' }).tap();
     await dialog.getByRole('status').getByText(/^A versão nova está abrindo/).waitFor();
@@ -2407,14 +2436,39 @@ async function run() {
     await processOutput.getByRole('button', { name: 'Fechar', exact: true }).last().tap();
     console.log('Diálogos Vue a 320 px: anexos, prévia isolada, artefatos, modelo de robô, ramificação e saída de processo: ok.');
 
+    await page.evaluate(() => {
+      setView('chat');
+      const conversation = newConv();
+      conversation.messages.push(...Array.from({ length: 12 }, (_, i) => [
+        { role: 'user', content: 'Pergunta de teste ' + i },
+        { role: 'assistant', content: ('Parágrafo de teste da conversa ' + i + '. ').repeat(40) },
+      ]).flat());
+      renderChat();
+      setEditorText('Rascunho preservado ao trocar o idioma');
+      window.editorBeforeLocale = editor();
+    });
+    await page.waitForFunction(() => $('#messages').scrollHeight - $('#messages').clientHeight > 240);
+    const transcriptBeforeLocale = await page.evaluate(() => {
+      const messages = $('#messages');
+      followBottom = false;
+      messages.scrollTop = 240;
+      return messages.scrollTop;
+    });
+    assert(transcriptBeforeLocale > 0);
     await page.evaluate(() => openSettings('look'));
     await page.getByRole('button', { name: 'English', exact: true }).tap();
     await page.waitForFunction(() => document.documentElement.lang === 'en' && window.StudioChat && typeof S !== 'undefined');
+    await page.evaluate(() => languageSave);
     assert.equal(backend.lang, 'en');
     assert.equal(await page.locator('#view-settings .settings-page > .page-head h1').textContent(), 'Settings');
     assert.equal(await page.evaluate(() => L('Mostrando {0} de {1}. Refine a busca.', 200, 225)), 'Showing 200 of 225. Refine your search.');
     assert.equal(await page.evaluate(() => L('constructor')), 'constructor');
     assert.equal(await page.evaluate(() => PAR_TOOLS[2].function.description), 'Search the web.');
+    await page.evaluate(() => setView('chat'));
+    await page.getByRole('textbox', { name: 'Message', exact: true }).waitFor();
+    assert.equal(await page.locator('#input').innerText(), 'Rascunho preservado ao trocar o idioma');
+    assert(await page.evaluate(() => window.editorBeforeLocale === editor()));
+    assert(Math.abs(await page.locator('#messages').evaluate((element) => element.scrollTop) - transcriptBeforeLocale) <= 2);
     assert.deepEqual(await page.evaluate(() => {
       const message = { name: 'team_message' };
       return [coordStepCounts([message]), coordStepCounts([message, message])];
@@ -2429,6 +2483,7 @@ async function run() {
     await page.evaluate(() => openSettings('look'));
     await page.getByRole('button', { name: '简体中文', exact: true }).tap();
     await page.waitForFunction(() => document.documentElement.lang === 'zh-CN' && window.StudioChat && typeof S !== 'undefined');
+    await page.evaluate(() => languageSave);
     assert.equal(backend.lang, 'zh-CN');
     assert.equal(await page.locator('#view-settings .settings-page > .page-head h1').textContent(), '设置');
     assert.equal(await page.evaluate(() => LOCALE), 'zh-CN');
@@ -2439,6 +2494,7 @@ async function run() {
     await page.evaluate(() => openSettings('look'));
     await page.getByRole('button', { name: 'Português (Brasil)', exact: true }).tap();
     await page.waitForFunction(() => document.documentElement.lang === 'pt-BR' && window.StudioChat && typeof S !== 'undefined');
+    await page.evaluate(() => languageSave);
     assert.equal(backend.lang, 'pt');
     assert.equal(await page.locator('#view-settings .settings-page > .page-head h1').textContent(), 'Configurações');
     assert.equal(await page.evaluate(() => L('Mostrando {0} de {1}. Refine a busca.', 200, 225)), 'Mostrando 200 de 225. Refine a busca.');

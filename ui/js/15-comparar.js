@@ -359,11 +359,14 @@ function showModelStats() {
 /* ============================================================ teste de paralelo das APIs */
 // Mesma tarefa para cada API pronta, com 5 partes independentes (3 leituras, 1 busca no projeto, 1 na web).
 // Só a primeira resposta conta: quantas dessas partes o modelo pediu de uma vez. Nada é executado.
-const PAR_TOOLS = [
-  { type: 'function', function: { name: 'read_file', description: L('Lê um arquivo de texto. Para ler vários de uma vez, passe paths (lista).'), parameters: { type: 'object', properties: { path: { type: 'string' }, paths: { type: 'array', items: { type: 'string' } } } } } },
-  { type: 'function', function: { name: 'search_files', description: L('Procura arquivos pelo nome e, opcionalmente, por conteúdo (regex).'), parameters: { type: 'object', properties: { name: { type: 'string' }, content: { type: 'string' }, path: { type: 'string' } } } } },
-  { type: 'function', function: { name: 'web_search', description: L('Pesquisa na web.'), parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] } } },
-];
+let PAR_TOOLS;
+localizeData(() => {
+  PAR_TOOLS = [
+    { type: 'function', function: { name: 'read_file', description: L('Lê um arquivo de texto. Para ler vários de uma vez, passe paths (lista).'), parameters: { type: 'object', properties: { path: { type: 'string' }, paths: { type: 'array', items: { type: 'string' } } } } } },
+    { type: 'function', function: { name: 'search_files', description: L('Procura arquivos pelo nome e, opcionalmente, por conteúdo (regex).'), parameters: { type: 'object', properties: { name: { type: 'string' }, content: { type: 'string' }, path: { type: 'string' } } } } },
+    { type: 'function', function: { name: 'web_search', description: L('Pesquisa na web.'), parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] } } },
+  ];
+});
 const PAR_SYSTEM = () => L('Você é um assistente de programação com ferramentas. Chamadas em paralelo: o que não depende de outro resultado vai todo na mesma resposta (ler vários arquivos — ou read_file com paths —, várias buscas); o studio executa juntos. O que depende do resultado anterior fica para o passo seguinte.');
 const PAR_TASK = () => L('Quero um resumo do projeto. Leia README.md, package.json e src/main.js, procure "TODO" nos arquivos .js e pesquise na web qual é a versão LTS mais recente do Node.js.');
 

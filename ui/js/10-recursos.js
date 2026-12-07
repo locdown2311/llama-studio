@@ -255,7 +255,7 @@ async function importSkillPath(p) {
 function setupSkillsPage() {
   if (skillsPage) return;
   skillsPage = window.StudioChat.mountSkillsPage($('#skills-page'), {
-    labels: {
+    labels: liveLabels(() => ({
       title: L('Habilidades'), lead: L('Instruções que o modelo segue quando você as ativa. Cada habilidade é uma pasta com um SKILL.md.'),
       open: L('Abrir pasta'), create: L('Nova skill'), import: L('Importar habilidades'),
       drop: L('Arraste um .zip, um .skill, um SKILL.md ou uma pasta para cá.'), choose: L('Escolher no computador'),
@@ -264,7 +264,7 @@ function setupSkillsPage() {
       activateItem: (name) => L('Ativar {0} no chat', name), noDescription: L('Sem descrição.'), edit: L('Editar'), remove: L('Remover'),
       dirs: L('Outras pastas de habilidades'), dirsHelp: L('Use habilidades que já estão em outro lugar, como ~/.claude/skills, sem copiá-las.'),
       addDir: L('Adicionar pasta'),
-    },
+    })),
     icons: { external: svg('external'), add: svg('plus'), download: svg('download'), skill: svg('sparkles'),
       edit: svg('edit'), remove: svg('trash'), close: svg('x'), folder: svg('folder') },
     actions: {
@@ -325,7 +325,9 @@ async function dropSkills(dataTransfer) {
 }
 
 /* ============================================================ MCP */
-const PRESETS = [
+let PRESETS;
+localizeData(() => {
+  PRESETS = [
   { name: 'arquivos', title: L('Sistema de arquivos'), desc: L('Lê e escreve arquivos numa pasta permitida.'), tag: 'npx', icon: 'folder',
     config: { command: 'npx', args: ['-y', '@modelcontextprotocol/server-filesystem', '{pasta}'] }, ask: [{ key: '{pasta}', label: L('Pasta permitida'), kind: 'dir' }] },
   { name: 'navegador', title: L('Navegador (Playwright)'), desc: L('Abre páginas, clica, preenche e lê sites.'), tag: 'npx', icon: 'globe',
@@ -347,6 +349,7 @@ const PRESETS = [
   { name: 'github', title: L('GitHub'), desc: L('Issues, PRs e código. Pede um token pessoal.'), tag: 'remoto', icon: 'git',
     config: { url: 'https://api.githubcopilot.com/mcp/', type: 'http', headers: { Authorization: L('Bearer {token}') } }, ask: [{ key: '{token}', label: L('Token pessoal do GitHub'), kind: 'secret' }] },
 ];
+});
 
 function statusInfo(st) {
   return {
@@ -577,7 +580,7 @@ async function editMcpJson() {
 function setupMcpPage() {
   if (connectorsPage) return;
   connectorsPage = window.StudioChat.mountConnectorsPage($('#connectors-page'), {
-    labels: {
+    labels: liveLabels(() => ({
       title: L('Conectores'), lead: L('Servidores MCP que dão ferramentas extras ao modelo: navegador, documentação, Git e o que mais você instalar.'),
       json: L('Editar JSON'), reconnectAll: L('Reconectar todos'), add: L('Adicionar conector'),
       quick: L('Adicionar rapidamente'), yours: L('Seus conectores'), empty: L('Nenhum conector ainda. Escolha um da lista acima ou adicione o seu.'),
@@ -591,7 +594,7 @@ function setupMcpPage() {
         showTitle: L('Mostra ao modelo todas as ferramentas da lista (respeita o filtro)'),
         hideTitle: L('Esconde do modelo todas as ferramentas da lista (respeita o filtro)'),
       },
-    },
+    })),
     icons: { json: svg('braces'), refresh: svg('refresh'), add: svg('plus'), cpu: svg('cpu'), chevron: svg('chev'), search: svg('search') },
     presets: PRESETS.map((preset) => ({ ...preset, icon: svg(preset.icon), choose: () => usePreset(preset) })), loadModes: MCP_LOAD,
     actions: {

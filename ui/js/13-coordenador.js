@@ -645,14 +645,17 @@ function coordTaskSnapshot(conv, task) {
    Cada trabalhador recebe team_message: manda um recado para outra tarefa (pelo id), para todos ou para o
    coordenador. O recado entra no próximo passo de quem recebe (se ainda estiver trabalhando) e fica no painel;
    os do coordenador vão junto com os relatórios. */
-const COORD_MAIL_TOOL = {
-  type: 'function',
-  function: {
-    name: 'team_message',
-    description: L('Manda um recado curto para outro membro da equipe: o id de outra tarefa (quem está fazendo ela recebe no próximo passo), "todos" ou "coordenador". Use para avisar algo que afeta o trabalho do outro (uma interface que você criou ou mudou, um arquivo que ele vai precisar, um problema que achou). Não use para conversa à toa.'),
-    parameters: { type: 'object', properties: { to: { type: 'string', description: L('id da tarefa, "todos" ou "coordenador"') }, text: { type: 'string' } }, required: ['to', 'text'] },
-  },
-};
+let COORD_MAIL_TOOL;
+localizeData(() => {
+  COORD_MAIL_TOOL = {
+    type: 'function',
+    function: {
+      name: 'team_message',
+      description: L('Manda um recado curto para outro membro da equipe: o id de outra tarefa (quem está fazendo ela recebe no próximo passo), "todos" ou "coordenador". Use para avisar algo que afeta o trabalho do outro (uma interface que você criou ou mudou, um arquivo que ele vai precisar, um problema que achou). Não use para conversa à toa.'),
+      parameters: { type: 'object', properties: { to: { type: 'string', description: L('id da tarefa, "todos" ou "coordenador"') }, text: { type: 'string' } }, required: ['to', 'text'] },
+    },
+  };
+});
 
 function coordMail(conv, from, to, text) {
   const co = conv.coord;

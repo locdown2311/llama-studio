@@ -6,7 +6,10 @@ const VID = { data: null, sel: store.get('vidSel', null), comps: {}, compErr: {}
 const VIDEO_SKILL = 'remotion-best-practices';
 // método de edição por situação (receitas), gravado pelo studio na pasta de skills
 const EDITOR_SKILL = 'editor-de-video';
-const VIDEO_NOTE = L('Este projeto é um vídeo do Remotion (React). Para editar gravações que estão em public/ (cortes, tirar pausas, recorte vertical, react com facecam em cima, legendas, transições, zoom, música), use video_edit com uma lista de edição: o studio monta com um modelo pronto, sem você escrever React. Antes de escolher os tempos, veja o vídeo com video_look, a fala com video_find (gere a legenda com video_captions) e os momentos barulhentos (tiros, gritos, risadas) com video_peaks. Miniaturas: video_thumbnail. Para animações criadas do zero, use video_scenes: você escreve o roteiro e a equipe escreve as cenas em paralelo. Depois de mudar código à mão, confira com video_check. A prévia do Remotion Studio atualiza sozinha.');
+let VIDEO_NOTE;
+localizeData(() => {
+  VIDEO_NOTE = L('Este projeto é um vídeo do Remotion (React). Para editar gravações que estão em public/ (cortes, tirar pausas, recorte vertical, react com facecam em cima, legendas, transições, zoom, música), use video_edit com uma lista de edição: o studio monta com um modelo pronto, sem você escrever React. Antes de escolher os tempos, veja o vídeo com video_look, a fala com video_find (gere a legenda com video_captions) e os momentos barulhentos (tiros, gritos, risadas) com video_peaks. Miniaturas: video_thumbnail. Para animações criadas do zero, use video_scenes: você escreve o roteiro e a equipe escreve as cenas em paralelo. Depois de mudar código à mão, confira com video_check. A prévia do Remotion Studio atualiza sozinha.');
+});
 
 function videosOn() { return S.settings.videos === true; }
 function applyVideosNav() {
@@ -44,7 +47,7 @@ async function renderVideos() {
   const host = $('#vid-body');
   if (!host) return;
   videosPage ||= window.StudioChat.mountVideosPage(host, {
-    labels: {
+    labels: liveLabels(() => ({
       title: L('Vídeos'), project: L('Projeto de vídeo'), new: L('Novo projeto'), composition: L('Composição'), loading: L('Carregando...'),
       empty: L('Crie um projeto. O studio monta um projeto do Remotion em branco; depois, numa conversa ligada a ele, você pede o vídeo (ou envia gravações para editar) e acompanha na prévia.'),
       noRenders: L('Nenhum vídeo renderizado ainda. Escolha a composição na barra e clique em Renderizar MP4.'),
@@ -62,7 +65,7 @@ async function renderVideos() {
         captionTag: L('legendas'), downloadCaptions: L('Baixar as legendas (.srt)'),
         noMedia: L('Nada em public/ ainda. Adicione gravações, músicas, logos ou fotos que o vídeo deve usar.'),
       },
-    },
+    })),
     icons: { add: svg('plus'), download: svg('download'), film: svg('film'), refresh: svg('refresh'), external: svg('external') },
     actions: { select: selectVideoProject, create: createVideoProject },
   });
@@ -344,7 +347,10 @@ function videoChat(p, text) {
 // sequência, registra a composição "Video" no Root.tsx, confere os tipos e devolve os erros a quem escreveu.
 
 const SCENE_TOOLS_READ = ['list_directory', 'read_file', 'search_files'];
-const WRITE_SCENE = { type: 'function', function: { name: 'write_scene', description: L('Grava o código completo da sua cena (substitui o arquivo inteiro). Chame quando o código estiver pronto.'), parameters: { type: 'object', properties: { code: { type: 'string', description: L('O arquivo .tsx inteiro') } }, required: ['code'] } } };
+let WRITE_SCENE;
+localizeData(() => {
+  WRITE_SCENE = { type: 'function', function: { name: 'write_scene', description: L('Grava o código completo da sua cena (substitui o arquivo inteiro). Chame quando o código estiver pronto.'), parameters: { type: 'object', properties: { code: { type: 'string', description: L('O arquivo .tsx inteiro') } }, required: ['code'] } } };
+});
 let VIDEO_SKILL_TEXT = null;
 
 /** Regras do Remotion para os escritores: a habilidade oficial, se instalada (resumida). */

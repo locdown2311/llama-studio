@@ -248,7 +248,10 @@ async function skillFromConv(c) {
 
 const SKILL_END = 'FIM_DA_HABILIDADE';
 const SKILL_NOTES_END = 'FIM_DAS_NOTAS';
-const SKILL_SECTIONS = [L('Quando usar'), L('Pré-requisitos'), L('Procedimento'), L('Recuperação de falhas'), L('Verificação')];
+let SKILL_SECTIONS;
+localizeData(() => {
+  SKILL_SECTIONS = [L('Quando usar'), L('Pré-requisitos'), L('Procedimento'), L('Recuperação de falhas'), L('Verificação')];
+});
 const autoSkillPending = new Set();
 
 function skillReplyComplete(reply) {

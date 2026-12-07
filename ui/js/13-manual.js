@@ -33,11 +33,14 @@ function manualNote(conv) {
   return clipText(out, 3500);
 }
 
-const PB_SYS = L('Você mantém o MANUAL de um projeto: itens curtos e duráveis que ajudam um agente de IA a trabalhar nele no futuro. ')
-  + L('Seções: rodar (como compilar, testar, executar: comandos exatos), estrutura (onde fica cada coisa: caminhos), armadilhas (o que deu errado e como evitar), preferencias (o que o usuário quer ou não quer), ambiente (ferramentas, APIs, sistema). ')
-  + L('Leia o manual atual e o registro de uma tarefa e proponha no máximo 6 mudanças pequenas: adicionar um fato novo, corrigir um item que se mostrou errado ou apagar um que não vale mais. ')
-  + L('Só fatos verificados no registro e úteis em outras tarefas; nada sobre o andamento desta tarefa, nada óbvio, nada inventado. Prefira corrigir um item a criar outro parecido. Se não houver nada que valha, devolva ops vazio. ')
-  + L('Responda só com JSON: {"ops":[{"op":"add","sec":"rodar","text":"..."},{"op":"edit","id":"a1","text":"..."},{"op":"del","id":"b2"}]}');
+let PB_SYS;
+localizeData(() => {
+  PB_SYS = L('Você mantém o MANUAL de um projeto: itens curtos e duráveis que ajudam um agente de IA a trabalhar nele no futuro. ')
+    + L('Seções: rodar (como compilar, testar, executar: comandos exatos), estrutura (onde fica cada coisa: caminhos), armadilhas (o que deu errado e como evitar), preferencias (o que o usuário quer ou não quer), ambiente (ferramentas, APIs, sistema). ')
+    + L('Leia o manual atual e o registro de uma tarefa e proponha no máximo 6 mudanças pequenas: adicionar um fato novo, corrigir um item que se mostrou errado ou apagar um que não vale mais. ')
+    + L('Só fatos verificados no registro e úteis em outras tarefas; nada sobre o andamento desta tarefa, nada óbvio, nada inventado. Prefira corrigir um item a criar outro parecido. Se não houver nada que valha, devolva ops vazio. ')
+    + L('Responda só com JSON: {"ops":[{"op":"add","sec":"rodar","text":"..."},{"op":"edit","id":"a1","text":"..."},{"op":"del","id":"b2"}]}');
+});
 
 /** Por que o último manualLearn não gravou nada (para o estudo manual poder dizer). */
 let PB_WHY = '';
@@ -161,7 +164,10 @@ let lastAct = Date.now();
 let studying = null;
 for (const ev of ['keydown', 'mousedown', 'wheel', 'touchstart']) addEventListener(ev, () => { lastAct = Date.now(); if (studying && !studying.manual) studying.ac.abort(); }, { passive: true, capture: true });
 
-const STUDY_TASK = L('Estude este projeto para montar um manual que ajude outros agentes a trabalhar nele. Descubra, com poucas leituras (comece pela raiz, README, arquivos de build e configuração): como compilar, testar e executar (comandos exatos e de onde rodar); a estrutura principal (o que fica em cada pasta, onde está a entrada do programa); dependências e ferramentas exigidas; armadilhas visíveis (avisos no README, scripts especiais, coisas geradas que não se edita). Não leia código a fundo. Relate só fatos que você viu, com caminhos.');
+let STUDY_TASK;
+localizeData(() => {
+  STUDY_TASK = L('Estude este projeto para montar um manual que ajude outros agentes a trabalhar nele. Descubra, com poucas leituras (comece pela raiz, README, arquivos de build e configuração): como compilar, testar e executar (comandos exatos e de onde rodar); a estrutura principal (o que fica em cada pasta, onde está a entrada do programa); dependências e ferramentas exigidas; armadilhas visíveis (avisos no README, scripts especiais, coisas geradas que não se edita). Não leia código a fundo. Relate só fatos que você viu, com caminhos.');
+});
 
 async function studyProject(conv, manual = false) {
   if (studying) { if (manual) toast(L('Já estou estudando um projeto.')); return; }
@@ -243,9 +249,12 @@ function planHint(conv, text) {
 }
 
 /* ---------------------------------------------------------------- passagem de bastão nas metas longas */
-const HANDOFF_PROMPT = L('Você prepara a passagem de bastão de uma tarefa longa: um agente novo, sem nenhum histórico, vai continuar a partir do seu texto. ')
-  + L('Escreva em português, em tópicos: objetivo e critério de pronto; o que já está feito e verificado (com caminhos e comandos exatos); decisões tomadas e por quê; o estado atual (o que funciona, o que está quebrado, erros exatos); arquivos e pastas importantes; o que tentar a seguir, em ordem; o que NÃO repetir (o que já falhou). ')
-  + L('Copie EXATOS nomes, caminhos, offsets, valores, mensagens de erro e comandos. Não invente nada. Seja completo nos fatos e breve no texto.');
+let HANDOFF_PROMPT;
+localizeData(() => {
+  HANDOFF_PROMPT = L('Você prepara a passagem de bastão de uma tarefa longa: um agente novo, sem nenhum histórico, vai continuar a partir do seu texto. ')
+    + L('Escreva em português, em tópicos: objetivo e critério de pronto; o que já está feito e verificado (com caminhos e comandos exatos); decisões tomadas e por quê; o estado atual (o que funciona, o que está quebrado, erros exatos); arquivos e pastas importantes; o que tentar a seguir, em ordem; o que NÃO repetir (o que já falhou). ')
+    + L('Copie EXATOS nomes, caminhos, offsets, valores, mensagens de erro e comandos. Não invente nada. Seja completo nos fatos e breve no texto.');
+});
 
 /** Entre rodadas de uma meta: contexto grande demais → resume o estado e continua limpo. */
 async function goalHandoff(conv) {

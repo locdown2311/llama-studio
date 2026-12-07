@@ -6,7 +6,6 @@ const props = defineProps({
   labels: { type: Object, required: true },
   icons: { type: Object, required: true },
   actions: { type: Object, required: true },
-  language: { type: String, required: true },
   languages: { type: Array, required: true },
   close: { type: Function, required: true },
 });
@@ -22,8 +21,8 @@ const primary = computed(() => ready.value ? props.labels.openChat : error.value
     <div id="onb" class="onb">
       <div class="onb-lang tw:flex tw:flex-wrap tw:items-center tw:justify-end tw:gap-1.5">
         <span aria-hidden="true" v-html="icons.globe"></span>
-        <button v-for="[id, name] in languages" :key="id" type="button" class="chip" :class="{ on: language === id }"
-          :lang="id" :aria-pressed="language === id" @click="actions.setLanguage(id)">{{ name }}</button>
+        <button v-for="[id, name] in languages" :key="id" type="button" class="chip" :class="{ on: labels.language === id }"
+          :lang="id" :aria-pressed="labels.language === id" @click="actions.setLanguage(id)">{{ name }}</button>
       </div>
       <p class="onb-lead">{{ labels.lead }}</p>
       <p class="onb-status tw:empty:m-0" role="status">{{ status }}</p>

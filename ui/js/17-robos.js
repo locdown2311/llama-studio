@@ -1084,7 +1084,7 @@ function renderBotsPage() {
   const host = $('#view-bots .bots-page');
   if (!host) return;
   botsPage ||= window.StudioChat.mountBotsPage(host, {
-    labels: {
+    labels: liveLabels(() => ({
       title: L('Robôs'), lead: L('Cada robô tem um trabalho só e trabalha sozinho, no horário dele ou quando você chama, inclusive com a janela fechada (o studio fica na bandeja). Ele posta o resultado na conversa dele; responda ali para corrigir, e ele anota no caderno.'),
       quietFrom: L('Silêncio das'), quietTo: L('às'),
       quietHelp: L('De madrugada os robôs trabalham, mas não tocam notificação. O resultado fica na conversa deles.'),
@@ -1103,7 +1103,7 @@ function renderBotsPage() {
           edit: L('Clique para corrigir'), forget: L('Esquecer'), teach: L('Ensinar uma regra (ex.: Responda sempre em tópicos)'), add: L('Adicionar'),
         },
       },
-    },
+    })),
     icons: { bot: svg('bot' in ICONS ? 'bot' : 'users'), send: svg('send'), download: svg('download'), close: svg('x'), add: svg('plus') },
     actions: {
       quiet(key, value) {

@@ -1,8 +1,9 @@
-import { createApp, h, nextTick, reactive, render, shallowReactive, watch, watchEffect } from 'vue';
+import { computed, createApp, h, nextTick, reactive, ref, render, shallowReactive, watch, watchEffect } from 'vue';
 import ChatHeader from './ChatHeader.vue';
 import ChatComposer from './ChatComposer.vue';
 import ChatHistoryRail from './ChatHistoryRail.vue';
 import SideNavigation from './SideNavigation.vue';
+import ModelLoading from './ModelLoading.vue';
 import WorkspacePanel from './WorkspacePanel.vue';
 import ChatHome from './ChatHome.vue';
 import ComposerNotices from './ComposerNotices.vue';
@@ -29,6 +30,19 @@ import ServerPage from './ServerPage.vue';
 import BotsPage from './BotsPage.vue';
 import VideosPage from './VideosPage.vue';
 import './chat.css';
+
+const localeRevision = ref(0);
+export function refreshLocale() { localeRevision.value++; }
+
+// Mantém a identidade das props de componentes já montados.
+export function liveLabels(build) {
+  const current = computed(() => { localeRevision.value; return build(); });
+  const result = Array.isArray(current.value) ? [] : {};
+  for (const key of Object.keys(current.value)) {
+    Object.defineProperty(result, key, { enumerable: true, get: () => current.value[key] });
+  }
+  return result;
+}
 
 export function mountChatHeader(element, { title, ...props }) {
   const state = shallowReactive({
@@ -246,9 +260,15 @@ export function mountInternalBrowser(element, { mode, ...props }) {
 export function mountNavigation(element, { initialMore, ...props }) {
   const state = shallowReactive({
     active: 'chat', more: initialMore, badges: reactive({}), videos: false, compact: false, query: '', rows: [],
-    version: null, gettingStarted: null,
+    version: null, gettingStarted: null, serverStatus: null, update: null,
   });
   createApp(SideNavigation, { ...props, state }).mount(element);
+  return state;
+}
+
+export function mountModelLoading(element, props) {
+  const state = shallowReactive({ visible: false, model: '', stage: '', time: '', progress: null, steps: [], step: -1, log: '', error: '' });
+  createApp(ModelLoading, { ...props, state }).mount(element);
   return state;
 }
 

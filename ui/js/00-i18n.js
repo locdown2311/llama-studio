@@ -13,16 +13,27 @@ const normalizeStudioLanguage = (value, fallback = 'en') => {
   if (/^en(?:-|$)/.test(tag)) return 'en';
   return fallback;
 };
-const LANG = (() => {
+let LANG = (() => {
   try {
     const s = JSON.parse(localStorage.getItem('studio.settings') || '{}');
     if (s.lang) return normalizeStudioLanguage(s.lang, 'pt');
   } catch { /* sem armazenamento */ }
   return normalizeStudioLanguage(navigator.language);
 })();
-const LOCALE = { pt: 'pt-BR', en: 'en-US', 'zh-CN': 'zh-CN' }[LANG];
+const STUDIO_LOCALES = { pt: 'pt-BR', en: 'en-US', 'zh-CN': 'zh-CN' };
+let LOCALE = STUDIO_LOCALES[LANG];
 const MESSAGES = typeof STUDIO_MESSAGES === 'object' ? STUDIO_MESSAGES : {};
 document.documentElement.lang = LANG === 'pt' ? 'pt-BR' : LANG;
+const localizedData = [];
+let languageSave = Promise.resolve();
+let staticTranslations;
+
+function localizeData(update) {
+  localizedData.push(update);
+  update();
+}
+
+function liveLabels(build) { return window.StudioChat.liveLabels(build); }
 
 function studioTranslation(key) {
   if (LANG === 'pt' || !Object.hasOwn(MESSAGES, key)) return key;
@@ -36,32 +47,51 @@ function L(s, ...args) {
   return out;
 }
 
-/** Textos fixos do index.html (rodapés, rótulos, dicas). */
-function translateStatic(root = document.body) {
-  if (LANG === 'pt') return;
+/** Guarda as chaves do HTML antes de os componentes montarem. */
+function collectStaticTranslations(root = document.body) {
+  const text = [];
+  const attrs = [];
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-    const raw = n.nodeValue; const k = raw.trim();
-    const translated = studioTranslation(k);
-    if (k && translated !== k) n.nodeValue = raw.replace(k, () => translated);
+    const raw = n.nodeValue;
+    const key = raw.trim();
+    if (Object.hasOwn(MESSAGES, key)) text.push({ node: n, raw, key });
   }
   for (const el of root.querySelectorAll('[title],[placeholder],[aria-label],[data-placeholder]')) {
-    for (const a of ['title', 'placeholder', 'aria-label', 'data-placeholder']) {
-      const v = el.getAttribute(a)?.trim();
-      const translated = studioTranslation(v);
-      if (v && translated !== v) el.setAttribute(a, translated);
+    for (const name of ['title', 'placeholder', 'aria-label', 'data-placeholder']) {
+      const key = el.getAttribute(name)?.trim();
+      if (Object.hasOwn(MESSAGES, key)) attrs.push({ el, name, key });
     }
   }
-  document.title = L(document.title);
+  staticTranslations = { text, attrs, title: document.title };
+  translateStatic();
 }
 
-/** Troca o idioma: guarda, avisa o programa (o modelo também muda) e recarrega a interface. */
-async function setLang(lang) {
+function translateStatic() {
+  if (!staticTranslations) return;
+  for (const { node, raw, key } of staticTranslations.text) {
+    if (node.isConnected) node.nodeValue = raw.replace(key, () => L(key));
+  }
+  for (const { el, name, key } of staticTranslations.attrs) {
+    if (el.isConnected) el.setAttribute(name, L(key));
+  }
+  document.title = L(staticTranslations.title);
+}
+
+function setLang(lang) {
   lang = normalizeStudioLanguage(lang, LANG);
-  try {
-    const s = JSON.parse(localStorage.getItem('studio.settings') || '{}');
-    s.lang = lang; localStorage.setItem('studio.settings', JSON.stringify(s));
-  } catch { /* sem armazenamento */ }
-  try { await fetch('/api/config', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Studio': '1' }, body: JSON.stringify({ lang }) }); } catch { /* reabre igual */ }
-  location.reload();
+  if (lang === LANG) return languageSave;
+  LANG = lang;
+  LOCALE = STUDIO_LOCALES[lang];
+  document.documentElement.lang = lang === 'pt' ? 'pt-BR' : lang;
+  S.settings.lang = lang;
+  store.set('settings', S.settings);
+  languageSave = languageSave.then(async () => {
+    try { await api('/api/config', { lang }); } catch { /* o idioma da interface já foi aplicado */ }
+  });
+  localizedData.forEach((update) => update());
+  translateStatic();
+  window.StudioChat.refreshLocale();
+  refreshStudioLocale();
+  return languageSave;
 }

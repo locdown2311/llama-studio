@@ -106,23 +106,23 @@ async function submit(conv, item) {
 // nunca desliga o que você escolheu. O que foi ligado aparece na mensagem, com "desfazer".
 const ROUTES = [
   // strong: um sinal basta; weak: precisa de dois sinais diferentes (evita "serial killer", "patch na moda")
-  { id: 're', label: L('Engenharia reversa'), think: 'on', groups: ['notebook', 'explore', 'read'], mcp: /dbg|debug|ida\b|ghidra|binja|binary.?ninja|radare|r2|cheat.?engine|^ce$|dnspy|ilspy|dotpeek|de4dot|\bjeb\b|^rea$|decompil|frida/i, skills: /dbg|debug|revers|engenharia/i,
+  { id: 're', get label() { return L('Engenharia reversa'); }, think: 'on', groups: ['notebook', 'explore', 'read'], mcp: /dbg|debug|ida\b|ghidra|binja|binary.?ninja|radare|r2|cheat.?engine|^ce$|dnspy|ilspy|dotpeek|de4dot|\bjeb\b|^rea$|decompil|frida/i, skills: /dbg|debug|revers|engenharia/i,
     strong: /x(32|64)dbg|\bdbg\b|\bdebugger\b|breakpoint|dnspy|ilspy|dotpeek|de4dot|descompil|decompil|\bassembl(y|ies) \.net|\.net assembl|\bil\b.{0,20}(patch|m[eé]todo)|\bbps?\b|\bdlls?\b|endere[cç]o\s+(0x)?[0-9a-f]{6,}|desassembl|disassembl|\bida\b|ghidra|radare|cheat.?engine|(?<!(erro|error|c[oó]digo|code)\s{0,3})\b0x[0-9a-f]{4,}\b|\.(exe|dll|sys)\b|anti.?debug|desempacot|unpack|\bupx\b|\bsub_[0-9a-f]{3,}|\bdump\b.{0,30}(m[oó]dulo|mem[oó]ria|processo)|\b[er](ax|bx|cx|dx|si|di)\b/i,
     weak: /debug|depura|engenharia reversa|reverse|assembly|registrador|\bpatch|offset|\bserial\b|licen[cç]a|execut[aá]vel|bin[aá]rio|mem[oó]ria|processo|\bstrings?\b|referen[cç]i|m[oó]dulo|\bdump\b|senha|compar[ae]|rotina|criptograf|\bimports?\b|\bexports?\b|endere[cç]o|ponteiro|\bhook|inje[cç]|\bjogo\b|registers?\b|license|executable|binary|memory|\bprocess|\bmodules?\b|password|routine|encrypt|address|pointer|inject|\bgame\b/gi },
-  { id: 'code', label: L('Programação'), groups: ['read', 'edit', 'write', 'shell', 'explore'],
+  { id: 'code', get label() { return L('Programação'); }, groups: ['read', 'edit', 'write', 'shell', 'explore'],
     strong: /\.(rs|js|mjs|ts|tsx|jsx|py|cs|cpp|hpp|go|java|kt|php|rb|sh|ps1|lua|sql|html?|css|vue|svelte)\b|\b(sql|query|queries)\b|\b(cargo|npm|pnpm|yarn|pip|pytest|gradle|maven|dotnet|cmake)\b|stack.?trace|\bcommit|\bgit\b|pull request|\b(react|vue|svelte|django|flask|express|node\.?js)\b|typescript|javascript|python|\brust\b|c\+\+|\bc#|\bsrc\//i,
     weak: /c[oó]digo|compil|\bbuild\b|\bbug|\berros?\b|exce[cç][aã]o|refator|\btestes?\b|script|componente|fun[cç][aã]o|m[oó]dulo|classe|\bapi\b|deploy|login|programa[cç][aã]o|\bmerge\b|\bbranch\b|quebr|\bcode\b|\btests?\b|compil|exception|refactor|\bfunctions?\b|\bclass(es)?\b|programming|\bbroke|crash/gi },
-  { id: 'web', label: L('Web'), groups: ['browser'],
+  { id: 'web', get label() { return L('Web'); }, groups: ['browser'],
     strong: /https?:\/\/|www\.|\bsites?\b|pesquis|procur[ae] na (web|internet)|na internet|\bgoogle\b(?!\s*(drive|docs|sheets|agenda|calendar|fotos|photos))|not[ií]cias?|cota[cç][aã]o|previs[aã]o do tempo|naveg|search (the )?(web|internet)|look (it )?up online|on the internet|\bnews\b|weather forecast|\bbrows(e|ing)\b/i,
     weak: /pre[cç]os?|\bhoje\b|p[aá]gina|\blink|atual|tutorial|lan[cç]amento|\blojas?\b|promo[cç]|onde comprar|\bprices?\b|\btoday\b|\bpages?\b|\bcurrent\b|\blatest\b|\breleases?\b|\bstores?\b|\bdeals?\b|where to buy/gi },
-  { id: 'pc', label: L('Computador'), groups: ['computer'],
+  { id: 'pc', get label() { return L('Computador'); }, groups: ['computer'],
     strong: /\b(abr[aei]r?|abre|inici[ae]r?|execut[ae]r?|open|launch|start)\b.{0,20}\b(bloco de notas|notepad|calculadora|calculator|paint|wordpad|word|excel|powerpoint|explorador( de arquivos)?|file explorer|gerenciador de tarefas|task manager|prompt de comando|cmd|terminal|powershell|chrome|edge|firefox|spotify|discord|steam|vs ?code|configura[cç][oõ]es do windows)\b|escrev[ae]r?\b.{0,30}\b(no|na) (bloco de notas|notepad|word|janela)\b|abr[ae] o (app|programa|aplicativo)|\bclic(a|ar|ue|k)\b|\bna (minha )?tela\b|tir[ae]r? (um )?print|captura de tela|fech[ae]r? a janela|\bdigit[ae]r?\b.{0,30}\b(campo|caixa|barra)\b|open the (app|program|application)|\bclick\b|on (my )?screen|take a screenshot|screenshot|close the window|\btype\b.{0,30}\b(field|box|bar)\b/i,
     weak: /photoshop|spotify|\bpaint\b|\bword\b|\bexcel\b|bot[aã]o|\bmenu\b|aplicativo|\bbuttons?\b|\bapp\b|application/gi },
-  { id: 'files', label: L('Arquivos'), groups: ['read', 'write', 'shell'],
+  { id: 'files', get label() { return L('Arquivos'); }, groups: ['read', 'write', 'shell'],
     need: /\b(arquivos?|pastas?|fotos?|planilhas?|pdfs?|zip|documentos?|imagens?|v[ií]deos?|prints?|files?|folders?|photos?|spreadsheets?|documents?|images?|screenshots?)\b/i,
     strong: /\.(pdf|zip|rar|7z|docx?|xlsx?|csv|txt|png|jpe?g|mp4|mp3)\b|\b(docx|xlsx|pptx)\b|\bdownloads\b|[aá]rea de trabalho|\bdesktop\b/i,
     weak: /renome|organiz|extra[ií]|compact|\bjunt[ae]|mescl|convert|planilha|\bpdfs?\b|\bfotos\b|\barquivos?\b|\bpastas?\b|espa[cç]o|duplicad|\bmov[ae]\b|\bapag[ae]|\bmaiores\b|renam|organi[sz]|extract|compress|\bmerge|spreadsheet|\bphotos\b|\bfiles?\b|\bfolders?\b|\bspace\b|duplicate|\bmove\b|\bdelete\b|\blargest\b|\bbiggest\b/gi },
-  { id: 'social', label: L('Conteúdo'), think: 'off', skills: /instagram|social|post|legenda|conte[uú]do/i,
+  { id: 'social', get label() { return L('Conteúdo'); }, think: 'off', skills: /instagram|social|post|legenda|conte[uú]do/i,
     strong: /instagram|\breels?\b|\bstories\b|carrossel|carousel|tiktok|hashtags?|legenda|caption/i,
     weak: /\bposts?\b|engajamento|seguidores|\bfeed\b|engagement|followers/gi },
 ];
@@ -132,12 +132,15 @@ const ASK_RE = /^\s*(me\s+)?(o que (é|e|são|significa)|explica|explique|como f
 const CONCRETE_RE = /\b(esse|essa|este|esta|isso|isto|aqui|nesse|nessa|neste|nesta|meu|minha|meus|minhas|abro|uso|rodo|tento|estou|t[oô]|this|that|these|here|my|mine|i\'?m|i (use|run|open|try))\b|https?:\/\/|\b0x[0-9a-f]{4,}\b|\b\w+\.(exe|dll|sys|rs|js|ts|py|cs|cpp|go|java|pdf|zip|docx?|xlsx?|csv|txt|png|jpe?g|json|md)\b/i;
 // níveis: cauteloso (só sinais fortes), equilibrado (fortes ou dois fracos) e liberal (um fraco basta,
 // e perguntas de conceito também ligam)
-const AUTO_LEVELS = [
-  ['desligado', L('Desligado'), L('Só o que você ligar na barra do chat.')],
-  ['cauteloso', L('Cauteloso'), L('Só com sinais claros: x64dbg, 0x401000, .dll, cargo, um link, instagram.')],
-  ['equilibrado', L('Equilibrado'), L('Sinais claros ou dois indícios juntos. Erra pouco para os dois lados.')],
-  ['liberal', L('Liberal'), L('Um indício basta, inclusive em perguntas. Liga mais coisas e gasta mais contexto.')],
-];
+let AUTO_LEVELS;
+localizeData(() => {
+  AUTO_LEVELS = [
+    ['desligado', L('Desligado'), L('Só o que você ligar na barra do chat.')],
+    ['cauteloso', L('Cauteloso'), L('Só com sinais claros: x64dbg, 0x401000, .dll, cargo, um link, instagram.')],
+    ['equilibrado', L('Equilibrado'), L('Sinais claros ou dois indícios juntos. Erra pouco para os dois lados.')],
+    ['liberal', L('Liberal'), L('Um indício basta, inclusive em perguntas. Liga mais coisas e gasta mais contexto.')],
+  ];
+});
 // peso dos sinais fracos: palavra que aparece em pedidos comuns vale 1; as demais, 2; sinal forte, 6.
 // limiar por nível: cauteloso só forte, equilibrado 3, liberal 2.
 const WEAK_GENERIC = new Set('jogo processo rotina comparar senha modulo offset registrador referencia dump hook injecao imports exports endereco ponteiro binario bug erro erros excecao quebr crash precos hoje pagina link atual tutorial lancamento lojas promo comprar botao menu aplicativo app arquivos pastas fotos planilha documentos imagens espaco duplicado mover apagar maiores posts engajamento seguidores feed'.split(' '));
@@ -173,7 +176,10 @@ function routeProfiles(text, level = 'equilibrado', mcps = []) {
   // engenharia reversa explícita: "função", "compila" e "erro" ali não são pedido de programação
   return strongHit.some((r) => r.id === 're') && !strongHit.some((r) => r.id === 'code') ? out.filter((r) => r.id !== 'code') : out;
 }
-const STOP = new Set(L('para como sobre quando entre depois antes mesmo ainda cada todos todas outro outra sendo usar use usa esta este isso essa esse aqui onde qual quais pelo pela pelos pelas fazer feito skill skills habilidade arquivo arquivos').split(' '));
+let STOP;
+localizeData(() => {
+  STOP = new Set(L('para como sobre quando entre depois antes mesmo ainda cada todos todas outro outra sendo usar use usa esta este isso essa esse aqui onde qual quais pelo pela pelos pelas fazer feito skill skills habilidade arquivo arquivos').split(' '));
+});
 const norm = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const words = (t) => new Set(norm(t).split(/[^a-z0-9]+/).filter((w) => w.length >= 5 && !STOP.has(w)));
 

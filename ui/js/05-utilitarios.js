@@ -4,10 +4,13 @@
 /* ============================================================ utilitários (uv, rg, fd, rtk...) */
 const BIN_ICONS = { rtk: 'archive', ripgrep: 'search', fd: 'file', uv: 'terminal', bun: 'braces', ponytail: 'sparkles', caveman: 'zap' };
 // pacotes de instruções: nível das regras no prompt de sistema (o primeiro é desligado)
-const PACK_LEVELS = {
-  ponytail: [['off', L('Desligado'), L('Instalado, mas fora do prompt.')], ['lite', L('Leve'), L('Faz o que foi pedido e só cita, numa linha, a opção mais simples.')], ['full', L('Completo'), L('A menor mudança completa, com verificação quando a lógica pede e o que ficou de fora no fim. Padrão.')], ['ultra', L('Ultra'), L('Também questiona o pedido e contesta o que não for necessário antes de construir.')]],
-  caveman: [['off', L('Desligado'), L('Instalado, mas fora do prompt.')], ['on', L('Normal'), L('Resposta primeiro, sem cerimônia nem resumo no fim; frases curtas e completas. Padrão.')], ['ultra', L('Ultra'), L('Fragmentos, uma palavra quando basta, cada fato uma vez. Economiza mais, lê-se pior.')]],
-};
+let PACK_LEVELS;
+localizeData(() => {
+  PACK_LEVELS = {
+    ponytail: [['off', L('Desligado'), L('Instalado, mas fora do prompt.')], ['lite', L('Leve'), L('Faz o que foi pedido e só cita, numa linha, a opção mais simples.')], ['full', L('Completo'), L('A menor mudança completa, com verificação quando a lógica pede e o que ficou de fora no fim. Padrão.')], ['ultra', L('Ultra'), L('Também questiona o pedido e contesta o que não for necessário antes de construir.')]],
+    caveman: [['off', L('Desligado'), L('Instalado, mas fora do prompt.')], ['on', L('Normal'), L('Resposta primeiro, sem cerimônia nem resumo no fim; frases curtas e completas. Padrão.')], ['ultra', L('Ultra'), L('Fragmentos, uma palavra quando basta, cada fato uma vez. Economiza mais, lê-se pior.')]],
+  };
+});
 const PACK_DEFAULT = { ponytail: 'full', caveman: 'on' };
 /** Níveis escolhidos ({ponytail: 'full', caveman: 'on'}); lê o formato antigo (settings.ponytail). */
 function packLevels() {
@@ -62,7 +65,7 @@ function renderToolsPage() {
   const host = $('#utilities-page');
   if (!host) return;
   utilitiesPage ||= window.StudioChat.mountUtilitiesPage(host, {
-    labels: {
+    labels: liveLabels(() => ({
       title: L('Utilitários'), lead: L('Programas de linha de comando que o studio baixa e mantém na pasta dele. Entram no PATH dos comandos do modelo e dos conectores, sem mexer no sistema.'),
       check: L('Procurar versões novas'), programsTitle: L('Programas'), rulesTitle: L('Arrumar pastas'),
       rulesLead: L('Regras que movem arquivos para subpastas (por tipo, nome, data). Rodam sem o modelo, com prévia e desfazer; as automáticas olham a pasta a cada 5 minutos.'),
@@ -70,7 +73,7 @@ function renderToolsPage() {
         level: L('Nível no prompt'), directory: L('Pasta: ') },
       rules: { empty: L('Nenhuma regra ainda. Ex.: "prints da pasta Imagens vão para Capturas/ano/mês".'),
         preview: L('Prévia'), edit: L('Editar'), delete: L('Apagar'), create: L('Nova regra'), recent: L('Últimas execuções'), undo: L('Desfazer') },
-    },
+    })),
     icons: { refresh: svg('refresh'), folder: svg('folder'), edit: svg('edit'), remove: svg('trash'), add: svg('plus') },
     actions: { check: () => loadBins(true, true), createRule: () => editFolderRule(null) },
   });
@@ -350,7 +353,10 @@ function arrEdit(r, rules, saveRules) {
 // Posts guardados no servidor (mesma estrutura do caderno, chave "calendario").
 // O modelo só entra quando você pede: escrever um post (na conversa dele) ou sugerir temas.
 const CAL_KEY = 'calendario';
-const CAL_ST = [['ideia', L('Ideia')], ['rascunho', L('Rascunho')], ['pronto', L('Pronto')], ['publicado', L('Publicado')]];
+let CAL_ST;
+localizeData(() => {
+  CAL_ST = [['ideia', L('Ideia')], ['rascunho', L('Rascunho')], ['pronto', L('Pronto')], ['publicado', L('Publicado')]];
+});
 S.calMonth = (() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1); })();
 const isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 async function calData() { return nbLoad(CAL_KEY); }
@@ -361,12 +367,12 @@ async function renderCalendar() {
   const host = $('#calendar-page');
   if (!host) return;
   calendarPage ||= window.StudioChat.mountCalendarPage(host, {
-    labels: {
+    labels: liveLabels(() => ({
       title: L('Calendário'), lead: L('Posts planejados por dia. Cada post pode ter a própria conversa com o modelo.'),
       previous: L('Mês anterior'), next: L('Próximo mês'), suggest: L('Sugerir temas'),
       week: [L('Dom'), L('Seg'), L('Ter'), L('Qua'), L('Qui'), L('Sex'), L('Sáb')],
       statuses: CAL_ST, hint: L('Clique num dia para criar um post.'),
-    },
+    })),
     icons: { suggest: svg('sparkles') },
     actions: {
       move: (direction) => {

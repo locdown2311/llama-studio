@@ -154,4 +154,10 @@
 - [x] Cobrir as chaves literais de tradução em inglês no CI e verificar a troca português → inglês → português, incluindo o singular e plural dos recados, no Chromium a 320 px. A troca de idioma também foi testada no executável Windows.
 - [ ] Repetir a validação móvel em um celular físico. A suíte do Chromium cobre a interface móvel simulada.
 
+## Complementos de reatividade
+
+- [x] Renderizar o estado do servidor e o aviso de atualização na barra lateral Vue.
+- [x] Migrar a tela de carregamento do modelo, incluindo progresso, log, falha e nova tentativa.
+- [x] Trocar o idioma na configuração inicial e em Aparência sem recarregar a interface, usando o catálogo compartilhado.
+
 Os componentes ficam em `frontend/src`. O bundle é gerado com `npm --prefix frontend run build`. A suíte de interface roda com `node tests/interface/run.cjs` e usa o Chromium do Playwright.

@@ -785,13 +785,13 @@ function renderPersonasPage() {
   const host = $('#persona-page');
   if (!host) return;
   personasPage ||= window.StudioChat.mountPersonasPage(host, {
-    labels: {
+    labels: liveLabels(() => ({
       title: L('Personalidades'),
       lead: L('Cada personalidade é um jeito de o modelo trabalhar: um prompt de sistema com nome. Escolha por conversa na barra de baixo, ou deixe uma como padrão de um projeto.'),
       create: L('Nova personalidade'), empty: L('Nenhuma personalidade. Crie uma para mudar o jeito de o modelo trabalhar.'),
       standard: L('padrão'), noInstructions: L('Sem instruções.'), characters: (n) => L('{0} caracteres', n),
       useDefault: L('Usar como padrão'), clearDefault: L('Tirar padrão'), edit: L('Editar'), delete: L('Apagar'),
-    },
+    })),
     icons: { add: svg('plus'), edit: svg('edit'), delete: svg('trash') },
     actions: {
       edit: (item) => editPersona(item ? S.personas.find((p) => p.id === item.id) : null),
@@ -1569,7 +1569,13 @@ function compactItem(conv) {
 /** A última resposta que está na lista (pode haver um erro ou aviso depois dela). */
 const lastAiTurn = (box) => [...box.querySelectorAll(':scope > [data-kind="ai"]')].at(-1);
 
+let chatLocaleDirty = false;
 function renderMessages() {
+  if (chatLocaleDirty) {
+    if (S.view !== 'chat') return;
+    ITEM_CACHE.clear();
+    chatLocaleDirty = false;
+  }
   const box = $("#messages");
 
   if (!box) return; 
@@ -1710,7 +1716,7 @@ function initChatHome() {
   chatHome = window.StudioChat.mountChatHome($('#home-extras'), {
     thinkIndex: THINK_LEN_OPTIONS.findIndex(([key]) => key === thinkLen()),
     icons: menuIcons(), reasoning: thinkLengthBlock('home'),
-    labels: { back: L('Voltar'), more: L('Mais'), categories: L('Sugestões') },
+    labels: liveLabels(() => ({ back: L('Voltar'), more: L('Mais'), categories: L('Sugestões') })),
     actions: {
       toggleWorkspace: () => togglePop('#pop-ws-home', wsMenu),
       closeMenu, scrollMotion, use: setEditorText,

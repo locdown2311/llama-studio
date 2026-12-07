@@ -4,7 +4,10 @@
 /* ============================================================ servidor (llama-server) */
 async function startLlama() {
   try { S.llama = await api('/api/llama/start', {}); showSplash(); }
-  catch (e) { toast(e.message, 'err'); setView('server'); }
+  catch (e) {
+    if (modelLoading?.visible) modelLoading.error = e.message;
+    else { toast(e.message, 'err'); setView('server'); }
+  }
   lastHealth = ''; checkHealth(); if (S.view === 'server') drawServerStatus();
 }
 async function stopLlama() {
@@ -21,7 +24,7 @@ async function renderServerPage() {
   const host = $('#server-page');
   if (!host) return;
   serverPage ||= window.StudioChat.mountServerPage(host, {
-    labels: {
+    labels: liveLabels(() => ({
       title: L('Servidor'), lead: L('O llama-server que roda o modelo. A configuração é a mesma do llama-gui (llama-gui.json).'),
       settings: L('Configuração'), nim: L('Status do rate limit NIM'), loading: L('Carregando...'), copy: L('Copiar'),
       catalog: {
@@ -38,7 +41,7 @@ async function renderServerPage() {
         auto: L('Iniciar o servidor quando o studio abrir'), advanced: L('Avançado: usar outro llama-server'),
         exe: L('Executável'), exeHelp: L('Normalmente é escolhido em Motor, acima. Use para apontar uma build sua.'), browse: L('Procurar'), save: L('Salvar'),
       },
-    },
+    })),
     icons: { check: svg('check'), alert: svg('alert'), add: svg('plus'), download: svg('download') },
     actions: {
       search: () => openHf(), add: (path) => editModel(null, path), save: saveServerForm,
@@ -123,13 +126,18 @@ async function removeServerModel(model) {
 
 /* ------------------------------------------------------------ argumentos do llama-server */
 // Opções conhecidas do llama-server, com explicação. O que não estiver aqui vai para "Outros".
-const ARG_GROUPS = [
+let ARG_GROUPS;
+localizeData(() => {
+  ARG_GROUPS = [
   ['gpu', L('Desempenho e memória'), 'cpu'],
   ['think', L('Raciocínio e formato'), 'brain'],
   ['sample', L('Amostragem (criatividade)'), 'sparkles'],
   ['vision', L('Visão'), 'eye'],
 ];
-const ARG_DEFS = [
+});
+let ARG_DEFS;
+localizeData(() => {
+  ARG_DEFS = [
   { k: 'ngl', f: ['-ngl', '--gpu-layers', '--n-gpu-layers'], g: 'gpu', t: 'num', min: 0, max: 99, def: 99, l: L('Camadas na GPU'), d: L('Quantas camadas do modelo vão para a placa de vídeo. 99 = todas (mais rápido, se couber na VRAM).') },
   { k: 'fa', f: ['-fa', '--flash-attn'], g: 'gpu', t: 'sel', o: ['on', 'off', 'auto'], l: L('Flash attention'), d: L('Atenção otimizada: menos memória e mais velocidade. Deixe ligada se a placa suportar.') },
   { k: 'ctk', f: ['-ctk', '--cache-type-k'], g: 'gpu', t: 'sel', o: ['f16', 'q8_0', 'q4_0', 'q5_0', 'q5_1', 'q4_1', 'bf16', 'f32'], l: L('Cache K'), d: L('Precisão da memória do contexto (chaves). q8_0 usa metade da memória de f16 quase sem perda.') },
@@ -155,6 +163,7 @@ const ARG_DEFS = [
   { k: 'ppen', f: ['--presence-penalty'], g: 'sample', t: 'num', min: 0, max: 2, def: 0, step: 0.1, l: L('Penalidade de presença'), d: L('Incentiva assuntos novos. 0 = desligada; alguns modelos recomendam 1,5.') },
   { k: 'mmproj', f: ['--mmproj', '-mm'], g: 'vision', t: 'file', l: L('Projetor de visão (mmproj)'), d: L('Arquivo mmproj-*.gguf que permite ao modelo ver imagens. Vem no mesmo repositório do modelo.') },
 ];
+});
 
 function splitArgs(str) {
   const out = []; const re = /"((?:[^"\\]|\\.)*)"|'([^']*)'|(\S+)/g; let m;
@@ -413,16 +422,17 @@ function openOnboarding() {
   modal({
     title, wide: true,
     editor: { type: 'onboarding', props: {
-      state: localSetup, language: LANG, languages: STUDIO_LANGUAGES.map(([id, label]) => [id, id === 'pt' ? 'Português' : label]),
+      state: localSetup, languages: STUDIO_LANGUAGES.map(([id, label]) => [id, id === 'pt' ? 'Português' : label]),
       icons: { globe: svg('globe') },
-      labels: {
+      labels: liveLabels(() => ({
+        language: LANG, title: L('Boas-vindas ao Llama Studio'), close: L('Fechar'),
         lead: L('O Studio pode instalar e verificar um modelo de texto para conversar no seu computador. Isso pode baixar alguns GB.'),
         details: L('Detalhes do erro'), manual: L('Configurar manualmente'),
         openServer: L('Abrir motores e modelos'), searchModels: L('Procurar outro modelo'),
         later: L('Configurar depois'), openChat: L('Abrir chat'), retry: L('Tentar novamente'),
         prepare: L('Preparar o chat'), ready: L('Modelo pronto para conversar.'),
         failure: L('Não foi possível preparar o chat. Verifique a conexão ou tente a configuração manual.'),
-      },
+      })),
       actions: {
         setLanguage: (lang) => { if (lang !== LANG) setLang(lang); },
         openServer: (close) => { close(); setView('server'); },
@@ -693,52 +703,84 @@ async function pollLog(session) {
 /* ============================================================ tela de abertura */
 // Etapas reconhecidas no log do llama-server e onde cada uma começa na barra (%)
 const LOAD_STEPS = [
-  { re: /llama_model_loader|print_info|loading model/i, pct: 5, label: L('Lendo o modelo') },
-  { re: /load_tensors|offload|model buffer size/i, pct: 20, label: L('Carregando os pesos na memória e na GPU') },
-  { re: /llama_context|llama_kv_cache|KV self size|kv_unified|n_ctx/i, pct: 80, label: L('Preparando o contexto') },
-  { re: /warming up|warmup/i, pct: 92, label: L('Aquecendo o modelo') },
-  { re: /server is listening|all slots are idle|main: model loaded/i, pct: 99, label: L('Abrindo o servidor') },
+  { re: /llama_model_loader|print_info|loading model/i, pct: 5, label: () => L('Lendo o modelo') },
+  { re: /load_tensors|offload|model buffer size/i, pct: 20, label: () => L('Carregando os pesos na memória e na GPU') },
+  { re: /llama_context|llama_kv_cache|KV self size|kv_unified|n_ctx/i, pct: 80, label: () => L('Preparando o contexto') },
+  { re: /warming up|warmup/i, pct: 92, label: () => L('Aquecendo o modelo') },
+  { re: /server is listening|all slots are idle|main: model loaded/i, pct: 99, label: () => L('Abrindo o servidor') },
 ];
-const splash = { on: false, step: -1, logNext: 0, timer: null, t0: 0, last: '' };
+let modelLoading;
+let splash;
+
+function initModelLoading() {
+  modelLoading = window.StudioChat.mountModelLoading($('#model-loading'), {
+    labels: liveLabels(() => ({ retry: L('Tentar novamente'), skip: L('Usar enquanto carrega'), log: L('Ver log completo') })),
+    actions: {
+      async retry() {
+        if (modelLoading.retrying) return;
+        modelLoading.retrying = true;
+        try { await startLlama(); } finally { modelLoading.retrying = false; }
+      },
+      skip: () => hideSplash(false), log: () => { hideSplash(false); setView('server'); },
+    },
+  });
+}
 
 function splashFmt(ms) { const s = Math.round(ms / 1000); return s < 60 ? `${s} s` : L('{0} min {1} s', Math.floor(s / 60), String(s % 60).padStart(2, '0')); }
 
 function showSplash() {
-  if (splash.on) return;
+  if (splash?.polling) return;
+  clearTimeout(splash?.timer);
   const l = S.llama || {};
-  splash.on = true; splash.step = -1; splash.logNext = 0; splash.last = '';
-  splash.t0 = l.startedAt || Date.now();
-  $('#sp-model').textContent = l.config?.Model ? shortModel(l.config.Model) : L('llama-server em {0}', l.url || S.info.llamaUrl);
-  $('#sp-steps').innerHTML = '';
-  if (l.state !== 'external-loading') for (const st of LOAD_STEPS.slice(0, 4)) $('#sp-steps').append(h('li', null, st.label));
-  $('#splash').hidden = false;
-  requestAnimationFrame(() => $('#splash').classList.add('show'));
-  tickSplash();
-  splash.timer = setInterval(tickSplash, 700);
+  splash = { polling: true, step: -1, logNext: 0, last: '', t0: l.startedAt || Date.now(), timer: null };
+  Object.assign(modelLoading, {
+    visible: true, model: l.config?.Model ? shortModel(l.config.Model) : L('llama-server em {0}', l.url || S.info.llamaUrl),
+    stage: L('Iniciando o servidor...'), time: '', progress: l.running ? 2 : null,
+    steps: l.state === 'external-loading' ? [] : LOAD_STEPS.slice(0, 4).map((step) => step.label()),
+    step: -1, log: '', error: '', canRetry: !!l.config?.Model && l.state !== 'external-loading',
+  });
+  tickSplash(splash);
 }
 
 function hideSplash(done) {
-  if (!splash.on) return;
-  splash.on = false; clearInterval(splash.timer);
+  if (!splash) return;
+  splash.polling = false;
+  clearTimeout(splash.timer);
   if (done) {
-    $('#sp-fill').style.width = '100%'; $('#sp-stage').textContent = L('Pronto');
-    $$('#sp-steps li').forEach((li) => { li.className = 'ok'; });
+    Object.assign(modelLoading, { progress: 100, stage: L('Pronto'), step: modelLoading.steps.length });
+    splash.timer = setTimeout(() => hideSplash(false), 450);
+  } else {
+    splash = null;
+    modelLoading.visible = false;
   }
-  setTimeout(() => { $('#splash').classList.remove('show'); setTimeout(() => { $('#splash').hidden = true; }, 350); }, done ? 450 : 0);
 }
 
-async function tickSplash() {
+async function tickSplash(run) {
+  try { await readSplash(run); }
+  finally {
+    if (splash === run && run.polling) run.timer = setTimeout(() => tickSplash(run), 700);
+  }
+}
+
+async function readSplash(run) {
   let l;
-  try { l = S.llama = noteLlama(await api('/api/llama')); } catch { return; }
+  try { l = await api('/api/llama'); } catch { return; }
+  if (splash !== run || !run.polling) return;
+  S.llama = noteLlama(l);
   if (l.state === 'ready' || l.state === 'external') {
     lastHealth = ''; checkHealth();
     return hideSplash(true);
   }
-  if (l.state === 'stopped') { toast(L('O llama-server parou durante a carga. Veja o log.'), 'err'); hideSplash(false); setView('server'); return; }
+  if (l.state === 'stopped') {
+    run.polling = false;
+    modelLoading.error = L('O llama-server parou durante a carga. Veja o log.');
+    return;
+  }
   // log: etapa e última linha
   if (l.running) {
     try {
       const r = await api('/api/llama/log?since=' + splash.logNext);
+      if (splash !== run || !run.polling) return;
       splash.logNext = r.next;
       for (const line of r.lines) {
         LOAD_STEPS.forEach((st, i) => { if (i > splash.step && st.re.test(line)) splash.step = i; });
@@ -755,12 +797,13 @@ async function tickSplash() {
   if (prev) pct = Math.max(floor, Math.min(ceil - 1, (elapsed / prev) * 100));
   else if (stage) pct = Math.min(ceil - 1, floor + Math.log1p(elapsed / 4000) * 6);
   const known = l.running;
-  $('#splash').classList.toggle('indet', !known);
-  $('#sp-fill').style.width = known ? `${Math.min(99, pct).toFixed(1)}%` : '35%';
-  $('#sp-stage').textContent = known ? (stage ? stage.label + '...' : L('Iniciando o servidor...')) : L('Carregando o modelo (servidor iniciado fora do studio)...');
-  $('#sp-time').textContent = splashFmt(elapsed) + (prev && known ? L(' de ~{0}', splashFmt(prev)) : '');
-  $$('#sp-steps li').forEach((li, i) => { li.className = i < splash.step ? 'ok' : i === splash.step ? 'now' : ''; });
-  $('#sp-log').textContent = splash.last;
+  if (splash !== run || !run.polling) return;
+  Object.assign(modelLoading, {
+    progress: known ? Math.min(99, pct) : null,
+    stage: known ? (stage ? stage.label() + '...' : L('Iniciando o servidor...')) : L('Carregando o modelo (servidor iniciado fora do studio)...'),
+    time: splashFmt(elapsed) + (prev && known ? L(' de ~{0}', splashFmt(prev)) : ''),
+    step: run.step, log: run.last,
+  });
 }
 
 /** Guarda quanto a última carga do modelo levou (estimativa da barra). */
@@ -801,12 +844,12 @@ async function checkUpdates(force = false) {
 }
 
 function drawUpdateBadge() {
+  if (!navigation) return;
   const u = S.update;
-  let el = $('#update-badge');
-  if (!(u && (u.uiUpdate || u.exeUpdate))) { el?.remove(); return; }
-  if (!el) { el = h('button.update-badge#update-badge', { onclick: openUpdate }); $('#server-status').before(el); }
-  el.innerHTML = '';
-  el.append(ic('download'), h('span.ub-main', null, h('b', null, L('Versão {0} disponível', u.latest)), h('span', null, u.exeUpdate ? L('Programa e interface') : L('Interface nova'))), h('span.ub-go', null, L('Ver')));
+  navigation.update = u && (u.uiUpdate || u.exeUpdate) ? {
+    title: L('Versão {0} disponível', u.latest),
+    detail: u.exeUpdate ? L('Programa e interface') : L('Interface nova'), action: L('Ver'),
+  } : null;
 }
 
 function openUpdate() {
@@ -879,6 +922,12 @@ async function checkHealth() {
   if (status !== 'ok') S.model = '';
   S.health.status = status;
   localSetup.ready = status === 'ok';
+  drawSidebarHealth();
+}
+
+function drawSidebarHealth() {
+  if (!navigation) return;
+  const status = S.health.status;
   const canStart = status === 'offline' && S.llama && !S.llama.running && S.llama.config?.Model;
   // a conversa aberta pode estar usando uma API remota: aí quem manda é o ping dela, não o llama-server
   const w = convModel(cur());
@@ -886,23 +935,20 @@ async function checkHealth() {
   const sig = status + S.model + S.info.llamaUrl + canStart + (cur()?.modelId || '') + (provider ? provider.id + provider.online : '');
   if (sig === lastHealth) return;
   lastHealth = sig;
-  const el = $('#server-status'); el.innerHTML = '';
   if (provider) {
     const on = provider.online === true ? 'ok' : provider.online === false ? 'err' : 'idle';
-    el.append(h('span.dot.' + on), h('div.ss-main', null,
-      h('div.ss-title', null, L('API {0}', provider.name || provider.model)),
-      h('div.ss-sub', { title: provider.base }, on === 'ok' ? L('conectada') : on === 'err' ? L('sem resposta') : L('verificando'))));
-    el.style.cursor = 'pointer';
-    el.onclick = () => setView('settings');
-    updatePickers(); renderChatTitle();
-    return;
+    navigation.serverStatus = {
+      dot: on, title: L('API {0}', provider.name || provider.model), detailTitle: provider.base,
+      detail: on === 'ok' ? L('conectada') : on === 'err' ? L('sem resposta') : L('verificando'), view: 'settings',
+    };
+  } else {
+    navigation.serverStatus = {
+      dot: { ok: 'ok', loading: 'busy', offline: 'err' }[status],
+      title: { ok: L('llama-server pronto'), loading: L('Carregando o modelo...'), offline: L('llama-server desligado') }[status],
+      detail: S.model ? shortModel(S.model) : S.info.llamaUrl || '', detailTitle: S.model || S.info.llamaUrl,
+      view: 'server', start: canStart ? { title: L('Iniciar o llama-server'), label: L('Iniciar') } : null,
+    };
   }
-  el.append(h('span.dot.' + { ok: 'ok', loading: 'busy', offline: 'err' }[status]), h('div.ss-main', null,
-    h('div.ss-title', null, { ok: L('llama-server pronto'), loading: L('Carregando o modelo...'), offline: L('llama-server desligado') }[status]),
-    h('div.ss-sub', { title: S.model || S.info.llamaUrl }, S.model ? shortModel(S.model) : S.info.llamaUrl || '')),
-    ...(canStart ? [h('button.btn.sm', { onclick: startLlama, title: L('Iniciar o llama-server') }, ic('play'), L('Iniciar'))] : []));
-  el.style.cursor = 'pointer';
-  el.onclick = (e) => { if (!e.target.closest('button')) setView('server'); };
   updatePickers(); renderChatTitle();
 }
 
