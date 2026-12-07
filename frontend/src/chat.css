@@ -15,4 +15,7 @@
 @source "./WorkspaceFileTree.vue";
 @source "./WorkspacePreview.vue";
 @source "./WorkspaceArtifact.vue";
+@source "./InternalBrowser.vue";
+@source "./CheckpointChanges.vue";
+@source "./CheckpointFile.vue";
 @custom-variant mobile (@media (max-width: 640px));

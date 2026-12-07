@@ -1,22 +1,12 @@
 <script setup>
+import CheckpointChanges from './CheckpointChanges.vue';
+
 defineProps({ model: Object });
-
-function refreshPatches(element, value) {
-  const active = document.activeElement?.closest('.chg-file > summary');
-  const activePath = element.contains(active) ? active.title : null;
-  element.replaceChildren(...(value?.build() || []));
-  if (activePath) [...element.querySelectorAll('.chg-file > summary')].find((row) => row.title === activePath)?.focus({ preventScroll: true });
-}
-
-const vPatches = {
-  mounted(element, { value }) { refreshPatches(element, value); },
-  updated(element, { value, oldValue }) { if (value !== oldValue) refreshPatches(element, value); },
-};
 </script>
 
 <template>
   <p v-if="model.note" class="res-empty" role="status">{{ model.note }}</p>
-  <div v-patches="model.patches" class="tw:contents"></div>
+  <CheckpointChanges v-if="model.patches" :key="model.patches.id" :model="model.patches" />
   <p v-if="model.empty" class="res-empty">{{ model.empty }}</p>
   <details v-for="section in model.sections" :key="section.id" class="res-sec" :open="!!section.files.length">
     <summary class="res-head"><b>{{ section.title }}</b><span class="muted small">{{ section.files.length }}</span></summary>

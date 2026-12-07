@@ -11,6 +11,7 @@ import ChatHistoryRail from './ChatHistoryRail.vue';
 import ChatHistoryDialog from './ChatHistoryDialog.vue';
 import SideNavigation from './SideNavigation.vue';
 import WorkspacePanel from './WorkspacePanel.vue';
+import InternalBrowser from './InternalBrowser.vue';
 import './chat.css';
 
 export function mountChatHeader(element, { title, ...props }) {
@@ -78,6 +79,17 @@ export function updateMessageView(element, view) {
 }
 
 export const afterChatUpdate = nextTick;
+
+export function createCheckpointState(sectionOpen) {
+  return reactive({ sectionOpen, open: new Set(), diffs: new Map() });
+}
+
+export function mountInternalBrowser(element, { mode, ...props }) {
+  const state = shallowReactive({ mode, address: '', url: '', hasPage: false, failed: false, takeover: false });
+  const app = createApp(InternalBrowser, { ...props, state });
+  app.mount(element);
+  return { state, unmount: () => app.unmount() };
+}
 
 export function mountNavigation(element, { initialMore, ...props }) {
   const state = shallowReactive({ active: 'chat', more: initialMore, badges: reactive({}), videos: false, compact: false, query: '', rows: [], version: null });

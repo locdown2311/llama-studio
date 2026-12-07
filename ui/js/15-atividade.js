@@ -4,7 +4,7 @@
 /* ------------------------------------------------------------ alterações da conversa */
 // Arquivos que a conversa alterou, a partir dos pontos de restauração: diff do estado
 // original até agora, desfazer por arquivo ou tudo, abrir e ir para a ferramenta.
-S.chg = { conv: '', key: '', list: {}, loading: null, error: '', open: new Set(), diffs: new Map(), section: store.get('chgOpen', true) };
+S.chg = { conv: '', key: '', list: {}, loading: null, error: '', view: null };
 function chgKey(c) {
   return JSON.stringify([c.id, c.messages.filter((m) => m.cps?.length && !m.undone).flatMap((m) => m.cps)]);
 }
@@ -16,8 +16,9 @@ async function refreshChanges(c, force) {
   try {
     const list = await api('/api/checkpoints', { conv: c.id });
     if (S.chg.loading !== request || chgKey(c) !== key) return;
-    if (S.chg.conv !== c.id) S.chg.open.clear();
-    Object.assign(S.chg, { list, conv: c.id, key, error: '', diffs: new Map() });
+    if (S.chg.conv !== c.id) S.chg.view.open.clear();
+    Object.assign(S.chg, { list, conv: c.id, key, error: '' });
+    S.chg.view.diffs = new Map();
     // ações cujos pontos já foram desfeitos (por arquivo) contam como desfeitas
     let changed = false;
     for (const m of c.messages) if (m.cps?.length && !m.undone && !m.cps.some((id) => list[id])) { m.undone = true; changed = true; }
@@ -67,18 +68,6 @@ function lineDiff(a, b) {
   A.slice(A.length - suf).forEach((l) => ops.push([' ', l]));
   return ops;
 }
-function diffEl(ops, ctx = 2) {
-  const box = h('div.diff');
-  const keep = ops.map(() => false);
-  ops.forEach((o, i) => { if (o[0] !== ' ') for (let k = Math.max(0, i - ctx); k <= Math.min(ops.length - 1, i + ctx); k++) keep[k] = true; });
-  let gap = false;
-  ops.forEach((o, i) => {
-    if (!keep[i]) { if (!gap) { box.append(h('div.gap', null, '⋯')); gap = true; } return; }
-    gap = false;
-    box.append(h('div' + (o[0] === '-' ? '.del' : o[0] === '+' ? '.add' : '.ctx'), null, o[1] || ' '));
-  });
-  return box;
-}
 function chgOwner(c, id) { return c.messages.find((m) => m.role === 'tool' && m.cps?.includes(id)); }
 function jumpToTool(c, tmsg) {
   if (!tmsg) return;
@@ -102,57 +91,42 @@ function changeBadgeInfo(status, description) {
   return { kind: status, mark, label: description || label };
 }
 
-function changeBadge(status, description) {
-  const { mark, label } = changeBadgeInfo(status, description);
-  return h('span.change-badge.' + status, { role: 'img', title: label, 'aria-label': label }, mark);
-}
-
-function changesSection(c, groups = chgGroups(c), { preview = false } = {}) {
+function checkpointChanges(c, groups, { preview = false } = {}) {
   if (!groups.length) return null;
-  const sec = h('details.chg', { open: S.chg.section });
-  listen(sec, 'toggle', () => { S.chg.section = sec.open; store.set('chgOpen', sec.open); });
-  sec.append(h('summary.chg-head', null, ic('filePen'), h('span', null, L('Alterações')), h('span.chg-n', null, `${groups.length} ${groups.length === 1 ? L('arquivo') : L('arquivos')}`),
-    groups.length > 1 ? h('button.btn.sm', { onclick: async (e) => {
-      e.preventDefault(); e.stopPropagation();
+  const action = (id, icon, label, run) => ({ id, icon: svg(icon), label, run });
+  return {
+    id: c.id, state: S.chg.view, title: L('Alterações'), icon: svg('filePen'),
+    count: groups.length + ' ' + (groups.length === 1 ? L('arquivo') : L('arquivos')),
+    loading: L('Carregando...'), undoLabel: L('Desfazer tudo'),
+    saveSection: (open) => store.set('chgOpen', open),
+    badges: {
+      new: { ...changeBadgeInfo('new'), icon: svg('plus') },
+      edit: { ...changeBadgeInfo('edit'), icon: svg('filePen') },
+      removed: { ...changeBadgeInfo('removed'), icon: svg('trash') },
+    },
+    undoAll: groups.length > 1 ? async () => {
       if (!(await confirmBox(L('Desfazer as alterações em {0} arquivos? Arquivos criados pela conversa são apagados.', groups.length), L('Desfazer tudo'), true))) return;
       for (const g of groups) await undoChange(c, g);
-    } }, L('Desfazer tudo')) : null));
-  for (const g of groups) {
-    const key = g.first.id + ':' + g.last.id;
-    const open = S.chg.open.has(g.path);
-    const d = S.chg.diffs.get(key);
-    const status = d?.exists === false || g.last.missing ? 'removed' : g.first.existed ? 'edit' : 'new';
-    const icon = { new: 'plus', edit: 'filePen', removed: 'trash' }[status];
-    let counts = null;
-    if (d?.ops) { const add = d.ops.filter((o) => o[0] === '+').length; const del = d.ops.filter((o) => o[0] === '-').length; counts = h('span.chg-cnt', null, h('b.a', null, '+' + add), h('b.d', null, '−' + del)); }
-    const rel = relOf(g.path);
-    const item = h('details.chg-file', { open });
-    listen(item, 'toggle', () => {
-      if (item.open) { S.chg.open.add(g.path); if (!S.chg.diffs.has(key)) loadDiff(c, g, key); } else S.chg.open.delete(g.path);
-    });
-    item.append(h('summary', { title: g.path },
-      h('span.chg-ico.' + status, null, ic(icon)),
-      h('span.chg-name', null, basename(rel), h('small', null, rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '')),
-      counts, changeBadge(status)));
-    const body = h('div.chg-body');
-    if (open) {
-      if (!d) { body.append(h('div.chg-note', null, 'Carregando...')); if (!S.chg.diffs.has(key)) loadDiff(c, g, key); }
-      else if (d.note) body.append(h('div.chg-note', null, d.note));
-      else body.append(diffEl(d.ops));
+    } : null,
+    files: groups.map((g) => {
+      const diffKey = g.first.id + ':' + g.last.id;
+      const rel = relOf(g.path);
       const owner = chgOwner(c, g.last.id);
-      body.append(h('div.chg-acts', null,
-        preview && d && d.exists !== false && !d.dir ? h('button.btn.sm', { onclick: () => openOutput({ kind: 'file', path: g.path }, c) }, ic('eye'), L('Abrir arquivo')) : null,
-        h('button.btn.sm', { onclick: () => undoChange(c, g) }, ic('history'), g.first.existed ? L('Desfazer') : L('Remover arquivo')),
-        d?.exists !== false ? h('button.btn.sm', { onclick: () => api('/api/reveal', { path: g.path, ws: wsOf(c) }).catch((e) => toast(e.message, 'err')) }, ic('external'), L('Mostrar na pasta')) : null,
-        owner ? h('button.btn.sm', { onclick: () => jumpToTool(c, owner) }, ic('chat'), L('Ver na conversa')) : null));
-    }
-    item.append(body);
-    sec.append(item);
-  }
-  return sec;
+      return {
+        path: g.path, diffKey, name: basename(rel), parent: rel.slice(0, Math.max(0, rel.lastIndexOf('/'))),
+        status: g.last.missing ? 'removed' : g.first.existed ? 'edit' : 'new',
+        load: () => loadDiff(c, g, diffKey),
+        preview: preview ? action('preview', 'eye', L('Abrir arquivo'), () => openOutput({ kind: 'file', path: g.path }, c)) : null,
+        undo: action('undo', 'history', g.first.existed ? L('Desfazer') : L('Remover arquivo'), () => undoChange(c, g)),
+        reveal: action('reveal', 'external', L('Mostrar na pasta'), () => api('/api/reveal', { path: g.path, ws: wsOf(c) }).catch((e) => toast(e.message, 'err'))),
+        jump: owner ? action('jump', 'chat', L('Ver na conversa'), () => jumpToTool(c, owner)) : null,
+      };
+    }),
+  };
 }
 async function loadDiff(c, g, key) {
-  const cache = S.chg.diffs;
+  const cache = S.chg.view.diffs;
+  if (S.chg.conv !== c.id || !S.chg.list[g.first.id] || !S.chg.list[g.last.id] || cache.has(key)) return;
   cache.set(key, null);
   try {
     const r = await api('/api/checkpoints/diff', { conv: c.id, id: g.first.id });
@@ -169,9 +143,6 @@ async function loadDiff(c, g, key) {
     }
     cache.set(key, v);
   } catch (e) { cache.set(key, { note: L('Erro: ') + e.message }); }
-  if (cache !== S.chg.diffs) return;
-  drawExplorerChanges(true);
-  drawActivity();
 }
 
 /** Texto de uma mensagem do usuário como ele digitou (etiquetas viram o nome). */
@@ -213,6 +184,7 @@ function drawChatHistory(conv, blocks) {
 }
 
 function initChatHistory() {
+  S.chg.view = window.StudioChat.createCheckpointState(store.get('chgOpen', true));
   const rail = $('#chat-history-rail');
   rail.setAttribute('aria-label', L('Histórico da conversa'));
   chatHistory = window.StudioChat.mountChatHistory(rail, {
@@ -312,15 +284,7 @@ function drawActivity() {
     n.api ? { value: n.api, label: L('usos de API') + (n.apiTok ? ' · ' + fmtK(n.apiTok) : ''), classes: 'api' }
       : { value: fmtK(n.gen), label: L('tokens gerados') },
   ];
-  const groups = chgGroups(c);
-  const changes = groups.length ? {
-    key: JSON.stringify([c.id, S.chg.section, groups.map((g) => {
-      const key = g.first.id + ':' + g.last.id;
-      const diff = S.chg.diffs.get(key);
-      return [g.path, key, S.chg.open.has(g.path), g.last.missing, diff?.exists, diff?.note, diff?.ops?.length];
-    })]),
-    nodes: () => [changesSection(c, groups)].filter(Boolean),
-  } : null;
+  const changes = checkpointChanges(c, chgGroups(c));
   chatHistory.state.activity = { stats, counts: { err: n.err, reread: n.re }, changes, rows };
   if (chgKey(c) !== S.chg.key) refreshChanges(c);
 }
