@@ -155,6 +155,12 @@ function testBackend() {
         case '/api/share/apply': this.importedPackage = request; return { mcp: { added: 1 } };
         case '/api/context': return { text: '' };
         case '/api/tools': return { tools: [], meta: {}, catalog: '' };
+        case '/api/tools/call': {
+          if (request?.name !== 'read_file' || request.arguments.path !== 'C:/teste/copia/pendente.patch') return {};
+          this.coordPatchRequest = request;
+          if (!this.coordPatchReads++) return { isError: true, content: 'A cópia ainda não respondeu.' };
+          return { content: '1\t--- a/arquivo.txt\n2\t+++ b/arquivo.txt\n3\t+linha nova <teste>' };
+        }
         case '/api/backup': return { settings: this.backupSettings, detected: [], backups: [] };
         case '/api/backup/settings': Object.assign(this.backupSettings, request); return {};
         case '/api/cloud': return this.cloud;
@@ -281,6 +287,7 @@ async function run() {
           '/api/share/save', '/api/share/apply', '/api/arrumar/apply',
           '/api/hf/download', '/api/bench/start',
           '/api/plugins/install', '/api/plugins/enable',
+          '/api/tools/call',
         ].includes(pathname) || (pathname === '/api/hf' && route.request().method() === 'POST');
         const response = backend.response(pathname, searchParams, hasJson || (pathname === '/api/models' && route.request().method() === 'POST') ? route.request().postDataJSON() : undefined);
         if (/\/(llama|engines|models|hf)/.test(pathname)) setupTrace.push([pathname, response]);
@@ -2115,6 +2122,72 @@ async function run() {
     await toggle.and(page.locator(':checked')).waitFor({ state: 'attached' });
     assert.deepEqual(backend.pluginEnable, { id: 'formatter', on: true });
     console.log('Diálogos de Plugins em Vue a 320 px: filtro, instalação e confirmação de permissões simulados: ok.');
+
+    await page.evaluate(() => {
+      const originalSubmit = submit;
+      submit = async (conversation, item) => {
+        submit = originalSubmit;
+        window.coordinationStarted = {
+          modelId: conversation.modelId, isolate: conversation.coord.isolate, approve: conversation.coord.approve,
+          goal: conversation.goal.text, check: conversation.goal.check, rounds: conversation.goal.max, background: item.bg,
+        };
+      };
+      setView('coord');
+    });
+    await coordination.getByRole('button', { name: 'Nova coordenação', exact: true }).first().tap();
+    const setupCoord = page.getByRole('dialog', { name: 'Nova coordenação' });
+    await setupCoord.getByLabel('Objetivo', { exact: true }).fill('Revisar o arquivo de teste');
+    const coordModel = setupCoord.getByLabel('Modelo do coordenador');
+    await coordModel.selectOption('local');
+    await setupCoord.getByLabel('Comando de conferência').fill('cargo test');
+    await setupCoord.getByLabel('Limite de rodadas').fill('7');
+    await setupCoord.getByRole('checkbox', { name: /^Só aplicar as mudanças/ }).check();
+    await setupCoord.getByRole('checkbox', { name: /^Rodar nesta tela/ }).check();
+    await setupCoord.getByRole('button', { name: 'Começar', exact: true }).tap();
+    await setupCoord.waitFor({ state: 'hidden' });
+    assert.deepEqual(await page.evaluate(() => window.coordinationStarted), {
+      modelId: 'local', isolate: true, approve: true, goal: 'Revisar o arquivo de teste', check: 'cargo test', rounds: 7, background: false,
+    });
+    await page.evaluate(() => {
+      const conversation = cur();
+      const coordTask = { id: 'T1', title: 'Revisão em andamento', status: 'rodando', role: 'revisar', detail: 'Conferir as notas.' };
+      const attempt = { taskId: 'T1', kind: 'Leitura em andamento', status: 'running', t0: Date.now(),
+        _sub: Array.from({ length: 42 }, (_, i) => ({ status: 'done', name: 'read_file', summary: 'leitura ' + i })) };
+      conversation.coord.tasks.push(coordTask);
+      conversation.messages.push({ role: 'tool', name: 'coord_run', subs: [attempt] });
+      window.coordTestAttempt = attempt;
+      coordTaskModal(conversation, coordTask);
+    });
+    const taskDialog = page.getByRole('dialog', { name: 'T1 · Revisão em andamento' });
+    const comment = taskDialog.getByRole('textbox', { name: 'Comentar' });
+    await comment.fill('Mantenha o relatório curto.');
+    const attempt = taskDialog.locator('.cv-try');
+    await attempt.locator('summary').tap();
+    const steps = attempt.locator('.cv-steps');
+    await steps.evaluate((element) => { window.coordReadingPane = element; element.scrollTop = 85; });
+    await page.evaluate(() => window.coordTestAttempt._sub.push({ status: 'done', name: 'read_file', summary: 'nova leitura' }));
+    await steps.getByText('nova leitura', { exact: true }).waitFor({ state: 'attached' });
+    assert.equal(await attempt.getAttribute('open'), '');
+    assert(await steps.evaluate((element) => element === window.coordReadingPane && element.scrollTop === 85));
+    assert.equal(await comment.inputValue(), 'Mantenha o relatório curto.');
+    assert(await taskDialog.locator('.modal-body').evaluate((element) => element.scrollWidth <= element.clientWidth + 1));
+    await taskDialog.getByRole('button', { name: 'Mandar', exact: true }).tap();
+    assert.equal(await page.evaluate(() => cur().coord.mail.at(-1).text), 'Mantenha o relatório curto.');
+    await taskDialog.getByRole('button', { name: 'Fechar', exact: true }).tap();
+
+    backend.coordPatchReads = 0;
+    await page.evaluate(() => {
+      const conversation = cur();
+      conversation.coord.tasks[0].pending = { patch: 'C:/teste/copia/pendente.patch', top: 'C:/teste', dir: 'C:/teste/copia', files: ['arquivo.txt'] };
+      coordShowDiff(conversation);
+    });
+    const coordinationChanges = page.getByRole('dialog', { name: 'Mudanças esperando você' });
+    await coordinationChanges.getByRole('alert').getByText('A cópia ainda não respondeu.').waitFor();
+    await coordinationChanges.locator('button').getByText('Tentar novamente', { exact: true }).tap();
+    await coordinationChanges.getByText(/\+linha nova <teste>/).waitFor();
+    assert.deepEqual(backend.coordPatchRequest.allow, ['C:/teste/copia']);
+    await coordinationChanges.getByRole('button', { name: 'Fechar', exact: true }).last().tap();
+    console.log('Diálogos de Coordenação em Vue a 320 px: criação, rolagem, rascunho de recado e prévia de mudanças: ok.');
     assert.deepEqual(errors, []);
     console.log('Vídeos em Vue: prévia preservada durante render, rascunho e seleção de mídia: ok.');
   } finally { await browser.close(); }

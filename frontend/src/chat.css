@@ -106,3 +106,5 @@
 @source './PluginRuns.vue';
 @source './PluginPermissions.vue';
 @source './PluginCatalog.vue';
+@source './CoordinationTaskDialog.vue';
+@source './CoordinationChanges.vue';
