@@ -1861,30 +1861,32 @@ function frozenPh(real) {
   return ph;
 }
 
-function messageBubble(role, props) {
-  const host = h("div.tw:contents", { dataset: { k: `bubble:${role}`, chatBubble: role } });
-  host._bubbleView = { role, props };
+function messageView(kind, props, key = kind) {
+  const host = h("div.tw:contents", { dataset: { k: `vue:${key}`, messageView: kind } });
+  if (kind === 'user' || kind === 'assistant') host.dataset.chatBubble = kind;
+  host._messageView = { kind, props };
   return host;
 }
 
-function visitMessageBubbles(node, visit) {
-  if (node.nodeType !== 1) return;
-  if (node.hasAttribute("data-chat-bubble")) visit(node);
-  else node.querySelectorAll("[data-chat-bubble]").forEach(visit);
+function messageViewsIn(node) {
+  if (node.nodeType !== 1) return [];
+  const views = [...node.querySelectorAll("[data-message-view]")];
+  if (node.hasAttribute("data-message-view")) views.unshift(node);
+  return views;
 }
 
-function mountMessageBubble(host, view) {
-  window.StudioChat.renderMessageBubble(host, view);
-  host._bubbleMounted = true;
+function mountMessageView(host, view) {
+  window.StudioChat.renderMessageView(host, view);
+  host._messageViewMounted = true;
 }
 
-function disposeMessageBubbles(node) {
-  visitMessageBubbles(node, (host) => {
-    if (host._bubbleMounted) {
-      window.StudioChat.renderMessageBubble(host, null);
-      host._bubbleMounted = false;
+function disposeMessageViews(node) {
+  for (const host of messageViewsIn(node).reverse()) {
+    if (host._messageViewMounted) {
+      window.StudioChat.renderMessageView(host, null);
+      host._messageViewMounted = false;
     }
-  });
+  }
 }
 
 function unfreeze(node) {
@@ -1892,12 +1894,12 @@ function unfreeze(node) {
   if (node.nodeType === 1 && FREEZE_OK) {
     for (const el of node.querySelectorAll(".tl-item")) if (el._frz) el.replaceWith(el._frz);
   }
-  visitMessageBubbles(node, (host) => {
-    if (!host._bubbleMounted && host._bubbleView) {
-      mountMessageBubble(host, host._bubbleView);
-      delete host._bubbleView;
+  for (const host of messageViewsIn(node)) {
+    if (!host._messageViewMounted && host._messageView) {
+      mountMessageView(host, host._messageView);
+      delete host._messageView;
     }
-  });
+  }
   return node;
 }
 
@@ -1907,7 +1909,7 @@ function unfreeze(node) {
  *  e recarregava as prévias). */
 function morph(a, b) {
   if (b._frz) {
-    if (a !== b._frz) { disposeMessageBubbles(a); a.replaceWith(b._frz); }
+    if (a !== b._frz) { disposeMessageViews(a); a.replaceWith(b._frz); }
     return b._frz;
   }
   if (
@@ -1917,7 +1919,7 @@ function morph(a, b) {
     (a.nodeType === 1 && (a.dataset.k || '') !== (b.dataset.k || ''))
   ) {
     const n = unfreeze(b);
-    disposeMessageBubbles(a);
+    disposeMessageViews(a);
     a.replaceWith(n);
     return n;
   }
@@ -1929,9 +1931,9 @@ function morph(a, b) {
 
   if (a.nodeType !== 1) return a;
 
-  // O morph mantém o contêiner; só o Vue atualiza o conteúdo do balão.
-  if (b._bubbleView) {
-    mountMessageBubble(a, b._bubbleView);
+  // O morph mantém o contêiner; o Vue atualiza o conteúdo do componente.
+  if (b._messageView) {
+    mountMessageView(a, b._messageView);
     return a;
   }
 
@@ -1961,7 +1963,7 @@ function morph(a, b) {
 
   for (let i = n; i < bk.length; i++) a.appendChild(unfreeze(bk[i]));
 
-  for (let i = n; i < ak.length; i++) { disposeMessageBubbles(ak[i]); ak[i].remove(); }
+  for (let i = n; i < ak.length; i++) { disposeMessageViews(ak[i]); ak[i].remove(); }
   return a;
 }
 
@@ -1993,7 +1995,7 @@ function morphKeyed(a, ak, bk) {
   }
   // o que sobrou (passos que sumiram) sai
   let rest = prev ? prev.nextSibling : a.firstChild;
-  while (rest) { const nx = rest.nextSibling; disposeMessageBubbles(rest); rest.remove(); rest = nx; }
+  while (rest) { const nx = rest.nextSibling; disposeMessageViews(rest); rest.remove(); rest = nx; }
 }
 
 function blocksOf(conv) {
@@ -2447,7 +2449,7 @@ function renderMessages(onlyLast) {
   const anchor = stick ? null : captureAnchor();
 
   if (!conv || !conv.messages.length) {
-    disposeMessageBubbles(box);
+    disposeMessageViews(box);
     for (const el of box.children) if (el._sizeWatched) sizeObs?.unobserve(el);
     box.replaceChildren(renderEmpty());
     drawChatHistory(conv, []);
@@ -2572,7 +2574,7 @@ function renderMessages(onlyLast) {
       if (n === at) { at = at.nextSibling; continue; }
       box.insertBefore(n, at);
     }
-    while (at) { const nx = at.nextSibling; if (at._sizeWatched) sizeObs?.unobserve(at); disposeMessageBubbles(at); at.remove(); at = nx; }
+    while (at) { const nx = at.nextSibling; if (at._sizeWatched) sizeObs?.unobserve(at); disposeMessageViews(at); at.remove(); at = nx; }
   }
 
   if (stick) toBottom();
@@ -2961,7 +2963,7 @@ function renderUser(m, idx, conv) {
   // meta: mostra só o objetivo (ou o que falta, nas rodadas seguintes); as instruções ao modelo ficam a um clique
   const goal = cleanUI() && m.goal ? goalBubble(m) : null;
   const parts = goal ? [] : m.parts?.length ? m.parts.map(userBubblePart) : [{ text: m.content || "" }];
-  const bubble = messageBubble("user", { goal, parts });
+  const bubble = messageView("user", { goal, parts });
 
   const imgRefs = (m.refs || []).filter(isImgRef);
 
@@ -3026,60 +3028,29 @@ function renderUser(m, idx, conv) {
 
     autoChip(conv, m),
 
-    h("details.msg-mobile-actions", null,
-      h("summary", { "aria-label": L("Ações da mensagem") }, ic("more")),
-      h("button.btn.ghost", { type: "button", onclick: () => editFrom(conv, idx) }, ic("edit"), L("Editar"))),
-
-    h(
-      "div.chips",
-      null,
-
-      h(
-        "button.chip",
-        {
-          onclick: () =>
-            navigator.clipboard
-              .writeText(m.content || "")
-              .then(() => toast(L("Copiado"))),
-        },
-        ic("copy"),
-        L("Copiar")
-      ),
-
-      h(
-        "button.chip",
-        { onclick: () => editFrom(conv, idx) },
-        ic("edit"),
-        L("Editar")
-      ),
-
-      h(
-        "button.chip",
-        {
-          title: L("Guarda este texto para usar de novo com / no começo da mensagem"),
-          onclick: () => editPrompt({ id: "", title: "", text: m.content || "" }),
-        },
-        ic("bookmark"),
-        L("Salvar como prompt")
-      ),
-
-      conv.messages
-        .slice(idx + 1)
-        .some((x) => x.role === "tool" && x.cps?.length && !x.undone)
-        ? h(
-            "button.chip",
-            {
-              title: L(
-                "Desfaz as alterações de arquivo feitas depois desta mensagem e volta a conversa até aqui"
-              ),
-              onclick: () => rewindTo(conv, idx),
-            },
-            ic("history"),
-            L("Voltar até aqui")
-          )
-        : null
-    )
+    userMessageActions(m, idx, conv)
   );
+}
+
+function messageAction(id, icon, text, run, options) {
+  return { id, icon: svg(icon), text, run, ...options };
+}
+
+function userMessageActions(m, idx, conv) {
+  const edit = messageAction('edit', 'edit', L('Editar'), () => editFrom(conv, idx));
+  const actions = [
+    messageAction('copy', 'copy', L('Copiar'), () => navigator.clipboard.writeText(m.content || '').then(() => toast(L('Copiado')))),
+    edit,
+    messageAction('save', 'bookmark', L('Salvar como prompt'), () => editPrompt({ id: '', title: '', text: m.content || '' }), {
+      title: L('Guarda este texto para usar de novo com / no começo da mensagem'),
+    }),
+  ];
+  if (conv.messages.slice(idx + 1).some((x) => x.role === 'tool' && x.cps?.length && !x.undone)) {
+    actions.push(messageAction('rewind', 'history', L('Voltar até aqui'), () => rewindTo(conv, idx), {
+      title: L('Desfaz as alterações de arquivo feitas depois desta mensagem e volta a conversa até aqui'),
+    }));
+  }
+  return messageView('actions', { actions, mobile: { icon: svg('more'), label: L('Ações da mensagem'), action: edit } });
 }
 
 async function rewindTo(conv, idx) {
@@ -3172,8 +3143,41 @@ function patchAssistantMarkdown(element, { html, images }) {
   const next = element.cloneNode(false);
   // md e mdLive produzem HTML sanitizado ou texto escapado.
   next.innerHTML = html;
+  upgradeChatCodeBlocks(next);
   if (images) next.prepend(ansThumb(images));
   morph(element, next);
+}
+
+function upgradeChatCodeBlocks(root) {
+  const blocks = root.querySelectorAll('div.code[data-code], div.code.live');
+  blocks.forEach((block, index) => {
+    const content = block.querySelector(':scope > pre > code');
+    if (!content) return;
+    const language = block.querySelector(':scope > .code-head > .code-lang');
+    const previewBox = block.querySelector(':scope > .html-prev');
+    const id = block.dataset.code;
+    const text = content.textContent;
+    const expandable = block.classList.contains('collapsed') || block.classList.contains('expanded');
+    const preview = previewBox ? {
+      lang: previewBox.dataset.lang,
+      shown: prevShows(id, text, previewBox.dataset.lang),
+      view: L('Visualizar'), code: L('Código'),
+      tools: [
+        { id: 'pick', icon: svg('chat'), label: L('Comentar um elemento') },
+        { id: 'full', icon: svg('expand'), label: L('Tela cheia') },
+        { id: 'tab', icon: svg('external'), label: L('Abrir numa aba') },
+      ],
+    } : null;
+    const live = block.classList.contains('live');
+    block.replaceWith(messageView('code', { model: {
+      id, text, live, preview, expandable, collapsed: expandable && !CODE_OPEN.has(id),
+      highlighted: live ? '' : content.innerHTML,
+      language: language?.textContent, languageColor: language?.style.getPropertyValue('--lang'),
+      lines: block.querySelector(':scope > .code-head > .code-lines')?.textContent,
+      copyIcon: svg('copy'), copy: L('Copiar'), copied: L('Copiado'), showAll: L('Mostrar tudo'),
+      copyError: (e) => toast(e.message, 'err'), expand: () => CODE_OPEN.add(id),
+    } }, `code:${index}`));
+  });
 }
 
 function renderAI(b, conv, isLast) {
@@ -3325,6 +3329,7 @@ function renderAI(b, conv, isLast) {
       if (isFinal) finalResponse = { html, patch: patchAssistantMarkdown, images: null };
       else {
         const mdEl = h("div.md", { html });
+        upgradeChatCodeBlocks(mdEl);
         const si = tlItem("say", ic("message" in ICONS ? "message" : "chat"), mdEl);
         si.dataset.k = "s:" + b.start + ":" + ai;
         steps.push(si);
@@ -3482,7 +3487,7 @@ function renderAI(b, conv, isLast) {
     // miniatura no canto da resposta, como no Claude; clicar abre todas
     const imgs = S.settings.answerThumbs !== false ? turnImages(assistants, results, conv) : [];
     if (imgs.length) finalResponse.images = imgs;
-    card.append(messageBubble("assistant", { content: finalResponse }));
+    card.append(messageView("assistant", { content: finalResponse }));
   }
 
   if (
@@ -3564,104 +3569,56 @@ function renderAI(b, conv, isLast) {
           h("button.followup", { type: "button", title: L("Enviar este pedido"), onclick: () => useFollowup(conv, t) }, ic("arrow-right"), h("span", null, t))))
       : null,
 
-    !live
-      ? h(
-          "div.chips",
-          null,
-
-          h(
-            "button.chip",
-            {
-              onclick: () =>
-                navigator.clipboard
-                  .writeText(finalText)
-                  .then(() => toast(L("Resposta copiada"))),
-            },
-            ic("copy"),
-            L("Copiar")
-          ),
-
-          finalText.trim() && "speechSynthesis" in window
-            ? h("button.chip" + (SPEAK.msg === last ? ".on" : ""), { title: L("Ler a resposta em voz alta"), onclick: () => speakText(finalText, last) }, ic(SPEAK.msg === last ? "stop" : "volume" in ICONS ? "volume" : "mic"), SPEAK.msg === last ? L("Parar") : L("Ouvir"))
-            : null,
-
-          last && finalText.trim()
-            ? h("span.rate", null,
-                h("button.chip.icon" + (last.rating === 1 ? ".on" : ""), { title: L("Boa resposta"), "aria-label": L("Boa resposta"), onclick: () => rateMsg(conv, last, 1) }, ic("thumbsup" in ICONS ? "thumbsup" : "check")),
-                h("button.chip.icon" + (last.rating === -1 ? ".on.bad" : ""), { title: L("Resposta ruim"), "aria-label": L("Resposta ruim"), onclick: () => rateMsg(conv, last, -1) }, ic("thumbsdown" in ICONS ? "thumbsdown" : "x")))
-            : null,
-
-          h(
-            "button.chip",
-            {
-              title: L(
-                "Abre uma conversa nova com tudo até aqui, para seguir por outro caminho sem perder esta"
-              ),
-              onclick: () =>
-                forkConv(conv, conv.messages.indexOf(b.msgs[b.msgs.length - 1])),
-            },
-            ic("branch"),
-            L("Ramificar")
-          ),
-
-          !last?.ab && finalText.trim()
-            ? h(
-                "button.chip",
-                {
-                  title: L(
-                    "Gera esta resposta com outra API e mostra as duas lado a lado"
-                  ),
-                  onclick: () => abCompare(conv, b, false),
-                },
-                ic("scale"),
-                L("Comparar")
-              )
-            : null,
-
-          isLast && planPending(conv, b)
-            ? h(
-                "button.chip.primary",
-                { onclick: () => runPlan(conv) },
-                ic("play"),
-                L("Executar o plano")
-              )
-            : null,
-
-          isLast
-            ? h(
-                "button.chip",
-                {
-                  onclick: () => {
-                    conv.messages.splice(b.start);
-                    runAgent(conv);
-                  },
-                },
-                ic("refresh"),
-                L("Tentar novamente")
-              )
-            : null,
-
-          isLast && toolCount
-            ? h(
-                "button.chip",
-                {
-                  onclick: (e) => {
-                    if (!S.openTools.has("tl-open-" + b.start)) { S.openTools.add("tl-open-" + b.start); renderMessages(false); }
-                    $$(".tool", e.currentTarget.closest(".msg-ai")).forEach(
-                      (t) => {
-                        t.classList.add("open");
-                        S.openTools.add(t.dataset.id);
-                      }
-                    );
-                  },
-                },
-                ic("list"),
-                L("Expandir ferramentas")
-              )
-            : null
-        )
-      : null
+    !live ? assistantMessageActions(conv, b, last, { isLast, toolCount, finalText }) : null
   );
+}
+
+function assistantMessageActions(conv, b, last, { isLast, toolCount, finalText }) {
+  const textAvailable = !!finalText.trim();
+  const actions = [messageAction('copy', 'copy', L('Copiar'), () => navigator.clipboard.writeText(finalText).then(() => toast(L('Resposta copiada'))))];
+  if (textAvailable && 'speechSynthesis' in window) {
+    const speaking = SPEAK.msg === last;
+    actions.push(messageAction('speak', speaking ? 'stop' : 'volume' in ICONS ? 'volume' : 'mic',
+      speaking ? L('Parar') : L('Ouvir'), () => speakText(finalText, last), {
+        title: L('Ler a resposta em voz alta'), pressed: speaking, classes: { on: speaking },
+      }));
+  }
+  if (last && textAvailable) {
+    const positive = last.rating === 1, negative = last.rating === -1;
+    actions.push({ id: 'ratings', items: [
+      messageAction('positive', 'thumbsup' in ICONS ? 'thumbsup' : 'check', '', () => rateMsg(conv, last, 1), {
+        title: L('Boa resposta'), label: L('Boa resposta'), pressed: positive, classes: { icon: true, on: positive },
+      }),
+      messageAction('negative', 'thumbsdown' in ICONS ? 'thumbsdown' : 'x', '', () => rateMsg(conv, last, -1), {
+        title: L('Resposta ruim'), label: L('Resposta ruim'), pressed: negative, classes: { icon: true, on: negative, bad: negative },
+      }),
+    ] });
+  }
+  actions.push(messageAction('fork', 'branch', L('Ramificar'), () => forkConv(conv, conv.messages.indexOf(b.msgs.at(-1))), {
+    title: L('Abre uma conversa nova com tudo até aqui, para seguir por outro caminho sem perder esta'),
+  }));
+  if (!last?.ab && textAvailable) {
+    actions.push(messageAction('compare', 'scale', L('Comparar'), () => abCompare(conv, b, false), {
+      title: L('Gera esta resposta com outra API e mostra as duas lado a lado'),
+    }));
+  }
+  if (isLast && planPending(conv, b)) actions.push(messageAction('plan', 'play', L('Executar o plano'), () => runPlan(conv), { classes: 'primary' }));
+  if (isLast) {
+    actions.push(messageAction('retry', 'refresh', L('Tentar novamente'), () => {
+      conv.messages.splice(b.start);
+      runAgent(conv);
+    }));
+    if (toolCount) actions.push(messageAction('tools', 'list', L('Expandir ferramentas'), (e) => {
+      const row = e.currentTarget.closest('.msg-ai');
+      const key = 'tl-open-' + b.start;
+      if (!S.openTools.has(key)) { S.openTools.add(key); renderMessages(false); }
+      $$('.tool', row).forEach((tool) => {
+        tool.classList.add('open');
+        S.openTools.add(tool.dataset.id);
+      });
+    }));
+  }
+  return messageView('actions', { actions });
 }
 
 function tlItem(kind, icon, content) {

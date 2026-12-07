@@ -751,13 +751,46 @@ async function run() {
     assert(Math.abs(await page.locator('#messages').evaluate((box) => box.scrollTop) - readPosition) <= 2);
     await page.locator('#to-end').tap();
     await atEnd();
+
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+        writeText: async (text) => { window.testClipboard = text; },
+      } });
+    });
+    await sendChunk('```javascript\nconst primeira = 1;\n');
+    const streamedCode = liveAnswer.locator('[data-message-view="code"]').first();
+    await streamedCode.getByText('const primeira = 1;', { exact: true }).waitFor();
+    await streamedCode.locator('pre').evaluate((element) => { window.testCodePre = element; });
+    await sendChunk('const segunda = 2;\n');
+    await streamedCode.getByText(/const segunda = 2/).waitFor();
+    assert(await streamedCode.locator('pre').evaluate((element) => element === window.testCodePre));
+    await sendChunk('```\n\n```html\n<p>Prévia Vue intacta</p>\n```\n\n');
+    await streamedCode.getByRole('button', { name: 'Copiar', exact: true }).tap();
+    await streamedCode.getByRole('button', { name: 'Copiado', exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => window.testClipboard), 'const primeira = 1;\nconst segunda = 2;');
+    assert(await streamedCode.locator('pre').evaluate((element) => element === window.testCodePre));
+
+    const previewCode = liveAnswer.locator('[data-message-view="code"]').nth(1);
+    assert.equal(await previewCode.locator('iframe').count(), 0);
+    await previewCode.getByRole('button', { name: 'Copiar', exact: true }).waitFor();
+    await previewCode.getByRole('button', { name: 'Visualizar', exact: true }).tap();
+    await previewCode.frameLocator('iframe').getByText('Prévia Vue intacta').waitFor();
+    await previewCode.locator('iframe').evaluate((element) => { window.testCodePreview = element; });
+
     await sendChunk('Último trecho transmitido.', true);
     await liveAnswer.getByText('Último trecho transmitido.', { exact: true }).waitFor();
     await page.waitForFunction(() => !running(cur()));
-    await atEnd();
-    await page.evaluate(() => { delete window.testFirstParagraph; });
+    assert(await previewCode.locator('iframe').evaluate((element) => element === window.testCodePreview));
+    const replyActions = page.locator('.msg-ai [data-message-view="actions"]').last();
+    const rating = replyActions.getByRole('button', { name: 'Boa resposta', exact: true });
+    await rating.tap();
+    assert.equal(await rating.getAttribute('aria-pressed'), 'true');
+    await replyActions.getByRole('button', { name: 'Copiar', exact: true }).tap();
+    assert.match(await page.evaluate(() => window.testClipboard), /Último trecho transmitido\.$/);
+    await page.evaluate(() => { delete window.testFirstParagraph; delete window.testCodePre; delete window.testCodePreview; });
     assert.deepEqual(errors, []);
     console.log('Balões Vue com streaming fragmentado, leitura acima e retorno ao fim no celular: ok.');
+    console.log('Blocos Vue, cópia, prévia isolada e ações da mensagem no celular: ok.');
   } finally { await browser.close(); }
 }
 

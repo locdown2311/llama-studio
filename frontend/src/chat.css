@@ -6,4 +6,7 @@
 @source "./ChatComposer.vue";
 @source "./UserBubble.vue";
 @source "./AssistantBubble.vue";
+@source "./ChatCodeBlock.vue";
+@source "./MessageAction.vue";
+@source "./MessageActions.vue";
 @custom-variant mobile (@media (max-width: 640px));
