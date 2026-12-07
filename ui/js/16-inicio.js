@@ -65,11 +65,14 @@ function initNavigation() {
       },
     },
   });
+  initProcsBadge();
   applyVideosNav();
 }
 
 function initWorkspacePanel() {
   workspacePanel = window.StudioChat.mountWorkspace($('#ws'), {
+    gitModel: workspaceGitModel,
+    gitWriting: () => gitState.writing || !!gitState.snapshot?.loading,
     labels: liveLabels(() => ({
       workspace: L('Espaço de trabalho'), close: L('Fechar'), closePanel: L('Fechar o painel'), closeBrowser: L('Fechar o navegador'),
       resize: L('Arraste para mudar a largura'), changePath: L('Trocar a pasta'), refresh: L('Atualizar'),
@@ -88,7 +91,7 @@ function initWorkspacePanel() {
       refresh: () => {
         S.ws.fresh.clear(); refreshTree();
         if (S.ws.explorer === 'changes' && cur()?.messages.length) refreshChanges(cur(), true);
-        syncGitExplorer(true);
+        syncGitExplorer();
       },
       open: () => api('/api/reveal', { path: '.', ws: S.ws.path }),
       reveal: revealInTree,
@@ -98,6 +101,7 @@ function initWorkspacePanel() {
       busyMark: treeBusyIndicator,
     },
   });
+  window.StudioChat.watchState(activeGitWorkspace, syncGitExplorer, { immediate: true });
 }
 
 async function init() {
@@ -233,7 +237,6 @@ async function init() {
   if (EXECUTOR) { executorLoop(); return; }
   focusEditor(true);
   drawBgBar();
-  setInterval(reconcileBg, 15000);
 }
 
 if (document.readyState === 'loading') {

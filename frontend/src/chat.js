@@ -204,8 +204,9 @@ export function mountUtilitiesPage(element, props) {
   return state;
 }
 
-export function mountProcessesPage(element, { initialView, ...props }) {
-  const state = shallowReactive({ view: initialView, entries: [], error: '' });
+export function mountProcessesPage(element, { initialView, entries, ...props }) {
+  const rows = deriveLocalized(() => entries(state.view));
+  const state = shallowReactive({ view: initialView, get entries() { return rows(); }, error: '' });
   createApp(ProcessesPage, { ...props, state }).mount(element);
   return state;
 }
@@ -284,12 +285,14 @@ export function mountModelLoading(element, props) {
   return state;
 }
 
-export function mountWorkspace(element, props) {
+export function mountWorkspace(element, { gitModel, gitWriting, ...props }) {
+  const git = deriveLocalized(() => gitModel(state.path));
   const state = shallowReactive({
     tab: 'files', explorer: 'tree', hidden: false, inert: false, pathName: '', path: '', hasArtifact: false,
     browserOpen: false, browserLabel: '', browserTitle: '', selected: '', tree: [], treeError: '',
     busyRows: [], busyPaths: [], marks: new Map(), markedFolders: new Set(),
-    git: {}, gitWriting: false, changes: {}, notebook: {}, preview: null, artifact: {},
+    get git() { return git(); }, get gitWriting() { return gitWriting(); },
+    changes: {}, notebook: {}, preview: null, artifact: {},
   });
   watchEffect(() => {
     element.classList.toggle('hidden', state.hidden);

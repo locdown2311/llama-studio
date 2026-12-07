@@ -181,12 +181,11 @@ async function studyProject(conv, manual = false) {
   // conversa falsa, sem mensagem em lugar nenhum, e um pedido de permissão dele não tinha
   // onde aparecer. Leitura só dentro do projeto: caminho fora vira "pular", nunca pergunta.
   const entry = { id: 'estudo-' + uid(), title: L('Estudo do projeto: {0}', basename(ws)), startedAt: Date.now(), state: 'running', ac, manual, tmsg: {} };
-  (S.studies ||= []).push(entry);
+  S.studies = [...(S.studies || []), entry];
   studying = { ac, manual, entry };
   const fake = { id: 'estudo', messages: [], ws, projectId: conv?.projectId || null, title: L('Estudo do projeto') };
   const tctx = { signal: ac.signal, conv: fake, refs: [], groups: ['read'], allGroups: ['read'], ctxText: '', ws, mcp: [], noAskOutside: true };
   if (manual) toast(L('Estudando o projeto em segundo plano — acompanhe em Processos.'));
-  drawProcsBadge();
   try {
     const r = await runExplorer({ task: STUDY_TASK, maxSteps: 14 }, tctx, entry.tmsg, apiId);
     if (ac.signal.aborted) return;
@@ -199,7 +198,7 @@ async function studyProject(conv, manual = false) {
     if (n) toast(L('Estudei o projeto: {0} item(ns) no manual.', n));
     else if (manual) toast(L('Estudei o projeto, mas nada entrou no manual: {0}.', PB_WHY), PB_WHY === L('o modelo não achou nada novo para o manual') ? '' : 'err');
   } catch (e) { if (manual && !ac.signal.aborted) toast(L('O estudo falhou: {0}', String(e?.message || e)), 'err'); }
-  finally { studying = null; entry.state = 'done'; S.studies = (S.studies || []).filter((s) => s !== entry); drawProcsBadge(); }
+  finally { studying = null; entry.state = 'done'; S.studies = (S.studies || []).filter((s) => s !== entry); }
 }
 
 // a cada minuto: 10 min sem você mexer, nada rodando e o projeto sem estudo há um dia → estuda

@@ -42,7 +42,7 @@ function goalCommand(conv, raw) {
       // meta de coordenação: o modo coordenador volta junto (sem isso o painel dizia "parado" e o agente seguia
       // com todas as ferramentas, fazendo ele mesmo em vez de delegar)
       if (conv.coord && conv.coord.status !== 'active') { conv.coord.status = 'active'; delete conv.coord.endedAt; }
-      saveConvs(); drawGoalBar(); if (typeof coordTick === 'function') coordTick();
+      saveConvs(); if (typeof coordTick === 'function') coordTick();
       // retoma o espelho salvo (rodada, contadores, plano) antes de mandar a próxima rodada
       carregarMeta(conv).catch(() => {}).finally(() => submit(conv, { ...goalNext(conv, L('Retomada por você.'), ''), noBg: false, bg: true }));
     }
@@ -122,10 +122,9 @@ async function carregarMeta(conv) {
 /** Começa uma meta: a primeira rodada é a própria mensagem (com o objetivo dito de forma explícita). */
 function goalStart(conv, g) {
   api("/api/nivel/sinal", { sinal: "meta" }).catch(() => {});
-  conv.goal = { text: g.text, check: g.check, max: g.max, round: 0, status: 'active', at: Date.now(), log: [] };
+  conv.goal = observeState({ text: g.text, check: g.check, max: g.max, round: 0, status: 'active', at: Date.now(), log: [] });
   criarMeta(conv, g);
   saveConvs();
-  drawGoalBar();
   const text = L('Objetivo (trabalhe até alcançar): {0}', g.text)
     + (g.check ? '\n' + L('Conferência: o comando `{0}` precisa terminar sem erro.', g.check) : '')
     + '\n\n' + L('Você trabalha sozinho, em rodadas, até chegar lá: ninguém está olhando, então não pergunte; decida e siga. Comece montando um plano de etapas com update_todos que cubra o objetivo INTEIRO (todas as fases, não só a primeira) e mantenha-o atualizado a cada rodada; não marque como feita uma etapa que só começou. Faça o que for preciso, confira o resultado e diga no fim o que falta, se faltar algo. O studio confere e, se não estiver pronto, pede a próxima rodada.');
@@ -146,7 +145,7 @@ async function goalAfterTurn(conv, aborted) {
   if (aborted) { goalEnd(conv, 'stopped', L('Parada pelo botão Parar. Para seguir: /meta continuar')); return null; }
   const last = conv.messages.at(-1);
   if (last?.role === 'error' && !last.limit && !last.loop) { goalEnd(conv, 'stopped', L('A resposta terminou com erro: {0}', clipText(last.content, 200))); return null; }
-  g.checking = true; drawGoalBar();
+  g.checking = true;
   try {
     let checkOut = null;
     if (g.check) {
@@ -178,7 +177,7 @@ async function goalAfterTurn(conv, aborted) {
     goalEnd(conv, 'stopped', L('Não consegui conferir a meta: {0}', e.message));
     return null;
   } finally {
-    delete g.checking; saveConvs(); drawGoalBar();
+    delete g.checking; saveConvs();
     salvarMeta(conv);
   }
 }
@@ -210,7 +209,7 @@ async function goalJudge(conv, g, checkOut) {
   const ask = async (p, extra) => {
     const ac = new AbortController();
     g.checking = { api: apiLabel(apiById(p) || {}) || p, at: Date.now() };
-    drawGoalBar(); saveConvs();
+    saveConvs();
     const work = (async () => {
       if (p) {
         // sem raciocínio e com folga: um modelo que pensa gastava os 400 tokens pensando e não escrevia o JSON
@@ -250,7 +249,7 @@ function goalNext(conv, reason, next, checkOut) {
     + (next ? '\n' + L('Próximo passo sugerido: {0}', next) : '')
     + (checkOut && !checkOut.ok ? '\n\n' + L('Saída da conferência `{0}`:\n{1}', g.check, checkOut.text) : '')
     + '\n\n' + L('Continue melhorando até alcançar o objetivo: {0}', g.text);
-  saveConvs(); drawGoalBar();
+  saveConvs();
   return { content: text, parts: [{ t: 'text', v: text }], refs: [], goal: true, noBg: true };
 }
 
@@ -263,7 +262,7 @@ function goalEnd(conv, status, why) {
   const todos = conv.todos || [];
   const made = todos.length ? ' ' + L('Etapas concluídas: {0} de {1}.', todos.filter((t) => t.status === 'done').length, todos.length) : '';
   conv.messages.push({ role: 'notice', icon: status === 'done' ? 'check' : 'alert', goalEnd: status, content: (status === 'done' ? L('Meta alcançada em {0} rodada(s): {1}', g.round + 1, why) : L('Meta parada ({0}): {1}', goalState(g), why)) + made });
-  saveConvs(); drawGoalBar();
+  saveConvs();
   salvarMeta(conv);
   if (conv.id === S.curId) scheduleRender();
   if (status === 'done') toast(L('Meta alcançada: {0}', g.text));
@@ -303,12 +302,10 @@ function goalDialog() {
 }
 
 /** A faixa da meta, acima da caixa de mensagem. */
-function drawGoalBar() {
-  if (!composerNotices) return;
-  const c = cur();
+function goalBarModel(c) {
   const g = c?.goal;
-  if (!g || g.status !== 'active') { composerNotices.goal = null; return; }
-  composerNotices.goal = {
+  if (!g || g.status !== 'active') return null;
+  return {
     id: 'goalbar', cls: 'goalbar', icon: 'target' in ICONS ? 'target' : 'flag' in ICONS ? 'flag' : 'sparkles', title: g.text,
     text: (g.checking ? (g.checking.api ? L('Conferindo a meta com {0}...', g.checking.api) : L('Conferindo a meta...')) : L('Meta · {0}', goalState(g, c))) + ' · ' + g.text,
     actions: [{ label: L('Parar a meta'), run: () => goalStopBtn(c) }],

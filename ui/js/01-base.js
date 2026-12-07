@@ -563,6 +563,8 @@ const DEFAULT_SETTINGS = { systemPrompt: '', temperature: '', topP: '', maxToken
 const observeState = window.StudioChat.observeState;
 function observeConversation(conversation) {
   conversation.messages = observeState(conversation.messages);
+  if (conversation.bg) conversation.bg = observeState(conversation.bg);
+  if (conversation.goal) conversation.goal = observeState(conversation.goal);
   return observeState(conversation);
 }
 
@@ -585,7 +587,7 @@ const S = observeState({
   models: observeState({ models: [], active: null, found: [] }),
   runs: observeState(new Map()), // id da conversa -> AbortController
   stoppingRuns: observeState(new WeakSet()),
-  waiting: new Set(), // conversas esperando permissão
+  waiting: observeState(new Set()), // conversas esperando permissão
   approvals: new Map(),
   openTools: new Set(),
   skills: [],
