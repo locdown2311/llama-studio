@@ -1496,18 +1496,8 @@ function splitThink(content) {
 /* Passos já concluídos de uma resposta em andamento não mudam mais: em vez de recriar e comparar cada cartão de
    ferramenta a cada quadro (numa tarefa longa, milhares de nós por quadro), o render vivo põe um marcador leve que
    aponta para o elemento real, e o morph só confere que é o mesmo. */
-const FROZEN = new WeakMap(); // mensagem -> { sig, els }
-let FREEZE_OK = false; // só no redesenho do último bloco (morph)
-let FROZEN_PEND = [];
-
-function frozenPh(real) {
-  const ph = document.createElement(real.nodeName);
-  ph.className = 'tl-item'; // achável por unfreeze mesmo dentro de um grupo de passos
-  if (real.dataset?.k) ph.dataset.k = real.dataset.k;
-  ph._frz = real;
-  return ph;
-}
-
+// passos de mensagens já concluídas (todas as ferramentas terminaram): mensagem -> { sig, steps }
+const STEP_CACHE = new WeakMap();
 function messageView(kind, props, key = kind) {
   const host = h("div.tw:contents", { dataset: { k: `vue:${key}`, messageView: kind } });
   if (kind === 'user' || kind === 'assistant') host.dataset.chatBubble = kind;
@@ -1538,10 +1528,6 @@ function disposeMessageViews(node) {
 }
 
 function unfreeze(node) {
-  if (node._frz) return unfreeze(node._frz);
-  if (node.nodeType === 1 && FREEZE_OK) {
-    for (const el of node.querySelectorAll(".tl-item")) if (el._frz) el.replaceWith(el._frz);
-  }
   for (const host of messageViewsIn(node)) {
     if (!host._messageViewMounted && host._messageView) {
       mountMessageView(host, host._messageView);
@@ -1555,10 +1541,6 @@ function unfreeze(node) {
  *  grupo que se forma, não faz todos os de depois serem recriados (o que piscava, fechava o que estava aberto
  *  e recarregava as prévias). */
 function morph(a, b) {
-  if (b._frz) {
-    if (a !== b._frz) { disposeMessageViews(a); a.replaceWith(unfreeze(b)); }
-    return b._frz;
-  }
   if (
     a.nodeType !== b.nodeType ||
     a.nodeName !== b.nodeName ||
@@ -2201,37 +2183,24 @@ function renderMessages() {
   const items = [];
   const cut = conv.compactCut || 0;
   let marked = false;
-  const live = running(conv);
-  // a resposta que está chegando: passos de mensagens já concluídas ficam "congelados" (o mesmo nó, sem refazer)
-  FREEZE_OK = live;
-  FROZEN_PEND = [];
-  try {
-    blocks.forEach((b, i) => {
-      if (cut && !marked && b.start >= cut) {
-        marked = true;
-        items.push(compactItem(conv));
-      }
-      const isLast = i === blocks.length - 1;
-      if (b.type === "error") { items.push(errorItem(b, conv, isLast)); return; }
-      if (b.type === "notice") { items.push(noticeItem(b, conv)); return; }
-      const id = conv.id + ":" + b.start;
-      const sig = isLast || ITEM_STALE.delete(b.start) ? null : blockSig(b, gsig);
-      const hit = sig && ITEM_CACHE.get(id);
-      if (hit && hit.sig === sig) { items.push(hit.item); return; }
-      const item = b.type === "user" ? userItem(b.msgs[0], b.start, conv) : aiItem(b, conv, isLast);
-      if (sig) ITEM_CACHE.set(id, { sig, item }); else ITEM_CACHE.delete(id);
-      items.push(item);
-    });
-
-    drawMessageList(box, items, more);
-
-    // só elementos que estão de fato no documento entram no cache (o morph reaproveita os antigos)
-    const tail = lastAiTurn(box);
-    for (const p of FROZEN_PEND) {
-      const els = tail ? [...tail.querySelectorAll(`.tl-item[data-fz="${p.key}"]`)] : [];
-      if (els.length) FROZEN.set(p.m, { sig: p.sig, els });
+  blocks.forEach((b, i) => {
+    if (cut && !marked && b.start >= cut) {
+      marked = true;
+      items.push(compactItem(conv));
     }
-  } finally { FREEZE_OK = false; FROZEN_PEND = []; }
+    const isLast = i === blocks.length - 1;
+    if (b.type === "error") { items.push(errorItem(b, conv, isLast)); return; }
+    if (b.type === "notice") { items.push(noticeItem(b, conv)); return; }
+    const id = conv.id + ":" + b.start;
+    const sig = isLast || ITEM_STALE.delete(b.start) ? null : blockSig(b, gsig);
+    const hit = sig && ITEM_CACHE.get(id);
+    if (hit && hit.sig === sig) { items.push(hit.item); return; }
+    const item = b.type === "user" ? userItem(b.msgs[0], b.start, conv) : aiItem(b, conv, isLast);
+    if (sig) ITEM_CACHE.set(id, { sig, item }); else ITEM_CACHE.delete(id);
+    items.push(item);
+  });
+
+  drawMessageList(box, items, more);
   if (ITEM_CACHE.size > 400) ITEM_CACHE.clear();
 
   const tail = lastAiTurn(box);
@@ -2775,19 +2744,17 @@ function aiItem(b, conv, isLast) {
 
   const DONE = new Set(["ok", "error", "denied", "skipped"]);
   assistants.forEach((m, ai) => {
-    // mensagem anterior, com todas as ferramentas concluídas: os passos dela não mudam mais
+    // mensagem anterior, com todas as ferramentas concluídas: os passos dela não mudam mais; os mesmos objetos
+    // voltam e o Vue nem redesenha esses passos
     let sig = null;
-    if (live && FREEZE_OK && m !== last) {
+    if (m !== last) {
       const tcs = m.tool_calls || [];
       const done = tcs.every((tc) => { const r = results.get(tc.id); return r && DONE.has(r.status || (r.isError ? "error" : "ok")); });
       if (done) {
-        sig = [ai, (m.content || "").length, (m.reasoning || "").length, S.settings.showThinking ? 1 : 0, S.openTools.size, S.closedThink.size,
+        sig = [b.start, ai, live ? 1 : 0, (m.content || "").length, (m.reasoning || "").length, S.settings.showThinking ? 1 : 0, S.openTools.size, S.closedThink.size,
           ...tcs.map((tc) => { const r = results.get(tc.id); return tc.id + ":" + (r.content || "").length + ":" + (r.status || "") + ":" + (r.ms ?? ""); })].join("|");
-        const f = FROZEN.get(m);
-        if (f && f.sig === sig) {
-          for (const el of f.els) steps.push(frozenPh(el));
-          return;
-        }
+        const f = STEP_CACHE.get(m);
+        if (f && f.sig === sig) { steps.push(...f.steps); return; }
       }
     }
     const from = steps.length;
@@ -2804,53 +2771,23 @@ function aiItem(b, conv, isLast) {
 
     if (think.trim() && S.settings.showThinking) {
       const key = L("think-{0}-{1}", b.start, ai);
-
-      // enquanto pensa fica aberto, a não ser que a pessoa feche (aí respeita)
-
-      const d = h(
-        "details.think" + (thinkingNow ? ".live" : ""),
-        { open: thinkingNow ? !S.closedThink.has(key) : S.openTools.has(key) },
-
-        // o estado é gravado no clique (antes do navegador abrir/fechar), para a próxima atualização já respeitar
-
-        h(
-          "summary",
-          {
-            onclick: (e) => {
-              const willOpen = !e.currentTarget.parentElement.open;
-
-              if (willOpen) {
-                S.openTools.add(key);
-                S.closedThink.delete(key);
-                if (!e.currentTarget.parentElement.classList.contains("live"))
-                  followBottom = false;
-              } else {
-                S.openTools.delete(key);
-                S.closedThink.add(key);
-              }
-            },
+      steps.push({
+        key: "h:" + b.start + ":" + ai, cls: "k-think" + (thinkingNow ? " now" : ""), icon: svg("brain"),
+        meta: { kind: "think", now: !!thinkingNow },
+        think: {
+          key, live: !!thinkingNow, text: think.trim(),
+          // enquanto pensa fica aberto, a não ser que a pessoa feche (aí respeita)
+          open: thinkingNow ? !S.closedThink.has(key) : S.openTools.has(key),
+          label: thinkingNow ? L("Pensando...") : L("Raciocínio"),
+          count: thinkingNow ? "" : L("{0} palavras", think.trim().split(/\s+/).length),
+          toggle: (willOpen) => {
+            if (willOpen) {
+              S.openTools.add(key); S.closedThink.delete(key);
+              if (!thinkingNow) followBottom = false;
+            } else { S.openTools.delete(key); S.closedThink.add(key); }
           },
-          h("span", {
-            html: svg("chev", "chev"),
-            style: { display: "contents" },
-          }),
-          h("span.lbl", null, thinkingNow ? "Pensando..." : L("Raciocínio")),
-          thinkingNow
-            ? null
-            : h(
-                "span.think-n",
-                null,
-                L("{0} palavras", think.trim().split(/\s+/).length)
-              )
-        ),
-
-        h("div.think-body", { dataset: { key } }, think.trim())
-      );
-
-      const ti = tlItem("think" + (thinkingNow ? ".now" : ""), ic("brain"), d);
-      ti._meta = { kind: "think", now: !!thinkingNow };
-      ti.dataset.k = "h:" + b.start + ":" + ai;
-      steps.push(ti);
+        },
+      });
     }
 
     const isFinal = m === last && !m.tool_calls?.length;
@@ -2858,45 +2795,25 @@ function aiItem(b, conv, isLast) {
     if (sp.text.trim()) {
       const html = live && m === last ? mdLive(sp.text) : md(sp.text);
       if (isFinal) finalResponse = { html, patch: patchAssistantMarkdown, images: null };
-      else {
-        const mdEl = h("div.md", { html });
-        upgradeChatCodeBlocks(mdEl);
-        const si = tlItem("say", ic("message" in ICONS ? "message" : "chat"), mdEl);
-        si.dataset.k = "s:" + b.start + ":" + ai;
-        steps.push(si);
-      }
+      else steps.push({
+        key: "s:" + b.start + ":" + ai, cls: "k-say", icon: svg("message" in ICONS ? "message" : "chat"),
+        meta: { kind: "say", long: sp.text.trim().length >= 60 },
+        say: { html, patch: patchAssistantMarkdown },
+      });
     }
 
     for (const tc of m.tool_calls || []) {
       const res = results.get(tc.id);
-
       const t = renderTool(tc, res, live);
-
       const st = [...t.classList].find((c) => c.startsWith("s-")) || "s-ok";
-
-      const ti = tlItem(
-          "tool." + st,
-          h("span", {
-            html: svg(
-              toolIcon(
-                tc.function?.name || "",
-                res?.source ||
-                  ((tc.function?.name || "").includes("__") ? "mcp" : "builtin")
-              )
-            ),
-          }),
-          t
-        );
-      ti._meta = { kind: "tool", name: tc.function?.name || "", ms: res?.ms, status: st.slice(2), t: res?.t || 0 };
-      ti.dataset.k = "t:" + (tc.id || b.start + ":" + ai + ":" + steps.length);
-      steps.push(ti);
+      steps.push({
+        key: "t:" + (tc.id || b.start + ":" + ai + ":" + steps.length), cls: "k-tool " + st,
+        icon: svg(toolIcon(tc.function?.name || "", res?.source || ((tc.function?.name || "").includes("__") ? "mcp" : "builtin"))),
+        meta: { kind: "tool", name: tc.function?.name || "", ms: res?.ms, status: st.slice(2), t: res?.t || 0 },
+        node: t,
+      });
     }
-    // marca os passos; depois do morph, os elementos que ficaram no documento com essa marca viram o cache
-    if (sig) {
-      const key = codeKey(sig);
-      for (const el of steps.slice(from)) el.dataset.fz = key;
-      FROZEN_PEND.push({ m, sig, key });
-    }
+    if (sig) STEP_CACHE.set(m, { sig, steps: steps.slice(from) });
   });
 
   const nowLabel =
@@ -2907,14 +2824,7 @@ function aiItem(b, conv, isLast) {
       ? L("Compactando a conversa para caber no contexto...")
       : "";
 
-  if (nowLabel)
-    steps.push(
-      tlItem(
-        "wait.now",
-        h("span", { html: svg("loader", "spin") }),
-        h("div.tl-wait", null, nowLabel)
-      )
-    );
+  if (nowLabel) steps.push({ key: "w:now", cls: "k-wait now", icon: svg("loader", "spin"), meta: { kind: "wait" }, text: nowLabel });
 
   // Indicador de rate limit do NVIDIA NIM
 
@@ -2931,13 +2841,7 @@ function aiItem(b, conv, isLast) {
         ? L("Aguardando rate limit: {0}s", waitSec)
         : L("Rate limit pronto, pode enviar novamente.");
 
-    steps.push(
-      tlItem(
-        "wait.now",
-        h("span", { html: svg("loader", "spin") }),
-        h("div.tl-wait", null, waitText)
-      )
-    );
+    steps.push({ key: "w:rate", cls: "k-wait now", icon: svg("loader", "spin"), meta: { kind: "wait" }, text: waitText });
   }
 
   const waiting =
@@ -2951,8 +2855,7 @@ function aiItem(b, conv, isLast) {
         !last.tool_calls?.length &&
         toolMsgs.length));
 
-  if (waiting)
-    steps.push(tlItem("wait.now", h("span.tl-dot"), waitProgress(last)));
+  if (waiting) steps.push({ key: "w:progress", cls: "k-wait now", dot: true, meta: { kind: "wait" }, node: waitProgress(last) });
 
   // turno terminado com resposta final: o rastro inteiro vira uma linha ("Trabalhou 2 min · 14 passos · 3
   // arquivos") que abre ao clicar; o que importa (a resposta) fica em destaque
@@ -2979,32 +2882,14 @@ function aiItem(b, conv, isLast) {
 
   let timeline = null;
   if (steps.length) {
-    const tl = h("div.tl" + (live ? ".live" : ""));
-
     const key = "tl-all-" + b.start;
-
-    const hideN =
-      !live && !cleanUI() && steps.length > 7 && !S.openTools.has(key) ? steps.length - 4 : 0;
-
-    if (hideN)
-      tl.append(
-        h(
-          "button.tl-more",
-          {
-            onclick: () => {
-              S.openTools.add(key);
-              renderMessages(false);
-            },
-          },
-          h("span.tl-node", { html: svg("list") }),
-          L("Mostrar {0} passos anteriores", hideN)
-        )
-      );
-
-    if (cleanUI()) groupSteps(steps.slice(hideN), b, live).forEach((x) => tl.append(x));
-    else steps.slice(hideN).forEach((x) => tl.append(x));
-
-    timeline = tl;
+    const hideN = !live && !cleanUI() && steps.length > 7 && !S.openTools.has(key) ? steps.length - 4 : 0;
+    const shownSteps = steps.slice(hideN);
+    timeline = {
+      live,
+      more: hideN ? { label: L("Mostrar {0} passos anteriores", hideN), run: () => { S.openTools.add(key); renderMessages(); } } : null,
+      entries: cleanUI() ? groupSteps(shownSteps, b, live) : shownSteps,
+    };
   }
 
   if (finalResponse) {
@@ -3090,15 +2975,6 @@ function assistantMessageActions(conv, b, last, { isLast, toolCount, finalText }
     }));
   }
   return { actions };
-}
-
-function tlItem(kind, icon, content) {
-  return h(
-    "div.tl-item.k-" + kind,
-    null,
-    h("span.tl-node", null, icon),
-    h("div.tl-body", null, content)
-  );
 }
 
 function shortModel(p) {
@@ -4059,7 +3935,7 @@ function cleanSummary(name, text) {
 function stepCounts(items) {
   const c = { cmd: 0, read: 0, edit: 0, web: 0, img: 0, sub: 0, pc: 0, other: 0, think: 0, err: 0, ms: 0 };
   for (const el of items) {
-    const m = (el._frz || el)._meta;
+    const m = el.meta;
     if (!m) continue;
     if (m.kind === 'think') { c.think++; continue; }
     const n = m.name || '';
@@ -4091,56 +3967,40 @@ function groupSteps(items, b, live) {
   let run = [];
   let gi = 0;
   // fala curta do agente ("Vou ler o arquivo.") fica dentro do bloco; uma explicação de verdade separa os blocos
-  const isSay = (el) => { const r = el._frz || el; return r.classList?.contains('k-say') && (r.textContent || '').trim().length >= 60; };
+  const isSay = (st) => st.meta?.kind === 'say' && st.meta.long;
   const flush = (lastRun) => {
     if (!run.length) return;
-    const real = run.map((x) => x._frz || x);
-    const tools = real.filter((x) => x._meta?.kind === 'tool').length;
+    const tools = run.filter((x) => x.meta?.kind === 'tool').length;
     if (run.length < 2 && tools < 2) { out.push(...run); run = []; return; }
-    const k0 = (run[0]._frz || run[0]).dataset?.k || b.start + '-' + gi;
+    const k0 = run[0].key || b.start + '-' + gi;
     gi++;
     const key = 'grp-' + k0;
     const nowRun = live && lastRun;
-    const open = nowRun ? !S.closedThink.has(key) : S.openTools.has(key);
     const c = stepCounts(run);
-    const n = run.filter((x) => (x._frz || x)._meta?.kind === 'tool').length;
-    const body = h('div.grp-body');
     // rodando com muitos passos: só os últimos 5 (o resto a um clique)
     const allKey = key + '-all';
-    let shown = run;
-    if (nowRun && run.length > 6 && !S.openTools.has(allKey)) {
-      shown = run.slice(-5);
-      body.append(h('button.grp-more', { type: 'button', onclick: (e) => { e.stopPropagation(); S.openTools.add(allKey); renderMessages(false); } }, L('+{0} passos anteriores', run.length - 5)));
-    }
-    shown.forEach((x) => body.append(x));
-    const g = h('div.grp' + (open ? '.open' : '') + (nowRun ? '.live' : '') + (c.err ? '.has-err' : ''),
-      { dataset: { k: 'g:' + k0 } },
-      h('button.grp-head', {
-        type: 'button',
-        'aria-expanded': String(open),
-        onclick: (e) => {
-          const el = e.currentTarget.parentElement;
-          const willOpen = !el.classList.contains('open');
-          el.classList.toggle('open', willOpen);
-          e.currentTarget.setAttribute('aria-expanded', String(willOpen));
-          if (willOpen) { S.openTools.add(key); S.closedThink.delete(key); followBottom = false; } else { S.openTools.delete(key); S.closedThink.add(key); }
-        },
+    const cut = nowRun && run.length > 6 && !S.openTools.has(allKey);
+    out.push({
+      key: 'g:' + k0, live: nowRun, err: !!c.err,
+      open: nowRun ? !S.closedThink.has(key) : S.openTools.has(key),
+      toggle: (open) => {
+        if (open) { S.openTools.add(key); S.closedThink.delete(key); followBottom = false; } else { S.openTools.delete(key); S.closedThink.add(key); }
       },
-        h('span.grp-chev', { html: svg('chev') }),
-        messageView('tool-group', { model: {
-          label: nowRun ? L('Trabalhando') : L('Concluído'),
-          todos: nowRun ? (cur()?.todos || []).map((t) => t.status) : [],
-          steps: n === 1 ? L('1 passo') : L('{0} passos', n || run.length),
-          summary: stepSummary(c), spinner: nowRun ? svg('loader', 'spin') : '',
-          duration: c.ms > 1500 ? fmtMs(c.ms) : '',
-        } })),
-      body);
-    out.push(g);
+      more: cut ? { label: L('+{0} passos anteriores', run.length - 5), run: () => { S.openTools.add(allKey); renderMessages(); } } : null,
+      steps: cut ? run.slice(-5) : run,
+      model: {
+        label: nowRun ? L('Trabalhando') : L('Concluído'),
+        todos: nowRun ? (cur()?.todos || []).map((t) => t.status) : [],
+        steps: tools === 1 ? L('1 passo') : L('{0} passos', tools || run.length),
+        summary: stepSummary(c), spinner: nowRun ? svg('loader', 'spin') : '',
+        duration: c.ms > 1500 ? fmtMs(c.ms) : '',
+      },
+    });
     run = [];
   };
-  items.forEach((el, i) => {
-    if (isSay(el)) { flush(false); out.push(el); return; }
-    run.push(el);
+  items.forEach((st) => {
+    if (isSay(st)) { flush(false); out.push(st); return; }
+    run.push(st);
   });
   flush(true);
   return out;

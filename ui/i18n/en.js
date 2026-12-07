@@ -4125,4 +4125,5 @@ const I18N_EN = {
   "Personalidade": "Personality",
   "Pasta de trabalho": "Working folder",
   "Fila de mensagens": "Message queue",
+  "Pensando...": "Thinking...",
 };

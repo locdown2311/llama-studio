@@ -1,4 +1,6 @@
 <script setup>
+import { provide } from 'vue';
+import { LEGACY } from './legacy.js';
 import CompactMark from './CompactMark.vue';
 import ErrorBlock from './ErrorBlock.vue';
 import NoticeLine from './NoticeLine.vue';
@@ -16,6 +18,8 @@ const props = defineProps({
   release: { type: Function, required: true },
   place: { type: Function, required: true },
 });
+
+provide(LEGACY, { place: (el, node) => props.place(el, node), release: (node) => props.release(node) });
 
 const vAdopt = {
   mounted(el, { value }) { el.replaceChildren(value); },
@@ -39,7 +43,7 @@ const vAdopt = {
     <ErrorBlock v-else-if="item.kind === 'error'" :block="item" :icons="icons" />
     <NoticeLine v-else-if="item.kind === 'notice'" :block="item" :icons="icons" />
     <UserTurn v-else-if="item.kind === 'user'" :turn="item" :icons="icons" />
-    <AssistantTurn v-else-if="item.kind === 'ai'" :turn="item" :icons="icons" :place="place" :release="release" />
+    <AssistantTurn v-else-if="item.kind === 'ai'" :turn="item" :icons="icons" />
     <div v-else v-adopt="item.node" class="msg-block" :data-start="item.start" :data-kind="item.type"></div>
   </template>
 </template>

@@ -1,24 +1,19 @@
 <script setup>
 import AssistantBubble from '../AssistantBubble.vue';
 import MessageActions from '../MessageActions.vue';
+import Timeline from '../timeline/Timeline.vue';
+import { useLegacyPatch } from './legacy.js';
 
 // Uma resposta da conversa. A moldura é Vue: cabeçalho, duração e avisos, a linha "Concluído · N passos" que
 // abre e fecha os passos, a resposta final, o rodapé, as sugestões de continuação e as ações. A linha do tempo
-// (raciocínio, falas e cartões de ferramenta) e os painéis de comparação e verificação ainda vêm do código
-// antigo: entram por v-patch, que atualiza o nó no lugar (morph) em vez de trocar, então o streaming, o que está
+// é Vue (Timeline), com os cartões de ferramenta ainda feitos pelo código antigo; eles e os painéis de comparação e
+// verificação entram por v-patch, que atualiza o nó no lugar (morph) em vez de trocar, então o streaming, o que está
 // aberto e as prévias continuam como estão.
-const props = defineProps({
+defineProps({
   turn: { type: Object, required: true },
   icons: { type: Object, required: true },
-  place: { type: Function, required: true },
-  release: { type: Function, required: true },
 });
-
-const vPatch = {
-  mounted(el, { value }) { props.place(el, value); },
-  updated(el, { value }) { props.place(el, value); },
-  beforeUnmount(el) { if (el.firstElementChild) props.release(el.firstElementChild); },
-};
+const vPatch = useLegacyPatch();
 </script>
 
 <template>
@@ -47,7 +42,7 @@ const vPatch = {
         <span>{{ turn.summary.text }}</span>
         <span class="turn-sum-chev" v-html="icons[turn.summary.open ? 'up' : 'down']"></span>
       </button>
-      <div v-if="turn.timeline" v-patch="turn.timeline" class="tl-host"></div>
+      <div v-if="turn.timeline" class="tl-host"><Timeline :timeline="turn.timeline" :icons="icons" /></div>
       <div v-if="turn.final" class="tw:contents" data-chat-bubble="assistant"><AssistantBubble :content="turn.final" /></div>
       <div v-if="turn.interrupted" class="muted">{{ turn.interrupted }}</div>
       <div v-if="turn.foot" class="ai-foot"><span v-for="t in turn.foot" :key="t">{{ t }}</span></div>

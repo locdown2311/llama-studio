@@ -1,0 +1,28 @@
+<script setup>
+import { ref, watch } from 'vue';
+import TimelineStep from './TimelineStep.vue';
+import ToolGroupIndicator from '../ToolGroupIndicator.vue';
+
+// Visual limpo: passos seguidos viram um bloco "Trabalhando · 5 passos" que abre e fecha. Abrir e fechar é estado
+// local (não redesenha a conversa); a escolha fica guardada para os próximos desenhos.
+const props = defineProps({ group: { type: Object, required: true }, icons: { type: Object, required: true } });
+const open = ref(props.group.open);
+watch(() => props.group.open, (v) => { open.value = v; });
+function toggle() {
+  open.value = !open.value;
+  props.group.toggle(open.value);
+}
+</script>
+
+<template>
+  <div class="grp" :class="{ open, live: group.live, 'has-err': group.err }" :data-k="group.key">
+    <button type="button" class="grp-head" :aria-expanded="String(open)" @click="toggle">
+      <span class="grp-chev" v-html="icons.chev"></span>
+      <span class="tw:contents" data-message-view="tool-group"><ToolGroupIndicator :model="group.model" /></span>
+    </button>
+    <div class="grp-body">
+      <button v-if="group.more" type="button" class="grp-more" @click.stop="group.more.run()">{{ group.more.label }}</button>
+      <TimelineStep v-for="s in group.steps" :key="s.key" :step="s" :icons="icons" />
+    </div>
+  </div>
+</template>

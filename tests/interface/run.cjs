@@ -1051,6 +1051,47 @@ async function run() {
     await page.waitForFunction(() => !document.querySelector('#messages > [data-kind="ai"]:last-child .tl'));
     console.log('Resposta Vue: passos recolhidos, abrir e fechar, resposta final e sugestões: ok.');
 
+    // Linha do tempo em Vue: passos concluídos ficam com o mesmo nó durante o streaming; raciocínio guarda aberto/fechado
+    const stream = await page.evaluate(() => {
+      const c = newConv();
+      S.settings.showThinking = true;
+      const call = (id) => ({ id, type: 'function', function: { name: 'read_file', arguments: JSON.stringify({ path: id + '.md' }) } });
+      c.messages.push(
+        { role: 'user', content: 'Leia e explique.', ts: Date.now() },
+        { role: 'assistant', content: '', reasoning: 'Primeiro vou ler o arquivo pedido.', tool_calls: [call('s1')] },
+        { role: 'tool', tool_call_id: 's1', name: 'read_file', status: 'ok', content: 'conteúdo' },
+        { role: 'assistant', content: 'Começando' },
+      );
+      S.runs.set(c.id, { abort() {} });
+      renderChat();
+      const tool = document.querySelector('#messages [data-k="t:s1"] .tool');
+      const items = [...document.querySelectorAll('#messages > [data-kind="ai"] .tl-item')].map((e) => e.dataset.k);
+      for (let i = 0; i < 5; i++) { c.messages.at(-1).content += ' a resposta'; renderMessages(); }
+      const same = document.querySelector('#messages [data-k="t:s1"] .tool') === tool;
+      const text = document.querySelector('#messages > [data-kind="ai"] [data-chat-bubble="assistant"] .md')?.textContent || '';
+      S.runs.delete(c.id);
+      renderMessages();
+      return { same, items, text };
+    });
+    assert(stream.same, 'o cartão da ferramenta concluída não é refeito a cada pedaço');
+    assert(stream.items.includes('t:s1') && stream.items.includes('h:' + 1 + ':0'), JSON.stringify(stream.items));
+    assert.match(stream.text, /Começando( a resposta){5}/);
+    const streamed = page.locator('#messages > [data-kind="ai"]').last();
+    if (await streamed.locator('.turn-sum').count()) await streamed.locator('.turn-sum').click();
+    const group = streamed.locator('.grp-head');
+    if (await group.count() && await group.getAttribute('aria-expanded') === 'false') {
+      await group.click();
+      assert.equal(await group.getAttribute('aria-expanded'), 'true');
+      await page.evaluate(() => renderMessages());
+      assert.equal(await group.getAttribute('aria-expanded'), 'true', 'o grupo de passos continua aberto depois de redesenhar');
+    }
+    const thinkSummary = streamed.locator('details.think > summary');
+    await thinkSummary.click();
+    await page.waitForFunction(() => document.querySelector('#messages > [data-kind="ai"]:last-child details.think').open);
+    await page.evaluate(() => renderMessages());
+    assert(await page.evaluate(() => document.querySelector('#messages > [data-kind="ai"]:last-child details.think').open), 'raciocínio continua aberto depois de redesenhar');
+    console.log('Linha do tempo Vue: passos concluídos estáveis no streaming, grupo e raciocínio que lembram aberto: ok.');
+
     await page.evaluate(() => {
       const c = newConv();
       const call = (id, name, path) => ({ id, type: 'function', function: { name, arguments: JSON.stringify({ path }) } });

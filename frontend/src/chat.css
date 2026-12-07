@@ -9,6 +9,7 @@
 @source "./ComposerNotices.vue";
 @source "./notices";
 @source "./messages";
+@source "./timeline";
 @source "./menu";
 @source "./UserBubble.vue";
 @source "./AssistantBubble.vue";
