@@ -475,7 +475,6 @@ async function run() {
       c.forkWs = { dir: '/tmp/ramo', kind: 'worktree' };
       store.set('todosShut', {});
       drawTodos(); drawQueue(); drawForkBar();
-      composerNotices.limit = { level: 'warn', text: 'Limite perto' };
     });
     const plan = page.locator('#todos');
     await plan.locator('.td-count', { hasText: '1/3' }).waitFor();
@@ -487,7 +486,11 @@ async function run() {
     await planHead.click();
     await page.waitForFunction((was) => document.querySelector('#todos .td-head').getAttribute('aria-expanded') !== was, planOpen);
     await page.locator('#forkbar .bg-text', { hasText: 'worktree' }).waitFor();
-    await page.locator('#lim-warn.warn', { hasText: 'Limite perto' }).waitFor();
+    // o medidor de pedidos redesenha sozinho (e some sem modelo NIM): repõe o aviso até ele aparecer
+    await page.waitForFunction(() => {
+      if (!composerNotices.limit) composerNotices.limit = { level: 'warn', text: 'Limite perto' };
+      return document.querySelector('#lim-warn.warn')?.textContent.includes('Limite perto');
+    });
     const queueTexts = () => page.locator('#queue .q-text').allTextContents();
     assert.deepEqual(await queueTexts(), ['primeira', 'segunda']);
     await page.locator('#queue .q-item').nth(1).getByRole('button', { name: 'Subir' }).click();
