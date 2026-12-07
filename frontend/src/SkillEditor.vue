@@ -53,7 +53,7 @@ async function save(close, tool) {
 </script>
 
 <template>
-  <div class="modal-body tw:min-h-0">
+  <div class="modal-body">
     <form :id="id" class="form" @submit.prevent="save(true)">
       <div class="field">
         <label :for="id + '-name'">{{ model.labels.name }}</label>
@@ -97,7 +97,7 @@ async function save(close, tool) {
       </div>
     </form>
   </div>
-  <footer class="modal-foot tw:shrink-0">
+  <footer class="modal-foot">
     <button class="btn" type="button" @click="close">{{ model.labels.cancel }}</button>
     <button class="btn primary" type="submit" :form="id" :disabled="busy">{{ model.labels.save }}</button>
   </footer>

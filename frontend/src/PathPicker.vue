@@ -55,7 +55,7 @@ onBeforeUnmount(() => request?.abort());
 </script>
 
 <template>
-  <div class="modal-body tw:min-h-0">
+  <div class="modal-body">
     <div class="picker-places"><button v-for="(place, index) in model.places" :key="index" type="button" :title="place.path" @click="browse(place.path)">{{ place.name }}</button></div>
     <input v-model="input" class="input mono" :placeholder="model.labels.placeholder" :aria-label="model.labels.path" @keydown.enter.prevent="browseInput">
     <nav v-if="listing?.crumbs.length" class="crumbs" :aria-label="model.labels.path">
@@ -80,7 +80,7 @@ onBeforeUnmount(() => request?.abort());
       <div v-else-if="listing && !listing.items.length" class="tree-empty">{{ model.labels.empty }}</div>
     </div>
   </div>
-  <footer class="modal-foot tw:shrink-0">
+  <footer class="modal-foot">
     <span class="muted small tw:mr-auto">{{ model.labels.hint }}</span>
     <button class="btn" type="button" @click="close">{{ model.labels.cancel }}</button>
     <button class="btn primary" type="button" :disabled="!canConfirm" @click="confirm(current)">{{ model.labels.confirm }}</button>

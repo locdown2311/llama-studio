@@ -18,7 +18,7 @@ function submit() {
 </script>
 
 <template>
-  <div class="modal-body tw:min-h-0">
+  <div class="modal-body">
     <form :id="id" class="form bot-form" @submit.prevent="submit">
       <h4 class="bot-step">{{ model.labels.work }}</h4>
       <label class="field"><span>{{ model.labels.name }}</span><input v-model="draft.name" class="input" :placeholder="model.labels.nameExample" required></label>
@@ -40,7 +40,7 @@ function submit() {
       <RobotOptions :draft="draft" :model="model.options" />
     </form>
   </div>
-  <footer class="modal-foot tw:shrink-0">
+  <footer class="modal-foot">
     <button class="btn" type="button" @click="close">{{ model.labels.cancel }}</button>
     <button class="btn primary" type="submit" :form="id">{{ model.labels.save }}</button>
   </footer>

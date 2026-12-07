@@ -32,7 +32,7 @@ async function create(items, all = false) {
 </script>
 
 <template>
-  <div class="modal-body tw:min-h-0">
+  <div class="modal-body">
     <div class="form">
       <p v-if="model.summary" class="muted tw:m-0">{{ model.summary }}</p>
       <p v-if="error" class="eng-err tw:m-0" role="alert">{{ error }}</p>
@@ -54,7 +54,7 @@ async function create(items, all = false) {
       </div>
     </div>
   </div>
-  <footer class="modal-foot tw:shrink-0">
+  <footer class="modal-foot">
     <button v-if="model.create && entries.some((item) => item.unique && !created.has(item.id))" type="button" class="btn"
       :disabled="pending" @click="act(() => create(entries.filter((item) => item.unique && !created.has(item.id)), true))">{{ model.createAll }}</button>
     <button type="button" class="btn primary" @click="close">{{ model.closeLabel }}</button>

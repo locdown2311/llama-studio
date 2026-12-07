@@ -344,7 +344,7 @@ function videoChat(p, text) {
 // sequência, registra a composição "Video" no Root.tsx, confere os tipos e devolve os erros a quem escreveu.
 
 const SCENE_TOOLS_READ = ['list_directory', 'read_file', 'search_files'];
-const WRITE_SCENE = { type: 'function', function: { name: 'write_scene', description: 'Grava o código completo da sua cena (substitui o arquivo inteiro). Chame quando o código estiver pronto.', parameters: { type: 'object', properties: { code: { type: 'string', description: 'O arquivo .tsx inteiro' } }, required: ['code'] } } };
+const WRITE_SCENE = { type: 'function', function: { name: 'write_scene', description: L('Grava o código completo da sua cena (substitui o arquivo inteiro). Chame quando o código estiver pronto.'), parameters: { type: 'object', properties: { code: { type: 'string', description: L('O arquivo .tsx inteiro') } }, required: ['code'] } } };
 let VIDEO_SKILL_TEXT = null;
 
 /** Regras do Remotion para os escritores: a habilidade oficial, se instalada (resumida). */

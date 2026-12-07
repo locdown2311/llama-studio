@@ -16,7 +16,7 @@ async function apply(action) {
 </script>
 
 <template>
-  <div class="modal-body tw:min-h-0">
+  <div class="modal-body">
     <p class="muted tw:mt-0 tw:wrap-anywhere">{{ model.description }}</p>
     <div v-if="model.options.length" class="choose-list">
       <button v-for="option in model.options" :key="option.path" type="button" :disabled="busy" @click="apply(option.run)">
@@ -25,7 +25,7 @@ async function apply(action) {
     </div>
     <p v-if="error" class="eng-err" role="alert">{{ error }}</p>
   </div>
-  <footer class="modal-foot tw:shrink-0 tw:flex-wrap">
+  <footer class="modal-foot tw:flex-wrap">
     <button v-for="action in model.actions" :key="action.label" type="button" class="btn" :class="action.class"
       :disabled="busy" @click="apply(() => action.run(close))">{{ action.label }}</button>
   </footer>

@@ -103,7 +103,7 @@ async function exportDialog() {
     ['arrumar', L('Regras de pastas'), L('{0} regra(s). Entram desligadas em quem importa.', rules.length), rules.length],
   ];
   modal({ title: L('Exportar configurações'), wide: true, editor: {
-    type: 'share', name: 'Meu Llama Studio', nameLabel: L('Nome'), descriptionLabel: L('Descrição'),
+    type: 'share', name: L('Meu Llama Studio'), nameLabel: L('Nome'), descriptionLabel: L('Descrição'),
     placeholder: L('Para que serve (opcional). Ex.: setup de engenharia reversa com x64dbg'),
     partsLabel: L('O que vai no pacote'), cancel: L('Cancelar'), submit: L('Exportar'),
     parts: parts.map(([id, label, description, count]) => ({ id, label, description, selected: count > 0 && id !== 'arrumar', disabled: !count })),

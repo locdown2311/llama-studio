@@ -26,7 +26,7 @@ onBeforeUnmount(() => lifetime.abort());
 </script>
 
 <template>
-  <div class="modal-body tw:min-h-0">
+  <div class="modal-body">
     <div class="form">
       <p class="muted tw:m-0">{{ model.labels.description }}</p>
       <p v-if="error" role="alert" class="eng-err tw:m-0">{{ error }}</p>
@@ -41,7 +41,7 @@ onBeforeUnmount(() => lifetime.abort());
       <small v-if="map" class="muted">{{ model.labels.meta(map) }}</small>
     </div>
   </div>
-  <footer class="modal-foot tw:shrink-0 tw:flex-wrap">
+  <footer class="modal-foot tw:flex-wrap">
     <button type="button" class="btn" :disabled="!!pending" @click="run('refresh')">
       <span class="tw:contents" aria-hidden="true" v-html="model.icons.refresh"></span>{{ model.labels.refresh }}
     </button>

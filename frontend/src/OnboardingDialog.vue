@@ -18,7 +18,7 @@ const languages = [['pt', 'Português'], ['en', 'English']];
 </script>
 
 <template>
-  <div class="modal-body tw:min-h-0">
+  <div class="modal-body">
     <div id="onb" class="onb">
       <div class="onb-lang tw:flex tw:flex-wrap tw:items-center tw:justify-end tw:gap-1.5">
         <span aria-hidden="true" v-html="icons.globe"></span>
@@ -40,7 +40,7 @@ const languages = [['pt', 'Português'], ['en', 'English']];
       </details>
     </div>
   </div>
-  <footer class="modal-foot tw:shrink-0">
+  <footer class="modal-foot">
     <button type="button" class="btn" @click="close">{{ labels.later }}</button>
     <button type="button" class="btn primary" :disabled="state.busy" @click="actions.prepare(close)">{{ primary }}</button>
   </footer>

@@ -19,7 +19,7 @@ function study() {
 </script>
 
 <template>
-  <div class="modal-body tw:min-h-0">
+  <div class="modal-body">
     <div class="pb">
       <p class="muted small">{{ model.labels.description }}</p>
       <div v-for="group in model.state.groups" :key="group.id" class="pb-sec">
@@ -45,7 +45,7 @@ function study() {
       <p class="muted small">{{ model.state.lastStudy }}</p>
     </div>
   </div>
-  <footer class="modal-foot tw:shrink-0">
+  <footer class="modal-foot">
     <button class="btn" type="button" @click="study"><span class="tw:contents" v-html="model.icons.study"></span>{{ model.labels.study }}</button>
     <button class="btn primary" type="button" @click="close">{{ model.labels.close }}</button>
   </footer>

@@ -20,12 +20,12 @@ onBeforeUnmount(() => lifetime.abort());
 </script>
 
 <template>
-  <div class="modal-body tw:min-h-0" :aria-busy="busy">
+  <div class="modal-body" :aria-busy="busy">
     <p v-if="error" role="alert" class="eng-err">{{ error }}</p>
     <p v-else-if="busy && !output" class="muted" role="status">{{ model.loading }}</p>
     <pre v-else class="proc-out" tabindex="0">{{ output || model.empty }}</pre>
   </div>
-  <footer class="modal-foot tw:shrink-0">
+  <footer class="modal-foot">
     <button type="button" class="btn" :disabled="busy" @click="refresh">{{ model.refresh }}</button>
     <button type="button" class="btn primary" @click="close">{{ model.closeLabel }}</button>
   </footer>

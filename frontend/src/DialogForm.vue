@@ -66,7 +66,7 @@ async function open(action) {
 </script>
 
 <template>
-  <div class="modal-body tw:min-h-0">
+  <div class="modal-body">
     <form :id="id" ref="form" class="form" @submit.prevent="submit" @keydown.enter="enter">
       <p v-if="model.description" class="muted small">{{ model.description }}</p>
       <template v-for="field in visible" :key="field.key">
@@ -112,7 +112,7 @@ async function open(action) {
       <small v-if="model.hint" class="muted">{{ model.hint }}</small>
     </form>
   </div>
-  <footer class="modal-foot tw:shrink-0">
+  <footer class="modal-foot">
     <button v-for="action in model.actions" :key="action.label" class="btn" type="button" :title="action.hint" :disabled="pending" @click="open(action)">
       <span v-if="action.icon" class="tw:contents" v-html="action.icon"></span>{{ action.label }}
     </button>

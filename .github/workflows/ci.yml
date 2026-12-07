@@ -26,6 +26,7 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           node run.cjs
+          node traducoes.cjs
       - working-directory: tests/interface
         run: |
           npm ci --no-audit --no-fund

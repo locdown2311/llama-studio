@@ -29,7 +29,7 @@ onBeforeUnmount(() => clearInterval(timer));
 </script>
 
 <template>
-  <div class="modal-body tw:min-h-0">
+  <div class="modal-body">
     <div class="cv-modal tw:flex tw:flex-col tw:gap-3">
       <div class="cv-sum" role="status">
         <span class="cv-pill" :class="'s-' + task.status">{{ task.statusLabel }}</span>
@@ -102,7 +102,7 @@ onBeforeUnmount(() => clearInterval(timer));
       </details>
     </div>
   </div>
-  <footer v-if="task.actions.length" class="modal-foot tw:shrink-0">
+  <footer v-if="task.actions.length" class="modal-foot">
     <div class="cv-acts"><CoordinationActions :actions="task.actions" /></div>
   </footer>
 </template>

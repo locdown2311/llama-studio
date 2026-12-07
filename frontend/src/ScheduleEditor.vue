@@ -16,7 +16,7 @@ function submit(runNow = false) {
 </script>
 
 <template>
-  <div class="modal-body tw:min-h-0">
+  <div class="modal-body">
     <form :id="id" class="form" @submit.prevent="submit()">
       <div class="field">
         <label :for="id + '-name'">{{ model.labels.name }}</label>
@@ -65,7 +65,7 @@ function submit(runNow = false) {
       <label class="kb-on"><input v-model="draft.reuse" type="checkbox"><span>{{ model.labels.reuse }}</span></label>
     </form>
   </div>
-  <footer class="modal-foot tw:shrink-0">
+  <footer class="modal-foot">
     <button type="button" class="btn" @click="close">{{ model.labels.cancel }}</button>
     <button type="button" class="btn" @click="submit(true)">{{ model.labels.run }}</button>
     <button type="submit" class="btn primary" :form="id">{{ model.labels.save }}</button>

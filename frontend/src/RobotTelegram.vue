@@ -58,7 +58,7 @@ onBeforeUnmount(() => { clearTimeout(timer); lifetime.abort(); });
 </script>
 
 <template>
-  <div class="modal-body tw:min-h-0">
+  <div class="modal-body">
     <div class="mail-dlg">
       <p v-if="!status && !error" class="muted small" role="status">{{ model.labels.loading }}</p>
       <form v-if="status && !status.connected" class="form" @submit.prevent="run('connect')">
@@ -87,5 +87,5 @@ onBeforeUnmount(() => { clearTimeout(timer); lifetime.abort(); });
       <div v-if="error" class="mail-err" role="alert">{{ error }}</div>
     </div>
   </div>
-  <footer class="modal-foot tw:shrink-0"><button class="btn" type="button" @click="close">{{ model.labels.close }}</button></footer>
+  <footer class="modal-foot"><button class="btn" type="button" @click="close">{{ model.labels.close }}</button></footer>
 </template>

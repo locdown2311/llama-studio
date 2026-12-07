@@ -23,7 +23,7 @@ async function submit() {
 </script>
 
 <template>
-  <div class="modal-body tw:min-h-0">
+  <div class="modal-body">
     <form :id="id" class="form" @submit.prevent="submit">
       <template v-if="model.nameLabel">
         <div class="field">
@@ -72,7 +72,7 @@ async function submit() {
       </fieldset>
     </form>
   </div>
-  <footer class="modal-foot tw:shrink-0">
+  <footer class="modal-foot">
     <button class="btn" type="button" :disabled="saving" @click="close">{{ model.cancel }}</button>
     <button class="btn primary" type="submit" :form="id" :disabled="saving || !values.parts.length">{{ model.submit }}</button>
   </footer>

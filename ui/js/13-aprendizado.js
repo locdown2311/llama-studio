@@ -174,7 +174,7 @@ function ruleFrom(conv, res, tc, what) {
   const name = tc.function?.name;
   const options = [['system', L('Todas as conversas (prompt de sistema)')],
     ...(project ? [['project', L('Só o projeto "{0}"', project.name)]] : []),
-    ['auditor', L('Política do auditor') + (S.settings.auditor ? '' : ' (desligado)')]];
+    ['auditor', S.settings.auditor ? L('Política do auditor') : L('Política do auditor (desligado)')]];
   const lastUser = conv.messages.findLast((message) => message.role === 'user' && !message.hidden);
   const fallback = L('Não use {0} para "{1}" sem perguntar antes.', name, clipText(toolSummary(name, args), 60));
   formDialog({

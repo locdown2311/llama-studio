@@ -58,23 +58,23 @@ const editors = {
         <button type="button" class="icon-btn" :aria-label="model.closeLabel" @click="model.close" v-html="model.closeIcon"></button>
       </header>
       <OnboardingDialog v-if="model.editor?.type === 'onboarding'" v-bind="model.editor.props" :close="model.close" />
-      <div v-else-if="model.editor?.type === 'history'" class="modal-body tw:min-h-0">
+      <div v-else-if="model.editor?.type === 'history'" class="modal-body">
         <ChatHistoryDialog v-bind="model.editor.props" />
       </div>
-      <div v-else-if="model.editor?.type === 'botTemplates'" class="modal-body tw:min-h-0">
+      <div v-else-if="model.editor?.type === 'botTemplates'" class="modal-body">
         <BotTemplates :model="model.editor.gallery" @pick="model.close" />
       </div>
       <PreviewDialog v-else-if="model.editor?.type === 'preview'" :model="model.editor" :close="model.close" :closing="state.closing" />
       <component v-else-if="model.editor" :is="editors[model.editor.type]" :model="model.editor" :close="model.close" />
       <template v-else>
-        <div class="modal-body tw:min-h-0">
+        <div class="modal-body">
           <form v-if="model.prompt" :id="model.prompt.id + '-form'" class="field" @submit.prevent="model.prompt.submit(state.draft.trim())">
             <label :for="model.prompt.id">{{ model.prompt.label }}</label>
             <input :id="model.prompt.id" v-model="state.draft" class="input mono">
           </form>
           <p v-else-if="model.confirmation">{{ model.confirmation.text }}</p>
         </div>
-        <footer v-if="model.confirmation || model.prompt" class="modal-foot tw:shrink-0">
+        <footer v-if="model.confirmation || model.prompt" class="modal-foot">
           <button type="button" class="btn" @click="model.close">{{ model.cancelLabel }}</button>
           <button v-if="model.prompt" type="submit" class="btn primary" :form="model.prompt.id + '-form'">{{ model.prompt.labelOK }}</button>
           <button v-else type="button" class="btn" :class="model.confirmation.danger ? 'danger' : 'primary'"
