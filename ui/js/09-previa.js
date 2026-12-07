@@ -120,7 +120,7 @@ function prevPickAdd(text) {
   const ed = editor();
   if (!editorEmpty()) ed.append(document.createElement('br'));
   ed.append(document.createTextNode(text));
-  focusEditor(true); updateSendBtn();
+  focusEditor(true);
 }
 function prevPickPop(box, d) {
   box.querySelector('.prev-pop')?.remove();

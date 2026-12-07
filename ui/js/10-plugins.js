@@ -73,7 +73,6 @@ async function usePluginCommand(c) {
   catch (e) { toast(e.message, 'err'); return; }
   if (!editor().textContent.trim()) setEditorText(text);
   else { focusEditor(true); document.execCommand('insertText', false, text); }
-  updateSendBtn();
 }
 
 /* ============================================================ página */

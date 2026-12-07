@@ -185,6 +185,7 @@ function chooseMention(i) {
 
 /* ------------------------------------------------------------ barra inferior */
 let chatComposer;
+const composerDraft = observeState({ hasContent: false });
 /** As faixas acima da caixa (Vue): segundo plano, meta, especificação, ramo, plano, fila e avisos. */
 let composerNotices;
 
@@ -235,7 +236,7 @@ function initComposerNotices() {
 function initChatComposer() {
   initComposerNotices();
   chatComposer = window.StudioChat.mountChatComposer($('#composer'), {
-    initialSend: { icon: svg('send'), title: L('Enviar (Enter)') },
+    controls: { send: composerSend, requests: requestMeter, context: contextMeter },
     labels: liveLabels(() => ({
       editor: L('Mensagem'), placeholder: L('Pergunte algo ou peça uma tarefa'), insert: L('Inserir'),
       options: L('Opções da conversa'), dropTitle: L('Solte para referenciar'),
@@ -247,7 +248,7 @@ function initChatComposer() {
       input: (e) => {
         const ed = e.currentTarget;
         if (!ed.textContent.trim() && !ed.querySelector('.pill')) ed.innerHTML = '';
-        saveRange(); checkMention(); updatePickers(); updateSendBtn();
+        saveRange(); checkMention(); updatePickers();
       },
       keyup: saveRange,
       mouseup: saveRange,
@@ -284,6 +285,11 @@ function initChatComposer() {
       },
     },
   });
+  const syncDraft = () => { composerDraft.hasContent = !editorEmpty(); };
+  new MutationObserver(syncDraft).observe(editor(), { childList: true, characterData: true, attributes: true, subtree: true });
+  syncDraft();
+  window.StudioChat.watchState([() => S.curId, () => S.runs.get(S.curId)], sendRing);
+  initLimitPolling();
   initDictation();
 }
 
@@ -368,27 +374,24 @@ document.addEventListener('pointerdown', (e) => {
 });
 
 function renderComposer() {
-  updateSendBtn();
   drawTodos();
   drawQueue();
   updatePickers();
-  drawCtxMeter();
   if (typeof drawForkBar === 'function') drawForkBar();
 }
 
-function updateSendBtn() {
-  const busy = running(cur());
+function composerSend() {
+  const run = S.runs.get(S.curId);
+  const busy = !!run;
   // respondendo + texto na caixa: o botão enfileira (Esc continua parando)
-  const queueMode = busy && !editorEmpty();
+  const queueMode = busy && composerDraft.hasContent;
   const stopMode = busy && !queueMode;
   // já pediu para parar e ainda não parou: o próximo clique força
-  const stopping = stopMode && !!S.runs.get(cur()?.id)?.stopAt;
-  chatComposer.send = {
+  const stopping = stopMode && S.stoppingRuns.has(run);
+  return {
     icon: svg(queueMode ? 'list' : busy ? 'stop' : 'send'), stop: stopMode, queue: queueMode, stopping,
     title: queueMode ? L('Pôr na fila (Enter) · Esc para parar a resposta') : stopping ? L('Parando... clique de novo para forçar a parada') : busy ? L('Parar (Esc)') : L('Enviar (Enter)'),
   };
-  sendRing();
-  drawChatReadiness();
 }
 
 function chatReadiness(c = cur()) {
@@ -444,7 +447,7 @@ function updatePickers() {
     label: label.replace(/[-_.](I?Q\d[\w]*|BF16|F16|F32)$/i, ''),
     title: pending ? L('{0}: será carregado no lugar de {1} quando você enviar', want.name, modelById(S.models.active)?.name || L('o atual')) : (want?.model || S.model || S.info.llamaUrl || ''),
   };
-  maybeStartNimPoll();
+  drawChatReadiness();
 
   const pers = personaOf(c);
   const ap = approvalOf(c);
@@ -537,7 +540,7 @@ function convModel(c) {
 }
 
 async function loadModels() {
-  try { S.models = await api('/api/models'); } catch { return; }
+  try { S.models = observeState(await api('/api/models')); } catch { return; }
   updatePickers();
   drawGettingStarted();
   if (S.view === 'server') drawModels();
@@ -1051,7 +1054,6 @@ async function usePrompt(p) {
   }
   if (!editor().textContent.trim()) setEditorText(text);
   else { focusEditor(true); document.execCommand('insertText', false, text); }
-  updateSendBtn();
 }
 
 function editPrompt(p, onDone) {
@@ -1174,7 +1176,6 @@ async function stopDictation(cancel) {
     focusEditor(true);
     const before = editor().textContent;
     document.execCommand('insertText', false, (before && !/\s$/.test(before) ? ' ' : '') + text);
-    updateSendBtn();
   } catch (e) { toast(L('O ditado falhou: {0}', e.message), 'err'); }
   finally { VOICE.busy = false; drawMic(); }
 }

@@ -115,7 +115,7 @@ function ensureBotConv(b) {
   let c = botConv(b);
   // o servidor (Telegram) acha a conversa do robô por b.convId
   if (c) { if (b.convId !== c.id) { b.convId = c.id; saveBots(); } return c; }
-  c = { id: uid(), title: b.name, messages: [], createdAt: Date.now(), updatedAt: Date.now(), autoApprove: false, projectId: null, personaId: null, modelId: b.modelId || null, botId: b.id, botMemory: [], think: 'off' };
+  c = observeConversation({ id: uid(), title: b.name, messages: [], createdAt: Date.now(), updatedAt: Date.now(), autoApprove: false, projectId: null, personaId: null, modelId: b.modelId || null, botId: b.id, botMemory: [], think: 'off' });
   S.convs.unshift(c);
   b.convId = c.id;
   saveConvs(); saveBots();

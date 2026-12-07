@@ -452,8 +452,8 @@ const STOP_FORCE_MS = 6000;
 function stop(c = cur()) {
   const ac = c && S.runs.get(c.id);
   if (!ac) return;
-  if (ac.stopAt) { forceStop(c); return; }
-  ac.stopAt = Date.now();
+  if (S.stoppingRuns.has(ac)) { forceStop(c); return; }
+  S.stoppingRuns.add(ac);
   ac.abort();
   api('/api/tools/stop', { run: c.id }).catch(() => {});
   renderComposer();
@@ -704,7 +704,6 @@ async function streamCompletion(conv, system, tools, msg, signal) {
       const r = sent / chars;
       if (r > 0.1 && r < 1) conv.tokR = r;
     }
-    drawCtxMeter();
   }
   // quanto veio do cache no último pedido, e por que o resto foi relido
   if (msg._pp?.total) {
@@ -712,9 +711,8 @@ async function streamCompletion(conv, system, tools, msg, signal) {
     conv.cacheLast = { total: msg._pp.total, cache: msg._pp.cache, read, ms: msg._pp.time_ms || 0, why: read > Math.max(2000, msg._pp.total * 0.3) ? (msg._why || L('o servidor não tinha esse trecho guardado (modelos com camadas recorrentes, como Qwen3.5/3.6, só voltam até o último ponto salvo)')) : '' };
     // guardado na mensagem: o histórico mostra o que cada passo leu e por que releu
     msg.pp = { total: msg._pp.total, cache: msg._pp.cache, ms: Math.round(msg._pp.time_ms || 0), why: conv.cacheLast.why || '' };
-    drawCtxMeter();
     // causa desconhecida: o log do llama-server mostra onde o pedido divergiu do que o slot tinha
-    if (conv.cacheLast.why && !msg._why) serverDiff(conv._slot).then((d) => { if (d) { conv.cacheLast.why = d; conv.cacheLast.diff = true; if (msg.pp) msg.pp.why = d; drawCtxMeter(); saveConvs(); } }).catch(() => {});
+    if (conv.cacheLast.why && !msg._why) serverDiff(conv._slot).then((d) => { if (d) { conv.cacheLast.why = d; conv.cacheLast.diff = true; if (msg.pp) msg.pp.why = d; saveConvs(); } }).catch(() => {});
   }
   return r;
 }

@@ -188,7 +188,7 @@ async function importDialog(path) {
         }
         return n;
       };
-      if (sel.includes('settings')) { const keepTheme = S.settings.theme; S.settings = { ...S.settings, ...pkg.settings, tools: { ...S.settings.tools, ...(pkg.settings.tools || {}) }, theme: keepTheme }; store.set('settings', S.settings); done.push(L('configurações')); }
+      if (sel.includes('settings')) { const keepTheme = S.settings.theme; S.settings = observeState({ ...S.settings, ...pkg.settings, tools: { ...S.settings.tools, ...(pkg.settings.tools || {}) }, theme: keepTheme }); store.set('settings', S.settings); done.push(L('configurações')); }
       if (sel.includes('personas')) { done.push(L('{0} personalidade(s)', merge(S.personas, pkg.personas, (a, b) => a.id === b.id || a.name === b.name))); savePersonas(); }
       if (sel.includes('tags')) { done.push(L('{0} etiqueta(s)', merge(S.tags, pkg.tags, (a, b) => a.name === b.name))); saveTags(); }
       if (sel.includes('projects')) {

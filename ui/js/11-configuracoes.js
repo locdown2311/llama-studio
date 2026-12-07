@@ -81,7 +81,7 @@ function renderSettings() {
 
   // buscador da pesquisa na web
   const ws0 = S.info.webSearch || {};
-  const wsSave = async (patch) => { try { await api('/api/config', { webSearch: patch }); S.info = await api('/api/state'); saved(); } catch (e) { toast(e.message, 'err'); } };
+  const wsSave = async (patch) => { try { await api('/api/config', { webSearch: patch }); S.info = observeState(await api('/api/state')); saved(); } catch (e) { toast(e.message, 'err'); } };
   const wsKey = input('input.input.mono', { type: 'password', placeholder: ws0.hasKey ? L('(chave guardada; digite para trocar)') : L('chave da API do Brave Search'), autocomplete: 'off' }, (x) => wsSave({ key: x.value.trim() }));
   const wsUrl = input('input.input.mono', { value: ws0.url || '', placeholder: 'http://localhost:8888' }, (x) => wsSave({ url: x.value.trim() }));
   const wsKeyF = field(L('Chave do Brave Search'), wsKey, L('Grátis até 2.000 pesquisas por mês em api-dashboard.search.brave.com. Mais estável que o DuckDuckGo.'));
@@ -465,7 +465,7 @@ function apiSettings(put, saved) {
         const data = typeof patch === 'function' ? patch() : patch;
         if (!data) return false;
         await api('/api/config', data);
-        S.info = await api('/api/state');
+        S.info = observeState(await api('/api/state'));
         after?.();
         saved();
         drawApiSettings?.();

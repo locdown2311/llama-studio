@@ -566,7 +566,7 @@ function openBench(model) {
 }
 
 async function saveModels(list) {
-  try { S.models = await api('/api/models', { models: list }); } catch (e) { toast(e.message, 'err'); return false; }
+  try { S.models = observeState(await api('/api/models', { models: list })); } catch (e) { toast(e.message, 'err'); return false; }
   drawModels(); updatePickers();
   return true;
 }
@@ -916,7 +916,7 @@ async function checkHealth() {
     try { const r = await fetch('/health'); status = r.ok ? 'ok' : r.status === 503 ? 'loading' : 'offline'; } catch { status = 'offline'; }
   }
   if (status === 'ok' && !S.model) {
-    try { const p = await (await fetch('/props')).json(); S.model = p.model_path || p.model_alias || ''; S.vision = !!(p.modalities?.vision); S.nCtx = p.default_generation_settings?.n_ctx || p.n_ctx || 0; S.nSlots = p.total_slots || 1; drawCtxMeter(); } catch { /* ok */ }
+    try { const p = await (await fetch('/props')).json(); S.model = p.model_path || p.model_alias || ''; S.vision = !!(p.modalities?.vision); S.nCtx = p.default_generation_settings?.n_ctx || p.n_ctx || 0; S.nSlots = p.total_slots || 1; } catch { /* ok */ }
     if (!S.model) { try { const m = await (await fetch('/v1/models')).json(); S.model = m.data?.[0]?.id || ''; } catch { /* ok */ } }
   }
   if (status !== 'ok') S.model = '';

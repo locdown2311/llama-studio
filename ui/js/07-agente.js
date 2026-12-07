@@ -1038,7 +1038,7 @@ async function makeFollowups(conv, msg, answer) {
 /** Um toque na sugestão: com a caixa vazia envia; com texto escrito, soma ao que já está lá (não apaga). */
 function useFollowup(conv, text) {
   if (running(conv)) return;
-  if (!editorEmpty()) { focusEditor(true); document.execCommand('insertText', false, (editor().textContent.endsWith(' ') ? '' : ' ') + text); updateSendBtn(); return; }
+  if (!editorEmpty()) { focusEditor(true); document.execCommand('insertText', false, (editor().textContent.endsWith(' ') ? '' : ' ') + text); return; }
   // somem na hora (o redesenho da conversa vem logo depois)
   document.querySelectorAll('.followups').forEach((e) => e.remove());
   setEditorText(text);

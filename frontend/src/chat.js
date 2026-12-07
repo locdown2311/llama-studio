@@ -33,6 +33,12 @@ import './chat.css';
 
 const localeRevision = ref(0);
 export function refreshLocale() { localeRevision.value++; }
+export { shallowReactive as observeState, watch as watchState };
+
+export function deriveLocalized(build) {
+  const current = computed(() => { localeRevision.value; return build(); });
+  return () => current.value;
+}
 
 // Mantém a identidade das props de componentes já montados.
 export function liveLabels(build) {
@@ -68,10 +74,16 @@ export function mountChatHeader(element, { title, ...props }) {
   };
 }
 
-export function mountChatComposer(element, { initialSend, ...props }) {
+export function mountChatComposer(element, { controls, ...props }) {
+  const send = deriveLocalized(controls.send);
+  const requests = deriveLocalized(controls.requests);
+  const context = deriveLocalized(controls.context);
   const state = shallowReactive({
     model: {}, approvalShortcut: null, activeOptions: 0, optionsOpen: false, options: [],
-    requests: null, context: null, mic: {}, send: initialSend, ring: {}, progress: '0%',
+    get send() { return send(); },
+    get requests() { return requests(); },
+    get context() { return context(); },
+    mic: {}, ring: {}, progress: '0%',
     menu: null, mention: null,
   });
   createApp(ChatComposer, { ...props, state }).mount(element);

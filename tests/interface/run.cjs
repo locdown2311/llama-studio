@@ -189,7 +189,9 @@ function testBackend() {
         case '/api/videos/media': return { files: this.videoMedia, whisperInstalled: true, whisperModels: ['base', 'small'] };
         case '/api/videos/speech': return { segments: [{ from: 0, to: 1, text: 'Primeira frase' }, { from: 1, to: 2, text: 'Segunda frase' }] };
         case '/api/videos/captions-save': this.captionEdits.push(...request.edits); return { changed: request.edits.length };
-        case '/api/limit-status': return { limited: true, max: 40, used: 12 };
+        case '/api/limit-status': return query.get('id') === 'teste-secundario'
+          ? { limited: true, max: 20, used: 3 }
+          : { limited: true, max: 40, used: 12 };
         case '/api/ws/list': return { items: this.workspaceDirectories?.[query.get('path')] ?? [{ name: 'relatorio.md', rel: 'relatorio.md', path: 'C:/teste/relatorio.md', size: 12 }] };
         case '/api/notebook': return { cards: this.notebookCards, migrated: true };
         case '/api/stat': return { exists: true, dir: true, path: request.path };
@@ -639,6 +641,54 @@ async function run() {
     await page.locator('#ctx-meter').tap();
     await page.locator('#pop-ctx.open').waitFor();
     console.log('Enviar, Pedidos, Contexto e texto longo de 320 a 1366 px: ok.');
+
+    const requestsMeter = page.locator('#nim-meter');
+    const contextMeter = page.locator('#ctx-meter');
+    const sendButton = page.locator('#send');
+    await page.setViewportSize({ width: 320, height: 740 });
+    const reactiveConversation = await page.evaluate(() => {
+      closePops();
+      setEditorText('');
+      const original = cur();
+      const other = observeConversation({ id: 'teste-medidores', modelId: 'local-medidores', messages: [] });
+      S.convs.push(other);
+      S.models.models = [...S.models.models, { id: 'local-medidores', model: 'local.gguf', name: 'Local' },
+        { id: 'remoto-medidores', model: 'remote:teste-secundario', name: 'Remoto' }];
+      S.info.apis = [...S.info.apis, { id: 'teste-secundario', name: 'API secundária', ready: true, context: 16384 }];
+      const run = new AbortController();
+      S.runs.set(original.id, run);
+      return { id: original.id, context: S.nCtx, compactAt: S.settings.compactAt };
+    });
+    await sendButton.and(page.getByRole('button', { name: 'Parar (Esc)', exact: true })).waitFor();
+    await page.evaluate(() => setEditorText('Rascunho programático'));
+    await sendButton.and(page.getByRole('button', { name: /Pôr na fila/ })).waitFor();
+    await page.evaluate(() => {
+      setEditorText('');
+      S.stoppingRuns.add(S.runs.get(cur().id));
+    });
+    await sendButton.and(page.getByRole('button', { name: /Parando/ })).waitFor();
+    await page.evaluate(() => { S.curId = 'teste-medidores'; });
+    await sendButton.and(page.getByRole('button', { name: 'Enviar (Enter)', exact: true })).waitFor();
+    await requestsMeter.waitFor({ state: 'hidden' });
+    await page.evaluate(() => { S.nCtx = 32768; cur().ctx = { tokens: 8192, n: 0, cut: 0 }; });
+    await page.waitForFunction(() => $('#ctx-meter').innerText.trim() === '25%');
+    await page.evaluate(() => { S.settings.compactAt = 20; });
+    await page.waitForFunction(() => $('#ctx-meter').classList.contains('hi'));
+    await page.evaluate(() => { cur().modelId = 'remoto-medidores'; });
+    await page.waitForFunction(() => $('#nim-meter').innerText.trim() === '3/20' && $('#ctx-meter').innerText.trim() === '50%');
+    await page.evaluate(({ id, context, compactAt }) => {
+      S.curId = id;
+      S.runs.delete(id);
+      S.convs.splice(S.convs.findIndex((c) => c.id === 'teste-medidores'), 1);
+      S.models.models = S.models.models.filter((m) => !['local-medidores', 'remoto-medidores'].includes(m.id));
+      S.info.apis = S.info.apis.filter((a) => a.id !== 'teste-secundario');
+      S.nCtx = context;
+      S.settings.compactAt = compactAt;
+    }, reactiveConversation);
+    await page.waitForFunction(() => $('#nim-meter').innerText.trim() === '12/40');
+    assert.equal(await requestsMeter.locator('.meter-label').isVisible(), false);
+    assert.equal(await contextMeter.locator('.meter-label').isVisible(), false);
+    await page.setViewportSize({ width: 390, height: 740 });
 
     await editor.fill('Confira meu rascunho com o anexo.');
     await page.locator('#plus-btn').tap();
@@ -1819,7 +1869,7 @@ async function run() {
     await promptReference.press('Enter');
     await dialog.waitFor({ state: 'hidden' });
     assert.match(await page.locator('#input').textContent(), /Leia notas\.md e cite README\./);
-    await page.evaluate(() => { setEditorText(''); updateSendBtn(); setView('mcp'); });
+    await page.evaluate(() => { setEditorText(''); setView('mcp'); });
     await connectors.getByRole('button', { name: 'Adicionar conector', exact: true }).tap();
     await dialog.getByLabel('Nome', { exact: true }).fill('Conector Vue');
     await dialog.getByRole('button', { name: 'Remoto (URL)', exact: true }).tap();
