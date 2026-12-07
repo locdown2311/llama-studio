@@ -1,12 +1,13 @@
 <script setup>
 import { ref, watch } from 'vue';
 import ToolStatus from '../ToolStatus.vue';
+import ToolBody from './tool/ToolBody.vue';
 import { useLegacyPatch } from '../messages/legacy.js';
 
 // Cartão de uma chamada de ferramenta. A moldura e o cabeçalho (ícone, nome, servidor, resumo dos argumentos,
 // aprovação do auditor, estado com relógio) são Vue; abrir e fechar é estado do componente, guardado para os
-// próximos desenhos. O corpo (comando, diff, resultado, aprovação, subagentes), os links da pesquisa e a prévia
-// ainda vêm do código antigo e são atualizados no lugar.
+// próximos desenhos. O corpo é o ToolBody; os links da pesquisa, a prévia e o cartão de artefato ainda vêm do
+// código antigo e são atualizados no lugar.
 const props = defineProps({ tool: { type: Object, required: true }, icons: { type: Object, required: true } });
 const open = ref(props.tool.open);
 watch(() => props.tool.open, (v) => { open.value = v; });
@@ -31,7 +32,7 @@ const vLegacy = useLegacyPatch();
         <span class="tw:contents" v-html="tool.head.chev"></span>
       </button>
       <div v-if="tool.web" v-legacy="tool.web" class="tw:contents"></div>
-      <div v-legacy="tool.body" class="tw:contents"></div>
+      <ToolBody :body="tool.body" :icons="icons" />
     </div>
     <div v-if="tool.preview" v-legacy="tool.preview" class="tw:contents"></div>
     <div v-if="tool.artifact" v-legacy="tool.artifact" class="tw:contents"></div>

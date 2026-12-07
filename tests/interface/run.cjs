@@ -1105,6 +1105,33 @@ async function run() {
     assert.equal((await streamed.locator('[data-k="t:s1"] .tool-state').textContent()).trim(), 'ok');
     console.log('Cartão de ferramenta Vue: abrir, fechar e estado com o tempo: ok.');
 
+    // Corpo do cartão em Vue: diff de edição, resultado e pedido de permissão que responde pelo botão
+    await page.evaluate(() => {
+      const c = newConv();
+      const edit = { id: 'e1', type: 'function', function: { name: 'edit_file', arguments: JSON.stringify({ path: 'a.txt', old_text: 'velho', new_text: 'novo' }) } };
+      const cmd = { id: 'c1', type: 'function', function: { name: 'run_command', arguments: JSON.stringify({ command: 'dir' }) } };
+      c.messages.push(
+        { role: 'user', content: 'Edite e rode.', ts: Date.now() },
+        { role: 'assistant', content: '', tool_calls: [edit, cmd] },
+        { role: 'tool', tool_call_id: 'e1', name: 'edit_file', status: 'ok', content: 'Arquivo alterado.' },
+        { role: 'tool', tool_call_id: 'c1', name: 'run_command', status: 'approval', content: '' },
+      );
+      S.runs.set(c.id, { abort() {} });
+      window.testAnswer = null;
+      S.approvals.set('c1', (a) => { window.testAnswer = a; });
+      S.openTools.add('e1');
+      renderChat();
+    });
+    const editCard = page.locator('#messages .tool[data-id="e1"]');
+    await editCard.locator('.diff .del', { hasText: 'velho' }).waitFor({ state: 'attached' });
+    await editCard.locator('.diff .add', { hasText: 'novo' }).waitFor({ state: 'attached' });
+    await editCard.locator('pre.result-text', { hasText: 'Arquivo alterado.' }).waitFor({ state: 'attached' });
+    const approval = page.locator('#messages .tool[data-id="c1"] .approval');
+    await approval.getByRole('button', { name: 'Permitir', exact: true }).click();
+    assert.equal(await page.evaluate(() => window.testAnswer), 'allow');
+    await page.evaluate(() => { S.runs.delete(cur().id); S.approvals.delete('c1'); renderMessages(); });
+    console.log('Corpo do cartão Vue: diff, resultado e permissão: ok.');
+
     await page.evaluate(() => {
       const c = newConv();
       const call = (id, name, path) => ({ id, type: 'function', function: { name, arguments: JSON.stringify({ path }) } });

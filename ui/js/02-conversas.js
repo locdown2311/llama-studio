@@ -3125,661 +3125,163 @@ function toolItem(tc, res, live) {
     chev: svg("chev", "chev"),
   };
 
-  const bodyEl = h("div.tool-body");
-  if (name === "ask_user") { const v = askView(tc, res); if (v) bodyEl.append(v); }
+  // corpo do cartão (ToolBody): cada parte é um objeto com uma chave só (node, sec, note, audit, approval)
+  const body = [];
+  const sec = (x) => body.push({ sec: x });
+  if (name === "ask_user") { const v = askView(tc, res); if (v) body.push({ key: "ask", node: v }); }
 
   if (name === "run_command" && args) {
-    bodyEl.append(
-      h(
-        "div.tool-sec",
-        null,
-        h(
-          "div.tool-sec-label",
-          null,
-          args.cwd ? L("Comando (em {0})", args.cwd) : L("Comando")
-        ),
-        h("div", {
-          html: codeHTML(String(args.command || ""), "powershell", {
-            title: L("PowerShell"),
-          }),
-        })
-      )
-    );
+    sec({ label: args.cwd ? L("Comando (em {0})", args.cwd) : L("Comando"), code: codeHTML(String(args.command || ""), "powershell", { title: L("PowerShell") }) });
   } else if ((name === "execute_code" || name === "browser_eval") && args) {
-    bodyEl.append(
-      h(
-        "div.tool-sec",
-        null,
-        h("div.tool-sec-label", null, L("Código")),
-        h("div", {
-          html: codeHTML(String(args.code || ""), "javascript", {
-            title: L("JavaScript"),
-            collapse: true,
-          }),
-        })
-      )
-    );
+    sec({ label: L("Código"), code: codeHTML(String(args.code || ""), "javascript", { title: L("JavaScript"), collapse: true }) });
   } else if (name === "explore" && args) {
-    bodyEl.append(
-      h(
-        "div.tool-sec",
-        null,
-        h("div.tool-sec-label", null, L("Tarefa do subagente")),
-        h("div.md", {
-          html: md(
-            args.task +
-              (args.where ? L("\n\n**Começar por:** {0}", args.where) : "") +
-              (Array.isArray(args.files) && args.files.length ? L("\n\n**Pode alterar:** {0}", args.files.join(", ")) : "")
-          ),
-        })
-      )
-    );
+    sec({ label: L("Tarefa do subagente"), md: md(
+      args.task +
+        (args.where ? L("\n\n**Começar por:** {0}", args.where) : "") +
+        (Array.isArray(args.files) && args.files.length ? L("\n\n**Pode alterar:** {0}", args.files.join(", ")) : "")) });
   } else if (name === "video_edit" && args?.edl?.clips) {
     const e = args.edl;
-    bodyEl.append(
-      h(
-        "div.tool-sec",
-        null,
-        h("div.tool-sec-label", null, L("Lista de edição: {0} · {1} trecho(s){2}", args.name || "", e.clips.length, e.format ? " · " + e.format : "")),
-        h("div.md", {
-          html: md(
-            e.clips
-              .map((c, i) => `**${i + 1}.** ${c.src} ${fmtDur(Number(c.from) || 0)}–${fmtDur(Number(c.to) || 0)}` + [c.layout && c.layout !== "full" ? c.layout + (c.cam ? " + " + c.cam.src : "") : "", c.transition && c.transition !== "cut" ? c.transition : "", c.speed && c.speed !== 1 ? c.speed + "x" : "", c.cutSilences || e.cutSilences ? L("sem pausas") : "", c.texts?.length ? L("{0} texto(s)", c.texts.length) : ""].filter(Boolean).map((x) => " · " + x).join(""))
-              .join("\n\n") + (e.captions && e.captions.style !== "none" ? "\n\n" + L("Legenda: {0}", e.captions.style || "tiktok") : "") + (e.music ? "\n\n" + L("Música: {0}", e.music.src) : "")
-          ),
-        })
-      )
-    );
+    sec({ label: L("Lista de edição: {0} · {1} trecho(s){2}", args.name || "", e.clips.length, e.format ? " · " + e.format : ""), md: md(
+      e.clips
+        .map((c, i) => `**${i + 1}.** ${c.src} ${fmtDur(Number(c.from) || 0)}–${fmtDur(Number(c.to) || 0)}` + [c.layout && c.layout !== "full" ? c.layout + (c.cam ? " + " + c.cam.src : "") : "", c.transition && c.transition !== "cut" ? c.transition : "", c.speed && c.speed !== 1 ? c.speed + "x" : "", c.cutSilences || e.cutSilences ? L("sem pausas") : "", c.texts?.length ? L("{0} texto(s)", c.texts.length) : ""].filter(Boolean).map((x) => " · " + x).join(""))
+        .join("\n\n") + (e.captions && e.captions.style !== "none" ? "\n\n" + L("Legenda: {0}", e.captions.style || "tiktok") : "") + (e.music ? "\n\n" + L("Música: {0}", e.music.src) : "")) });
   } else if (name === "video_scenes" && args) {
     const scenes = Array.isArray(args.scenes) ? args.scenes : [];
     const only = Array.isArray(args.only) ? args.only : [];
-    bodyEl.append(
-      h(
-        "div.tool-sec",
-        null,
-        h("div.tool-sec-label", null, L("Roteiro ({0} cenas, {1}s)", scenes.length, scenes.reduce((n, x) => n + (Number(x?.seconds) || 0), 0).toFixed(1).replace(/\.0$/, ""))),
-        h("div.md", {
-          html: md(
-            (args.style ? L("**Estilo:** {0}", args.style) + "\n\n" : "") +
-              scenes.map((x, i) => `**${i + 1}. ${x.name}** (${x.seconds}s)${only.length && !only.includes(x.name) ? " · " + L("mantida") : ""}: ${x.description}`).join("\n\n")
-          ),
-        })
-      )
-    );
+    sec({ label: L("Roteiro ({0} cenas, {1}s)", scenes.length, scenes.reduce((n, x) => n + (Number(x?.seconds) || 0), 0).toFixed(1).replace(/\.0$/, "")), md: md(
+      (args.style ? L("**Estilo:** {0}", args.style) + "\n\n" : "") +
+        scenes.map((x, i) => `**${i + 1}. ${x.name}** (${x.seconds}s)${only.length && !only.includes(x.name) ? " · " + L("mantida") : ""}: ${x.description}`).join("\n\n")) });
   } else if (name === "multi_explore" && args) {
     const subs = Array.isArray(args.subtasks) ? args.subtasks : [];
-    bodyEl.append(
-      h(
-        "div.tool-sec",
-        null,
-        h("div.tool-sec-label", null, L("Pesquisa principal ({0} agentes)", subs.length)),
-        h("div.md", {
-          html: md(
-            args.task +
-              (subs.length
-                ? "\n\n" + subs.map((s, i) => `**${i + 1}.** ${s.task}${s.where ? " — " + s.where : ""}`).join("\n\n")
-                : "")
-          ),
-        })
-      )
-    );
+    sec({ label: L("Pesquisa principal ({0} agentes)", subs.length), md: md(
+      args.task + (subs.length ? "\n\n" + subs.map((s, i) => `**${i + 1}.** ${s.task}${s.where ? " — " + s.where : ""}`).join("\n\n") : "")) });
   } else if (name === "write_file" && args) {
-    bodyEl.append(
-      h(
-        "div.tool-sec",
-        null,
-
-        h(
-          "div.tool-sec-label",
-          null,
-          L("Conteúdo escrito em {0}", args.path || "")
-        ),
-
-        h("div", {
-          html: codeHTML(
-            String(args.content ?? ""),
-            ftype(args.path || "").lang,
-            { title: basename(args.path || L("arquivo")), collapse: true }
-          ),
-        })
-      )
-    );
+    sec({ label: L("Conteúdo escrito em {0}", args.path || ""), code: codeHTML(String(args.content ?? ""), ftype(args.path || "").lang, { title: basename(args.path || L("arquivo")), collapse: true }) });
   } else if (name === "edit_file" && args) {
-    const pairs =
-      Array.isArray(args.edits) && args.edits.length
-        ? args.edits
-        : [{ old_text: args.old_text, new_text: args.new_text }];
-
-    const byLines =
-      !args.old_text &&
-      args.start_line != null &&
-      !(Array.isArray(args.edits) && args.edits.length);
-
-    const diff = h("div.diff");
-
+    const pairs = Array.isArray(args.edits) && args.edits.length ? args.edits : [{ old_text: args.old_text, new_text: args.new_text }];
+    const byLines = !args.old_text && args.start_line != null && !(Array.isArray(args.edits) && args.edits.length);
+    const diff = [];
     pairs.forEach((p, i) => {
-      if (i) diff.append(h("div.diff-gap", null, "···"));
-
-      if (!byLines)
-        String(p.old_text ?? "")
-          .split("\n")
-          .forEach((l) => diff.append(h("div.del", null, l || " ")));
-
-      String(p.new_text ?? "")
-        .split("\n")
-        .forEach((l) => diff.append(h("div.add", null, l || " ")));
+      if (i) diff.push({ t: "diff-gap", text: "···" });
+      if (!byLines) for (const l of String(p.old_text ?? "").split("\n")) diff.push({ t: "del", text: l || " " });
+      for (const l of String(p.new_text ?? "").split("\n")) diff.push({ t: "add", text: l || " " });
     });
-
     const end = args.end_line ?? args.start_line;
-
     const where = byLines
-      ? end < args.start_line
-        ? L(" (inserido antes da linha {0})", args.start_line)
-        : L(
-            " (linhas {0}{1})",
-            args.start_line,
-            end !== args.start_line ? "–" + end : ""
-          )
-      : pairs.length > 1
-      ? L(" ({0} trocas)", pairs.length)
-      : args.replace_all
-      ? L(" (todas as ocorrências)")
-      : "";
-
-    bodyEl.append(
-      h(
-        "div.tool-sec",
-        null,
-        h(
-          "div.tool-sec-label",
-          null,
-          L("Alteração em {0}{1}", args.path || "", where)
-        ),
-        diff
-      )
-    );
+      ? end < args.start_line ? L(" (inserido antes da linha {0})", args.start_line) : L(" (linhas {0}{1})", args.start_line, end !== args.start_line ? "–" + end : "")
+      : pairs.length > 1 ? L(" ({0} trocas)", pairs.length) : args.replace_all ? L(" (todas as ocorrências)") : "";
+    sec({ label: L("Alteração em {0}{1}", args.path || "", where), diff });
   } else if (name !== "ask_user" && args && Object.keys(args).length) {
     const vals = Object.values(args);
-
-    const simple =
-      vals.every(
-        (v) => v == null || ["string", "number", "boolean"].includes(typeof v)
-      ) && vals.every((v) => String(v).length < 600);
-
-    if (simple) {
-      const dl = h("dl.kv");
-
-      for (const [k, v] of Object.entries(args))
-        dl.append(h("dt", null, k), h("dd", null, String(v)));
-
-      bodyEl.append(
-        h(
-          "div.tool-sec",
-          null,
-          h("div.tool-sec-label", null, L("Argumentos")),
-          dl
-        )
-      );
-    } else {
-      bodyEl.append(
-        h(
-          "div.tool-sec",
-          null,
-          h("div.tool-sec-label", null, L("Argumentos")),
-          h("div", {
-            html: codeHTML(JSON.stringify(args, null, 2), "json", {
-              collapse: true,
-            }),
-          })
-        )
-      );
-    }
+    const simple = vals.every((v) => v == null || ["string", "number", "boolean"].includes(typeof v)) && vals.every((v) => String(v).length < 600);
+    if (simple) sec({ label: L("Argumentos"), kv: Object.entries(args).map(([k, v]) => [k, String(v)]) });
+    else sec({ label: L("Argumentos"), code: codeHTML(JSON.stringify(args, null, 2), "json", { collapse: true }) });
   } else if (!args && tc.function?.arguments) {
-    bodyEl.append(
-      h(
-        "div.tool-sec",
-        null,
-        h("div.tool-sec-label", null, L("Argumentos")),
-        h("pre.result-text", null, tc.function.arguments)
-      )
-    );
+    sec({ label: L("Argumentos"), pre: tc.function.arguments });
   }
 
+  const stepIcon = (st) => svg(st === "running" ? "loader" : st === "queued" ? "clock" : st === "error" ? "alert" : "check", st === "running" ? "spin" : "");
+  const stepList = (list) => list.map((st) => ({ status: st.status, icon: stepIcon(st.status), name: st.name, summary: st.summary || "" }));
   const subs = res?._sub?.length ? res._sub : res?.sub || [];
-
-  if (subs.length) {
-    const steps = h("div.substeps");
-
-    for (const st of subs) {
-      steps.append(
-        h(
-          "div.substep.s-" + st.status,
-          null,
-
-          h("span", {
-            html: svg(
-              st.status === "running"
-                ? "loader"
-                : st.status === "error"
-                ? "alert"
-                : "check",
-              st.status === "running" ? "spin" : ""
-            ),
-          }),
-
-          h("span.ss-name", null, st.name),
-          h("span.ss-sub", null, st.summary || "")
-        )
-      );
-    }
-
-    bodyEl.append(
-      h(
-        "div.tool-sec",
-        null,
-        h(
-          "div.tool-sec-label",
-          null,
-          name === "explore"
-            ? L("Passos do subagente ({0})", subs.length)
-            : L("Ferramentas chamadas pelo código ({0})", subs.length)
-        ),
-        steps
-      )
-    );
-  }
+  if (subs.length)
+    sec({ label: name === "explore" ? L("Passos do subagente ({0})", subs.length) : L("Ferramentas chamadas pelo código ({0})", subs.length), steps: stepList(subs) });
 
   // ferramenta longa sem subagentes (legendas, quadros descritos por outra API): a etapa atual
-  if (res?.phase && !res?.subs?.length && status === "running")
-    bodyEl.append(h("div.tool-sec", null, h("div.tool-sec-label", null, h("span", { html: svg("loader", "spin") }), " ", res.phase)));
+  if (res?.phase && !res?.subs?.length && status === "running") sec({ label: " " + res.phase, spin: true });
 
   if (res?.subs?.length) {
-    const rows = h("div.substeps");
-
-    for (const s of res.subs) {
-      const lastStep = s._sub?.[s._sub.length - 1];
-      const stepsArr = s._sub?.length ? s._sub : s.sub || [];
-
-      const row = h(
-        "div.substep.s-" + s.status + (stepsArr.length ? ".expandable" : ""),
-        null,
-        stepsArr.length
-          ? h("span", {
-              html: svg("chev", "caret"),
-              style: { transform: s._open ? "rotate(90deg)" : "" },
-            })
-          : null,
-
-        h("span", {
-          html: svg(
-            s.status === "running"
-              ? "loader"
-              : s.status === "queued"
-              ? "clock"
-              : s.status === "error"
-              ? "alert"
-              : "check",
-            s.status === "running" ? "spin" : ""
-          ),
-        }),
-
-        h("span.ss-name", { title: s.task }, s.task),
-        h("span.ss-sub", null, s.status === "queued" ? L("na fila") : lastStep?.summary || ""),
-        s.status === "running" && s.steps ? h("span.ss-steps", null, L("passo {0}", s.steps)) : null,
-        s.runOn ? runOnChip(s) : null
-      );
-
-      if (stepsArr.length)
-        row.onclick = () => {
-          s._open = !s._open;
-          // scheduleRender só morfiza o último bloco; este cartão pode estar no meio da conversa
-          const c = cur();
-          const blk = row.closest('#messages > [data-start]');
-          if (!c || !blk) return scheduleRender();
-          const ms = $("#messages");
-          const top = ms.scrollTop;
-          ITEM_STALE.add(Number(blk.dataset.start));
-          renderMessages();
-          ms.scrollTop = top;
+    sec({
+      cls: "sec-subs",
+      label: L("Agentes ({0}/{1} concluídos)", res.subs.filter((s) => s.status === "ok").length, res.subs.length) + (res.phase ? " · " + res.phase : ""),
+      agents: res.subs.map((s, i) => {
+        const stepsArr = s._sub?.length ? s._sub : s.sub || [];
+        return {
+          key: i + ":" + s.task, status: s.status, icon: stepIcon(s.status), task: s.task,
+          sub: s.status === "queued" ? L("na fila") : s._sub?.[s._sub.length - 1]?.summary || "",
+          stepText: s.status === "running" && s.steps ? L("passo {0}", s.steps) : "",
+          runOn: s.runOn ? runOnChip(s) : null,
+          steps: stepList(stepsArr), open: !!s._open, toggle: (on) => { s._open = on; },
         };
-
-      rows.append(row);
-
-      if (stepsArr.length && s._open)
-        rows.append(
-          h(
-            "div.substeps-nested",
-            null,
-            ...stepsArr.map((st) =>
-              h(
-                "div.substep.s-" + st.status,
-                null,
-
-                h("span", {
-                  html: svg(
-                    st.status === "running"
-                      ? "loader"
-                      : st.status === "error"
-                      ? "alert"
-                      : "check",
-                    st.status === "running" ? "spin" : ""
-                  ),
-                }),
-
-                h("span.ss-name", null, st.name),
-                h("span.ss-sub", null, st.summary || "")
-              )
-            )
-          )
-        );
-    }
-
-    bodyEl.append(
-      h(
-        "div.tool-sec sec-subs",
-        null,
-        h(
-          "div.tool-sec-label",
-          null,
-          L(
-            "Agentes ({0}/{1} concluídos)",
-            res.subs.filter((s) => s.status === "ok").length,
-            res.subs.length
-          ) + (res.phase ? " · " + res.phase : "")
-        ),
-        rows
-      )
-    );
-
+      }),
+    });
     for (const s of res.subs)
       if (s.content && s.status !== "error" && name !== "video_scenes" && name !== "coord_run")
-        bodyEl.append(
-          h(
-            "div.tool-sec",
-            null,
-            h("div.tool-sec-label", null, s.task),
-            h("div.md.report", { html: md(s.content) })
-          )
-        );
+        sec({ label: s.task, md: md(s.content), report: true });
   }
 
-  if (res?._images?.length) {
-    bodyEl.append(
-      h(
-        "div.tool-sec",
-        null,
-        h("div.tool-sec-label", null, L("Imagem")),
-        ...res._images.map((src) =>
-          h("img.tool-img", {
-            src,
-            alt: L("Captura"),
-            onclick: () => window.open(src),
-          })
-        )
-      )
-    );
-  }
+  if (res?._images?.length) sec({ label: L("Imagem"), images: res._images, imageAlt: L("Captura"), openImage: (src) => window.open(src) });
 
   if (res && res.content && status !== "approval" && !(name === "ask_user" && res.askA)) {
     const content = res.content;
-
-    let inner;
     let parsed = null;
-
     if (/^\s*[[{]/.test(content)) {
-      try {
-        parsed = JSON.parse(content);
-      } catch {
-        /* texto */
-      }
+      try { parsed = JSON.parse(content); } catch { /* texto */ }
     }
-
-    if (parsed && !res.isError)
-      inner = h("div", {
-        html: codeHTML(JSON.stringify(parsed, null, 2), "json", {
-          collapse: true,
-        }),
-      });
-    else if (
-      name === "read_file" &&
-      !res.isError &&
-      args?.path &&
-      ftype(args.path).lang
-    )
-      inner = h("div", {
-        html: codeHTML(content, ftype(args.path).lang, {
-          title: basename(args.path),
-          collapse: true,
-        }),
-      });
-    else if ((name === "explore" || name === "multi_explore" || name === "video_scenes" || name === "coord_run" || name === "coord_plan") && !res.isError)
-      inner = h("div.md.report", { html: md(content) });
-    else if (name === "run_command") inner = h("pre.term", null, content);
-    else inner = h("pre.result-text", null, content);
-
-    bodyEl.append(
-      h(
-        "div.tool-sec",
-        null,
-        h(
-          "div.tool-sec-label",
-          null,
-          res.isError ? L("Erro") : L("Resultado"),
-          h(
-            "span",
-            { style: { marginLeft: "auto", fontWeight: 400 } },
-            content.length > 1000 ? fmtSize(content.length) : ""
-          )
-        ),
-        inner
-      )
-    );
+    const out = { label: res.isError ? L("Erro") : L("Resultado"), size: content.length > 1000 ? fmtSize(content.length) : "" };
+    if (parsed && !res.isError) out.code = codeHTML(JSON.stringify(parsed, null, 2), "json", { collapse: true });
+    else if (name === "read_file" && !res.isError && args?.path && ftype(args.path).lang)
+      out.code = codeHTML(content, ftype(args.path).lang, { title: basename(args.path), collapse: true });
+    else if ((name === "explore" || name === "multi_explore" || name === "video_scenes" || name === "coord_run" || name === "coord_plan") && !res.isError) {
+      out.md = md(content); out.report = true;
+    } else { out.pre = content; out.term = name === "run_command"; }
+    sec(out);
   }
 
   if (status === "denied" && /^O usuário negou/.test(res?.content || "")) {
     const conv = S.convs.find((c) => c.messages.includes(res));
-
-    if (conv)
-      bodyEl.append(
-        h(
-          "div.cp-row",
-          null,
-          ic("shield"),
-          h("span", null, L("Você negou esta ação.")),
-          h(
-            "button.btn.sm",
-            { onclick: () => ruleFrom(conv, res, tc, "negou") },
-            L("Virar regra")
-          )
-        )
-      );
+    if (conv) body.push({ key: "denied", note: { icon: "shield", text: L("Você negou esta ação."), actions: [{ label: L("Virar regra"), run: () => ruleFrom(conv, res, tc, "negou") }] } });
   }
 
   if (res?.cps?.length && (status === "ok" || status === "error")) {
     const conv = S.convs.find((c) => c.messages.includes(res));
-
-    bodyEl.append(
-      h(
-        "div.cp-row",
-        null,
-        ic("history"),
-
-        h(
-          "span",
-          null,
-          res.undone
-            ? L("Alteração desfeita: o arquivo voltou ao estado de antes.")
-            : L("Ponto de restauração guardado antes desta alteração.")
-        ),
-
-        res.undone && conv
-          ? h(
-              "button.btn.sm",
-              { onclick: () => ruleFrom(conv, res, tc, "desfez") },
-              L("Virar regra")
-            )
-          : null,
-
-        res.undone || !conv
-          ? null
-          : h(
-              "button.btn.sm",
-              {
-                onclick: async (e) => {
-                  e.currentTarget.disabled = true;
-
-                  try {
-                    const r = await undoTools(conv, [res]);
-
-                    if (r.errors.length)
-                      toast(
-                        L("Não consegui desfazer: ") +
-                          r.errors.map((x) => x.error).join("; ")
-                      );
-                    else
-                      toast(
-                        r.done.length === 1
-                          ? L("Desfeito: {0}", basename(String(r.done[0].path)))
-                          : L("{0} alterações desfeitas", r.done.length)
-                      );
-                  } catch (err) {
-                    toast(L("Erro: ") + err.message);
-                  }
-
-                  renderMessages();
-                },
-              },
-              L("Desfazer")
-            )
-      )
-    );
+    const actions = [];
+    if (res.undone && conv) actions.push({ label: L("Virar regra"), run: () => ruleFrom(conv, res, tc, "desfez") });
+    if (!res.undone && conv) actions.push({ label: L("Desfazer"), run: async () => {
+      try {
+        const r = await undoTools(conv, [res]);
+        if (r.errors.length) toast(L("Não consegui desfazer: ") + r.errors.map((x) => x.error).join("; "));
+        else toast(r.done.length === 1 ? L("Desfeito: {0}", basename(String(r.done[0].path))) : L("{0} alterações desfeitas", r.done.length));
+      } catch (err) { toast(L("Erro: ") + err.message); }
+      renderMessages();
+    } });
+    body.push({ key: "cp", note: {
+      icon: "history", actions,
+      text: res.undone ? L("Alteração desfeita: o arquivo voltou ao estado de antes.") : L("Ponto de restauração guardado antes desta alteração."),
+    } });
   }
 
   if (res?.audit && status !== "audit") {
     const a = res.audit;
-
-    bodyEl.append(
-      h(
-        "div.audit.r-" + a.risk + (a.approve ? ".ok" : ""),
-        null,
-
-        h("span.audit-ico", { html: svg("shield") }),
-
-        h(
-          "span.audit-main",
-          null,
-
-          h(
-            "b",
-            null,
-            a.approve
-              ? L("Aprovado pelo auditor · {0}", RISK_LABEL[a.risk])
-              : a.failed
-              ? L("Auditor indisponível")
-              : L("O auditor pediu sua análise · {0}", RISK_LABEL[a.risk])
-          ),
-
-          h(
-            "span",
-            null,
-            a.reason +
-              (a.ms
-                ? ` (${fmtMs(a.ms)}${
-                    a.via
-                      ? L(", via API: {0}", a.via)
-                      : a.slot != null
-                      ? L(", slot {0}", a.slot)
-                      : a.slot === null
-                      ? L(", slot da conversa")
-                      : ""
-                  }${
-                    a.apiErr
-                      ? L(
-                          "; a API falhou ({0}) e usou o modelo local",
-                          a.apiErr
-                        )
-                      : ""
-                  })`
-                : "")
-          )
-        )
-      )
-    );
+    body.push({ key: "audit", audit: {
+      risk: a.risk, ok: !!a.approve,
+      title: a.approve ? L("Aprovado pelo auditor · {0}", RISK_LABEL[a.risk]) : a.failed ? L("Auditor indisponível") : L("O auditor pediu sua análise · {0}", RISK_LABEL[a.risk]),
+      reason: a.reason + (a.ms
+        ? ` (${fmtMs(a.ms)}${a.via ? L(", via API: {0}", a.via) : a.slot != null ? L(", slot {0}", a.slot) : a.slot === null ? L(", slot da conversa") : ""}${a.apiErr ? L("; a API falhou ({0}) e usou o modelo local", a.apiErr) : ""})`
+        : ""),
+    } });
   }
 
   if (status === "approval") {
     const answer = (a) => {
       const fn = S.approvals.get(tc.id);
-      if (fn) {
-        S.approvals.delete(tc.id);
-        fn(a);
-      } else remoteAnswer(tc.id, a); // a tarefa roda no executor
+      if (fn) { S.approvals.delete(tc.id); fn(a); } else remoteAnswer(tc.id, a); // a tarefa roda no executor
     };
-
-    bodyEl.append(
-      h(
-        "div.approval",
-        null,
-
-        h(
-          "span",
-          null,
-          res?.outside
-            ? L(res.outside.mode === "write" ? "O modelo quer gravar em {0}, que fica fora da pasta de trabalho. Permitir?" : "O modelo quer ler {0}, que fica fora da pasta de trabalho. Permitir?", res.outside.path)
-            : source === "mcp"
-            ? L("Permitir que o modelo use {0} ({1})?", displayName, server)
-            : name === "run_command"
-            ? L("Permitir que o modelo execute este comando no seu computador?")
-            : name === "execute_code"
-            ? L(
-                "Permitir que o modelo execute este código? Ele pode chamar outras ferramentas sem pedir de novo."
-              )
-            : name.startsWith("computer_")
-            ? L(
-                "Permitir que o modelo use o mouse e o teclado do seu computador?"
-              )
-            : name.startsWith("browser_")
-            ? L("Permitir que o modelo execute código na página aberta?")
-            : L("Permitir que o modelo altere arquivos no espaço de trabalho?")
-        ),
-
-        h(
-          "button.btn.sm.danger",
-          { onclick: () => answer("deny") },
-          L("Negar")
-        ),
-
-        source === "mcp" && server && !res?.outside
-          ? h(
-              "button.btn.sm",
-              {
-                title: L(
-                  "Não pedir mais confirmação para as ferramentas do {0} (dá para desfazer em Conectores)",
-                  server
-                ),
-                onclick: () => {
-                  trustMcp(server, true);
-                  answer("allow");
-                  toast(L("Confiando no conector {0}", server));
-                },
-              },
-              L("Confiar no {0}", server)
-            )
-          : null,
-
-        h(
-          "button.btn.sm",
-          { onclick: () => answer("always") },
-          res?.outside ? L("Liberar {0} nesta conversa", shortDir(res.outside.dir)) : name.startsWith("computer_") ? L("Permitir o controle do PC nesta conversa") : L("Sempre nesta conversa")
-        ),
-
-        h(
-          "button.btn.sm.primary",
-          { onclick: () => answer("allow") },
-          L("Permitir")
-        )
-      )
-    );
+    const actions = [{ label: L("Negar"), cls: "danger", run: () => answer("deny") }];
+    if (source === "mcp" && server && !res?.outside)
+      actions.push({ label: L("Confiar no {0}", server), title: L("Não pedir mais confirmação para as ferramentas do {0} (dá para desfazer em Conectores)", server),
+        run: () => { trustMcp(server, true); answer("allow"); toast(L("Confiando no conector {0}", server)); } });
+    actions.push({ label: res?.outside ? L("Liberar {0} nesta conversa", shortDir(res.outside.dir)) : name.startsWith("computer_") ? L("Permitir o controle do PC nesta conversa") : L("Sempre nesta conversa"), run: () => answer("always") });
+    actions.push({ label: L("Permitir"), cls: "primary", run: () => answer("allow") });
+    body.push({ key: "approval", approval: { actions, text:
+      res?.outside
+        ? L(res.outside.mode === "write" ? "O modelo quer gravar em {0}, que fica fora da pasta de trabalho. Permitir?" : "O modelo quer ler {0}, que fica fora da pasta de trabalho. Permitir?", res.outside.path)
+        : source === "mcp" ? L("Permitir que o modelo use {0} ({1})?", displayName, server)
+        : name === "run_command" ? L("Permitir que o modelo execute este comando no seu computador?")
+        : name === "execute_code" ? L("Permitir que o modelo execute este código? Ele pode chamar outras ferramentas sem pedir de novo.")
+        : name.startsWith("computer_") ? L("Permitir que o modelo use o mouse e o teclado do seu computador?")
+        : name.startsWith("browser_") ? L("Permitir que o modelo execute código na página aberta?")
+        : L("Permitir que o modelo altere arquivos no espaço de trabalho?"),
+    } });
   }
 
   // um subagente quer alterar um arquivo e precisa da sua permissão
@@ -3788,21 +3290,23 @@ function toolItem(tc, res, live) {
       const fn = S.approvals.get(ask.id);
       if (fn) { S.approvals.delete(ask.id); fn(a); } else remoteAnswer(ask.id, a);
     };
-    bodyEl.append(
-      h("div.approval", null,
-        h("span", null, ask.outside
-          ? L(ask.outside.mode === "write" ? "{0} quer gravar em {1}, fora da pasta de trabalho. Permitir?" : "{0} quer ler {1}, fora da pasta de trabalho. Permitir?", ask.who || L("O subagente"), ask.outside.path)
-          : L("{0} quer {1}: {2}. Permitir?", ask.who || L("O subagente"), ask.name === "edit_file" ? L("editar") : ask.name === "create_directory" ? L("criar a pasta") : L("gravar"), ask.summary || "")),
-        h("button.btn.sm.danger", { onclick: () => answer("deny") }, L("Negar")),
-        h("button.btn.sm", { onclick: () => answer("always") }, ask.outside ? L("Liberar {0} nesta conversa", shortDir(ask.outside.dir)) : L("Sempre nesta conversa")),
-        h("button.btn.sm.primary", { onclick: () => answer("allow") }, L("Permitir"))));
+    body.push({ key: "ask:" + ask.id, approval: {
+      text: ask.outside
+        ? L(ask.outside.mode === "write" ? "{0} quer gravar em {1}, fora da pasta de trabalho. Permitir?" : "{0} quer ler {1}, fora da pasta de trabalho. Permitir?", ask.who || L("O subagente"), ask.outside.path)
+        : L("{0} quer {1}: {2}. Permitir?", ask.who || L("O subagente"), ask.name === "edit_file" ? L("editar") : ask.name === "create_directory" ? L("criar a pasta") : L("gravar"), ask.summary || ""),
+      actions: [
+        { label: L("Negar"), cls: "danger", run: () => answer("deny") },
+        { label: ask.outside ? L("Liberar {0} nesta conversa", shortDir(ask.outside.dir)) : L("Sempre nesta conversa"), run: () => answer("always") },
+        { label: L("Permitir"), cls: "primary", run: () => answer("allow") },
+      ],
+    } });
   }
 
   // pesquisa na web: os resultados viram links (abrem no navegador do sistema, só se você clicar)
   // página HTML/SVG que o agente escreveu: a prévia aparece logo abaixo (só na última vez que mexeu no arquivo)
   const pvPath = prevToolPath(name, args, res);
   return {
-    id: key, status, cls, open, head, body: bodyEl, web: webCards(name, res) || null,
+    id: key, status, cls, open, head, body, web: webCards(name, res) || null,
     preview: pvPath && prevIsLastTouch(cur(), tc.id, pvPath) ? prevToolCard(tc, pvPath, cur()) : null,
     // artefato criado ou atualizado: um cartão que abre no painel
     artifact: name === "artifact" && res?.data?.artifact ? artCard(res.data.artifact) : null,
