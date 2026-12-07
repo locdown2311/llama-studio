@@ -1624,6 +1624,26 @@ async function run() {
     await apiSettings.getByLabel('Exploradores ao mesmo tempo nesta API', { exact: true }).press('Tab');
     assert.equal(await page.evaluate(() => explorerConc('p1')), 3);
     assert(await apiSettings.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+    await page.evaluate(() => showSetPage('auto'));
+    const routing = page.locator('#set-auto');
+    await routing.getByRole('radio', { name: /Cauteloso/ }).check();
+    assert.equal(await page.evaluate(() => S.settings.autoLevel), 'cauteloso');
+    await page.evaluate(() => recordRouteMiss('faltou', 'Ajuste de teste Vue', ['read']));
+    await routing.getByText('Faltou: Ajuste de teste Vue', { exact: true }).waitFor();
+    await routing.locator('.eco-fact').filter({ hasText: 'Ajuste de teste Vue' }).getByRole('button', { name: 'Apagar' }).tap();
+    await routing.getByText('Faltou: Ajuste de teste Vue', { exact: true }).waitFor({ state: 'detached' });
+    await page.evaluate(() => showSetPage('advanced'));
+    const notices = page.locator('#set-advanced [data-setting="notices"]');
+    await page.evaluate(() => toast('Aviso reativo de teste', 'err'));
+    await notices.getByText('Aviso reativo de teste', { exact: true }).waitFor();
+    await notices.getByRole('button', { name: 'Limpar', exact: true }).tap();
+    await notices.getByText('Nenhum aviso guardado.', { exact: true }).waitFor();
+    await page.evaluate(() => showSetPage('tools'));
+    const imageSettings = page.locator('#set-tools').getByRole('group', { name: 'Imagens com IA', exact: true });
+    await imageSettings.getByRole('button', { name: 'OpenAI e compatíveis', exact: true }).tap();
+    assert.equal(await page.locator('#set-tools').getByLabel('Chave usada (API externa)', { exact: true }).inputValue(), 'p1');
+    await imageSettings.getByRole('button', { name: 'Desligada', exact: true }).tap();
+    await page.locator('#set-tools').getByLabel('Chave usada (API externa)', { exact: true }).waitFor({ state: 'detached' });
 
     await page.evaluate(() => setView('publicar'));
     const publish = page.locator('#view-publicar .page[data-v-app]');

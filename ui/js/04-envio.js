@@ -316,6 +316,7 @@ function recordRouteMiss(kind, text, what) {
   list.push({ t: Date.now(), kind, text: String(text || '').slice(0, 300), what: (what || []).slice(0, 12) });
   while (list.length > 200) list.shift();
   store.set('rotas', list);
+  refreshRoutingSettings();
 }
 
 /** O "faltou ligar": marca o que o pedido precisava, liga e registra para melhorar as regras. */

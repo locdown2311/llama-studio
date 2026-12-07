@@ -5,9 +5,10 @@ import CaptionEditor from './CaptionEditor.vue';
 import PostEditor from './PostEditor.vue';
 import ScheduleEditor from './ScheduleEditor.vue';
 import WorkflowEditor from './WorkflowEditor.vue';
+import SandboxPackages from './SandboxPackages.vue';
 
 defineProps({ model: { type: Object, required: true }, state: { type: Object, required: true } });
-const editors = { persona: PersonaEditor, captions: CaptionEditor, post: PostEditor, schedule: ScheduleEditor, workflow: WorkflowEditor };
+const editors = { persona: PersonaEditor, captions: CaptionEditor, post: PostEditor, schedule: ScheduleEditor, workflow: WorkflowEditor, packages: SandboxPackages };
 </script>
 
 <template>

@@ -1,6 +1,5 @@
 <script setup>
 import { computed, useId } from 'vue';
-import LegacyContent from './LegacyContent.vue';
 import SettingsMemory from './SettingsMemory.vue';
 import SettingsSchedules from './SettingsSchedules.vue';
 import SettingsBackup from './SettingsBackup.vue';
@@ -9,8 +8,12 @@ import SettingsWorkflows from './SettingsWorkflows.vue';
 import SettingsCloud from './SettingsCloud.vue';
 import SettingsSandbox from './SettingsSandbox.vue';
 import SettingsApi from './SettingsApi.vue';
+import SettingsRouting from './SettingsRouting.vue';
+import SettingsEconomy from './SettingsEconomy.vue';
+import SettingsNotices from './SettingsNotices.vue';
+import ImageAiFields from './ImageAiFields.vue';
 
-const props = defineProps({ item: { type: [Object, String, Number], required: true }, controlId: String });
+const props = defineProps({ item: { type: Object, required: true }, controlId: String });
 const id = useId();
 const isField = computed(() => ['input', 'textarea', 'select', 'range'].includes(props.item.control?.kind));
 const progress = computed(() => {
@@ -72,7 +75,9 @@ function choose(value) {
   </div>
   <input v-else-if="item.kind === 'input'" :id="controlId" :class="item.class" v-bind="item.attrs" :value="item.value" @input="input" @change="change">
   <small v-else-if="item.kind === 'note'" class="muted">{{ item.text }}</small>
-  <button v-else-if="item.kind === 'button'" type="button" :class="item.class" @click="item.run">{{ item.text }}</button>
+  <button v-else-if="item.kind === 'button'" type="button" :class="item.class" @click="item.run">
+    <span v-if="item.icon" class="tw:contents" v-html="item.icon"></span>{{ item.text }}
+  </button>
   <SettingsMemory v-else-if="item.kind === 'memory'" :model="item.model" />
   <SettingsSchedules v-else-if="item.kind === 'schedules'" :model="item.model" />
   <SettingsBackup v-else-if="item.kind === 'backup'" :model="item.model" />
@@ -81,5 +86,13 @@ function choose(value) {
   <SettingsCloud v-else-if="item.kind === 'cloud'" :model="item.model" />
   <SettingsSandbox v-else-if="item.kind === 'sandbox'" :model="item.model" />
   <SettingsApi v-else-if="item.kind === 'apis'" :model="item.model" />
-  <LegacyContent v-else :nodes="item" />
+  <SettingsRouting v-else-if="item.kind === 'routing'" :model="item.model" />
+  <SettingsEconomy v-else-if="item.kind === 'economy'" :model="item.model" />
+  <SettingsNotices v-else-if="item.kind === 'notices'" :model="item.model" />
+  <ImageAiFields v-else-if="item.kind === 'image-ai'" :model="item.model" />
 </template>
+
+<style scoped>
+.set-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.set-action { align-self: flex-start; }
+</style>
