@@ -166,6 +166,23 @@ function drawMention() {
 
 function closeMention() { mention = null; if (chatComposer) chatComposer.mention = null; }
 
+function chooseMention(i) {
+  const it = mention?.items[i];
+  if (!it) return;
+  const { node, start, end } = mention;
+  const r = document.createRange();
+  r.setStart(node, Math.max(0, start)); r.setEnd(node, end);
+  r.deleteContents();
+  savedRange = r;
+  closeMention();
+  if (it.kind === 'prompt') { usePrompt(it.prompt); return; }
+  if (it.kind === 'file') {
+    const ref = { id: uid(), name: it.name, path: it.path, dir: it.dir, status: 'ok' };
+    S.refs.push(ref);
+    insertPill({ kind: 'file', name: it.name, ref: ref.id });
+  } else insertPill({ kind: it.kind, id: it.id, name: it.name });
+}
+
 /* ------------------------------------------------------------ barra inferior */
 let chatComposer;
 /** As faixas acima da caixa (Vue): segundo plano, meta, especificação, ramo, plano, fila e avisos. */
