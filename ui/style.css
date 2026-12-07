@@ -278,10 +278,6 @@ svg { display: block; flex: none; width: 16px; height: 16px; }
 .stamp { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
 
 .msg-user { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
-.bubble {
-  background: var(--user-bg); border: 1px solid var(--user-line); border-radius: 14px;
-  padding: 12px 18px; max-width: 78%; white-space: pre-wrap; word-wrap: break-word; font-size: 15px; line-height: 1.6;
-}
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip {
   display: inline-flex; align-items: center; gap: 6px; height: 27px; padding: 0 10px; border-radius: 6px;
@@ -301,7 +297,6 @@ svg { display: block; flex: none; width: 16px; height: 16px; }
   background: var(--card); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--sh-2);
   padding: 16px 20px;
 }
-.ai-card > .md { font-size: 15px; line-height: 1.65; }
 .ai-foot {
   margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line);
   font-size: 12.5px; color: var(--muted); display: flex; gap: 14px; flex-wrap: wrap;
@@ -1262,7 +1257,7 @@ body.tree-dragging, body.tree-dragging * { cursor: grabbing !important; user-sel
 .tl-more { width: 100%; border: 0; background: none; font: inherit; font-size: 12.5px; color: var(--muted); cursor: pointer; align-items: center; text-align: left; }
 .tl-more .tl-node { margin-top: 0; }
 .tl-more:hover { color: var(--accent); }
-.tl + .md { margin-top: 4px; padding-top: 12px; border-top: 1px dashed var(--line); }
+.tl + [data-chat-bubble="assistant"] > .md { margin-top: 4px; padding-top: 12px; border-top: 1px dashed var(--line); }
 @media (prefers-reduced-motion: reduce) { .tl-node::after { animation: none !important; } }
 .tl .tool-ico { display: none; }
 .tool.flash .tool-card, .msg.flash .ai-card { animation: flash 1.4s ease-out; }
@@ -2344,7 +2339,6 @@ details.verify.warn summary svg { color: var(--warn); }
 .hchip { border-color: transparent; background: var(--field); }
 
 /* mensagens: a do usuário num balão sem borda; a do modelo como texto corrido */
-.bubble { border: 0; background: var(--user-bg); border-radius: 12px; padding: 10px 15px; }
 .ai-card { background: transparent; border: 0; box-shadow: none; padding: 0 2px; border-radius: 0; }
 .ai-avatar { width: 22px; height: 22px; border-radius: 6px; background: var(--accent); border: 0; color: #fff; font-size: 11px; }
 .ai-name { font-size: 13px; }
@@ -2812,7 +2806,7 @@ details.verify.v-clean .verify-acts { margin: 4px 0 0 22px; gap: 14px; font-size
   .clean .md, .clean .tl-item.k-say .tl-body { font-size: 15px; line-height: 1.55; }
   .clean .bubble { font-size: 15px; max-width: 88%; padding: 8px 12px; }
   .clean .msg-user .stamp { display: none; }
-  .clean .tl + .md { border-top: 0; padding-top: 6px; }
+  .clean .tl + [data-chat-bubble="assistant"] > .md { border-top: 0; padding-top: 6px; }
   /* passos: verbo e resumo; sem tempo nem seta */
   .clean .grp-head { padding: 8px 10px; font-size: 12.5px; }
   .clean .grp-body { padding: 2px 4px 4px; }

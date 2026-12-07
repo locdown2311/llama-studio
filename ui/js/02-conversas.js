@@ -1861,11 +1861,43 @@ function frozenPh(real) {
   return ph;
 }
 
+function messageBubble(role, props) {
+  const host = h("div.tw:contents", { dataset: { k: `bubble:${role}`, chatBubble: role } });
+  host._bubbleView = { role, props };
+  return host;
+}
+
+function visitMessageBubbles(node, visit) {
+  if (node.nodeType !== 1) return;
+  if (node.hasAttribute("data-chat-bubble")) visit(node);
+  else node.querySelectorAll("[data-chat-bubble]").forEach(visit);
+}
+
+function mountMessageBubble(host, view) {
+  window.StudioChat.renderMessageBubble(host, view);
+  host._bubbleMounted = true;
+}
+
+function disposeMessageBubbles(node) {
+  visitMessageBubbles(node, (host) => {
+    if (host._bubbleMounted) {
+      window.StudioChat.renderMessageBubble(host, null);
+      host._bubbleMounted = false;
+    }
+  });
+}
+
 function unfreeze(node) {
   if (node._frz) return node._frz;
   if (node.nodeType === 1 && FREEZE_OK) {
     for (const el of node.querySelectorAll(".tl-item")) if (el._frz) el.replaceWith(el._frz);
   }
+  visitMessageBubbles(node, (host) => {
+    if (!host._bubbleMounted && host._bubbleView) {
+      mountMessageBubble(host, host._bubbleView);
+      delete host._bubbleView;
+    }
+  });
   return node;
 }
 
@@ -1875,7 +1907,7 @@ function unfreeze(node) {
  *  e recarregava as prévias). */
 function morph(a, b) {
   if (b._frz) {
-    if (a !== b._frz) a.replaceWith(b._frz);
+    if (a !== b._frz) { disposeMessageBubbles(a); a.replaceWith(b._frz); }
     return b._frz;
   }
   if (
@@ -1885,6 +1917,7 @@ function morph(a, b) {
     (a.nodeType === 1 && (a.dataset.k || '') !== (b.dataset.k || ''))
   ) {
     const n = unfreeze(b);
+    disposeMessageBubbles(a);
     a.replaceWith(n);
     return n;
   }
@@ -1895,6 +1928,12 @@ function morph(a, b) {
   }
 
   if (a.nodeType !== 1) return a;
+
+  // O morph mantém o contêiner; só o Vue atualiza o conteúdo do balão.
+  if (b._bubbleView) {
+    mountMessageBubble(a, b._bubbleView);
+    return a;
+  }
 
   // prévia montada (iframe): tirar ou mexer recarregaria a página; mesma chave = fica como está
   if (a.dataset.keep && a.dataset.keep === b.dataset.keep) return a;
@@ -1922,7 +1961,7 @@ function morph(a, b) {
 
   for (let i = n; i < bk.length; i++) a.appendChild(unfreeze(bk[i]));
 
-  for (let i = n; i < ak.length; i++) ak[i].remove();
+  for (let i = n; i < ak.length; i++) { disposeMessageBubbles(ak[i]); ak[i].remove(); }
   return a;
 }
 
@@ -1954,7 +1993,7 @@ function morphKeyed(a, ak, bk) {
   }
   // o que sobrou (passos que sumiram) sai
   let rest = prev ? prev.nextSibling : a.firstChild;
-  while (rest) { const nx = rest.nextSibling; rest.remove(); rest = nx; }
+  while (rest) { const nx = rest.nextSibling; disposeMessageBubbles(rest); rest.remove(); rest = nx; }
 }
 
 function blocksOf(conv) {
@@ -2408,8 +2447,9 @@ function renderMessages(onlyLast) {
   const anchor = stick ? null : captureAnchor();
 
   if (!conv || !conv.messages.length) {
-    box.innerHTML = "";
-    box.append(renderEmpty());
+    disposeMessageBubbles(box);
+    for (const el of box.children) if (el._sizeWatched) sizeObs?.unobserve(el);
+    box.replaceChildren(renderEmpty());
     drawChatHistory(conv, []);
     coordTick();
     drawActivitySoon();
@@ -2521,7 +2561,7 @@ function renderMessages(onlyLast) {
         el._sig = null;
         list.push(el);
       } else {
-        const el = renderBlock(b, conv, isLast);
+        const el = unfreeze(renderBlock(b, conv, isLast));
         el._sig = sig;
         list.push(el);
       }
@@ -2532,7 +2572,7 @@ function renderMessages(onlyLast) {
       if (n === at) { at = at.nextSibling; continue; }
       box.insertBefore(n, at);
     }
-    while (at) { const nx = at.nextSibling; if (at._sizeWatched) sizeObs?.unobserve(at); at.remove(); at = nx; }
+    while (at) { const nx = at.nextSibling; if (at._sizeWatched) sizeObs?.unobserve(at); disposeMessageBubbles(at); at.remove(); at = nx; }
   }
 
   if (stick) toBottom();
@@ -2898,9 +2938,10 @@ function renderBlock(b, conv, isLast) {
   return renderAI(b, conv, isLast);
 }
 
-function pillEl(p) {
+function userBubblePart(p) {
+  if (p.t === "text") return { text: p.v };
+  if (p.t === "br") return { text: "\n" };
   const kind = p.kind;
-
   const label =
     kind === "skill"
       ? L("Habilidade")
@@ -2908,41 +2949,19 @@ function pillEl(p) {
       ? L("Conector")
       : L("Arquivo");
 
-  const name = kind === "file" ? p.name || basename(p.path) : p.name;
-
-  const el = h(
-    "span.pill.pill-" + kind,
-    { title: kind === "file" ? p.path : `${label}: ${name}` },
-    h("span.k", null, label + ":"),
-    name
-  );
-
-  if (kind === "file" && p.path)
-    el.addEventListener("click", () =>
-      api("/api/reveal", { path: p.path, ws: S.ws.path }).catch((e) =>
-        toast(e.message, "err")
-      )
-    );
-
-  return el;
+  const text = kind === "file" ? p.name || basename(p.path) : p.name;
+  return {
+    kind, text, label,
+    title: kind === "file" ? p.path : `${label}: ${text}`,
+    open: kind === "file" && p.path ? () => api("/api/reveal", { path: p.path, ws: S.ws.path }).catch((e) => toast(e.message, "err")) : null,
+  };
 }
 
 function renderUser(m, idx, conv) {
-  const bubble = h("div.bubble");
-
-  if (m.parts?.length) {
-    for (const p of m.parts) {
-      if (p.t === "text") bubble.append(p.v);
-      else if (p.t === "br") bubble.append("\n");
-      else bubble.append(pillEl(p));
-    }
-  } else bubble.append(m.content || "");
-
   // meta: mostra só o objetivo (ou o que falta, nas rodadas seguintes); as instruções ao modelo ficam a um clique
-  if (cleanUI() && m.goal) {
-    bubble.replaceChildren(...goalCard(m));
-    bubble.classList.add("goal-bubble");
-  }
+  const goal = cleanUI() && m.goal ? goalBubble(m) : null;
+  const parts = goal ? [] : m.parts?.length ? m.parts.map(userBubblePart) : [{ text: m.content || "" }];
+  const bubble = messageBubble("user", { goal, parts });
 
   const imgRefs = (m.refs || []).filter(isImgRef);
 
@@ -3149,6 +3168,14 @@ function editFrom(conv, idx) {
   focusEditor(true);
 }
 
+function patchAssistantMarkdown(element, { html, images }) {
+  const next = element.cloneNode(false);
+  // md e mdLive produzem HTML sanitizado ou texto escapado.
+  next.innerHTML = html;
+  if (images) next.prepend(ansThumb(images));
+  morph(element, next);
+}
+
 function renderAI(b, conv, isLast) {
   const live = isLast && running(conv);
 
@@ -3209,7 +3236,7 @@ function renderAI(b, conv, isLast) {
 
   const steps = [];
 
-  let finalMd = null;
+  let finalResponse = null;
 
   const DONE = new Set(["ok", "error", "denied", "skipped"]);
   assistants.forEach((m, ai) => {
@@ -3294,13 +3321,10 @@ function renderAI(b, conv, isLast) {
     const isFinal = m === last && !m.tool_calls?.length;
 
     if (sp.text.trim()) {
-      const mdEl = h("div.md", {
-        html: live && m === last ? mdLive(sp.text) : md(sp.text),
-      });
-
-      if (isFinal) finalMd = mdEl;
-      else
-      {
+      const html = live && m === last ? mdLive(sp.text) : md(sp.text);
+      if (isFinal) finalResponse = { html, patch: patchAssistantMarkdown, images: null };
+      else {
+        const mdEl = h("div.md", { html });
         const si = tlItem("say", ic("message" in ICONS ? "message" : "chat"), mdEl);
         si.dataset.k = "s:" + b.start + ":" + ai;
         steps.push(si);
@@ -3383,7 +3407,7 @@ function renderAI(b, conv, isLast) {
   const waiting =
     live &&
     !nowLabel &&
-    !finalMd &&
+    !finalResponse &&
     (!steps.length ||
       (last &&
         !last.content &&
@@ -3398,7 +3422,7 @@ function renderAI(b, conv, isLast) {
   // arquivos") que abre ao clicar; o que importa (a resposta) fica em destaque
   const openKey = "tl-open-" + b.start;
   const errN = toolMsgs.filter((m) => m.status === "error").length;
-  if (!live && toolCount && finalMd && S.settings.collapseTurns !== false && !S.openTools.has(openKey) && steps.length > 1) {
+  if (!live && toolCount && finalResponse && S.settings.collapseTurns !== false && !S.openTools.has(openKey) && steps.length > 1) {
     const dur = t0 && t1 && t1 - t0 > 1500 ? fmtMs(t1 - t0) : "";
     const bits = [
       dur ? L("Concluído em {0}", dur) : L("Concluído"),
@@ -3420,7 +3444,7 @@ function renderAI(b, conv, isLast) {
     const stEl = card.querySelector(".ai-status");
     if (stEl && !stEl.querySelector(".warn-chip")) stEl.remove();
     card._collapsed = true;
-  } else if (!live && toolCount && finalMd && S.openTools.has(openKey) && steps.length > 1) {
+  } else if (!live && toolCount && finalResponse && S.openTools.has(openKey) && steps.length > 1) {
     card.append(h("button.turn-sum.open", { type: "button", onclick: () => { S.openTools.delete(openKey); renderMessages(false); } }, h("span.turn-sum-ico", { html: svg("list") }), h("span", null, L("Recolher os passos")), h("span.turn-sum-chev", { html: svg("up") })));
   }
 
@@ -3453,12 +3477,12 @@ function renderAI(b, conv, isLast) {
     card.append(tl);
   }
 
-  if (finalMd) {
+  if (finalResponse) {
     // imagens que a resposta usou (capa das páginas lidas, miniaturas da pesquisa, imagens analisadas): uma
     // miniatura no canto da resposta, como no Claude; clicar abre todas
     const imgs = S.settings.answerThumbs !== false ? turnImages(assistants, results, conv) : [];
-    if (imgs.length) finalMd.prepend(ansThumb(imgs));
-    card.append(finalMd);
+    if (imgs.length) finalResponse.images = imgs;
+    card.append(messageBubble("assistant", { content: finalResponse }));
   }
 
   if (
@@ -4718,7 +4742,7 @@ function shortDir(d) {
   return parts.length > 2 ? '…' + (d.includes('\\') ? '\\' : '/') + parts.slice(-2).join(d.includes('\\') ? '\\' : '/') : d;
 }
 
-function goalCard(m) {
+function goalBubble(m) {
   const t = String(m.content || "");
   const pre = L("Objetivo (trabalhe até alcançar): {0}", "");
   const [head, ...more] = t.split("\n\n");
@@ -4729,12 +4753,11 @@ function goalCard(m) {
     const mm = /^\(([^)]*)\)\s*/.exec(head);
     if (mm) { label = mm[1].replace(/,\s*/, " · "); main = head.slice(mm[0].length); }
   }
-  const rest = more.join("\n\n").trim();
-  return [
-    h("div.goal-lab", null, ic("target" in ICONS ? "target" : "flag" in ICONS ? "flag" : "sparkles"), label),
-    h("div.goal-main", null, main.trim()),
-    rest ? h("details.goal-more", null, h("summary", null, L("Ver instruções enviadas ao modelo")), h("div.goal-rest", null, rest)) : null,
-  ].filter(Boolean);
+  return {
+    icon: svg("target" in ICONS ? "target" : "flag" in ICONS ? "flag" : "sparkles"),
+    label, text: main.trim(), instructions: more.join("\n\n").trim(),
+    instructionsLabel: L("Ver instruções enviadas ao modelo"),
+  };
 }
 
 /* ------------------------------------------------------------ miniatura de imagem na resposta */
