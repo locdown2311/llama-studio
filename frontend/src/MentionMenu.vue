@@ -2,7 +2,7 @@
 import { nextTick, ref, watch } from 'vue';
 
 // Sugestões do @ (habilidades, conectores, arquivos, conversas) e do / (prompts salvos). O foco fica no texto:
-// as setas, Enter, Tab e Esc são tratados pelo editor; o clique usa mousedown para não tirar o foco dele.
+// O editor trata as teclas de navegação. O pointerdown preserva o foco e o click ativa os botões.
 const props = defineProps({
   mention: { type: Object, default: null },
   icons: { type: Object, required: true },
@@ -21,13 +21,13 @@ watch(() => props.mention?.index, async () => {
     <div v-if="mention" id="pop-mention" class="popover mention open">
       <div v-if="mention.head" class="pop-head">
         <span>{{ mention.head }}</span>
-        <button v-if="mention.manage" type="button" class="btn sm" @mousedown.prevent="emit('manage')">{{ mention.manage }}</button>
+        <button v-if="mention.manage" type="button" class="btn sm" @pointerdown.prevent @click="emit('manage')">{{ mention.manage }}</button>
       </div>
       <div v-if="!mention.items.length" class="pop-empty">{{ mention.empty }}</div>
       <div v-else ref="list" role="listbox" :aria-label="mention.head">
         <button v-for="(it, i) in mention.items" :key="`${it.kind}:${it.name}:${i}`" type="button" role="option"
           class="menu-item" :class="{ hl: i === mention.index }" :aria-selected="i === mention.index" tabindex="-1"
-          @mousedown.prevent="emit('choose', i)">
+          @pointerdown.prevent @click="emit('choose', i)">
           <span class="tw:contents" aria-hidden="true" v-html="icons[it.icon] || ''"></span>
           <span class="mi-main"><b>{{ it.name }}</b><span v-if="it.desc" class="mi-sub">{{ it.desc }}</span></span>
           <span class="kind" :class="it.kind">{{ it.kindLabel }}</span>
