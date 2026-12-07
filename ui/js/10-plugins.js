@@ -84,16 +84,18 @@ function plugRuns(p) {
   return rows;
 }
 
-async function plugTrust(p) {
+function plugTrust(plugin) {
   return new Promise((resolve) => {
-    let done = false;
-    const m = modal({
-      title: L('Ligar {0}?', p.name), wide: true,
-      body: h('div', null,
-        h('p', null, L('Este plugin executa comandos no seu computador (ganchos, conectores ou programas). Ligue só se confiar na origem: {0}.', p.market === 'local' ? L('instalado direto') : p.market)),
-        h('div.plug-runs', null, plugRuns(p).map(([label, code]) => h('div.plug-run', null, h('b', null, label), h('code', null, code))))),
-      foot: [h('button.btn', { onclick: () => m.close() }, L('Deixar desligado')), h('button.btn.primary', { onclick: () => { done = true; m.close(); resolve(true); } }, L('Ligar'))],
-      onClose: () => { if (!done) resolve(false); },
+    let accepted = false;
+    modal({
+      title: L('Ligar {0}?', plugin.name), wide: true,
+      editor: {
+        type: 'pluginPermissions', runs: plugRuns(plugin),
+        description: L('Este plugin executa comandos no seu computador (ganchos, conectores ou programas). Ligue só se confiar na origem: {0}.', plugin.market === 'local' ? L('instalado direto') : plugin.market),
+        cancelLabel: L('Deixar desligado'), acceptLabel: L('Ligar'),
+        accept: () => { accepted = true; },
+      },
+      onClose: () => resolve(accepted),
     });
   });
 }
@@ -138,36 +140,20 @@ function toastWait(msg) {
   return window.StudioChat.showToast($('#toasts'), { message: msg, pending: true, icon: svg('refresh') });
 }
 
-async function plugCatalog(name) {
-  let data;
-  try { data = await api('/api/plugins/catalog?market=' + encodeURIComponent(name)); } catch (e) { toast(e.message, 'err'); return; }
-  const q = h('input.input', { placeholder: L('Procurar plugin') });
-  const list = h('div.plug-cat');
-  const draw = () => {
-    list.innerHTML = '';
-    const f = q.value.trim().toLowerCase();
-    const items = data.plugins.filter((p) => !f || (p.name + ' ' + (p.description || '') + ' ' + (p.category || '') + ' ' + (p.keywords || []).join(' ')).toLowerCase().includes(f));
-    if (!items.length) list.append(h('div.muted', null, L('Nada encontrado.')));
-    for (const p of items.slice(0, 200)) {
-      const btn = h('button.btn.sm' + (p.installed ? '' : '.primary'), {
-        onclick: async () => {
-          btn.disabled = true; btn.textContent = L('Instalando...');
-          try { const r = await api('/api/plugins/install', { market: name, name: p.name }); p.installed = true; await plugAfterInstall(r); }
-          catch (e) { toast(e.message, 'err'); }
-          draw();
-        },
-      }, p.installed ? L('Reinstalar') : L('Instalar'));
-      list.append(h('div.plug-item', null,
-        h('div.plug-item-main', null,
-          h('div', null, h('b', null, p.name), p.version ? h('span.muted.small', null, ' ' + p.version) : null, p.category ? h('span.tag', null, p.category) : null, p.installed ? h('span.tag.ok', null, L('instalado')) : null),
-          p.description ? h('div.small.muted', null, p.description) : null),
-        btn));
-    }
-    if (items.length > 200) list.append(h('div.muted.small', null, L('Mostrando 200 de {0}. Refine a busca.', items.length)));
-  };
-  q.addEventListener('input', draw);
-  draw();
-  const m = modal({ title: L('Loja {0}', name), wide: true, body: h('div.form', null, q, list), foot: [h('button.btn', { onclick: () => m.close() }, L('Fechar'))] });
+function plugCatalog(name) {
+  modal({ title: L('Loja {0}', name), wide: true, editor: {
+    type: 'pluginCatalog',
+    load: (signal) => api('/api/plugins/catalog?market=' + encodeURIComponent(name), undefined, { signal }),
+    install: (plugin) => api('/api/plugins/install', { market: name, name: plugin }),
+    afterInstall: plugAfterInstall,
+    failure: (error) => toast(error.message, 'err'),
+    labels: {
+      search: L('Procurar plugin'), loading: L('Carregando...'), retry: L('Tentar novamente'), empty: L('Nada encontrado.'),
+      installing: (plugin) => L('Instalando {0}...', plugin),
+      installed: L('instalado'), install: L('Instalar'), reinstall: L('Reinstalar'), close: L('Fechar'),
+      limited: (limit, count) => L('Mostrando {0} de {1}. Refine a busca.', limit, count),
+    },
+  } });
 }
 
 let pluginsPage;

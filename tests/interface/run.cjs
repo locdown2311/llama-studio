@@ -123,7 +123,25 @@ function testBackend() {
         case '/api/mcp/hide':
           this.connectors.find((server) => server.name === request.name).hidden = request.hidden;
           return { servers: this.connectors };
-        case '/api/plugins': return { plugins: this.plugins, markets: [], commands: [], agents: [], events: {} };
+        case '/api/plugins': return { plugins: this.plugins, markets: this.pluginMarkets || [], commands: [], agents: [], events: {} };
+        case '/api/plugins/catalog': return { plugins: [
+          { name: 'Notas de exemplo', keywords: ['documentos'] },
+          { name: 'Formatador de exemplo', category: 'texto', description: 'Formata Markdown' },
+        ] };
+        case '/api/plugins/install': {
+          this.pluginInstall = request;
+          const installed = {
+            id: 'formatter', name: request.name, enabled: false, market: request.market,
+            hooks: [{ event: 'Stop', type: 'command', command: 'echo exemplo' }],
+          };
+          this.plugins = this.plugins.filter((item) => item.id !== installed.id).concat(installed);
+          return { ...this.response('/api/plugins', query), result: { installed: { id: installed.id, needsTrust: true } } };
+        }
+        case '/api/plugins/enable': {
+          this.pluginEnable = request;
+          this.plugins.find((item) => item.id === request.id).enabled = request.on;
+          return this.response('/api/plugins', query);
+        }
         case '/api/jobs': return { jobs: this.processJobs, executor: true };
         case '/api/bins': return { dir: 'C:/teste/bin', items: [{ id: 'ripgrep', name: 'ripgrep', cmd: 'rg', repo: 'BurntSushi/ripgrep', source: 'studio', version: '14.1.1' }] };
         case '/api/arrumar': return { rules: [{ id: 'prints', name: 'Organizar capturas', src: 'C:/Capturas', dest: 'Guardadas' }], runs: [] };
@@ -262,6 +280,7 @@ async function run() {
           '/api/email/add', '/api/email/outlook/start', '/api/email/outlook/poll',
           '/api/share/save', '/api/share/apply', '/api/arrumar/apply',
           '/api/hf/download', '/api/bench/start',
+          '/api/plugins/install', '/api/plugins/enable',
         ].includes(pathname) || (pathname === '/api/hf' && route.request().method() === 'POST');
         const response = backend.response(pathname, searchParams, hasJson || (pathname === '/api/models' && route.request().method() === 'POST') ? route.request().postDataJSON() : undefined);
         if (/\/(llama|engines|models|hf)/.test(pathname)) setupTrace.push([pathname, response]);
@@ -2067,6 +2086,35 @@ async function run() {
     assert(backend.updateRestarted);
     await dialog.getByRole('button', { name: 'Fechar', exact: true }).tap();
     console.log('Diálogos do Servidor em Vue a 320 px: catálogo, token, download, benchmark, cancelamento e reinício simulados: ok.');
+
+    backend.pluginMarkets = [{ name: 'loja-teste', source: 'equipe/loja-teste' }];
+    await page.evaluate(() => setView('plugins'));
+    await page.getByRole('button', { name: 'Ver plugins', exact: true }).tap();
+    const catalog = page.getByRole('dialog', { name: 'Loja loja-teste' });
+    const filter = catalog.getByRole('searchbox', { name: 'Procurar plugin' });
+    await filter.fill('documentos');
+    await catalog.getByText('Notas de exemplo', { exact: true }).waitFor();
+    assert.equal(await catalog.getByText('Formatador de exemplo', { exact: true }).count(), 0);
+    await filter.fill('markdown');
+    await catalog.getByRole('button', { name: 'Instalar', exact: true }).tap();
+    const permissions = page.getByRole('dialog', { name: 'Ligar Formatador de exemplo?' });
+    await permissions.getByText('echo exemplo', { exact: true }).waitFor();
+    assert(await permissions.locator('.modal-body').evaluate((element) => element.scrollWidth <= element.clientWidth + 1));
+    await page.keyboard.press('Escape');
+    await permissions.waitFor({ state: 'hidden' });
+    await catalog.getByRole('button', { name: 'Reinstalar', exact: true }).waitFor();
+    assert.equal(await filter.inputValue(), 'markdown');
+    assert.deepEqual(backend.pluginInstall, { market: 'loja-teste', name: 'Formatador de exemplo' });
+    assert.equal(backend.pluginEnable, undefined);
+    await catalog.getByRole('button', { name: 'Fechar', exact: true }).last().tap();
+    const toggle = page.getByRole('checkbox', { name: 'Ligar ou desligar Formatador de exemplo' });
+    assert.equal(await toggle.isChecked(), false);
+    await toggle.locator('..').tap();
+    await permissions.getByRole('button', { name: 'Ligar', exact: true }).tap();
+    await permissions.waitFor({ state: 'hidden' });
+    await toggle.and(page.locator(':checked')).waitFor({ state: 'attached' });
+    assert.deepEqual(backend.pluginEnable, { id: 'formatter', on: true });
+    console.log('Diálogos de Plugins em Vue a 320 px: filtro, instalação e confirmação de permissões simulados: ok.');
     assert.deepEqual(errors, []);
     console.log('Vídeos em Vue: prévia preservada durante render, rascunho e seleção de mídia: ok.');
   } finally { await browser.close(); }

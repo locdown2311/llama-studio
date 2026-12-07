@@ -21,6 +21,8 @@ import UtilityReport from './UtilityReport.vue';
 import ModelCatalog from './ModelCatalog.vue';
 import ModelBenchmark from './ModelBenchmark.vue';
 import ServerUpdate from './ServerUpdate.vue';
+import PluginCatalog from './PluginCatalog.vue';
+import PluginPermissions from './PluginPermissions.vue';
 
 defineProps({ model: { type: Object, required: true }, state: { type: Object, required: true } });
 const editors = {
@@ -29,6 +31,7 @@ const editors = {
   model: ModelProfileEditor, skill: SkillEditor, robot: RobotEditor, email: RobotEmailAccounts, telegram: RobotTelegram,
   path: PathPicker, gitCommit: GitCommitEditor, share: SharePackage, utilityReport: UtilityReport,
   modelCatalog: ModelCatalog, modelBenchmark: ModelBenchmark, serverUpdate: ServerUpdate,
+  pluginCatalog: PluginCatalog, pluginPermissions: PluginPermissions,
 };
 </script>
 

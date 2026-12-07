@@ -1,6 +1,7 @@
 <script setup>
 import { ref } from 'vue';
 import PageHeader from './PageHeader.vue';
+import PluginRuns from './PluginRuns.vue';
 import { useBusyAction } from './messages/useBusyAction.js';
 
 defineProps({ state: Object, labels: Object, icons: Object, actions: Object });
@@ -49,9 +50,7 @@ const { busy, act } = useBusyAction();
       <details class="plug-det">
         <summary><span class="tw:contents" aria-hidden="true" v-html="icons.chevron"></span>{{ labels.details }}</summary>
         <div v-for="detail in plugin.details" :key="detail.label" class="small"><b>{{ detail.label }}</b>{{ detail.text }}</div>
-        <div v-if="plugin.runs.length" class="plug-runs">
-          <div v-for="([label, command], index) in plugin.runs" :key="index" class="plug-run"><b>{{ label }}</b><code>{{ command }}</code></div>
-        </div>
+        <PluginRuns :runs="plugin.runs" />
         <div class="small muted">{{ plugin.path }}</div>
       </details>
     </article>
