@@ -113,32 +113,6 @@ function insideWs(p, ws) {
   return a === b || a.startsWith(b + '\\');
 }
 
-function auditorSection() {
-  const st = S.settings;
-  const save = () => store.set('settings', S.settings);
-  const sw = (key, title, desc) => {
-    const on = key === 'auditReversible' || key === 'auditLearn' ? st[key] !== false : !!st[key];
-    const i = h('input', { type: 'checkbox', checked: on });
-    i.addEventListener('change', () => { S.settings[key] = i.checked; save(); if (key === 'auditor') more.hidden = !i.checked; });
-    return h('label.tcard', null, h('span.tc-main', null, h('span.tc-title', null, title), h('span.tc-desc', null, desc)), h('span.switch', null, i, h('span')));
-  };
-  const max = h('select.select', null, h('option', { value: 'baixo' }, L('Só risco baixo')), h('option', { value: 'medio' }, L('Até risco médio')));
-  max.value = st.auditMax || 'baixo';
-  max.addEventListener('change', () => { S.settings.auditMax = max.value; save(); });
-  const pol = h('textarea.textarea', { rows: 10, value: st.auditPolicy || AUDIT_POLICY, style: { fontFamily: 'var(--mono)', fontSize: '12px' } });
-  pol.addEventListener('change', () => { S.settings.auditPolicy = pol.value.trim() === AUDIT_POLICY.trim() ? '' : pol.value; save(); });
-  const reset = h('button.btn.sm', { type: 'button', onclick: () => { pol.value = AUDIT_POLICY; S.settings.auditPolicy = ''; save(); toast(L('Política padrão restaurada')); } }, L('Restaurar a padrão'));
-  const more = h('div', { hidden: !st.auditor },
-    sw('auditReversible', L('Ações seguras passam direto'), L('Criar e editar arquivos na pasta (sempre há ponto de restauração) e comandos que só compilam, testam ou leem dentro dela são aprovados sem chamar o modelo: a ação não espera e o cache da conversa não se perde.')),
-    sw('auditLearn', L('Confiar numa ferramenta depois de 3 aprovações'), L('Na mesma conversa, uma ferramenta que o auditor já aprovou 3 vezes com risco baixo passa direto, a não ser que os argumentos tenham algo perigoso (apagar, formatar, matar processo...).')),
-    sw('auditMcp', L('Auditar também as ferramentas de conectores'), L('Debuggers, bancos de dados e APIs também passam por ele. As que só leem passam direto.')),
-    h('div.field', null, h('label', null, L('O auditor aprova sozinho')), max, h('small', null, L('Acima disso, ou se ele tiver dúvida, a ação espera você com a análise dele, mesmo em "Nunca perguntar".'))),
-    h('div.field', null, h('label', null, L('Política do auditor')), pol, h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center', marginTop: '6px' } }, h('small', { style: { flex: 1 } }, L('Regras que ele segue para decidir. Escreva o que é seguro e o que deve sempre passar por você.')), reset)));
-  return h('div', null,
-    sw('auditor', L('Auditor de ações'), L('Um subagente avalia o risco de cada ação e aprova sozinho o que é seguro.')),
-    more);
-}
-
 function shouldAudit(info, conv) {
   if (!S.settings.auditor || conv.autoApprove) return false;
   if (S.settings.auditMcp && info.source === 'mcp') return true;

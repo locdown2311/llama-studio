@@ -982,24 +982,23 @@ function openUpdate() {
   });
 }
 
-function updateSection() {
-  const box = h('div.form', { style: { gap: '10px' } });
-  const info = h('p.muted', { style: { margin: 0, fontSize: '13.5px' } }, L('Programa {0}, interface {1}. Atualizações vêm de github.com/{2}.', S.info.version || '?', S.info.uiVersion || '?', S.info.repo || ''));
-  const btn = h('button.btn', { type: 'button', onclick: async () => {
-    btn.disabled = true; btn.textContent = 'Procurando...';
-    const u = await checkUpdates(true);
-    btn.disabled = false; btn.textContent = L('Procurar atualizações');
-    if (!u) toast(L('Não consegui verificar agora.'), 'err');
-    else if (u.error) toast(u.error, 'err');
-    else if (u.uiUpdate || u.exeUpdate) openUpdate();
-    else toast(L('Você já está na versão mais nova ({0}).', u.latest));
-  } }, L('Procurar atualizações'));
-  const reset = S.info.uiVersion && S.info.uiVersion !== S.info.version ? h('button.btn.ghost', { type: 'button', onclick: async () => {
-    if (!(await confirmBox(L('Voltar para a interface que veio com o programa?'), L('Voltar')))) return;
-    await api('/api/update/reset-ui', {}); location.reload();
-  } }, L('Voltar à interface original')) : null;
-  box.append(info, h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } }, btn, reset));
-  return box;
+function updateSettings() {
+  return {
+    info: L('Programa {0}, interface {1}. Atualizações vêm de github.com/{2}.', S.info.version || '?', S.info.uiVersion || '?', S.info.repo || ''),
+    label: L('Procurar atualizações'), loading: L('Procurando...'), resetLabel: L('Voltar à interface original'),
+    async check() {
+      const result = await checkUpdates(true);
+      if (!result) toast(L('Não consegui verificar agora.'), 'err');
+      else if (result.error) toast(result.error, 'err');
+      else if (result.uiUpdate || result.exeUpdate) openUpdate();
+      else toast(L('Você já está na versão mais nova ({0}).', result.latest));
+    },
+    reset: S.info.uiVersion && S.info.uiVersion !== S.info.version ? async () => {
+      if (!await confirmBox(L('Voltar para a interface que veio com o programa?'), L('Voltar'))) return;
+      try { await api('/api/update/reset-ui', {}); location.reload(); }
+      catch (error) { toast(error.message, 'err'); }
+    } : null,
+  };
 }
 
 /* ============================================================ status do servidor */

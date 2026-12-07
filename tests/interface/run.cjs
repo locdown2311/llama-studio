@@ -31,6 +31,9 @@ function testBackend() {
     videos: { projects: [], jobs: [], skills: true },
     videoMedia: [],
     captionEdits: [],
+    backupSettings: { folder: '', everyHours: 0, keep: 10 },
+    cloud: { linked: false, url: 'https://nuvem.teste', email: '' },
+    sandbox: { windows: true, wsl: true, wslVersion: '2.0', ready: true, basePath: 'C:/teste/base', baseSize: 80, distro: 'alpine', distros_available: [{ id: 'alpine', name: 'Alpine' }, { id: 'debian', name: 'Debian', pm: 'apt' }] },
     workspaceDirectories: null,
     notebookCards: [],
     browserCloses: 0,
@@ -65,7 +68,11 @@ function testBackend() {
         case '/api/arrumar': return { rules: [{ id: 'prints', name: 'Organizar capturas', src: 'C:/Capturas', dest: 'Guardadas' }], runs: [] };
         case '/api/context': return { text: '' };
         case '/api/tools': return { tools: [], meta: {}, catalog: '' };
-        case '/api/backup': return { settings: { folder: '', everyHours: 0, keep: 10 }, detected: [], backups: [] };
+        case '/api/backup': return { settings: this.backupSettings, detected: [], backups: [] };
+        case '/api/backup/settings': Object.assign(this.backupSettings, request); return {};
+        case '/api/cloud': return this.cloud;
+        case '/api/sandbox': return this.sandbox;
+        case '/api/sandbox/settings': Object.assign(this.sandbox, request); return {};
         case '/api/videos': return this.videos;
         case '/api/videos/compositions': return { compositions: ['Video', 'Corte'] };
         case '/api/videos/media': return { files: this.videoMedia, whisperInstalled: true, whisperModels: ['base', 'small'] };
@@ -176,6 +183,7 @@ async function run() {
         const hasJson = pathname.startsWith('/api/publicar/') || [
           '/api/ws/git/action', '/api/ws/import-file', '/api/skills/save', '/api/mcp/hide', '/api/artifacts/rename', '/api/llama/config',
           '/api/videos/captions-save',
+          '/api/backup/settings', '/api/sandbox/settings',
         ].includes(pathname);
         const response = backend.response(pathname, searchParams, hasJson ? route.request().postDataJSON() : undefined);
         if (/\/(llama|engines|models|hf)/.test(pathname)) setupTrace.push([pathname, response]);
@@ -1554,6 +1562,26 @@ async function run() {
     await dialog.waitFor({ state: 'hidden' });
     await schedules.getByText('Lembrete Vue', { exact: true }).waitFor();
     assert.deepEqual(await page.evaluate(() => S.schedules.find((task) => task.name === 'Lembrete Vue').when.days), [2, 3, 4, 5]);
+
+    await page.evaluate(() => showSetPage('backup'));
+    const backup = page.locator('#set-backup');
+    const backupFolder = backup.getByLabel('Pasta', { exact: true });
+    await backupFolder.fill('C:/teste/copias');
+    await backupFolder.press('Tab');
+    await backup.getByRole('button', { name: 'Fazer backup agora' }).waitFor();
+    await backup.getByLabel('Automático', { exact: true }).selectOption('24');
+    assert.equal(backend.backupSettings.folder, 'C:/teste/copias');
+    await backup.locator('select:not([disabled])').waitFor();
+    assert.equal(backend.backupSettings.everyHours, 24);
+    await page.evaluate(() => showSetPage('cloud'));
+    const cloudPanel = page.locator('#set-cloud');
+    assert.equal(await cloudPanel.getByLabel('Endereço da nuvem', { exact: true }).inputValue(), 'https://nuvem.teste');
+    await cloudPanel.getByLabel('E-mail da conta', { exact: true }).fill('teste@studio.test');
+    await page.evaluate(() => showSetPage('sandbox'));
+    const sandbox = page.locator('#set-sandbox');
+    await sandbox.getByLabel('Distribuição', { exact: true }).selectOption('debian');
+    await sandbox.getByText(/maior \(algumas centenas de MB\)/).waitFor();
+    assert.equal(backend.sandbox.distro, 'debian');
 
     await page.evaluate(() => setView('publicar'));
     const publish = page.locator('#view-publicar .page[data-v-app]');

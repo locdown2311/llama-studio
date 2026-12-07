@@ -60,14 +60,22 @@
 
 - [x] Editores de Personalidades, posts da Agenda, tarefas agendadas e legendas de Vídeos.
 
+## Lote integrado no PR #78 · 3.3.79
+
+- [x] Markdown da resposta e da linha do tempo em Vue, com streaming e prévias abertas preservados.
+
+## Lote de Configurações · 3.3.80
+
+- [x] Auditor, Atualizações, Backup, Nuvem, Isolamento e Workflows com estado reativo.
+- [x] Editor de Workflows em Vue.
+
 ## Pendências das demais telas
 
-- [ ] Painéis específicos de Configurações, incluindo API externa, Atualizações, Backup, Nuvem, Isolamento, Workflows e Auditor.
+- [ ] API externa e painéis auxiliares de Configurações, como avisos recentes e economia de tokens.
 - [ ] Migrar o conteúdo dos diálogos de edição que ainda usam campos antigos.
 
 ## Fechamento
 
-- [x] Renderizar o Markdown da resposta e da linha do tempo em Vue, preservando o streaming e as prévias abertas e removendo a comparação manual do DOM do chat.
 - [ ] Remover as pontes sem uso após a migração do conteúdo dos diálogos.
 - [ ] Consolidar estilos compartilhados e remover regras CSS obsoletas.
 - [ ] Validar no PC e no celular, com atenção a foco, streaming, rolagem e movimento reduzido.

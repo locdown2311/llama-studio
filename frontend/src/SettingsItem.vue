@@ -3,6 +3,11 @@ import { computed, useId } from 'vue';
 import LegacyContent from './LegacyContent.vue';
 import SettingsMemory from './SettingsMemory.vue';
 import SettingsSchedules from './SettingsSchedules.vue';
+import SettingsBackup from './SettingsBackup.vue';
+import SettingsUpdates from './SettingsUpdates.vue';
+import SettingsWorkflows from './SettingsWorkflows.vue';
+import SettingsCloud from './SettingsCloud.vue';
+import SettingsSandbox from './SettingsSandbox.vue';
 
 const props = defineProps({ item: { type: [Object, String, Number], required: true }, controlId: String });
 const id = useId();
@@ -32,7 +37,7 @@ function choose(value) {
     <div class="set-group-title">{{ item.title }}</div>
     <SettingsItem v-for="(child, index) in item.children" :key="child.key ?? index" :item="child" />
   </div>
-  <div v-else-if="item.kind === 'layout'" :class="item.class">
+  <div v-else-if="item.kind === 'layout'" v-show="!item.hidden" :class="item.class">
     <SettingsItem v-for="(child, index) in item.children" :key="child.key ?? index" :item="child" />
   </div>
   <div v-else-if="item.kind === 'field'" v-show="!item.hidden" class="field" :data-setting="item.key">
@@ -66,7 +71,13 @@ function choose(value) {
   </div>
   <input v-else-if="item.kind === 'input'" :id="controlId" :class="item.class" v-bind="item.attrs" :value="item.value" @input="input" @change="change">
   <small v-else-if="item.kind === 'note'" class="muted">{{ item.text }}</small>
+  <button v-else-if="item.kind === 'button'" type="button" :class="item.class" @click="item.run">{{ item.text }}</button>
   <SettingsMemory v-else-if="item.kind === 'memory'" :model="item.model" />
   <SettingsSchedules v-else-if="item.kind === 'schedules'" :model="item.model" />
+  <SettingsBackup v-else-if="item.kind === 'backup'" :model="item.model" />
+  <SettingsUpdates v-else-if="item.kind === 'updates'" :model="item.model" />
+  <SettingsWorkflows v-else-if="item.kind === 'workflows'" :model="item.model" />
+  <SettingsCloud v-else-if="item.kind === 'cloud'" :model="item.model" />
+  <SettingsSandbox v-else-if="item.kind === 'sandbox'" :model="item.model" />
   <LegacyContent v-else :nodes="item" />
 </template>
