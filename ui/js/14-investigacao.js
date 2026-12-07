@@ -231,41 +231,60 @@ async function sigManage() {
   const m = modal({ title: L('Assinaturas salvas'), wide: true, body: list, foot: [h('button.btn.primary', { onclick: () => m.close() }, L('Fechar'))] });
 }
 
-S.nbQuery = '';
+let notebookRequest = 0;
+
 async function drawNotebook() {
-  const box = $('#ws-notebook'); if (!box || box.hidden) return;
+  if (S.wsTab !== 'notebook') return;
+  const request = ++notebookRequest;
   const c = cur();
-  if (!c) { S.nbShown = null; box.innerHTML = ''; box.append(h('div.act-empty', null, ic('book'), L('Abra uma conversa ou um projeto para ver o caderno dele.'))); return; }
+  const icon = svg('book');
+  if (!c) {
+    S.nbShown = null;
+    workspacePanel.notebook = { icon, note: L('Abra uma conversa ou um projeto para ver o caderno dele.') };
+    return;
+  }
   const key = nbKey(c);
+  if (S.nbShown !== key) workspacePanel.notebook = { icon, note: L('Carregando…') };
   S.nbShown = key;
   let nb;
-  try { nb = await nbLoad(key, c); } catch (e) { box.innerHTML = ''; box.append(h('div.act-empty', null, L('Erro: ') + e.message)); return; }
-  const keep = box.scrollTop;
-  box.innerHTML = '';
-  const q = S.nbQuery.toLowerCase();
-  const search = h('input.input.nb-search', { value: S.nbQuery, placeholder: L('Filtrar cartões'), oninput: (e) => { S.nbQuery = e.target.value; clearTimeout(drawNotebook._t); drawNotebook._t = setTimeout(() => { drawNotebook().then(() => { const i = $('.nb-search'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }); }, 150); } });
-  box.append(h('div.ws-scope', null, ic('book'), L('Caderno {0}', nbScope(c))), h('div.nb-top', null, search,
-    h('button.icon-btn.sm', { title: L('Novo cartão'), 'aria-label': L('Novo cartão'), html: svg('plus'), onclick: () => editCard(c) }),
-    h('button.icon-btn.sm', { title: L('Mais'), 'aria-label': L('Mais opções do caderno'), html: svg('more'), onclick: (e) => { const r = e.currentTarget.getBoundingClientRect(); floatMenu(r.left - 200, r.bottom + 4, [
-      { label: L('Procurar assinaturas num binário'), icon: 'search', onclick: () => sigScan(c) },
-      { label: L('Assinaturas salvas'), icon: 'braces', onclick: sigManage },
-      'sep',
-      { label: L('Exportar em Markdown'), icon: 'fileText', onclick: () => nbExport(c, nb, 'md') },
-      { label: L('Exportar rótulos para o x64dbg'), icon: 'terminal', onclick: () => nbExport(c, nb, 'x64dbg') }]); } })));
-  const list = nb.cards.filter((x) => !q || ['title', 'kind', 'addr', 'text', 'status'].some((f) => String(x[f] || '').toLowerCase().includes(q))).sort((a, b) => (b.at || 0) - (a.at || 0));
-  if (!nb.cards.length) { box.append(h('div.act-empty', null, ic('book'), L('O caderno desta pasta está vazio. O modelo registra aqui o que descobrir (com a ferramenta Caderno ligada), e você também pode anotar.'))); return; }
-  const counts = NB_STATUS.map((st) => [st, nb.cards.filter((x) => (x.status || 'hipótese') === st).length]);
-  box.append(h('div.nb-counts', null, counts.map(([st, n]) => h('span.nb-st.st-' + st.normalize('NFD').replace(/[\u0300-\u036f]/g, ''), null, `${n} ${L(n === 1 ? st : st + 's')}`))));
-  for (const card of list) {
-    const st = (card.status || 'hipótese');
-    box.append(h('div.nb-card.st-' + st.normalize('NFD').replace(/[\u0300-\u036f]/g, ''), { onclick: () => editCard(c, card) },
-      h('div.nb-h', null,
-        h('button.nb-st', { title: L('Trocar a situação'), onclick: async (e) => { e.stopPropagation(); card.status = NB_STATUS[(NB_STATUS.indexOf(st) + 1) % 3]; card.at = Date.now(); await nbSave(key); } }, L(st)),
-        card.kind ? h('span.nb-kind', null, card.kind) : null,
-        card.addr ? h('code.nb-addr', null, card.addr) : null,
-        h('span.nb-id', null, '#' + card.id)),
-      h('div.nb-title', null, card.title),
-      card.text ? h('div.nb-text', null, card.text) : null));
+  try { nb = await nbLoad(key, c); }
+  catch (e) {
+    if (request === notebookRequest && cur() === c) workspacePanel.notebook = { icon, note: L('Erro: ') + e.message };
+    return;
   }
-  box.scrollTop = keep;
+  if (request !== notebookRequest || cur() !== c || S.wsTab !== 'notebook') return;
+  const statusClass = (status) => 'st-' + status.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const statusOf = (card) => card.status || 'hipótese';
+  workspacePanel.notebook = {
+    icon, title: L('Caderno {0}', nbScope(c)), filter: L('Filtrar cartões'), cycle: L('Trocar a situação'),
+    empty: L('O caderno desta pasta está vazio. O modelo registra aqui o que descobrir (com a ferramenta Caderno ligada), e você também pode anotar.'),
+    actions: [
+      { id: 'new', icon: svg('plus'), label: L('Novo cartão'), run: () => editCard(c) },
+      { id: 'more', icon: svg('more'), label: L('Mais opções do caderno'), run: (e) => {
+        const r = e.currentTarget.getBoundingClientRect();
+        floatMenu(r.left - 200, r.bottom + 4, [
+          { label: L('Procurar assinaturas num binário'), icon: 'search', onclick: () => sigScan(c) },
+          { label: L('Assinaturas salvas'), icon: 'braces', onclick: sigManage },
+          'sep',
+          { label: L('Exportar em Markdown'), icon: 'fileText', onclick: () => nbExport(c, nb, 'md') },
+          { label: L('Exportar rótulos para o x64dbg'), icon: 'terminal', onclick: () => nbExport(c, nb, 'x64dbg') },
+        ]);
+      } },
+    ],
+    counts: NB_STATUS.map((status) => {
+      const count = nb.cards.filter((card) => statusOf(card) === status).length;
+      return { kind: statusClass(status), label: count + ' ' + L(count === 1 ? status : status + 's') };
+    }),
+    cards: [...nb.cards].sort((a, b) => (b.at || 0) - (a.at || 0)).map((card) => ({
+      id: card.id, kind: card.kind, addr: card.addr, title: card.title, text: card.text,
+      status: L(statusOf(card)), className: statusClass(statusOf(card)),
+      search: ['title', 'kind', 'addr', 'text', 'status'].map((k) => String(card[k] || '').toLowerCase()).join('\n'),
+      edit: () => editCard(c, card),
+      cycle: async () => {
+        card.status = NB_STATUS[(NB_STATUS.indexOf(statusOf(card)) + 1) % NB_STATUS.length];
+        card.at = Date.now();
+        await nbSave(key);
+      },
+    })),
+  };
 }

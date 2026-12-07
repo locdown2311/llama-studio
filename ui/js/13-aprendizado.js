@@ -7,25 +7,14 @@ function setWsTab(tab) {
   const fromResults = tab === 'results';
   if (tab === 'activity' || fromResults) tab = 'files';
   S.wsTab = tab; store.set('wsTab', tab);
-  const ws = $('#ws');
-  ws.classList.toggle('tab-activity', tab !== 'files');
-  $$('.ws-tabs button').forEach((b) => {
-    const selected = b.dataset.tab === tab;
-    b.classList.toggle('on', selected);
-    b.setAttribute('aria-selected', String(selected));
+  workspacePanel.tab = tab;
+  workspacePanel.hasArtifact = !!S.art?.data;
+  if (tab === 'browser' || tab === 'notebook') window.StudioChat.afterChatUpdate(() => {
+    if (S.wsTab !== tab) return;
+    if (tab === 'browser') navOnShow();
+    else drawNotebook();
   });
-  $('#ws-notebook').hidden = tab !== 'notebook';
-  if ($('#ws-artifact')) $('#ws-artifact').hidden = tab !== 'artifact';
-  if ($('#ws-browser')) $('#ws-browser').hidden = tab !== 'browser';
-  ws.classList.toggle('tab-browser', tab === 'browser');
-  ws.classList.toggle('has-browser', tab === 'browser' || (typeof NAV !== 'undefined' && NAV.open));
-  if (tab === 'browser' && typeof navOnShow === 'function') navOnShow();
-
-  ws.classList.toggle('tab-artifact', tab === 'artifact');
-  // a aba Artefato só aparece quando há um artefato aberto (no painel estreito não cabem as quatro)
-  ws.classList.toggle('has-art', tab === 'artifact' || !!S.art?.data);
   if (tab === 'artifact') drawArtifactTab();
-  if (tab === 'notebook') drawNotebook();
   if (tab === 'files') setExplorerMode(fromResults ? 'changes' : S.ws.explorer || 'tree');
 }
 
@@ -84,10 +73,7 @@ function openOutput(it, c) {
 function setExplorerMode(mode) {
   if (mode !== 'git') gitWorkspace = '';
   S.ws.explorer = mode;
-  $('#ws-tree').hidden = mode !== 'tree';
-  $('#ws-changes').hidden = mode !== 'changes';
-  $('#ws-git').hidden = mode !== 'git';
-  for (const button of $$('#ws-made [data-explorer]')) button.setAttribute('aria-pressed', String(button.dataset.explorer === mode));
+  workspacePanel.explorer = mode;
   drawExplorerChanges();
   syncGitExplorer();
 }
@@ -95,7 +81,6 @@ function setExplorerMode(mode) {
 let explorerStamp = '';
 function drawExplorerChanges(force = false) {
   if (S.wsTab !== 'files' || S.ws.explorer !== 'changes' || $('#ws').inert) return;
-  const box = $('#ws-changes');
   const c = cur();
   if (c?.messages.length) refreshChanges(c);
   const { res, src } = convOutputs(c);
@@ -107,33 +92,35 @@ function drawExplorerChanges(force = false) {
   const stamp = JSON.stringify([c?.id, S.ws.path, groups.map((g) => [g.first.id, g.last.id, g.last.missing]), results, src, loading, error]);
   if (!force && stamp === explorerStamp) return;
   explorerStamp = stamp;
-  const focused = document.activeElement.closest('.chg-file > summary');
-  const activePath = box.contains(focused) ? focused.title : null;
-  const row = (it) => h('button.res-item', { type: 'button', title: it.path || it.sub || '', onclick: () => openOutput(it, c) },
-    h('span.res-ico', { html: svg(it.icon in ICONS ? it.icon : 'file') }),
-    h('span.conv-text', null, h('span.conv-name', null, it.t), h('span.conv-prev', null, it.path || it.sub || '')),
-    it.change ? changeBadge(it.change) : null);
-  const section = (title, items, action) => h('details.res-sec', { open: !!items.length },
-    h('summary.res-head', null, h('b', null, title), h('span.muted.small', null, String(items.length))),
-    h('div.res-list', null, items.map(row), action));
+
+  const file = (it) => ({
+    key: it.kind + ':' + (it.path || it.id || it.url || it.t), name: it.t, detail: it.path || it.sub || '',
+    icon: svg(it.icon in ICONS ? it.icon : 'file'),
+    badge: it.change ? changeBadgeInfo(it.change) : null,
+    open: () => openOutput(it, c),
+  });
   const files = results.filter((it) => it.change);
   const outputs = results.filter((it) => !it.change);
-  box.replaceChildren(...[
-    loading ? h('p.res-empty', { role: 'status' }, L('Carregando alterações…')) : null,
-    error ? h('p.res-empty', { role: 'status' }, L('Não foi possível carregar as alterações.')) : null,
-    c && groups.length ? changesSection(c, groups, { preview: true }) : null,
-    files.length ? section(L('Outros arquivos da conversa'), files) : null,
-    !loading && !error && !groups.length && !files.length ? h('p.res-empty', null, L('Nenhum arquivo alterado nesta conversa.')) : null,
-    section(L('Resultados'), outputs, h('button.btn.sm', { type: 'button', onclick: () => {
-      closeDrawers();
-      if (!readEditor().length) setEditorText(L('Crie '));
-      focusEditor(true);
-    } }, ic('plus'), L('Pedir um conteúdo'))),
-    section(L('Fontes'), src, h('button.btn.sm', { type: 'button', onclick: () => {
-      closeDrawers();
-      $('#plus-btn')?.click();
-    } }, ic('plus'), L('Anexar uma fonte')))].filter(Boolean));
-  if (activePath) $$('.chg-file > summary', box).find((el) => el.title === activePath)?.focus({ preventScroll: true });
+  workspacePanel.changes = {
+    note: loading ? L('Carregando alterações…') : error ? L('Não foi possível carregar as alterações.') : '',
+    patches: groups.length ? { build: () => [changesSection(c, groups, { preview: true })].filter(Boolean) } : null,
+    empty: !loading && !error && !groups.length && !files.length ? L('Nenhum arquivo alterado nesta conversa.') : '',
+    sections: [
+      ...(files.length ? [{ id: 'files', title: L('Outros arquivos da conversa'), files: files.map(file) }] : []),
+      {
+        id: 'results', title: L('Resultados'), files: outputs.map(file),
+        action: { label: L('Pedir um conteúdo'), icon: svg('plus'), run: () => {
+          closeDrawers();
+          if (!readEditor().length) setEditorText(L('Crie '));
+          focusEditor(true);
+        } },
+      },
+      {
+        id: 'sources', title: L('Fontes'), files: src.map(file),
+        action: { label: L('Anexar uma fonte'), icon: svg('plus'), run: () => { closeDrawers(); $('#plus-btn')?.click(); } },
+      },
+    ],
+  };
 }
 
 let actTimer = 0;

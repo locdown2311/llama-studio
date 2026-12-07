@@ -51,13 +51,7 @@ function coordStateOf(c) {
 }
 
 function drawCoordBadge() {
-  const b = $('.nav-item[data-view="coord"]');
-  if (!b) return;
-  const n = S.convs.filter((c) => c.coord?.status === 'active' && (running(c) || c.bg)).length;
-  let badge = b.querySelector('.nav-badge');
-  if (!n) { badge?.remove(); return; }
-  if (!badge) { badge = h('span.nav-badge'); b.append(badge); }
-  badge.textContent = n;
+  if (navigation) navigation.badges.coord = S.convs.filter((c) => c.coord?.status === 'active' && (running(c) || c.bg)).length;
 }
 setInterval(drawCoordBadge, 3000);
 

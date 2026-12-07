@@ -10,8 +10,7 @@ const VIDEO_NOTE = L('Este projeto é um vídeo do Remotion (React). Para editar
 
 function videosOn() { return S.settings.videos === true; }
 function applyVideosNav() {
-  const b = $('.nav-item[data-view="videos"]');
-  if (b) b.hidden = !videosOn();
+  if (navigation) navigation.videos = videosOn();
   if (!videosOn() && S.view === 'videos') setView('chat');
 }
 

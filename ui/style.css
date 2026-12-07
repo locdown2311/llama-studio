@@ -2314,7 +2314,7 @@ details.verify.warn summary svg { color: var(--warn); }
   #side .side-scroll { grid-column: 2; grid-row: 3; }
   #side .server-status { grid-column: 2; grid-row: 5; }
   .nav-item { width: 40px; height: 40px; padding: 0; justify-content: center; position: relative; flex: none; }
-  .nav-item > span:not(.nav-badge) { display: none; }
+  .nav-item > span:not(.nav-badge, .nav-glyph) { display: none; }
   .nav-item svg { width: 19px; height: 19px; color: var(--muted); }
   .nav-item:hover svg { color: var(--text); }
   .nav-item.active svg { color: var(--accent); }
@@ -3058,7 +3058,7 @@ body { font-size: 14px; }
 #side .ver { font-size: 10.5px; }
 #side .nav { padding: 4px 8px 8px; gap: 1px; border-bottom: 0; }
 #side .nav-item { display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 10px; width: 100%; border-radius: 8px; font-size: 13.5px; color: var(--text); justify-content: flex-start; background: transparent; border: 0; cursor: pointer; text-align: left; }
-#side .nav-item > span:not(.nav-badge) { display: inline; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#side .nav-item > span:not(.nav-badge, .nav-glyph) { display: inline; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #side .nav-item svg { width: 16px; height: 16px; flex: none; color: var(--text-2); }
 #side .nav-item:hover { background: var(--hover); }
 #side .nav-item.active { background: var(--hover); font-weight: 500; }
@@ -3067,8 +3067,8 @@ body { font-size: 14px; }
 #side #nav-new:hover { background: var(--hover); }
 #side #nav-new svg { color: var(--accent); }
 #side .nav-badge { position: static; margin-left: auto; min-width: 18px; height: 18px; font-size: 10.5px; padding: 0 5px; }
-#side .nav-more-btn > svg:last-child { width: 13px; height: 13px; margin-left: auto; transition: transform .15s; color: var(--muted); }
-#side .nav-more-btn.open > svg:last-child { transform: rotate(90deg); }
+#side .nav-more-btn .nav-chevron svg { width: 13px; height: 13px; margin-left: auto; transition: transform .15s; color: var(--muted); }
+#side .nav-more-btn.open .nav-chevron svg { transform: rotate(90deg); }
 #side .nav-more { display: flex; flex-direction: column; gap: 1px; padding-left: 12px; }
 #side .nav-more[hidden] { display: none; }
 #side .search { margin: 4px 10px 2px; height: 32px; border-radius: 8px; background: var(--card); border: 1px solid var(--line); }

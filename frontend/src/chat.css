@@ -10,4 +10,9 @@
 @source "./MessageAction.vue";
 @source "./MessageActions.vue";
 @source "./ToolStatus.vue";
+@source "./SideNavigation.vue";
+@source "./WorkspacePanel.vue";
+@source "./WorkspaceFileTree.vue";
+@source "./WorkspacePreview.vue";
+@source "./WorkspaceArtifact.vue";
 @custom-variant mobile (@media (max-width: 640px));

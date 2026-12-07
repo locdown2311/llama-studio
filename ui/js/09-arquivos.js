@@ -21,10 +21,8 @@ function markFresh(p) {
 }
 
 function renderWsPath() {
-  const b = $('#ws-path');
-  b.innerHTML = '';
-  const name = usesConversationWorkspace(cur()) ? L('Pasta da conversa') : basename(S.ws.path) || S.ws.path;
-  b.append(ic('folderOpen'), h('div.ws-path-main', null, h('div.ws-path-name', null, name), h('div.ws-path-full', null, S.ws.path)), h('span.swap', { html: svg('chev') }));
+  workspacePanel.path = S.ws.path;
+  workspacePanel.pathName = usesConversationWorkspace(cur()) ? L('Pasta da conversa') : basename(S.ws.path) || S.ws.path;
 }
 
 async function loadDir(rel) {
@@ -110,9 +108,9 @@ function busyPaths() {
 }
 let busySig = '';
 let busyNow = [];
-function busyMark(abs) {
-  for (const b of busyNow) if (underP(abs, b.path)) return { cls: 'busy-' + b.mode, b };
-  for (const b of busyNow) if (underP(b.path, abs)) return { cls: 'busy-in', b };
+function busyMark(abs, paths) {
+  for (const b of paths) if (underP(abs, b.path)) return { cls: 'busy-' + b.mode, b };
+  for (const b of paths) if (underP(b.path, abs)) return { cls: 'busy-in', b };
   return null;
 }
 /** Chamado a cada atualização da conversa; só mexe na tela quando o conjunto muda. */
@@ -126,27 +124,28 @@ function updateBusy() {
   if (ended) refreshTree(); else applyBusyMarks();
 }
 function drawBusy() {
-  const box = $('#ws-busy'); box.innerHTML = '';
-  box.hidden = !busyNow.length;
-  if (!busyNow.length) return;
-  box.append(h('div.ws-busy-head', null, ic('lock'), L('Em uso agora')));
-  for (const b of busyNow) {
-    box.append(h('button.busy-row.' + b.mode, { title: b.path, onclick: () => revealInTree(b.path) },
-      ic(b.mode === 'r' ? 'lock' : 'download'),
-      h('span.busy-main', null, h('b', null, basename(b.path) || b.path),
-        h('small', null, (b.mode === 'r' ? L('Somente leitura: ') : '') + b.what + (b.other ? (b.mode === 'r' ? L(' para ') : L(' de ')) + basename(b.other) + (b.more > 0 ? L(' e mais {0}', b.more) : '') : '') + (S.convs.length > 1 && b.conv.id !== S.curId ? ` · ${b.conv.title}` : '')))));
-  }
+  workspacePanel.busyRows = busyNow.map((b, index) => ({
+    id: `${b.id}:${b.mode}:${b.path}:${index}`, path: b.path, mode: b.mode,
+    icon: svg(b.mode === 'r' ? 'lock' : 'download'), name: basename(b.path) || b.path,
+    text: (b.mode === 'r' ? L('Somente leitura: ') : '') + b.what +
+      (b.other ? (b.mode === 'r' ? L(' para ') : L(' de ')) + basename(b.other) + (b.more > 0 ? L(' e mais {0}', b.more) : '') : '') +
+      (S.convs.length > 1 && b.conv.id !== S.curId ? ` · ${b.conv.title}` : ''),
+  }));
 }
-function applyBusyMarks() {
-  for (const n of $$('#ws-tree .node')) {
-    const m = n.dataset.abs ? busyMark(n.dataset.abs) : null;
-    n.classList.remove('busy-r', 'busy-w', 'busy-in');
-    n.querySelector('.lk')?.remove();
-    if (!m) continue;
-    n.classList.add(m.cls);
-    if (m.cls !== 'busy-in') n.querySelector('.nm').after(h('span.lk', { title: m.cls === 'busy-r' ? L('Somente leitura: {0}', m.b.what) : m.b.what, html: svg(m.cls === 'busy-r' ? 'lock' : 'download') }));
-  }
+
+function applyBusyMarks() { workspacePanel.busyPaths = busyNow; }
+
+function treeBusyIndicator(path, paths) {
+  const mark = busyMark(path, paths);
+  if (!mark) return null;
+  const { cls, b } = mark;
+  if (cls === 'busy-in') return { kind: cls };
+  return {
+    kind: cls, title: cls === 'busy-r' ? L('Somente leitura: {0}', b.what) : b.what,
+    icon: svg(cls === 'busy-r' ? 'lock' : 'download'),
+  };
 }
+
 function revealInTree(abs) {
   if (S.wsTab !== 'files') setWsTab('files');
   setExplorerMode('tree');
@@ -200,21 +199,15 @@ function syncMade() {
   madeDrawn = m;
   applyMadeMarks();
 }
-function madeBadge(mk) {
-  const t = mk.kind === 'new' ? (mk.dir ? L('Pasta criada nesta conversa') : L('Criado nesta conversa')) + (mk.n > 1 ? L(' e alterado {0}x', mk.n - 1) : '') : L('Alterado nesta conversa{0}', mk.n > 1 ? L(' ({0}x)', mk.n) : '');
-  const badge = changeBadge(mk.kind, t);
-  badge.classList.add('mk');
-  return badge;
-}
 function applyMadeMarks() {
   const { marks, dirs } = convFileMarks();
-  for (const n of $$('#ws-tree .node')) {
-    const r = n.dataset.rel; if (r == null) continue;
-    n.classList.remove('made', 'made-in');
-    n.querySelector('.mk')?.remove();
-    const mk = marks.get(r);
-    if (mk) { n.classList.add('made'); n.querySelector('.nm').after(madeBadge(mk)); } else if (dirs.has(r)) n.classList.add('made-in');
-  }
+  workspacePanel.marks = new Map(Array.from(marks, ([path, mk]) => {
+    const title = mk.kind === 'new'
+      ? (mk.dir ? L('Pasta criada nesta conversa') : L('Criado nesta conversa')) + (mk.n > 1 ? L(' e alterado {0}x', mk.n - 1) : '')
+      : L('Alterado nesta conversa{0}', mk.n > 1 ? L(' ({0}x)', mk.n) : '');
+    return [path, { kind: mk.kind, mark: mk.kind === 'new' ? 'A' : 'M', title }];
+  }));
+  workspacePanel.markedFolders = dirs;
 }
 
 // geração da árvore: cada renderTree captura a sua; se outra troca de conversa
@@ -228,49 +221,51 @@ const refreshTree = debounce(async () => {
 
 async function renderTree() {
   const seq = ++treeSeq;
-  const box = $('#ws-tree');
+  const workspace = S.ws.path;
   try {
-    const frag = document.createDocumentFragment();
-    await buildLevel(frag, '', 0, seq);
-    if (seq !== treeSeq) return;
-    box.innerHTML = '';
-    box.append(frag);
+    const rows = await readTreeLevel('', 0, seq);
+    if (seq !== treeSeq || workspace !== S.ws.path) return;
+    workspacePanel.treeError = '';
+    workspacePanel.tree = rows;
+    workspacePanel.selected = S.ws.selected;
     applyBusyMarks(); applyMadeMarks();
-    if (!box.childElementCount) box.append(h('div.tree-empty', null, L('Pasta vazia. Peça ao modelo para criar algo aqui.')));
+    await window.StudioChat.afterChatUpdate();
   } catch (e) {
-    if (seq !== treeSeq) return;
-    box.innerHTML = '';
-    box.append(h('div.tree-empty', null, L('Não consegui ler a pasta: ') + e.message));
+    if (seq !== treeSeq || workspace !== S.ws.path) return;
+    workspacePanel.tree = [];
+    workspacePanel.treeError = L('Não consegui ler a pasta: ') + e.message;
   }
 }
 
-async function buildLevel(parent, rel, depth, seq) {
+async function readTreeLevel(rel, depth, seq) {
   const items = S.ws.cache.get(rel) || await loadDir(rel);
-  for (const it of items) {
-    if (seq !== treeSeq) return;
-    const r = it.rel;
-    const open = it.dir && S.ws.expanded.has(r);
-    const ft = ftype(it.name, it.dir);
-    const node = h('div.node' + (it.dir ? '.dir' : '') + (open ? '.open' : '') + (S.ws.selected === r ? '.sel' : ''),
-      { style: { paddingLeft: 6 + depth * 14 + 'px', '--d': depth }, title: it.path, dataset: { rel: r, abs: it.path } },
-      h('span', { html: svg('chev', 'tw' + (it.dir ? '' : ' blank')), style: { display: 'contents' } }),
-      h('span', { html: svg(it.dir ? (open ? 'folderOpen' : 'folder') : ft.icon, 'fi'), style: { display: 'contents', '--c': ft.color } }),
-      h('span.nm', null, it.name),
-      !it.dir ? h('span.sz', null, fmtSize(it.size)) : null);
-    node.style.setProperty('--c', ft.color);
-    node.addEventListener('pointerdown', (e) => startTreeDrag(e, it));
-    node.addEventListener('click', async () => {
-      if (treeDragJustEnded) return;
-      if (it.dir) {
-        if (S.ws.expanded.has(r)) S.ws.expanded.delete(r); else S.ws.expanded.add(r);
-        store.set('wsExp:' + S.ws.path, [...S.ws.expanded]);
-        renderTree();
-      } else { S.ws.selected = r; $$('.node.sel').forEach((n) => n.classList.remove('sel')); node.classList.add('sel'); previewFile(it); }
+  const rows = [];
+  for (const item of items) {
+    if (seq !== treeSeq) return rows;
+    const open = item.dir && S.ws.expanded.has(item.rel);
+    const type = ftype(item.name, item.dir);
+    rows.push({
+      item, depth, open, color: type.color,
+      chevron: svg('chev', item.dir ? 'tw' : 'tw blank'),
+      icon: svg(item.dir ? (open ? 'folderOpen' : 'folder') : type.icon, 'fi'),
+      size: item.dir ? '' : fmtSize(item.size),
     });
-    node.addEventListener('dblclick', () => { if (!it.dir) addRef({ name: it.name, path: it.path, dir: false }); });
-    parent.append(node);
-    if (open) await buildLevel(parent, r, depth + 1, seq);
+    if (open) rows.push(...await readTreeLevel(item.rel, depth + 1, seq));
   }
+  return rows;
+}
+
+function openTreeItem(item) {
+  if (treeDragJustEnded) return;
+  if (!item.dir) {
+    workspacePanel.selected = S.ws.selected = item.rel;
+    previewFile(item);
+    return;
+  }
+  if (S.ws.expanded.has(item.rel)) S.ws.expanded.delete(item.rel);
+  else S.ws.expanded.add(item.rel);
+  store.set('wsExp:' + S.ws.path, [...S.ws.expanded]);
+  renderTree();
 }
 
 let treeDragJustEnded = false;
@@ -332,43 +327,60 @@ window.studioNativeDrop = async (paths, x, y) => {
   for (const p of paths) statRef(p);
 };
 
+let previewRequest = 0;
+
+function closeFilePreview() {
+  previewRequest++;
+  workspacePanel.preview = null;
+  workspacePanel.selected = S.ws.selected = null;
+}
+
 async function previewFile(it) {
-  const box = $('#ws-preview');
-  box.classList.add('open');
-  box.innerHTML = '';
-  const body = h('div.wp-body', null, h('div.wp-note', null, 'Carregando...'));
-  box.append(h('div.wp-head', null,
-    h('span', { html: svg(ftype(it.name).icon), style: { width: '15px', color: ftype(it.name).color, display: 'grid' } }),
-    h('span.wp-name', { title: it.path }, it.name),
-    h('button.icon-btn.sm', { title: L('Referenciar no chat'), 'aria-label': L('Referenciar no chat'), html: svg('pin'), onclick: () => { addRef({ name: it.name, path: it.path, dir: false }); toast(L('Arquivo referenciado no chat')); } }),
-    h('button.icon-btn.sm', { title: L('Mostrar no Explorer'), 'aria-label': L('Mostrar no Explorer'), html: svg('external'), onclick: () => api('/api/reveal', { path: it.path, ws: S.ws.path }) }),
-    h('button.icon-btn.sm', { title: L('Fechar'), 'aria-label': L('Fechar'), html: svg('x'), onclick: () => { box.classList.remove('open'); S.ws.selected = null; $$('.node.sel').forEach((n) => n.classList.remove('sel')); } })),
-  body);
+  const id = ++previewRequest;
+  const ws = S.ws.path;
+  const type = ftype(it.name);
+  const model = {
+    id, path: it.path, name: it.name, icon: svg(type.icon), color: type.color,
+    note: L('Carregando...'),
+    actions: [
+      { id: 'attach', label: L('Referenciar no chat'), icon: svg('pin'), run: () => {
+        addRef({ name: it.name, path: it.path, dir: false });
+        toast(L('Arquivo referenciado no chat'));
+      } },
+      { id: 'reveal', label: L('Mostrar no Explorer'), icon: svg('external'), run: () => api('/api/reveal', { path: it.path, ws }) },
+      { id: 'close', label: L('Fechar'), icon: svg('x'), run: closeFilePreview },
+    ],
+  };
+  const publish = (data) => { if (id === previewRequest && ws === S.ws.path) workspacePanel.preview = { ...model, ...data }; };
+  publish();
   try {
-    const r = await api('/api/ws/read?path=' + encodeURIComponent(it.rel) + '&ws=' + encodeURIComponent(S.ws.path));
-    body.innerHTML = '';
-    if (r.tooBig) body.append(h('div.wp-note', null, L('Arquivo grande ({0}). Abra no Explorer para ver.', fmtSize(r.size))));
-    else if (r.binary) body.append(h('div.wp-note', null, L('Arquivo binário ({0}). O modelo recebe só o caminho.', fmtSize(r.size))));
-    else if (/\.(html?|svg)$/i.test(it.name)) {
-      // página: mostra rodando (isolada), com a aba Código para ver o fonte
-      const hl = highlight(r.text.slice(0, 200000), ftype(it.name).lang);
-      const code = h('pre', { hidden: true }, h('code.hljs', { html: hl.html }));
-      const frameBox = h('div.wp-prev', null, h('div.wp-note', null, L('Montando a prévia...')));
-      const tabs = h('div.prev-tabs.wp-tabs', null,
-        h('button.on', { type: 'button', onclick: (e) => { code.hidden = true; frameBox.hidden = false; tabs.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === e.currentTarget)); } }, L('Visualizar')),
-        h('button', { type: 'button', onclick: (e) => { code.hidden = false; frameBox.hidden = true; tabs.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === e.currentTarget)); } }, L('Código')),
-        h('span.spacer'),
-        h('button.prev-tool', { type: 'button', title: L('Tela cheia'), 'aria-label': L('Tela cheia'), html: svg('expand'), onclick: async () => prevFull(await prevFromWorkspace(it.rel, S.ws.path), it.name) }),
-        h('button.prev-tool', { type: 'button', title: L('Abrir numa aba'), 'aria-label': L('Abrir numa aba'), html: svg('external'), onclick: async () => prevTab(await prevFromWorkspace(it.rel, S.ws.path), it.name) }));
-      body.append(tabs, frameBox, code);
-      prevFromWorkspace(it.rel, S.ws.path)
-        .then((doc) => { frameBox.innerHTML = ''; frameBox.append(prevFrame(doc, false)); })
-        .catch((e) => { frameBox.innerHTML = ''; frameBox.append(h('div.wp-note', null, e.message)); });
-    } else {
-      const hl = highlight(r.text.slice(0, 200000), ftype(it.name).lang);
-      body.append(h('pre', null, h('code.hljs', { html: hl.html })));
+    const r = await api('/api/ws/read?path=' + encodeURIComponent(it.rel) + '&ws=' + encodeURIComponent(ws));
+    if (id !== previewRequest || ws !== S.ws.path) return;
+    if (r.tooBig) {
+      publish({ note: L('Arquivo grande ({0}). Abra no Explorer para ver.', fmtSize(r.size)) });
+      return;
     }
-  } catch (e) { body.innerHTML = ''; body.append(h('div.wp-note', null, e.message)); }
+    if (r.binary) {
+      publish({ note: L('Arquivo binário ({0}). O modelo recebe só o caminho.', fmtSize(r.size)) });
+      return;
+    }
+    const highlighted = highlight(r.text.slice(0, 200000), type.lang).html;
+    if (!/\.(html?|svg)$/i.test(it.name)) {
+      publish({ note: '', highlighted });
+      return;
+    }
+    const preview = {
+      doc: null, note: L('Montando a prévia...'), title: L('Prévia'), sandbox: PREV_SANDBOX,
+      visual: L('Visualizar'), code: L('Código'),
+      actions: [
+        { id: 'full', label: L('Tela cheia'), icon: svg('expand'), run: async () => prevFull(await prevFromWorkspace(it.rel, ws), it.name) },
+        { id: 'tab', label: L('Abrir numa aba'), icon: svg('external'), run: async () => prevTab(await prevFromWorkspace(it.rel, ws), it.name) },
+      ],
+    };
+    publish({ note: '', highlighted, preview });
+    try { publish({ note: '', highlighted, preview: { ...preview, doc: await prevFromWorkspace(it.rel, ws) } }); }
+    catch (e) { publish({ note: '', highlighted, preview: { ...preview, note: e.message } }); }
+  } catch (e) { publish({ note: e.message }); }
 }
 
 /* ------------------------------------------------------------ Git na pasta de trabalho */
@@ -378,10 +390,10 @@ let gitWriting = false;
 
 async function writeGit(ws, action, params) {
   if (gitWriting) throw new Error(L('Aguarde a operação atual do Git.'));
-  gitWriting = true;
+  workspacePanel.gitWriting = gitWriting = true;
   try { return await api('/api/ws/git/action', { ws, action, ...params }); }
   finally {
-    gitWriting = false;
+    workspacePanel.gitWriting = gitWriting = false;
     if (ws === S.ws.path) syncGitExplorer(true);
   }
 }
@@ -401,44 +413,37 @@ function gitItems(files) {
   return groups;
 }
 
-function gitFileRow(ws, file, staged) {
+function gitFileModel(ws, file, staged, revision) {
   const name = file.path.split('/').pop();
-  const label = h('span.conv-text', null, h('span.conv-name', null, name),
-    name !== file.path ? h('span.conv-prev', null, file.path) : null);
-  const actionLabel = staged ? L('Retirar {0} do commit', file.path) : L('Preparar {0} para commit', file.path);
-  const indexButton = h('button.icon-btn.git-index-action', {
-    type: 'button', title: actionLabel, 'aria-label': actionLabel, onclick: async () => {
-      if (gitWriting) return;
-      indexButton.disabled = true;
+  const untracked = file.code === '??';
+  return {
+    name, path: file.path, patchKey: revision,
+    badge: changeBadgeInfo(file.status), icon: svg(untracked ? 'file' : 'filePen'),
+    actionLabel: staged ? L('Retirar {0} do commit', file.path) : L('Preparar {0} para commit', file.path),
+    actionIcon: staged ? '−' : svg('plus'),
+    loading: L('Carregando alterações…'), truncated: L('Mostrando apenas o início da comparação.'),
+    preview: untracked ? () => previewFile({ name, path: ws.replace(/[\\/]+$/, '') + '/' + file.path, rel: file.path }) : null,
+    toggleIndex: async () => {
+      if (gitWriting || ws !== S.ws.path) return;
       try {
         await writeGit(ws, staged ? 'unstage' : 'stage', { path: file.path });
         toast(staged ? L('Arquivo retirado da seleção.') : L('Arquivo preparado para commit.'));
       } catch (error) { toast(error.message, 'err'); }
-      finally { indexButton.disabled = false; }
     },
-  }, staged ? h('span', { 'aria-hidden': true }, '−') : ic('plus'));
-  if (file.code === '??') {
-    return h('div.git-file', null, h('button.res-item', { type: 'button', title: file.path, onclick: () => previewFile({ name, path: ws.replace(/[\\/]+$/, '') + '/' + file.path, rel: file.path }) },
-      ic('file'), label, changeBadge('new')), indexButton);
-  }
-  const body = h('div.chg-body');
-  const row = h('details.chg-file', null, h('summary', { title: file.path }, ic('filePen'), label, changeBadge(file.status)), body);
-  row.addEventListener('toggle', async () => {
-    if (!row.open || body.hasChildNodes()) return;
-    body.append(h('p.chg-note', { role: 'status' }, L('Carregando alterações…')));
-    try {
+    load: untracked ? null : async () => {
       const query = new URLSearchParams({ ws, path: file.path, staged: staged ? '1' : '0' });
       const patch = await api('/api/ws/git/diff?' + query);
-      if (!patch.text) { body.replaceChildren(h('p.chg-note', null, L('Sem diferença para exibir.'))); return; }
+      if (!patch.text) return { note: L('Sem diferença para exibir.') };
       const lines = patch.text.trimEnd().split('\n');
-      body.replaceChildren(h('pre.git-patch', null, lines.slice(0, 1500).map((line) =>
-        h('span' + (line.startsWith('+') ? '.add' : line.startsWith('-') ? '.del' : line.startsWith('@@') ? '.hunk' : ''), null, line || ' '))));
-      if (patch.truncated || lines.length > 1500) body.append(h('p.chg-note', null, L('Mostrando apenas o início da comparação.')));
-    } catch (error) {
-      body.replaceChildren(h('p.chg-note', { role: 'status' }, error.message));
-    }
-  });
-  return h('div.git-file', null, row, indexButton);
+      return {
+        lines: lines.slice(0, 1500).map((line) => ({
+          text: line || ' ',
+          kind: line.startsWith('+') ? 'add' : line.startsWith('-') ? 'del' : line.startsWith('@@') ? 'hunk' : '',
+        })),
+        truncated: patch.truncated || lines.length > 1500,
+      };
+    },
+  };
 }
 
 function openGitCommit(ws, repo, count) {
@@ -475,29 +480,29 @@ async function syncGitExplorer(force = false) {
   if (!ws || S.wsTab !== 'files' || S.ws.explorer !== 'git' || $('#ws').inert || (!force && gitWorkspace === ws)) return;
   gitWorkspace = ws;
   const request = ++gitStatusRequest;
-  const box = $('#ws-git');
-  const note = (text) => h('p.res-empty', { role: 'status' }, text);
-  box.replaceChildren(note(L('Consultando o Git…')));
+  const old = workspacePanel.git;
+  workspacePanel.git = { ...(old.workspace === ws ? old : {}), workspace: ws, note: L('Consultando o Git…') };
   try {
     const repo = await api('/api/ws/git?' + new URLSearchParams({ ws }));
     if (request !== gitStatusRequest || ws !== S.ws.path) return;
     if (repo.state !== 'ready') {
-      box.replaceChildren(note(repo.state === 'missing' ? L('Git não está instalado neste sistema.') : L('Esta pasta não está em um repositório Git.')));
+      workspacePanel.git = { workspace: ws, note: repo.state === 'missing' ? L('Git não está instalado neste sistema.') : L('Esta pasta não está em um repositório Git.') };
       return;
     }
     const items = gitItems(repo.files);
-    const sections = [['conflicts', L('Conflitos')], ['staged', L('Preparados para commit')], ['local', L('Alterações locais')], ['untracked', L('Arquivos não rastreados')]];
-    box.replaceChildren(...[
-      h('div.git-branch', null, ic('git'), h('strong', null, repo.branch),
-        repo.stagedVersion && !items.conflicts.length ? h('button.btn.sm', { type: 'button', onclick: () => openGitCommit(ws, repo, items.staged.length) }, L('Criar commit')) : null),
-      repo.root === false ? note(L('Abra a raiz do repositório para criar um commit.')) : null,
-      repo.files.length ? sections.filter(([key]) => items[key].length).map(([key, title]) =>
-        h('section.git-section', null,
-          h('h3', null, title, h('span.muted', null, String(items[key].length))),
-          items[key].map((file) => gitFileRow(ws, file, key === 'staged')))) : note(L('Nenhuma mudança no Git nesta pasta.')),
-      repo.truncated ? note(L('Mostrando apenas parte dos arquivos.')) : null].flat().filter(Boolean));
+    const sections = [['conflicts', L('Conflitos')], ['staged', L('Preparados para commit')],
+      ['local', L('Alterações locais')], ['untracked', L('Arquivos não rastreados')]];
+    workspacePanel.git = {
+      workspace: ws, ready: true, branch: repo.branch, icon: svg('git'),
+      commit: repo.stagedVersion && !items.conflicts.length ? () => openGitCommit(ws, repo, items.staged.length) : null,
+      commitLabel: L('Criar commit'), rootNote: repo.root === false ? L('Abra a raiz do repositório para criar um commit.') : '',
+      sections: sections.filter(([id]) => items[id].length).map(([id, title]) => ({
+        id: ws + ':' + id, title, files: items[id].map((file) => gitFileModel(ws, file, id === 'staged', request)),
+      })),
+      footer: repo.truncated ? L('Mostrando apenas parte dos arquivos.') : !repo.files.length ? L('Nenhuma mudança no Git nesta pasta.') : '',
+    };
   } catch (error) {
-    if (request === gitStatusRequest && ws === S.ws.path) box.replaceChildren(note(error.message));
+    if (request === gitStatusRequest && ws === S.ws.path) workspacePanel.git = { workspace: ws, note: error.message };
   }
 }
 

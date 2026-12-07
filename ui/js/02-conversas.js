@@ -124,13 +124,15 @@ function syncWsRoot(force) {
   }
 
   S.ws.path = w;
+  workspacePanel.tree = [];
+  workspacePanel.treeError = '';
 
   S.ws.cache.clear();
   S.ws.fresh.clear();
 
   S.ws.expanded = new Set(store.get("wsExp:" + w, []));
 
-  $("#ws-preview")?.classList.remove("open");
+  closeFilePreview();
 
   renderWsPath();
   renderTree();
@@ -267,67 +269,25 @@ async function deleteConv(c) {
   }
 }
 
-function convRow(c, nested) {
-  const active = c.id === S.curId && S.view === "chat";
-
+function conversationItem(c, section, nested = false) {
   const tags = tagsOf(c);
-
-  const row = h(
-    "div.conv" + (active ? ".active" : "") + (nested ? ".nested" : ""),
-    {
-      onclick: () => selectConv(c.id),
-      title:
-        c.title +
-        (tags.length ? " · " + tags.map((t) => t.name).join(", ") : ""),
-    },
-
-    tags.length
-      ? h(
-          "span.conv-tags",
-          null,
-          tags
-            .slice(0, 3)
-            .map((t) => h("i", { style: { background: t.color } }))
-        )
-      : null,
-
-    cleanUI() ? h("span.conv-ico", { html: svg(c.coord ? "users" : "chat") }) : null,
-
-    // título e, embaixo, o começo da última resposta (acha a tarefa sem abrir)
-    h("span.conv-text", null, h("span.conv-name", null, c.title), nested ? null : convPreview(c)),
-
-    convState(c),
-
-    h("button.icon-btn", {
-      title: L("Etiquetas"),
-      "aria-label": L("Etiquetas"),
-      html: svg("tag"),
-      onclick: (e) => {
-        e.stopPropagation();
-        const r = e.currentTarget.getBoundingClientRect();
-        tagMenu(c, r.left, r.bottom + 4);
-      },
-    }),
-
-    h("button.icon-btn", {
-      title: L("Apagar"),
-      "aria-label": L("Apagar"),
-      html: svg("trash"),
-      onclick: (e) => {
-        e.stopPropagation();
-        deleteConv(c);
-      },
-    })
-  );
-
-  row.addEventListener("dblclick", () => renameConv(c, row));
-
-  row.addEventListener("contextmenu", (e) => {
-    e.preventDefault();
-    tagMenu(c, e.clientX, e.clientY);
-  });
-
-  return row;
+  return {
+    kind: "conversation", key: section + ":" + c.id, name: c.title,
+    title: c.title + (tags.length ? " · " + tags.map((t) => t.name).join(", ") : ""),
+    active: c.id === S.curId && S.view === "chat", nested, colors: tags.slice(0, 3).map((t) => t.color),
+    icon: cleanUI() ? svg(c.coord ? "users" : "chat") : "",
+    preview: nested ? "" : convPreview(c), status: convState(c), renameLabel: L("Renomear conversa"),
+    open: () => selectConv(c.id),
+    context: (e) => tagMenu(c, e.clientX, e.clientY),
+    rename: (title) => { c.title = title || c.title; c.titled = true; saveConvs(); renderConvList(); renderChatTitle(); },
+    buttons: [
+      { id: "tags", label: L("Etiquetas"), icon: svg("tag"), run: (e) => {
+        const bounds = e.currentTarget.getBoundingClientRect();
+        tagMenu(c, bounds.left, bounds.bottom + 4);
+      } },
+      { id: "delete", label: L("Apagar"), icon: svg("trash"), run: () => deleteConv(c) },
+    ],
+  };
 }
 
 /* ------------------------------------------------------------ etiquetas de cor */
@@ -655,77 +615,12 @@ function manageTags() {
   });
 }
 
-function tagBar() {
-  if (!S.tags.length) return null;
-
-  const count = (id) => S.convs.filter((c) => c.tags?.includes(id)).length;
-
-  return h(
-    "div.tag-bar",
-    null,
-
-    S.tags.map((t) =>
-      h(
-        "button.tag-chip" + (S.tagFilter === t.id ? ".on" : ""),
-        {
-          title:
-            S.tagFilter === t.id ? L("Mostrar todas") : L('Só "{0}"', t.name),
-          style: { "--c": t.color },
-          onclick: () => {
-            S.tagFilter = S.tagFilter === t.id ? null : t.id;
-            store.set("tagFilter", S.tagFilter);
-            renderConvList();
-          },
-        },
-
-        h("i", { style: { background: t.color } }),
-        t.name,
-        h("small", null, String(count(t.id)))
-      )
-    ),
-
-    h("button.icon-btn.sm", {
-      title: L("Gerenciar etiquetas"),
-      "aria-label": L("Gerenciar etiquetas"),
-      html: svg("gear"),
-      onclick: manageTags,
-    })
-  );
-}
-
-function secHead(key, label, extra) {
-  const open = store.get("sec:" + key, true);
-
-  return [
-    h(
-      "div.sec-row",
-      null,
-
-      h(
-        "button.sec-head",
-        {
-          "aria-expanded": String(open),
-          onclick: () => {
-            store.set("sec:" + key, !open);
-            renderConvList();
-          },
-        },
-        h("span", { html: svg("chev"), style: { display: "contents" } }),
-        h("span", null, label)
-      ),
-
-      extra || null
-    ),
-    open,
-  ];
-}
-
 /** Linha cinza com o começo da última resposta (sem markdown). */
 function convPreview(c) {
   const m = [...(c.messages || [])].reverse().find((x) => x.role === "assistant" && String(x.content || "").trim());
   if (!m) return null;
   const t = splitThink(String(m.content)).text.replace(/```[\s\S]*?```/g, " ").replace(/[#*_`>|]+/g, "").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/\s+/g, " ").trim();
-  return t ? h("span.conv-prev", null, t.slice(0, 120)) : null;
+  return t.slice(0, 120);
 }
 
 /* ------------------------------------------------------------ Prioridade: o que espera você
@@ -747,16 +642,6 @@ function priorityItems() {
     if (n) out.push({ k: 3, ico: "bot" in ICONS ? "bot" : "sparkles", t: b.name, sub: n === 1 ? L("1 resultado novo") : L("{0} resultados novos", n), go: () => { S.botSel = b.id; setView("bots"); } });
   }
   return out.sort((a, b) => a.k - b.k).slice(0, 8);
-}
-
-function priorityBox(box) {
-  const items = priorityItems();
-  const [head, open] = secHead("priority", L("Prioridade"), items.length ? h("span.prio-n", null, String(items.length)) : null);
-  box.append(head);
-  if (!open) return;
-  if (!items.length) { box.append(h("div.side-empty.prio-none", null, L("Nada requer atenção"))); return; }
-  for (const it of items) box.append(h("button.prio", { type: "button", onclick: it.go, title: it.sub },
-    h("span.prio-ico", { html: svg(it.ico) }), h("span.conv-text", null, h("span.conv-name", null, it.t), h("span.conv-prev", null, it.sub))));
 }
 
 /* ------------------------------------------------------------ Primeiros passos (pé da barra)
@@ -816,7 +701,7 @@ async function startFirstWin() {
 
 /** A palavra de estado da conversa na lista: rodando, esperando você, pronta (terminou e você não viu), erro. */
 function convState(c) {
-  const w = (cls, text, title) => h("span.conv-st." + cls, { title: title || text }, text);
+  const w = (kind, text, title) => ({ kind, text, title: title || text });
   if (S.waiting.has(c.id)) return w("wait", L("esperando você"), L("Esperando sua permissão"));
   if (running(c) || c.bg) return w("run", c.goal?.status === "active" ? L("meta {0}", c.goal.round + 1) : L("rodando"));
   if (c.goal?.status === "review" || c.goal?.status === "stuck") return w("wait", L("conferir"), c.goal.why || "");
@@ -827,262 +712,122 @@ function convState(c) {
 }
 
 function renderConvList() {
-  const box = $("#conv-list");
-  box.innerHTML = "";
-
-  const q = ($("#search").value || "").trim().toLowerCase();
-
-  if (S.tagFilter && !S.tags.some((t) => t.id === S.tagFilter))
-    S.tagFilter = null;
-
+  if (!navigation) return;
+  const q = navigation.query.trim().toLowerCase();
+  if (S.tagFilter && !S.tags.some((t) => t.id === S.tagFilter)) S.tagFilter = null;
   const tf = S.tagFilter;
+  const match = (c) => (!tf || c.tags?.includes(tf)) && (!q || c.title.toLowerCase().includes(q) ||
+    c.messages.some((m) => m.role === "user" && (m.content || "").toLowerCase().includes(q)));
+  const rows = [];
+  const addText = (key, label, classes = "side-empty", run) => rows.push({ key, label, classes, run });
+  const addSection = (id, label, extra, count) => {
+    const key = "sec:" + id;
+    const open = store.get(key, true);
+    rows.push({ kind: "section", key, label, open, extra, count, run: () => { store.set(key, !open); renderConvList(); } });
+    return open;
+  };
 
-  const match = (c) =>
-    (!tf || c.tags?.includes(tf)) &&
-    (!q ||
-      c.title.toLowerCase().includes(q) ||
-      c.messages.some(
-        (m) => m.role === "user" && (m.content || "").toLowerCase().includes(q)
-      ));
-
-  const curProj = projectOf(cur());
-
-  // etiquetas: no visual limpo, a faixa só aparece com um filtro ligado (o filtro continua no menu das etiquetas)
-  const tb = cleanUI() && !tf ? null : tagBar();
-  if (tb) box.append(tb);
-
-  // o que espera você (fora de busca e filtro) e os primeiros passos, no pé
-  if (!q && !tf) priorityBox(box);
+  if (S.tags.length && (!cleanUI() || tf)) {
+    rows.push({
+      kind: "tags", key: "tags", label: L("Gerenciar etiquetas"), icon: svg("gear"), run: manageTags,
+      tags: S.tags.map((tag) => ({
+        id: tag.id, name: tag.name, color: tag.color, active: tf === tag.id,
+        title: tf === tag.id ? L("Mostrar todas") : L('Só "{0}"', tag.name),
+        count: S.convs.filter((c) => c.tags?.includes(tag.id)).length,
+        run: () => { S.tagFilter = tf === tag.id ? null : tag.id; store.set("tagFilter", S.tagFilter); renderConvList(); },
+      })),
+    });
+  }
+  if (!q && !tf) {
+    const priorities = priorityItems();
+    const open = addSection("priority", L("Prioridade"), null, priorities.length);
+    if (open && !priorities.length) addText("no-priority", L("Nada requer atenção"), "side-empty prio-none");
+    if (open) priorities.forEach((item, i) => rows.push({
+      kind: "priority", key: "priority:" + i, name: item.t, sub: item.sub, icon: svg(item.ico), run: item.go,
+    }));
+  }
   drawGettingStarted();
 
-  // projetos
+  const pOpen = addSection("projects", L("Projetos"), { label: L("Novo projeto"), icon: svg("plus"), run: () => editProject(null) });
+  if (pOpen || q || tf) {
+    if (!S.projects.length && !q) addText("no-projects", L("Projetos agrupam conversas que trabalham na mesma pasta."));
+    const current = projectOf(cur());
+    const recent = cleanUI() && !q && !tf;
+    const latest = (p) => Math.max(0, ...S.convs.filter((c) => c.projectId === p.id).map((c) => c.updatedAt || 0));
+    const projects = [...S.projects].sort(recent
+      ? (a, b) => latest(b) - latest(a)
+      : (a, b) => a.name.localeCompare(b.name, LOCALE));
+    const limit = 6;
+    const limitProjects = recent && !S.allProj && projects.length > limit;
+    for (const [index, project] of projects.entries()) {
+      const all = S.convs.filter((c) => c.projectId === project.id);
+      if (limitProjects && index >= limit && project.id !== current?.id && !all.some(running)) continue;
+      const convs = all.filter(match).sort((a, b) => b.updatedAt - a.updatedAt);
+      if ((q || tf) && !convs.length && !(q && !tf && project.name.toLowerCase().includes(q))) continue;
+      const key = "project:" + project.id;
+      const open = project.open || q || tf;
+      const newTask = () => { newConv(project.id); setView("chat"); };
+      rows.push({
+        kind: "folder", key, classes: { active: current?.id === project.id }, title: project.dir, label: project.name,
+        icon: svg(open ? "folderOpen" : "folder"), busy: convs.some(running) ? L("Alguma conversa está respondendo") : "",
+        count: all.length, run: () => { project.open = !project.open; saveProjects(); renderConvList(); },
+        buttons: [
+          { id: "new", label: L("Nova conversa neste projeto"), icon: svg("plus"), run: newTask },
+          { id: "edit", label: L("Configurar projeto"), icon: svg("gear"), run: () => editProject(project) },
+        ],
+      });
+      if (!open) continue;
+      rows.push(...convs.map((c) => conversationItem(c, key, true)));
+      if (!convs.length && !q) addText(key + ":start", L("+ Começar uma conversa aqui"), "side-empty nested link", newTask);
+    }
+    if (recent && projects.length > limit) addText("more-projects",
+      S.allProj ? L("Mostrar só os recentes") : L("Ver todos os projetos ({0})", projects.length), "side-empty link proj-more",
+      () => { S.allProj = !S.allProj; renderConvList(); });
+  }
 
-  const [phead, popen] = secHead(
-    "projects",
-    L("Projetos"),
-    h("button.icon-btn.sm", {
-      title: L("Novo projeto"),
-      "aria-label": L("Novo projeto"),
-      html: svg("plus"),
-      onclick: () => editProject(null),
-    })
-  );
-
-  box.append(phead);
-
-  if (popen || q || tf) {
-    if (!S.projects.length && !q)
-      box.append(
-        h(
-          "div.side-empty",
-          null,
-          L("Projetos agrupam conversas que trabalham na mesma pasta.")
-        )
-      );
-
-    // visual limpo: os projetos mais recentes primeiro e só alguns, com "ver todos"
-    const lastOf = (p) => Math.max(0, ...S.convs.filter((c) => c.projectId === p.id).map((c) => c.updatedAt || 0));
-    let projList = cleanUI() && !q && !tf
-      ? [...S.projects].sort((a, b) => lastOf(b) - lastOf(a))
-      : [...S.projects].sort((a, b) => a.name.localeCompare(b.name, LOCALE));
-    const PROJ_N = 6;
-    const extra = cleanUI() && !q && !tf && !S.allProj ? Math.max(0, projList.length - PROJ_N) : 0;
-    if (extra) projList = projList.filter((p, i) => i < PROJ_N || p.id === curProj?.id || S.convs.some((c) => c.projectId === p.id && running(c)));
-    const moreBtn = extra ? h("button.side-empty.link.proj-more", { onclick: () => { S.allProj = true; renderConvList(); } }, L("Ver todos os projetos ({0})", S.projects.length)) : cleanUI() && S.allProj && S.projects.length > PROJ_N && !q && !tf ? h("button.side-empty.link.proj-more", { onclick: () => { S.allProj = false; renderConvList(); } }, L("Mostrar só os recentes")) : null;
-    for (const p of projList) {
-      const convs = S.convs
-        .filter((c) => c.projectId === p.id && match(c))
-        .sort((a, b) => b.updatedAt - a.updatedAt);
-
-      if (
-        (q || tf) &&
-        !convs.length &&
-        !(q && !tf && p.name.toLowerCase().includes(q))
-      )
-        continue;
-
-      const busy = convs.some((c) => running(c));
-
-      box.append(
-        h(
-          "div.proj" + (curProj?.id === p.id ? ".active" : ""),
-          {
-            onclick: () => {
-              p.open = !p.open;
-              saveProjects();
-              renderConvList();
-            },
-            title: p.dir,
-          },
-
-          h("span", {
-            html: svg(p.open || q || tf ? "folderOpen" : "folder"),
-            style: { display: "contents" },
-          }),
-
-          h("span.conv-name", null, p.name),
-
-          busy
-            ? h("span.run-dot", {
-                title: L("Alguma conversa está respondendo"),
-              })
-            : h(
-                "span.proj-count",
-                null,
-                S.convs.filter((c) => c.projectId === p.id).length || ""
-              ),
-
-          h("button.icon-btn", {
-            title: L("Nova conversa neste projeto"),
-            "aria-label": L("Nova conversa neste projeto"),
-            html: svg("plus"),
-            onclick: (e) => {
-              e.stopPropagation();
-              newConv(p.id);
-              setView("chat");
-            },
-          }),
-
-          h("button.icon-btn", {
-            title: L("Configurar projeto"),
-            "aria-label": L("Configurar projeto"),
-            html: svg("gear"),
-            onclick: (e) => {
-              e.stopPropagation();
-              editProject(p);
-            },
-          })
-        )
-      );
-
-      if (p.open || q || tf) {
-        for (const c of convs) box.append(convRow(c, true));
-
-        if (!convs.length && !q)
-          box.append(
-            h(
-              "button.side-empty.nested.link",
-              {
-                onclick: () => {
-                  newConv(p.id);
-                  setView("chat");
-                },
-              },
-              L("+ Começar uma conversa aqui")
-            )
-          );
+  const byTag = !!(store.get("groupByTag", false) && S.tags.length && !tf);
+  const tasksOpen = addSection("recent", L("Tarefas"), S.tags.length ? {
+    active: byTag, title: byTag ? L("Agrupar por data") : L("Agrupar por etiqueta (como pastas)"),
+    label: L("Agrupar por etiqueta"), icon: svg("tag"),
+    run: () => { store.set("groupByTag", !store.get("groupByTag", false)); renderConvList(); },
+  } : null);
+  if (tasksOpen || q) {
+    const today = new Date().setHours(0, 0, 0, 0);
+    const day = 864e5;
+    const groups = [
+      ["today", L("Hoje"), (t) => t >= today],
+      ["yesterday", L("Ontem"), (t) => t >= today - day && t < today],
+      ["week", L("Últimos 7 dias"), (t) => t >= today - 7 * day && t < today - day],
+      ["older", L("Mais antigas"), (t) => t < today - 7 * day],
+    ];
+    const sorted = S.convs.filter((c) => !projectOf(c) && match(c) && (!c.botId || q)).sort((a, b) => b.updatedAt - a.updatedAt);
+    let remainder = sorted;
+    if (byTag) {
+      for (const tag of [...S.tags].sort((a, b) => a.name.localeCompare(b.name, LOCALE))) {
+        const items = sorted.filter((c) => c.tags?.includes(tag.id));
+        if (!items.length) continue;
+        const key = "tagsec:" + tag.id;
+        const open = store.get(key, true) || !!q;
+        rows.push({
+          kind: "folder", key, classes: "tag-folder", label: tag.name, color: tag.color, count: items.length,
+          chevron: svg("chev", open ? "rot" : ""), run: () => { store.set(key, !open); renderConvList(); },
+        });
+        if (open) rows.push(...items.map((c) => conversationItem(c, key, true)));
       }
+      remainder = sorted.filter((c) => !tagsOf(c).length);
+      if (remainder.length) addText("untagged-heading", L("Sem etiqueta"), "conv-group");
     }
-    if (moreBtn) box.append(moreBtn);
-  }
-
-  // conversas sem projeto
-
-  const byTag = store.get("groupByTag", false) && S.tags.length && !tf;
-
-  const [rhead, ropen] = secHead(
-    "recent",
-    L("Tarefas"),
-    S.tags.length
-      ? h("button.icon-btn.sm" + (byTag ? ".on" : ""), {
-          title: byTag
-            ? L("Agrupar por data")
-            : L("Agrupar por etiqueta (como pastas)"),
-          "aria-label": L("Agrupar por etiqueta"),
-          html: svg("tag"),
-          onclick: () => {
-            store.set("groupByTag", !store.get("groupByTag", false));
-            renderConvList();
-          },
-        })
-      : null
-  );
-
-  box.append(rhead);
-
-  if (!ropen && !q) return;
-
-  const now = new Date();
-  const today = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate()
-  ).getTime();
-
-  const groups = [
-    [L("Hoje"), (t) => t >= today],
-    [L("Ontem"), (t) => t >= today - 864e5 && t < today],
-    [L("Últimos 7 dias"), (t) => t >= today - 7 * 864e5 && t < today - 864e5],
-    [L("Mais antigas"), (t) => t < today - 7 * 864e5],
-  ];
-
-  // a conversa de um robô é o canal dele: fica na aba Robôs (aparece aqui só numa busca)
-  let sorted = S.convs
-    .filter((c) => !projectOf(c) && match(c) && (!c.botId || q))
-    .sort((a, b) => b.updatedAt - a.updatedAt);
-
-  if (byTag) {
-    // etiquetas como pastas; uma conversa com duas etiquetas aparece nas duas
-
-    for (const t of [...S.tags].sort((a, b) =>
-      a.name.localeCompare(b.name, LOCALE)
-    )) {
-      const items = sorted.filter((c) => c.tags?.includes(t.id));
-
+    for (const [key, label, test] of byTag ? [["untagged", "", () => true]] : groups) {
+      const items = remainder.filter((c) => test(c.updatedAt));
       if (!items.length) continue;
-
-      const open = store.get("tagsec:" + t.id, true) || !!q;
-
-      box.append(
-        h(
-          "div.proj.tag-folder",
-          {
-            onclick: () => {
-              store.set("tagsec:" + t.id, !open);
-              renderConvList();
-            },
-          },
-
-          h("i.fm-dot", { style: { background: t.color } }),
-          h("span.conv-name", null, t.name),
-          h("span.proj-count", null, String(items.length)),
-
-          h("span", {
-            html: svg("chev", open ? "rot" : ""),
-            style: { display: "contents" },
-          })
-        )
-      );
-
-      if (open) for (const c of items) box.append(convRow(c, true));
+      if (label) addText(key + "-heading", label, "conv-group");
+      rows.push(...items.map((c) => conversationItem(c, "recent")));
     }
-
-    sorted = sorted.filter((c) => !tagsOf(c).length);
-
-    if (sorted.length) box.append(h("div.conv-group", null, L("Sem etiqueta")));
+    if (!remainder.length && !(byTag && S.convs.some((c) => !projectOf(c) && match(c)))) {
+      addText("no-conversations", q || tf ? L("Nada encontrado.") : L("Suas conversas aparecem aqui."));
+    }
   }
-
-  for (const [label, test] of byTag ? [["", () => true]] : groups) {
-    const items = sorted.filter((c) => test(c.updatedAt));
-
-    if (!items.length) continue;
-
-    if (label) box.append(h("div.conv-group", null, label));
-
-    for (const c of items) box.append(convRow(c, false));
-  }
-
-  if (
-    !sorted.length &&
-    !(byTag && S.convs.some((c) => !projectOf(c) && match(c)))
-  )
-    box.append(
-      h(
-        "div.side-empty",
-        null,
-        q || tf ? L("Nada encontrado.") : L("Suas conversas aparecem aqui.")
-      )
-    );
+  navigation.rows = rows;
 }
 
 /** Criar ou configurar um projeto. */
@@ -1590,40 +1335,6 @@ function fillPersonaPop() {
       )
     )
   );
-}
-
-function renameConv(c, row) {
-  const name = row.querySelector(".conv-name");
-
-  const inp = h("input", { value: c.title });
-
-  name.replaceWith(inp);
-  inp.focus();
-  inp.select();
-
-  let finished = false;
-
-  const done = () => {
-    if (finished) return;
-    finished = true;
-    c.title = inp.value.trim() || c.title;
-    c.titled = true;
-    saveConvs();
-    renderConvList();
-    renderChatTitle();
-  };
-
-  inp.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") done();
-    if (e.key === "Escape") {
-      finished = true;
-      renderConvList();
-    }
-  });
-
-  inp.addEventListener("blur", done);
-
-  inp.addEventListener("click", (e) => e.stopPropagation());
 }
 
 function renderChatTitle() {

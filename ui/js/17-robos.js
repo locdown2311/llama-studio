@@ -894,13 +894,9 @@ function botUnread(b) {
 }
 function botMarkSeen(conv) { if (conv?.botId) { conv.botSeen = Date.now(); drawBotBadge(); } }
 function drawBotBadge() {
-  const nav = document.querySelector('.nav-item[data-view="bots"]');
-  if (!nav) return;
+  if (!navigation) return;
   const n = S.bots.reduce((t, b) => t + botUnread(b), 0);
-  let dot = nav.querySelector('.nav-badge');
-  if (!n) { dot?.remove(); return; }
-  if (!dot) { dot = h('span.nav-badge'); nav.append(dot); }
-  dot.textContent = n > 9 ? '9+' : String(n);
+  navigation.badges.bots = n > 9 ? '9+' : n;
 }
 
 /* ---- rodar agora ---- */
