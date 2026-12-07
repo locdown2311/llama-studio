@@ -91,3 +91,6 @@
 @source './ModelArguments.vue';
 @source './SkillEditor.vue';
 @source './SkillToolCard.vue';
+@source './RobotEditor.vue';
+@source './RobotSchedule.vue';
+@source './RobotOptions.vue';
