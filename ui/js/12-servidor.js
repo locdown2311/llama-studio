@@ -412,10 +412,9 @@ function openOnboarding() {
   const title = L('Boas-vindas ao Llama Studio');
   modal({
     title, wide: true,
-    mountContent: (element, close) => window.StudioChat.mountOnboarding(element, {
-      state: localSetup, language: LANG, icons: { globe: svg('globe'), close: svg('x') },
+    editor: { type: 'onboarding', props: {
+      state: localSetup, language: LANG, icons: { globe: svg('globe') },
       labels: {
-        title, close: L('Fechar'),
         lead: L('O Studio pode instalar e verificar um modelo de texto para conversar no seu computador. Isso pode baixar alguns GB.'),
         details: L('Detalhes do erro'), manual: L('Configurar manualmente'),
         openServer: L('Abrir motores e modelos'), searchModels: L('Procurar outro modelo'),
@@ -424,16 +423,16 @@ function openOnboarding() {
         failure: L('Não foi possível preparar o chat. Verifique a conexão ou tente a configuração manual.'),
       },
       actions: {
-        close, setLanguage: (lang) => { if (lang !== LANG) setLang(lang); },
-        openServer: () => { close(); setView('server'); },
+        setLanguage: (lang) => { if (lang !== LANG) setLang(lang); },
+        openServer: (close) => { close(); setView('server'); },
         searchModels: () => openHf(),
-        prepare: () => {
+        prepare: (close) => {
           if (localSetup.busy) return;
           if (localSetup.ready) { close(); focusEditor(); return; }
           startLocalSetup();
         },
       },
-    }),
+    } },
     onClose: () => {
       onboardingOpen = false;
       store.set('onboarded', true);

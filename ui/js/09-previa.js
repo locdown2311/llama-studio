@@ -69,14 +69,14 @@ function prevDoc(src, lang) {
   return at >= 0 ? html.slice(0, at) + size + pick + html.slice(at) : html + size + pick;
 }
 
-function prevFrame(doc, inline) {
+function inlinePreviewFrame(doc) {
   const f = document.createElement('iframe');
   f.className = 'prev-frame';
   f.setAttribute('sandbox', PREV_SANDBOX);
   f.setAttribute('referrerpolicy', 'no-referrer');
   f.setAttribute('allow', 'fullscreen; clipboard-write; autoplay');
   f.title = L('Prévia');
-  if (inline) f.dataset.inline = '1';
+  f.dataset.inline = '1';
   f.srcdoc = doc;
   return f;
 }
@@ -171,9 +171,11 @@ addEventListener('message', (e) => {
 function prevFull(doc, title) {
   // diagrama ampliado: liga o zoom e o arrastar dentro dele
   if (doc.includes('class="mermaid"')) doc = doc.replace('<body>', '<body data-full="1">');
-  const m = modal({ title: title || L('Prévia'), wide: true, body: h('div.prev-full', null, prevFrame(doc, false)),
-    foot: [h('button.btn', { onclick: () => prevTab(doc, title) }, ic('external'), L('Abrir numa aba')), h('button.btn.primary', { onclick: () => m.close() }, L('Fechar'))] });
-  m.el?.classList?.add('prev-modal');
+  modal({ title: title || L('Prévia'), wide: true, editor: {
+    type: 'preview', class: 'prev-full', closeLabel: L('Fechar'),
+    content: { frame: { document: doc, sandbox: PREV_SANDBOX, title: title || L('Prévia') } },
+    openTab: { label: L('Abrir numa aba'), icon: svg('external'), run: () => prevTab(doc, title) },
+  } });
 }
 
 /** Numa aba nova: uma página mínima do studio que só contém o iframe isolado (a página nunca roda na origem do studio). */
@@ -311,12 +313,12 @@ function mountPreviews() {
     if (box.dataset.path) {
       box.append(h('div.prev-wait.muted.small', null, L('Montando a prévia...')));
       prevFromWorkspace(box.dataset.path, box.dataset.ws)
-        .then((doc) => { box.innerHTML = ''; box.append(prevFrame(doc, true)); })
+        .then((doc) => { box.innerHTML = ''; box.append(inlinePreviewFrame(doc)); })
         .catch((e) => { box.innerHTML = ''; box.append(h('div.prev-wait.small', null, e.message)); });
       continue;
     }
     const src = code?.querySelector('pre code')?.textContent || '';
-    box.append(prevFrame(prevDoc(src, box.dataset.lang), true));
+    box.append(inlinePreviewFrame(prevDoc(src, box.dataset.lang)));
   }
 }
 let prevQueued = false;

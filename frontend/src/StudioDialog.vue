@@ -1,5 +1,7 @@
 <script setup>
-import LegacyContent from './LegacyContent.vue';
+import OnboardingDialog from './OnboardingDialog.vue';
+import ChatHistoryDialog from './ChatHistoryDialog.vue';
+import BotTemplates from './BotTemplates.vue';
 import PersonaEditor from './PersonaEditor.vue';
 import CaptionEditor from './CaptionEditor.vue';
 import PostEditor from './PostEditor.vue';
@@ -29,6 +31,10 @@ import FolderMapDialog from './FolderMapDialog.vue';
 import SignatureEditor from './SignatureEditor.vue';
 import SignatureList from './SignatureList.vue';
 import ModelStatsDialog from './ModelStatsDialog.vue';
+import AttachmentDialog from './AttachmentDialog.vue';
+import ForkReviewDialog from './ForkReviewDialog.vue';
+import PreviewDialog from './PreviewDialog.vue';
+import ProcessOutputDialog from './ProcessOutputDialog.vue';
 
 defineProps({ model: { type: Object, required: true }, state: { type: Object, required: true } });
 const editors = {
@@ -40,35 +46,39 @@ const editors = {
   pluginCatalog: PluginCatalog, pluginPermissions: PluginPermissions,
   coordinationTask: CoordinationTaskDialog, coordinationChanges: CoordinationChanges,
   folderMap: FolderMapDialog, signatureEditor: SignatureEditor, signatureList: SignatureList, modelStats: ModelStatsDialog,
+  attachments: AttachmentDialog, forkReview: ForkReviewDialog, processOutput: ProcessOutputDialog,
 };
 </script>
 
 <template>
   <div class="modal-back" :class="{ closing: state.closing }" @mousedown.self="model.close">
-    <div class="modal" :class="{ wide: model.wide }" role="dialog" tabindex="-1" aria-modal="true" :aria-label="model.title">
-      <slot v-if="model.custom"></slot>
+    <div class="modal" :class="[model.className, { wide: model.wide }]" role="dialog" tabindex="-1" aria-modal="true" :aria-label="model.title">
+      <header class="modal-head">
+        <h3>{{ model.title }}</h3>
+        <button type="button" class="icon-btn" :aria-label="model.closeLabel" @click="model.close" v-html="model.closeIcon"></button>
+      </header>
+      <OnboardingDialog v-if="model.editor?.type === 'onboarding'" v-bind="model.editor.props" :close="model.close" />
+      <div v-else-if="model.editor?.type === 'history'" class="modal-body tw:min-h-0">
+        <ChatHistoryDialog v-bind="model.editor.props" />
+      </div>
+      <div v-else-if="model.editor?.type === 'botTemplates'" class="modal-body tw:min-h-0">
+        <BotTemplates :model="model.editor.gallery" @pick="model.close" />
+      </div>
+      <PreviewDialog v-else-if="model.editor?.type === 'preview'" :model="model.editor" :close="model.close" :closing="state.closing" />
+      <component v-else-if="model.editor" :is="editors[model.editor.type]" :model="model.editor" :close="model.close" />
       <template v-else>
-        <header class="modal-head">
-          <h3>{{ model.title }}</h3>
-          <button type="button" class="icon-btn" :aria-label="model.closeLabel" @click="model.close" v-html="model.closeIcon"></button>
-        </header>
-        <component v-if="model.editor" :is="editors[model.editor.type]" :model="model.editor" :close="model.close" />
-        <div v-else class="modal-body tw:min-h-0">
+        <div class="modal-body tw:min-h-0">
           <form v-if="model.prompt" :id="model.prompt.id + '-form'" class="field" @submit.prevent="model.prompt.submit(state.draft.trim())">
             <label :for="model.prompt.id">{{ model.prompt.label }}</label>
             <input :id="model.prompt.id" v-model="state.draft" class="input mono">
           </form>
           <p v-else-if="model.confirmation">{{ model.confirmation.text }}</p>
-          <slot v-else></slot>
         </div>
-        <footer v-if="!model.editor && (model.foot || model.confirmation || model.prompt)" class="modal-foot tw:shrink-0">
-          <template v-if="model.confirmation || model.prompt">
-            <button type="button" class="btn" @click="model.close">{{ model.cancelLabel }}</button>
-            <button v-if="model.prompt" type="submit" class="btn primary" :form="model.prompt.id + '-form'">{{ model.prompt.labelOK }}</button>
-            <button v-else type="button" class="btn" :class="model.confirmation.danger ? 'danger' : 'primary'"
-              @click="model.confirmation.accept">{{ model.confirmation.labelOK }}</button>
-          </template>
-          <LegacyContent v-else :nodes="model.foot" />
+        <footer v-if="model.confirmation || model.prompt" class="modal-foot tw:shrink-0">
+          <button type="button" class="btn" @click="model.close">{{ model.cancelLabel }}</button>
+          <button v-if="model.prompt" type="submit" class="btn primary" :form="model.prompt.id + '-form'">{{ model.prompt.labelOK }}</button>
+          <button v-else type="button" class="btn" :class="model.confirmation.danger ? 'danger' : 'primary'"
+            @click="model.confirmation.accept">{{ model.confirmation.labelOK }}</button>
         </footer>
       </template>
     </div>

@@ -185,29 +185,24 @@ function drawForkBar() {
 }
 
 async function forkReview(c) {
-  let r;
-  try { r = await api('/api/fork/diff', forkInfo(c)); } catch (e) { toast(e.message, 'err'); return; }
-  const files = r.files || [];
-  let m;
-  const body = files.length
-    ? h('div.fork-diff', null,
-        h('div.fork-files', null, files.map((f) => h('div.fork-file', null, h('code', null, f.path), h('span.add', null, f.add == null ? L('binário') : '+' + f.add), f.del ? h('span.del', null, '−' + f.del) : null))),
-        h('pre.fork-patch', null, r.patch))
-    : h('p.muted', null, L('Nada mudou na pasta do ramo desde que ele começou (ou desde a última vez que você levou as mudanças).'));
-  m = modal({
-    title: L('Mudanças do ramo'), wide: true, body,
-    foot: [
-      h('button.btn', { onclick: () => m.close() }, L('Fechar')),
-      files.length ? h('button.btn.primary', { onclick: async () => {
-        if (!(await confirmBox(L('Levar {0} arquivo(s) para a pasta original ({1})?', files.length, c.forkWs.orig), L('Levar'), false))) return;
-        try {
-          const a = await api('/api/fork/apply', forkInfo(c));
-          c.forkWs.base = a.base; saveConvs();
-          m.close(); toast(L('Mudanças levadas para a pasta original.'));
-        } catch (e) { toast(e.message, 'err'); }
-      } }, L('Levar para a original')) : null,
-    ],
-  });
+  let response;
+  try { response = await api('/api/fork/diff', forkInfo(c)); }
+  catch (error) { toast(error.message, 'err'); return; }
+  const files = (response.files || []).map((file) => ({
+    path: file.path, add: file.add == null ? L('binário') : '+' + file.add, del: file.del ? '−' + file.del : '',
+  }));
+  modal({ title: L('Mudanças do ramo'), wide: true, editor: {
+    type: 'forkReview', files, patch: response.patch,
+    empty: L('Nada mudou na pasta do ramo desde que ele começou (ou desde a última vez que você levou as mudanças).'),
+    closeLabel: L('Fechar'), applyLabel: L('Levar para a original'),
+    async apply() {
+      if (!(await confirmBox(L('Levar {0} arquivo(s) para a pasta original ({1})?', files.length, c.forkWs.orig), L('Levar'), false))) return false;
+      const applied = await api('/api/fork/apply', forkInfo(c));
+      c.forkWs.base = applied.base;
+      saveConvs(); toast(L('Mudanças levadas para a pasta original.'));
+      return true;
+    },
+  } });
 }
 
 /** Ao apagar a conversa do ramo, a pasta dele vai junto. */

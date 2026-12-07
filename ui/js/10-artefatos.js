@@ -29,9 +29,7 @@ async function openArtifact(id, v, { quiet } = {}) {
     S.art = { id, v: d.v, data: d };
     // celular na nuvem: o painel lateral não aparece; abre em tela cheia
     if (!quiet && document.documentElement.classList.contains('cloud') && innerWidth <= 640) {
-      const body = h('div.art-modal');
-      const dispose = window.StudioChat.mountArtifactContent(body, artifactContent(d));
-      modal({ title: d.meta.title, wide: true, body, onClose: dispose });
+      modal({ title: d.meta.title, wide: true, editor: { type: 'preview', class: 'art-modal', content: artifactContent(d) } });
       return;
     }
     if (!quiet) { if (MQ_WS.matches) S.wsDrawer = true; else { store.set('wsHidden', false); document.body.classList.add('ws-force'); S._wsForceId = S.curId; } applyLayout(); }

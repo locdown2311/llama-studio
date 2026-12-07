@@ -7,6 +7,7 @@ const props = defineProps({
   icons: { type: Object, required: true },
   actions: { type: Object, required: true },
   language: { type: String, required: true },
+  close: { type: Function, required: true },
 });
 
 const ready = computed(() => props.state.ready && !props.state.busy);
@@ -17,10 +18,6 @@ const languages = [['pt', 'Português'], ['en', 'English']];
 </script>
 
 <template>
-  <header class="modal-head">
-    <h3>{{ labels.title }}</h3>
-    <button type="button" class="icon-btn" :aria-label="labels.close" @click="actions.close" v-html="icons.close"></button>
-  </header>
   <div class="modal-body tw:min-h-0">
     <div id="onb" class="onb">
       <div class="onb-lang tw:flex tw:flex-wrap tw:items-center tw:justify-end tw:gap-1.5">
@@ -37,14 +34,14 @@ const languages = [['pt', 'Português'], ['en', 'English']];
       <details class="onb-manual">
         <summary>{{ labels.manual }}</summary>
         <div class="onb-models tw:mt-2 tw:flex tw:flex-wrap tw:items-center tw:gap-1.5">
-          <button type="button" class="btn" @click="actions.openServer">{{ labels.openServer }}</button>
+          <button type="button" class="btn" @click="actions.openServer(close)">{{ labels.openServer }}</button>
           <button type="button" class="btn" @click="actions.searchModels">{{ labels.searchModels }}</button>
         </div>
       </details>
     </div>
   </div>
   <footer class="modal-foot tw:shrink-0">
-    <button type="button" class="btn" @click="actions.close">{{ labels.later }}</button>
-    <button type="button" class="btn primary" :disabled="state.busy" @click="actions.prepare">{{ primary }}</button>
+    <button type="button" class="btn" @click="close">{{ labels.later }}</button>
+    <button type="button" class="btn primary" :disabled="state.busy" @click="actions.prepare(close)">{{ primary }}</button>
   </footer>
 </template>

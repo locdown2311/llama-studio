@@ -761,42 +761,50 @@ async function locateRef(r) {
   updateRefPill(r);
 }
 
-function refAction(r) {
-  if (r.status === 'loading') return;
-  let m;
-  const done = () => { m.close(); updateRefPill(r); };
-  const list = h('div.choose-list');
-  if (r.status === 'choose' || (r.options && r.options.length > 1)) {
-    for (const o of r.options || []) {
-      list.append(h('button', { onclick: () => { r.path = o.path; r.status = 'ok'; remember(r); done(); } }, o.path,
-        h('small', null, [o.exact ? L('mesmo tamanho e data') : L('mesmo nome'), o.size != null && !r.dir ? fmtSize(o.size) : null, o.mtime ? new Date(o.mtime).toLocaleString(LOCALE) : null].filter(Boolean).join(', '))));
-    }
-  }
-  const body = [
-    h('p', { style: { marginTop: 0, color: 'var(--text-2)' } },
-      r.status === 'missing' ? L('Não encontrei "{0}" nas pastas comuns nem no índice de pesquisa do Windows.', r.name)
-        : r.status === 'choose' ? L('Há mais de um "{0}" no computador. Qual deles?', r.name) : r.path),
-    list.childElementCount ? list : null,
-  ];
-  const foot = [
-    h('button.btn.danger', { style: { marginRight: 'auto' }, onclick: () => { refPillEls(r).forEach((el) => el.remove()); S.refs = S.refs.filter((x) => x !== r); m.close(); updatePickers(); } }, L('Remover da mensagem')),
-    h('button.btn', { onclick: async () => {
-      const p = await promptBox(L('Caminho do arquivo'), L('Cole o caminho completo de "{0}"', r.name), r.path || '', L('Usar'));
-      if (!p) return;
-      const st = await api('/api/stat', { path: p.replace(/^"|"$/g, ''), ws: S.ws.path });
-      if (!st.exists) { toast(L('Esse caminho não existe.'), 'err'); return; }
-      r.path = st.path; r.dir = st.dir; r.status = 'ok'; r.name = basename(st.path); remember(r); done();
-    } }, L('Informar caminho')),
-    r.file && r.status !== 'ok' ? h('button.btn.primary', { onclick: async () => {
-      try {
-        r.status = 'loading'; done();
-        const res = await api('/api/ws/upload?name=' + encodeURIComponent(r.name) + '&ws=' + encodeURIComponent(S.ws.path), r.file);
-        r.path = res.path; r.status = 'ok'; r.file = null; updateRefPill(r); refreshTree();
-        toast(L('Copiado para a pasta anexos do espaço de trabalho'));
-      } catch (e) { r.status = 'missing'; updateRefPill(r); toast(e.message, 'err'); }
-    } }, L('Copiar para o espaço de trabalho')) : null,
-  ];
-  m = modal({ title: r.name || L('Arquivo'), body, foot });
+function refAction(ref) {
+  if (ref.status === 'loading') return;
+  const options = ref.status === 'choose' || ref.options?.length > 1 ? ref.options || [] : [];
+  const attach = (path) => {
+    ref.path = path; ref.status = 'ok';
+    remember(ref); updateRefPill(ref);
+    return true;
+  };
+  modal({ title: ref.name || L('Arquivo'), editor: {
+    type: 'attachments',
+    description: ref.status === 'missing' ? L('Não encontrei "{0}" nas pastas comuns nem no índice de pesquisa do Windows.', ref.name)
+      : ref.status === 'choose' ? L('Há mais de um "{0}" no computador. Qual deles?', ref.name) : ref.path,
+    options: options.map((item) => ({
+      path: item.path,
+      detail: [item.exact ? L('mesmo tamanho e data') : L('mesmo nome'), item.size != null && !ref.dir ? fmtSize(item.size) : null,
+        item.mtime ? new Date(item.mtime).toLocaleString(LOCALE) : null].filter(Boolean).join(', '),
+      run: () => attach(item.path),
+    })),
+    actions: [
+      { label: L('Remover da mensagem'), class: 'danger tw:mr-auto', run() {
+        refPillEls(ref).forEach((element) => element.remove());
+        S.refs = S.refs.filter((entry) => entry !== ref);
+        updatePickers();
+        return true;
+      } },
+      { label: L('Informar caminho'), async run() {
+        const path = await promptBox(L('Caminho do arquivo'), L('Cole o caminho completo de "{0}"', ref.name), ref.path || '', L('Usar'));
+        if (!path) return false;
+        const stat = await api('/api/stat', { path: path.replace(/^"|"$/g, ''), ws: S.ws.path });
+        if (!stat.exists) throw new Error(L('Esse caminho não existe.'));
+        ref.dir = stat.dir; ref.name = basename(stat.path);
+        return attach(stat.path);
+      } },
+      ref.file && ref.status !== 'ok' && { label: L('Copiar para o espaço de trabalho'), class: 'primary', async run(close) {
+        ref.status = 'loading'; updateRefPill(ref); close();
+        try {
+          const uploaded = await api('/api/ws/upload?name=' + encodeURIComponent(ref.name) + '&ws=' + encodeURIComponent(S.ws.path), ref.file);
+          ref.path = uploaded.path; ref.status = 'ok'; ref.file = null; updateRefPill(ref); refreshTree();
+          toast(L('Copiado para a pasta anexos do espaço de trabalho'));
+        } catch (error) { ref.status = 'missing'; updateRefPill(ref); toast(error.message, 'err'); }
+        return false;
+      } },
+    ].filter(Boolean),
+  } });
 }
 
 function fileUriToPath(u) {

@@ -22,7 +22,6 @@
 @source "./GettingStarted.vue";
 @source "./OnboardingDialog.vue";
 @source "./StudioDialog.vue";
-@source "./LegacyContent.vue";
 @source "./ToastList.vue";
 @source "./ArtifactsPage.vue";
 @source "./PersonasPage.vue";
@@ -112,3 +111,7 @@
 @source './SignatureEditor.vue';
 @source './SignatureList.vue';
 @source './ModelStatsDialog.vue';
+@source './AttachmentDialog.vue';
+@source './ForkReviewDialog.vue';
+@source './PreviewDialog.vue';
+@source './ProcessOutputDialog.vue';

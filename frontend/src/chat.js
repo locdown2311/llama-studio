@@ -2,7 +2,6 @@ import { createApp, h, nextTick, reactive, render, shallowReactive, watch, watch
 import ChatHeader from './ChatHeader.vue';
 import ChatComposer from './ChatComposer.vue';
 import ChatHistoryRail from './ChatHistoryRail.vue';
-import ChatHistoryDialog from './ChatHistoryDialog.vue';
 import SideNavigation from './SideNavigation.vue';
 import WorkspacePanel from './WorkspacePanel.vue';
 import ChatHome from './ChatHome.vue';
@@ -10,11 +9,8 @@ import ComposerNotices from './ComposerNotices.vue';
 import MessageList from './messages/MessageList.vue';
 import ToEndButton from './messages/ToEndButton.vue';
 import InternalBrowser from './InternalBrowser.vue';
-import OnboardingDialog from './OnboardingDialog.vue';
 import StudioDialog from './StudioDialog.vue';
-import LegacyContent from './LegacyContent.vue';
 import ToastList from './ToastList.vue';
-import ArtifactContent from './ArtifactContent.vue';
 import ArtifactsPage from './ArtifactsPage.vue';
 import PersonasPage from './PersonasPage.vue';
 import CalendarPage from './CalendarPage.vue';
@@ -31,7 +27,6 @@ import CoordinationPage from './CoordinationPage.vue';
 import CoordinationBoard from './CoordinationBoard.vue';
 import ServerPage from './ServerPage.vue';
 import BotsPage from './BotsPage.vue';
-import BotTemplates from './BotTemplates.vue';
 import VideosPage from './VideosPage.vue';
 import './chat.css';
 
@@ -89,19 +84,10 @@ export function createOnboardingState() {
   return shallowReactive({ busy: false, ready: false, status: '', error: '' });
 }
 
-export function mountOnboarding(element, props) {
-  render(h(OnboardingDialog, props), element);
-  return () => render(null, element);
-}
-
 export function mountStudioDialog(element, model) {
   const state = shallowReactive({ closing: false, draft: model.prompt?.value ?? '' });
-  const content = model.mountContent ? document.createElement('div') : model.body;
-  if (model.mountContent) content.className = 'tw:contents';
-  const dispose = model.mountContent?.(content, model.close);
-  render(h(StudioDialog, { model: { ...model, custom: !!model.mountContent }, state },
-    content ? { default: () => h(LegacyContent, { nodes: content }) } : undefined), element);
-  return { state, unmount() { dispose?.(); render(null, element); } };
+  render(h(StudioDialog, { model, state }), element);
+  return { state, unmount() { render(null, element); } };
 }
 
 let toastId = 0;
@@ -119,11 +105,6 @@ export function showToast(element, item, duration) {
   notifications.push({ id, ...item });
   if (duration) setTimeout(dismiss, duration);
   return dismiss;
-}
-
-export function mountArtifactContent(element, content) {
-  render(h(ArtifactContent, { content }), element);
-  return () => render(null, element);
 }
 
 export function mountArtifactsPage(element, props) {
@@ -236,11 +217,6 @@ export function mountVideosPage(element, props) {
 
 export function createBotTemplateFilter() { return reactive({ value: '' }); }
 
-export function mountBotTemplates(element, model) {
-  render(h(BotTemplates, { model }), element);
-  return () => render(null, element);
-}
-
 export const afterChatUpdate = nextTick;
 
 /** Desenha a lista da conversa de forma síncrona (render() aplica as mudanças e roda os ganchos antes de voltar),
@@ -310,19 +286,16 @@ export function mountChatHistory(rail, { jumpTo, labels, onExpand, initialFilter
   }, { flush: 'post' });
   return {
     state,
-    mountDialog(element) {
-      render(h(ChatHistoryDialog, {
-        state, labels, jumpTo,
-        setExpanded(expanded) {
-          state.expanded = expanded;
-          if (expanded) onExpand();
-        },
-      }), element);
+    dialog: {
+      state, labels, jumpTo,
+      setExpanded(expanded) {
+        state.expanded = expanded;
+        if (expanded) onExpand();
+      },
     },
-    closeDialog(element) {
+    closeDialog() {
       state.expanded = false;
       state.activity = null;
-      render(null, element);
     },
   };
 }
