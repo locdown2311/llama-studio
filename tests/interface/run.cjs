@@ -786,7 +786,21 @@ async function run() {
     const planOpen = await planHead.getAttribute('aria-expanded');
     await planHead.click();
     await page.waitForFunction((was) => document.querySelector('#todos .td-head').getAttribute('aria-expanded') !== was, planOpen);
-    await page.locator('#forkbar .bg-text', { hasText: 'worktree' }).waitFor();
+    const forkNotice = page.locator('#forkbar');
+    await forkNotice.getByText('Pasta do ramo (git worktree)', { exact: true }).waitFor();
+    for (const width of [1366, 320]) {
+      await page.setViewportSize({ width, height: 740 });
+      const aligned = await forkNotice.evaluate((element) => {
+        const notice = element.getBoundingClientRect();
+        const composer = document.querySelector('#composer').getBoundingClientRect();
+        return Math.abs(notice.left - composer.left) < 1 && Math.abs(notice.right - composer.right) < 1;
+      });
+      assert(aligned, `Faixa do ramo alinhada com a caixa de mensagem a ${width} px`);
+    }
+    await forkNotice.getByRole('button', { name: 'Ver mudanças' }).tap();
+    const branchChanges = page.getByRole('dialog', { name: 'Mudanças do ramo' });
+    await branchChanges.getByRole('button', { name: 'Fechar', exact: true }).last().tap();
+    await branchChanges.waitFor({ state: 'hidden' });
     // o medidor de pedidos redesenha sozinho (e some sem modelo NIM): repõe o aviso até ele aparecer
     await page.waitForFunction(() => {
       if (!composerNotices.limit) composerNotices.limit = { level: 'warn', text: 'Limite perto' };
