@@ -788,9 +788,55 @@ async function run() {
     await replyActions.getByRole('button', { name: 'Copiar', exact: true }).tap();
     assert.match(await page.evaluate(() => window.testClipboard), /Último trecho transmitido\.$/);
     await page.evaluate(() => { delete window.testFirstParagraph; delete window.testCodePre; delete window.testCodePreview; });
-    assert.deepEqual(errors, []);
     console.log('Balões Vue com streaming fragmentado, leitura acima e retorno ao fim no celular: ok.');
     console.log('Blocos Vue, cópia, prévia isolada e ações da mensagem no celular: ok.');
+
+    await page.evaluate(() => {
+      const c = newConv();
+      const call = (id, name, path) => ({ id, type: 'function', function: { name, arguments: JSON.stringify({ path }) } });
+      c.messages.push(
+        { role: 'user', content: 'Confira o relatório.', ts: Date.now() },
+        { role: 'assistant', content: '', tool_calls: [call('tool-clock', 'read_file', 'relatorio.md'), call('tool-error', 'write_file', 'notas.md')] },
+        { role: 'tool', tool_call_id: 'tool-clock', name: 'read_file', status: 'running', _t0: Date.now() - 2500, content: '' },
+        { role: 'tool', tool_call_id: 'tool-error', name: 'write_file', status: 'error', isError: true, content: 'Falha de escrita simulada' },
+      );
+      renderChat();
+    });
+    const groupIndicator = page.locator('.grp-head [data-message-view="tool-group"]');
+    assert.match(await groupIndicator.textContent(), /2 passos/);
+    await groupIndicator.locator('..').tap();
+    const clock = page.locator('[data-id="tool-clock"] .tool-state');
+    const initialTime = await clock.textContent();
+    assert.match(initialTime, /executando · /);
+    await page.waitForFunction((before) => {
+      const el = $('[data-id="tool-clock"] .tool-state');
+      return !!el && el.textContent !== before;
+    }, initialTime);
+
+    await page.getByRole('button', { name: 'Histórico da conversa', exact: true }).tap();
+    await dialog.getByText('Etapas e alterações', { exact: true }).tap();
+    const toolsFilter = dialog.getByRole('button', { name: 'Ferramentas', exact: true });
+    await toolsFilter.tap();
+    const historyRun = dialog.locator('.act-row.k-tool[title="read_file"]');
+    await historyRun.evaluate((el) => { window.testHistoryToolRow = el; });
+    assert(await historyRun.evaluate((el) => el.classList.contains('s-running')));
+    await toolsFilter.focus();
+    await page.evaluate(() => {
+      const tool = cur().messages.find((m) => m.tool_call_id === 'tool-clock');
+      tool.status = 'ok';
+      tool.ms = 4100;
+      renderMessages(true);
+    });
+    await dialog.locator('.act-row.k-tool.s-ok[title="read_file"]').waitFor();
+    assert(await historyRun.evaluate((el) => el === window.testHistoryToolRow));
+    assert.equal(await toolsFilter.getAttribute('aria-pressed'), 'true');
+    assert(await toolsFilter.evaluate((el) => el === document.activeElement));
+    await dialog.getByRole('button', { name: /Erros/ }).tap();
+    await dialog.getByText('Falha de escrita simulada', { exact: true }).waitFor();
+    assert.equal(await historyRun.count(), 0);
+    await page.evaluate(() => { delete window.testHistoryToolRow; });
+    assert.deepEqual(errors, []);
+    console.log('Relógio reativo, mudança de status e filtros do histórico sem recriar a linha: ok.');
   } finally { await browser.close(); }
 }
 
