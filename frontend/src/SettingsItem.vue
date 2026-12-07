@@ -8,6 +8,7 @@ import SettingsUpdates from './SettingsUpdates.vue';
 import SettingsWorkflows from './SettingsWorkflows.vue';
 import SettingsCloud from './SettingsCloud.vue';
 import SettingsSandbox from './SettingsSandbox.vue';
+import SettingsApi from './SettingsApi.vue';
 
 const props = defineProps({ item: { type: [Object, String, Number], required: true }, controlId: String });
 const id = useId();
@@ -79,5 +80,6 @@ function choose(value) {
   <SettingsWorkflows v-else-if="item.kind === 'workflows'" :model="item.model" />
   <SettingsCloud v-else-if="item.kind === 'cloud'" :model="item.model" />
   <SettingsSandbox v-else-if="item.kind === 'sandbox'" :model="item.model" />
+  <SettingsApi v-else-if="item.kind === 'apis'" :model="item.model" />
   <LegacyContent v-else :nodes="item" />
 </template>

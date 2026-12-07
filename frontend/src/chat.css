@@ -73,3 +73,8 @@
 @source './WorkflowEditor.vue';
 @source './SettingsCloud.vue';
 @source './SettingsSandbox.vue';
+@source './SettingsApi.vue';
+@source './ApiProvider.vue';
+@source './ApiProviderField.vue';
+@source './ApiKeys.vue';
+@source './ApiRoles.vue';

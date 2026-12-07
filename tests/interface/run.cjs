@@ -32,6 +32,7 @@ function testBackend() {
     videoMedia: [],
     captionEdits: [],
     backupSettings: { folder: '', everyHours: 0, keep: 10 },
+    remoteApis: [],
     cloud: { linked: false, url: 'https://nuvem.teste', email: '' },
     sandbox: { windows: true, wsl: true, wslVersion: '2.0', ready: true, basePath: 'C:/teste/base', baseSize: 80, distro: 'alpine', distros_available: [{ id: 'alpine', name: 'Alpine' }, { id: 'debian', name: 'Debian', pm: 'apt' }] },
     workspaceDirectories: null,
@@ -40,7 +41,20 @@ function testBackend() {
     browserState: { url: '', has_page: false, takeover: false },
     response(path, query, request) {
       switch (path) {
-        case '/api/state': return { workspace: 'C:/teste', conversationWorkspaces: 'C:/teste/cadernos', version: 'teste', lang: 'pt', apis: [] };
+        case '/api/state': return { workspace: 'C:/teste', conversationWorkspaces: 'C:/teste/cadernos', version: 'teste', lang: 'pt', apis: this.remoteApis };
+        case '/api/config': {
+          if (request.apiProvider) {
+            const patch = { ...request.apiProvider };
+            const entry = this.remoteApis.find((value) => value.id === patch.id) || { id: patch.id };
+            if (!this.remoteApis.includes(entry)) this.remoteApis.push(entry);
+            if (patch.key) { entry.hasKey = true; delete patch.key; }
+            Object.assign(entry, patch);
+            entry.ready = !!(entry.base && entry.model && entry.hasKey);
+          }
+          if (request.apiProviderDelete) this.remoteApis = this.remoteApis.filter((value) => value.id !== request.apiProviderDelete);
+          return {};
+        }
+        case '/api/remote/models': return { models: ['modelo-vue', 'reserva-vue'] };
         case '/api/llama': return { state: ready ? 'ready' : 'stopped', config: this.serverConfig, url: 'http://127.0.0.1:1235' };
         case '/api/llama/config':
           this.serverConfig = { ...this.serverConfig, ...request.config };
@@ -183,7 +197,7 @@ async function run() {
         const hasJson = pathname.startsWith('/api/publicar/') || [
           '/api/ws/git/action', '/api/ws/import-file', '/api/skills/save', '/api/mcp/hide', '/api/artifacts/rename', '/api/llama/config',
           '/api/videos/captions-save',
-          '/api/backup/settings', '/api/sandbox/settings',
+          '/api/backup/settings', '/api/sandbox/settings', '/api/config',
         ].includes(pathname);
         const response = backend.response(pathname, searchParams, hasJson ? route.request().postDataJSON() : undefined);
         if (/\/(llama|engines|models|hf)/.test(pathname)) setupTrace.push([pathname, response]);
@@ -1582,6 +1596,34 @@ async function run() {
     await sandbox.getByLabel('Distribuição', { exact: true }).selectOption('debian');
     await sandbox.getByText(/maior \(algumas centenas de MB\)/).waitFor();
     assert.equal(backend.sandbox.distro, 'debian');
+    await page.evaluate(() => showSetPage('api'));
+    const apiSettings = page.locator('#set-api');
+    await apiSettings.getByLabel(/^(Provedor|Outra API)$/).selectOption('custom').catch(async (cause) => {
+      throw new Error(`Seletor de API indisponível: ${JSON.stringify({ text: await apiSettings.textContent(), errors })}`, { cause });
+    });
+    const providerName = apiSettings.getByLabel('Nome', { exact: true });
+    await providerName.fill('Provedor Vue');
+    await providerName.press('Tab');
+    const apiAddress = apiSettings.getByLabel('Endereço', { exact: true });
+    await apiAddress.fill('https://provedor.teste/v1');
+    await apiAddress.press('Tab');
+    const apiModel = apiSettings.getByLabel('Modelo', { exact: true });
+    await apiModel.fill('modelo-vue');
+    await apiModel.press('Tab');
+    const apiKey = apiSettings.getByLabel('Chave', { exact: true });
+    await apiKey.fill('chave-ficticia');
+    await apiKey.press('Tab');
+    await apiSettings.locator('button:enabled').filter({ hasText: /^Testar$/ }).waitFor();
+    assert.equal(await apiKey.inputValue(), '');
+    await apiSettings.getByRole('button', { name: 'Listar modelos', exact: true }).tap();
+    await apiSettings.locator('datalist option[value="reserva-vue"]').waitFor({ state: 'attached' });
+    assert(await apiModel.evaluate((input) => input === document.activeElement));
+    await apiSettings.getByLabel('Adicionar uma API à equipe...', { exact: true }).selectOption('p1');
+    await apiSettings.locator('.team-row').getByText('Provedor Vue', { exact: true }).waitFor();
+    await apiSettings.getByLabel('Exploradores ao mesmo tempo nesta API', { exact: true }).fill('3');
+    await apiSettings.getByLabel('Exploradores ao mesmo tempo nesta API', { exact: true }).press('Tab');
+    assert.equal(await page.evaluate(() => explorerConc('p1')), 3);
+    assert(await apiSettings.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
 
     await page.evaluate(() => setView('publicar'));
     const publish = page.locator('#view-publicar .page[data-v-app]');
