@@ -1,6 +1,6 @@
 <script setup>
 import { reactive } from 'vue';
-import { useLegacyPatch } from '../../messages/legacy.js';
+import RunOnChip from './RunOnChip.vue';
 
 // Subagentes de uma pesquisa em paralelo (ou da coordenação): uma linha por agente, que abre os passos dele.
 // Abrir é estado do componente (guardado no próprio agente), sem redesenhar a conversa.
@@ -11,7 +11,6 @@ function toggle(a) {
   if (open.has(a.key)) open.delete(a.key); else open.add(a.key);
   a.toggle(open.has(a.key));
 }
-const vLegacy = useLegacyPatch();
 </script>
 
 <template>
@@ -25,7 +24,7 @@ const vLegacy = useLegacyPatch();
         <span class="ss-name" :title="a.task">{{ a.task }}</span>
         <span class="ss-sub">{{ a.sub }}</span>
         <span v-if="a.stepText" class="ss-steps">{{ a.stepText }}</span>
-        <span v-if="a.runOn" v-legacy="a.runOn" class="tw:contents"></span>
+        <RunOnChip v-if="a.runOn" :chip="a.runOn" :icons="icons" />
       </div>
       <div v-if="a.steps.length && open.has(a.key)" class="substeps-nested">
         <div v-for="(st, i) in a.steps" :key="i" class="substep" :class="'s-' + st.status">

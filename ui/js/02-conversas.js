@@ -2451,39 +2451,18 @@ function sendRing() {
 
 /** Onde o subagente rodou: numa API externa (qual, modelo e tokens) ou no modelo local. */
 
-function runOnChip(res) {
+/** Onde o subagente rodou (local ou API), para o RunOnChip (Vue). */
+function runOnData(res) {
   const r = res.runOn;
-
-  if (r.local)
-    return h(
-      "span.tag.run-on",
-      {
-        title: r.fell
-          ? L(
-              "A API falhou ({0}) e o subagente continuou no modelo local.",
-              res.apiErr || ""
-            )
-          : L("Rodou no modelo local, num slot separado da conversa."),
-      },
-      ic("cpu"),
-      r.fell ? L("local (API falhou)") : L("local")
-    );
-
-  return h(
-    "span.tag.run-on.api",
-    {
-      title: L(
-        "Rodou pela API {0} ({1}){2}",
-        r.api,
-        r.model,
-        res.apiTokens
-          ? L(", {0} tokens", res.apiTokens.toLocaleString(LOCALE))
-          : ""
-      ) + (r.moved ? " " + L("Assumiu a tarefa depois que {0} falhou ({1}).", r.moved, res.apiErr || "") : ""),
-    },
-    ic("globe"),
-    `${r.api}${res.apiTokens ? " · " + fmtK(res.apiTokens) : ""}`
-  );
+  if (r.local) return {
+    api: false, text: r.fell ? L("local (API falhou)") : L("local"),
+    title: r.fell ? L("A API falhou ({0}) e o subagente continuou no modelo local.", res.apiErr || "") : L("Rodou no modelo local, num slot separado da conversa."),
+  };
+  return {
+    api: true, text: `${r.api}${res.apiTokens ? " · " + fmtK(res.apiTokens) : ""}`,
+    title: L("Rodou pela API {0} ({1}){2}", r.api, r.model, res.apiTokens ? L(", {0} tokens", res.apiTokens.toLocaleString(LOCALE)) : "")
+      + (r.moved ? " " + L("Assumiu a tarefa depois que {0} falhou ({1}).", r.moved, res.apiErr || "") : ""),
+  };
 }
 
 function userBubblePart(p) {
@@ -3118,7 +3097,7 @@ function toolItem(tc, res, live) {
     icon: svg(toolIcon(name, source)), name: displayName, server,
     subTitle: cleanUI() ? toolSummary(name, args) : "",
     sub: name === "ask_user" && res?.askA ? askSummary(res.askA, res) : cleanUI() ? cleanSummary(name, toolSummary(name, args)) : toolSummary(name, args),
-    runOn: res?.runOn ? runOnChip(res) : null,
+    runOn: res?.runOn ? runOnData(res) : null,
     audit: res?.audit?.approve && status !== "approval"
       ? L("Aprovado pelo auditor: ") + res.audit.reason + (res.audit.via ? L(" (via API: {0})", res.audit.via) : "") : "",
     status: { status, label, icon: icon ? svg(icon, icon === 'loader' ? 'spin' : '') : '', startedAt: res?._t0, formatTime: fmtMs },
@@ -3128,7 +3107,7 @@ function toolItem(tc, res, live) {
   // corpo do cartão (ToolBody): cada parte é um objeto com uma chave só (node, sec, note, audit, approval)
   const body = [];
   const sec = (x) => body.push({ sec: x });
-  if (name === "ask_user") { const v = askView(tc, res); if (v) body.push({ key: "ask", node: v }); }
+  if (name === "ask_user") { const v = askData(tc, res); if (v) body.push({ key: "ask", ask: v }); }
 
   if (name === "run_command" && args) {
     sec({ label: args.cwd ? L("Comando (em {0})", args.cwd) : L("Comando"), code: codeHTML(String(args.command || ""), "powershell", { title: L("PowerShell") }) });
@@ -3199,7 +3178,7 @@ function toolItem(tc, res, live) {
           key: i + ":" + s.task, status: s.status, icon: stepIcon(s.status), task: s.task,
           sub: s.status === "queued" ? L("na fila") : s._sub?.[s._sub.length - 1]?.summary || "",
           stepText: s.status === "running" && s.steps ? L("passo {0}", s.steps) : "",
-          runOn: s.runOn ? runOnChip(s) : null,
+          runOn: s.runOn ? runOnData(s) : null,
           steps: stepList(stepsArr), open: !!s._open, toggle: (on) => { s._open = on; },
         };
       }),
@@ -3306,7 +3285,7 @@ function toolItem(tc, res, live) {
   // página HTML/SVG que o agente escreveu: a prévia aparece logo abaixo (só na última vez que mexeu no arquivo)
   const pvPath = prevToolPath(name, args, res);
   return {
-    id: key, status, cls, open, head, body, web: webCards(name, res) || null,
+    id: key, status, cls, open, head, body, web: webData(name, res),
     preview: pvPath && prevIsLastTouch(cur(), tc.id, pvPath) ? prevToolCard(tc, pvPath, cur()) : null,
     // artefato criado ou atualizado: um cartão que abre no painel
     artifact: name === "artifact" && res?.data?.artifact ? artCard(res.data.artifact) : null,
@@ -3315,18 +3294,15 @@ function toolItem(tc, res, live) {
 }
 
 /** Cartões de link do web_search (e a página lida pelo web_fetch). */
-function webCards(name, res) {
+/** Links da pesquisa (ou a página lida) para o WebCards (Vue). */
+function webData(name, res) {
   const d = res?.data;
   if (!d || res.isError) return null;
   const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return u; } };
-  const fav = (u) => h("img.web-fav", { src: `https://icons.duckduckgo.com/ip3/${host(u)}.ico`, alt: "", loading: "lazy", onerror: (e) => e.target.remove() });
-  if (name === "web_fetch" && d.url) {
-    return h("div.web-cards.one", null, h("a.web-card", { href: d.url, target: "_blank", rel: "noopener", title: d.url }, fav(d.url),
-      h("span.web-t", null, d.title || host(d.url)), h("span.web-h", null, host(d.url))));
-  }
+  const link = (url, title, text) => ({ url, title, text: text || host(url), host: host(url), fav: `https://icons.duckduckgo.com/ip3/${host(url)}.ico` });
+  if (name === "web_fetch" && d.url) return { one: true, links: [link(d.url, d.url, d.title)] };
   if (name !== "web_search" || !d.results?.length) return null;
-  return h("div.web-cards", null, d.results.map((r, i) => h("a.web-card", { href: r.url, target: "_blank", rel: "noopener", title: r.snippet || r.url },
-    h("span.web-n", null, String(i + 1)), fav(r.url), h("span.web-t", null, r.title || host(r.url)), h("span.web-h", null, host(r.url)))));
+  return { one: false, links: d.results.map((r) => link(r.url, r.snippet || r.url, r.title)) };
 }
 
 /* ------------------------------------------------------------ ramificar (fork) */

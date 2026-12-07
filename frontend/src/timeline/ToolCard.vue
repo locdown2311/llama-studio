@@ -2,6 +2,8 @@
 import { ref, watch } from 'vue';
 import ToolStatus from '../ToolStatus.vue';
 import ToolBody from './tool/ToolBody.vue';
+import WebCards from './tool/WebCards.vue';
+import RunOnChip from './tool/RunOnChip.vue';
 import { useLegacyPatch } from '../messages/legacy.js';
 
 // Cartão de uma chamada de ferramenta. A moldura e o cabeçalho (ícone, nome, servidor, resumo dos argumentos,
@@ -26,12 +28,12 @@ const vLegacy = useLegacyPatch();
         <span class="tool-name">{{ tool.head.name }}</span>
         <span v-if="tool.head.server" class="tool-server">{{ tool.head.server }}</span>
         <span class="tool-sub" :title="tool.head.subTitle || null">{{ tool.head.sub }}</span>
-        <span v-if="tool.head.runOn" v-legacy="tool.head.runOn" class="tw:contents"></span>
+        <RunOnChip v-if="tool.head.runOn" :chip="tool.head.runOn" :icons="icons" />
         <span v-if="tool.head.audit" class="audit-chip" :title="tool.head.audit" v-html="icons.shield"></span>
         <span class="tw:contents" data-message-view="tool-status"><ToolStatus :model="tool.head.status" /></span>
         <span class="tw:contents" v-html="tool.head.chev"></span>
       </button>
-      <div v-if="tool.web" v-legacy="tool.web" class="tw:contents"></div>
+      <WebCards v-if="tool.web" :web="tool.web" />
       <ToolBody :body="tool.body" :icons="icons" />
     </div>
     <div v-if="tool.preview" v-legacy="tool.preview" class="tw:contents"></div>

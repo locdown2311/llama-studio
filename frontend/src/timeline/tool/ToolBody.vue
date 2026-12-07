@@ -1,20 +1,19 @@
 <script setup>
 import ToolSection from './ToolSection.vue';
+import AskQuestions from './AskQuestions.vue';
 import { useBusyAction } from '../../messages/useBusyAction.js';
-import { useLegacyPatch } from '../../messages/legacy.js';
 
 // Corpo do cartão de ferramenta: as seções (argumentos, resultado, subagentes...), o ponto de restauração,
 // o parecer do auditor e os pedidos de permissão (do modelo e dos subagentes). A pergunta ao usuário (ask_user)
 // ainda vem do código antigo.
 defineProps({ body: { type: Array, required: true }, icons: { type: Object, required: true } });
 const { busy, act } = useBusyAction();
-const vLegacy = useLegacyPatch();
 </script>
 
 <template>
   <div class="tool-body">
     <template v-for="(b, i) in body" :key="b.key || i">
-      <div v-if="b.node" v-legacy="b.node" class="tw:contents"></div>
+      <AskQuestions v-if="b.ask" :ask="b.ask" :icons="icons" />
       <ToolSection v-else-if="b.sec" :sec="b.sec" :icons="icons" />
       <div v-else-if="b.note" class="cp-row">
         <span class="tw:contents" v-html="icons[b.note.icon]"></span><span>{{ b.note.text }}</span>
