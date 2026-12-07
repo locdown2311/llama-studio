@@ -1876,28 +1876,28 @@ function messageViewsIn(node) {
 }
 
 function mountMessageView(host, view) {
-  window.StudioChat.renderMessageView(host, view);
+  window.StudioChat.updateMessageView(host, view);
+  host._messageView = view;
   host._messageViewMounted = true;
 }
 
 function disposeMessageViews(node) {
   for (const host of messageViewsIn(node).reverse()) {
     if (host._messageViewMounted) {
-      window.StudioChat.renderMessageView(host, null);
+      window.StudioChat.updateMessageView(host, null);
       host._messageViewMounted = false;
     }
   }
 }
 
 function unfreeze(node) {
-  if (node._frz) return node._frz;
+  if (node._frz) return unfreeze(node._frz);
   if (node.nodeType === 1 && FREEZE_OK) {
     for (const el of node.querySelectorAll(".tl-item")) if (el._frz) el.replaceWith(el._frz);
   }
   for (const host of messageViewsIn(node)) {
     if (!host._messageViewMounted && host._messageView) {
       mountMessageView(host, host._messageView);
-      delete host._messageView;
     }
   }
   return node;
@@ -1909,7 +1909,7 @@ function unfreeze(node) {
  *  e recarregava as prévias). */
 function morph(a, b) {
   if (b._frz) {
-    if (a !== b._frz) { disposeMessageViews(a); a.replaceWith(b._frz); }
+    if (a !== b._frz) { disposeMessageViews(a); a.replaceWith(unfreeze(b)); }
     return b._frz;
   }
   if (
@@ -2582,6 +2582,13 @@ function renderMessages(onlyLast) {
   watchSizes();
   coordTick();
   markVisibleHistory();
+
+  window.StudioChat.afterChatUpdate(() => {
+    if (cur() !== conv) return;
+    if (pinned()) toBottom();
+    else { restoreAnchor(scrollAnchor); scrollAnchor = captureAnchor(); drawToEnd(); }
+    markVisibleHistory();
+  });
 
   drawActivitySoon();
 }
@@ -3764,29 +3771,16 @@ function renderTool(tc, res, live) {
     }
   }
 
-  const stateEl = {
-    pending: [h("span", { html: svg("loader", "spin") }), L("preparando")],
-
-    approval: [h("span", { html: svg("alert") }), L("aguardando você")],
-
-    audit: [h("span", { html: svg("loader", "spin") }), L("auditando")],
-
-    running: [h("span", { html: svg("loader", "spin") }), res?._t0 && Date.now() - res._t0 > 1500 ? L("executando") + " · " + fmtMs(Date.now() - res._t0) : L("executando")],
-
-    ok: [
-      h("span", { html: svg("check") }),
-      meta.ms != null ? fmtMs(meta.ms) : "ok",
-    ],
-
-    error: [
-      h("span", { html: svg("alert") }),
-      res ? L("erro") : L("interrompida"),
-    ],
-
-    denied: [h("span", { html: svg("ban") }), L("negada")],
-
-    question: [h("span", { html: svg("chat") }), L("esperando sua resposta")],
-  }[status];
+  const [icon, label] = {
+    pending: ["loader", L("preparando")],
+    approval: ["alert", L("aguardando você")],
+    audit: ["loader", L("auditando")],
+    running: ["loader", L("executando")],
+    ok: ["check", meta.ms != null ? fmtMs(meta.ms) : "ok"],
+    error: ["alert", res ? L("erro") : L("interrompida")],
+    denied: ["ban", L("negada")],
+    question: ["chat", L("esperando sua resposta")],
+  }[status] || [];
   if (name === "ask_user") displayName = L("Pergunta");
   else if (cleanUI() && source !== "mcp") displayName = toolVerb(name) || displayName;
 
@@ -3823,7 +3817,10 @@ function renderTool(tc, res, live) {
         })
       : null,
 
-    h("span.tool-state", null, stateEl),
+    messageView('tool-status', { model: {
+      status, label, icon: icon ? svg(icon, icon === 'loader' ? 'spin' : '') : '',
+      startedAt: res?._t0, formatTime: fmtMs,
+    } }),
 
     h("span", { html: svg("chev", "chev"), style: { display: "contents" } })
   );
@@ -4655,24 +4652,23 @@ function groupSteps(items, b, live) {
       { dataset: { k: 'g:' + k0 } },
       h('button.grp-head', {
         type: 'button',
+        'aria-expanded': String(open),
         onclick: (e) => {
           const el = e.currentTarget.parentElement;
           const willOpen = !el.classList.contains('open');
           el.classList.toggle('open', willOpen);
+          e.currentTarget.setAttribute('aria-expanded', String(willOpen));
           if (willOpen) { S.openTools.add(key); S.closedThink.delete(key); followBottom = false; } else { S.openTools.delete(key); S.closedThink.add(key); }
         },
       },
         h('span.grp-chev', { html: svg('chev') }),
-        // 3.0: "Trabalhando · 2/4" enquanto roda (com a lista de progresso), "Concluído · 5 passos" depois
-        h('b', null, nowRun ? L('Trabalhando') : L('Concluído')),
-        h('span.grp-n', null, (() => {
-          const td = nowRun ? (cur()?.todos || []) : [];
-          if (td.length) return ' · ' + td.filter((t) => t.status === 'done').length + '/' + td.length;
-          return ' · ' + (n === 1 ? L('1 passo') : L('{0} passos', n || run.length));
-        })()),
-        h('span.grp-sum', null, stepSummary(c)),
-        h('span.spacer'),
-        nowRun ? h('span.grp-live', { html: svg('loader', 'spin') }) : c.ms > 1500 ? h('span.grp-ms', null, fmtMs(c.ms)) : null),
+        messageView('tool-group', { model: {
+          label: nowRun ? L('Trabalhando') : L('Concluído'),
+          todos: nowRun ? (cur()?.todos || []).map((t) => t.status) : [],
+          steps: n === 1 ? L('1 passo') : L('{0} passos', n || run.length),
+          summary: stepSummary(c), spinner: nowRun ? svg('loader', 'spin') : '',
+          duration: c.ms > 1500 ? fmtMs(c.ms) : '',
+        } })),
       body);
     out.push(g);
     run = [];
@@ -4690,7 +4686,7 @@ function groupSteps(items, b, live) {
 setInterval(() => {
   if (document.hidden || S.view !== 'chat') return;
   const c = cur();
-  if (c && running(c) && document.querySelector('#messages .tool.s-running, #messages .tl-item.now')) scheduleRender();
+  if (c && running(c) && document.querySelector('#messages .tl-item.now')) scheduleRender();
 }, 1000);
 
 /** Pasta encurtada para botões: "…\\projetos\\site". */

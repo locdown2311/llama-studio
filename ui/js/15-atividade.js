@@ -177,9 +177,8 @@ function plainOf(m) {
 }
 
 let historyDialog;
-let historyTurns = [];
+let chatHistory;
 let historySignature = '';
-let historyActive;
 
 function historyOffset(el, box) {
   return el.getBoundingClientRect().top - box.getBoundingClientRect().top;
@@ -188,44 +187,42 @@ function historyOffset(el, box) {
 function markVisibleHistory() {
   const rail = $('#chat-history-rail');
   const box = $('#messages');
-  if (!rail.offsetWidth || box.hidden) return;
+  if (!chatHistory || !rail.offsetWidth || box.hidden) return;
   const visibleTurns = box.querySelectorAll(':scope > .msg-user[data-start]');
   const bottom = box.scrollHeight > box.clientHeight && box.scrollHeight - box.scrollTop - box.clientHeight < 8;
   const nearest = [...visibleTurns].findLast((el) => historyOffset(el, box) <= 40) || visibleTurns[0];
-  const start = bottom ? historyTurns.at(-1)?.start : Number(nearest?.dataset.start);
-  const current = rail.querySelector(`[data-turn="${start}"]`);
-  if (!current || current === historyActive) return;
-  historyActive?.removeAttribute('aria-current');
-  historyActive = current;
-  current.setAttribute('aria-current', 'location');
-  const top = historyOffset(current, rail);
-  if (top < 0) rail.scrollTop += top;
-  else if (top + current.offsetHeight > rail.clientHeight) rail.scrollTop += top + current.offsetHeight - rail.clientHeight;
+  chatHistory.state.active = bottom ? chatHistory.state.turns.at(-1)?.start : Number(nearest?.dataset.start);
 }
 
 function drawChatHistory(conv, blocks) {
   chatHeader?.setHasHistory(blocks.length > 0);
-  const turns = blocks.filter((block) => block.type === 'user').map(({ start, msgs: [msg] }) => {
+  if (!chatHistory) return;
+  const turns = blocks.filter((block) => block.type === 'user').map(({ start, msgs: [msg] }, i) => {
     const text = plainOf(msg).replace(/\s+/g, ' ').trim() || L('Mensagem');
-    return { start, text: clipText(text, 180), time: msg.ts };
+    return { start, text: clipText(text, 180), time: msg.ts ? fmtStamp(msg.ts) : '', label: L('Mensagem {0}: {1}', i + 1, clipText(text, 140)) };
   });
   const signature = JSON.stringify([conv?.id, turns]);
   if (signature === historySignature) return;
   historySignature = signature;
-  historyTurns = turns;
-  historyActive = null;
-  const rail = $('#chat-history-rail');
-  rail.hidden = turns.length < 2;
-  rail.replaceChildren(...turns.map(({ start, text }, i) => {
-    const label = L('Mensagem {0}: {1}', i + 1, clipText(text, 140));
-    return h('button.chat-history-mark', {
-      type: 'button', title: label, 'aria-label': label, dataset: { turn: start }, onclick: () => jumpTo(start),
-    }, h('span.chat-history-preview', { 'aria-hidden': true }, text));
-  }));
+  chatHistory.state.turns = turns;
+  chatHistory.state.active = null;
 }
 
 function initChatHistory() {
-  $('#chat-history-rail').setAttribute('aria-label', L('Histórico da conversa'));
+  const rail = $('#chat-history-rail');
+  rail.setAttribute('aria-label', L('Histórico da conversa'));
+  chatHistory = window.StudioChat.mountChatHistory(rail, {
+    jumpTo, onExpand: drawActivity, initialFilter: S.actFilter || 'all',
+    labels: {
+      details: L('Etapas e alterações'), filter: L('Filtrar atividade'),
+      description: L('Os passos do modelo (raciocínio, ferramentas, respostas) desta conversa aparecem aqui conforme ele trabalha.'),
+      filters: [
+        { id: 'all', label: L('Tudo') }, { id: 'tools', label: L('Ferramentas') },
+        { id: 'err', label: L('Erros') }, { id: 'reread', label: L('Releituras') },
+      ],
+      empty: { all: L('Nada aqui ainda.'), err: L('Nenhum erro nesta conversa.'), reread: L('Nenhuma releitura grande nesta conversa.') },
+    },
+  });
   const transcript = $('#messages');
   transcript.addEventListener('scroll', markVisibleHistory, { passive: true });
   new ResizeObserver(markVisibleHistory).observe(transcript);
@@ -233,114 +230,126 @@ function initChatHistory() {
 
 function openChatHistory() {
   if (historyDialog || !cur()?.messages.length) return;
-  const turns = h('div.chat-history-turns', null, historyTurns.map(({ start, text, time }) =>
-    h('button.chat-history-turn', { type: 'button', onclick: () => jumpTo(start) },
-      h('span', null, text), time ? h('small', null, fmtStamp(time)) : null)));
-  const activity = h('div#chat-history-activity');
-  const technical = h('details.chat-history-details', null, h('summary', null, L('Etapas e alterações')), activity);
-  technical.addEventListener('toggle', () => { if (technical.open) drawActivity(); });
-  historyDialog = modal({ title: L('Histórico da conversa'), body: h('div.chat-history-body', null, turns, technical), onClose: () => { historyDialog = null; } });
+  const body = h('div');
+  chatHistory.mountDialog(body);
+  historyDialog = modal({
+    title: L('Histórico da conversa'), body,
+    onClose: () => { chatHistory.closeDialog(body); historyDialog = null; },
+  });
   historyDialog.el.classList.add('chat-history-dialog');
 }
 
-const ACT_FILTERS = [['all', L('Tudo')], ['tools', L('Ferramentas')], ['err', L('Erros')], ['reread', L('Releituras')]];
 function drawActivity() {
-  const box = historyDialog?.el.querySelector('#chat-history-activity');
-  if (!box?.parentElement.open) return;
+  if (!chatHistory?.state.expanded) return;
   const c = cur();
-  box.innerHTML = '';
-  if (!c || !c.messages.length) { box.append(h('div.act-empty', null, ic('list'), L('Os passos do modelo (raciocínio, ferramentas, respostas) desta conversa aparecem aqui conforme ele trabalha.'))); return; }
-  const filt = S.actFilter || 'all';
-  const show = (kind) => filt === 'all' || filt === kind;
+  if (!c?.messages.length) { chatHistory.state.activity = null; return; }
   const blocks = blocksOf(c);
   const n = { tools: 0, err: 0, msTools: 0, msModel: 0, msAudit: 0, re: 0, reTok: 0, api: 0, apiTok: 0, gen: 0 };
-  const list = h('div.act');
-  const errLine = (r) => String(r?.content || '').split('\n').map((x) => x.trim()).find(Boolean)?.slice(0, 160) || '';
+  const rows = [];
   blocks.forEach((b, bi) => {
+    const stub = { id: String(b.start), start: b.start };
     if (b.type === 'user') {
       const m = b.msgs[0];
-      // duração do turno: do primeiro passo do modelo ao último
       const ai = blocks[bi + 1]?.type === 'ai' ? blocks[bi + 1].msgs.filter((x) => x.role === 'assistant') : [];
-      const dur = ai.length && ai[0].t0 && ai[ai.length - 1].t1 ? ai[ai.length - 1].t1 - ai[0].t0 : 0;
-      list.append(h('button.act-user', { onclick: () => jumpTo(b.start) },
-        h('span.act-time', null, fmtStamp(m.ts).slice(11), dur > 1500 ? h('span.act-dur', null, ' · ' + fmtMs(dur)) : null),
-        h('span.act-u', null, plainOf(m).replace(/\s+/g, ' ').slice(0, 140))));
+      const duration = ai[0]?.t0 && ai.at(-1)?.t1 ? ai.at(-1).t1 - ai[0].t0 : 0;
+      rows.push({ ...stub, kind: 'user', time: fmtStamp(m.ts).slice(11), duration: duration > 1500 ? fmtMs(duration) : '',
+        text: plainOf(m).replace(/\s+/g, ' ').slice(0, 140) });
       return;
     }
-    if (b.type === 'notice') { if (show('all') && filt === 'all') list.append(h('button.act-row', { onclick: () => jumpTo(b.start) }, h('span.act-ico', { html: svg(b.msgs[0].icon || 'arrowUp') }), h('span.act-main', null, h('span.act-name', null, L('Studio')), h('span.act-sub.wrap', null, b.msgs[0].content)))); return; }
-    if (b.type === 'error') { n.err++; if (show('err') || filt === 'tools') list.append(h('button.act-row.err', { onclick: () => jumpTo(b.start) }, h('span.act-ico', { html: svg('alert') }), h('span.act-main', null, h('span.act-name', null, L('Erro')), h('span.act-sub.wrap', null, String(b.msgs[0].content).slice(0, 200))))); return; }
+    if (b.type === 'notice') {
+      rows.push({ ...stub, kind: 'notice', icon: svg(b.msgs[0].icon || 'arrowUp'), name: L('Studio'), text: b.msgs[0].content, wrap: true });
+      return;
+    }
+    if (b.type === 'error') {
+      n.err++;
+      rows.push({ ...stub, kind: 'error', errorState: true, classes: 'err', icon: svg('alert'), name: L('Erro'),
+        text: String(b.msgs[0].content).slice(0, 200), wrap: true });
+      return;
+    }
     const live = bi === blocks.length - 1 && running(c);
     const results = new Map(b.msgs.filter((m) => m.role === 'tool').map((m) => [m.tool_call_id, m]));
-    const asts = b.msgs.filter((m) => m.role === 'assistant');
-    asts.forEach((m) => {
+    b.msgs.filter((m) => m.role === 'assistant').forEach((m, mi) => {
+      const id = stub.id + '-' + mi;
       const sp = splitThink(m.content);
       const think = (m.reasoning || '') + (sp.think || '');
-      // o passo do modelo: quanto leu (e do cache), quanto pensou e gerou, quanto levou
-      const dur = m.t0 && m.t1 ? m.t1 - m.t0 : 0;
-      n.msModel += dur; n.gen += m.tokens || 0;
-      const pp = m.pp; const read = pp ? Math.max(0, pp.total - pp.cache) : 0;
-      const re = !!(pp && pp.why && read > Math.max(2000, pp.total * 0.3));
-      if (re) { n.re++; n.reTok += read; }
-      if (show('reread') && (filt !== 'reread' || re) && (dur || pp)) {
+      const duration = m.t0 && m.t1 ? m.t1 - m.t0 : 0;
+      n.msModel += duration; n.gen += m.tokens || 0;
+      const pp = m.pp;
+      const read = pp ? Math.max(0, pp.total - pp.cache) : 0;
+      const reread = !!(pp && pp.why && read > Math.max(2000, pp.total * 0.3));
+      if (reread) { n.re++; n.reTok += read; }
+      if (duration || pp) {
         const bits = [];
         if (pp) bits.push(pp.cache ? L('leu {0} novos ({1} do cache)', fmtK(read), fmtK(pp.cache)) : L('leu {0}', fmtK(read)));
         if (think.trim()) bits.push(L('pensou {0} palavras', think.trim().split(/\s+/).length));
-        if (m.tokens) bits.push(L('gerou {0}', fmtK(m.tokens)) + (m.tps ? ` · ${m.tps.toFixed(1)} tok/s` : ''));
-        list.append(h('button.act-row.k-model' + (re ? '.reread' : ''), { onclick: () => jumpTo(b.start), title: re ? L('Releu porque {0}', pp.why) : '' },
-          h('span.act-ico', { html: svg(re ? 'refresh' : 'brain') }),
-          h('span.act-main', null, h('span.act-name', null, re ? L('Modelo · releu o contexto') : L('Modelo')), h('span.act-sub', null, bits.join(' · ')),
-            re ? h('span.act-why', null, L('porque {0}', pp.why)) : null),
-          h('span.act-st', null, dur ? fmtMs(dur) : '')));
+        if (m.tokens) bits.push(L('gerou {0}', fmtK(m.tokens)) + (m.tps ? ' · ' + m.tps.toFixed(1) + ' tok/s' : ''));
+        rows.push({ ...stub, id: id + '-model', kind: 'model', reread, classes: ['k-model', { reread }],
+          icon: svg(reread ? 'refresh' : 'brain'), name: reread ? L('Modelo · releu o contexto') : L('Modelo'), text: bits.join(' · '),
+          title: reread ? L('Releu porque {0}', pp.why) : '', why: reread ? L('porque {0}', pp.why) : '',
+          status: duration ? fmtMs(duration) : '' });
       }
-      if (filt === 'all' && sp.text.trim() && m.tool_calls?.length) list.append(h('button.act-row.k-say', { onclick: () => jumpTo(b.start) }, h('span.act-ico', { html: svg('chat') }), h('span.act-main', null, h('span.act-name', null, L('Comentário')), h('span.act-sub', null, sp.text.trim().replace(/\s+/g, ' ').slice(0, 120)))));
-      // ferramentas do passo; mais de uma = pedidas juntas (leituras e exploradores rodam em paralelo)
       const calls = m.tool_calls || [];
-      const holder = calls.length > 1 && (filt === 'all' || filt === 'tools') ? h('div.act-par', null, h('span.act-par-lbl', null, L('{0} no mesmo passo', calls.length))) : null;
-      for (const tc of calls) {
-        const r = results.get(tc.id); const name = tc.function?.name || '?';
-        const st = r ? r.status || (r.isError ? 'error' : 'ok') : (live ? 'running' : 'error');
-        const bad = st === 'error' || st === 'denied';
-        n.tools++; if (bad) n.err++; if (r?.ms) n.msTools += r.ms;
-        if (r?.audit && !r.audit.rule) { n.msAudit += r.audit.ms || 0; if (r.audit.via) n.api++; }
-        if (r?.runOn?.api) { n.api++; n.apiTok += r.apiTokens || 0; }
-        if (!(filt === 'all' || filt === 'tools' || (filt === 'err' && bad))) continue;
-        const src = r?.source || (name.includes('__') ? 'mcp' : 'builtin');
-        const nm = src === 'mcp' && name.includes('__') ? name.slice(name.indexOf('__') + 2) : name;
-        const busy = st === 'running' || st === 'pending' || st === 'audit';
-        const badges = [];
-        if (r?.runOn) badges.push(h('span.act-badge' + (r.runOn.api ? '.api' : ''), { title: r.runOn.api ? L('Rodou pela API {0} ({1})', r.runOn.api, r.runOn.model) : '' }, r.runOn.api ? `${r.runOn.api}${r.apiTokens ? ' · ' + fmtK(r.apiTokens) : ''}` : r.runOn.fell ? L('local (API falhou)') : L('local')));
-        if (r?.audit) badges.push(h('span.act-badge' + (r.audit.approve ? '.ok' : '.bad'), { title: r.audit.reason || '' }, ic('shield'),
-          r.audit.rule ? L('regra') : `${r.audit.risk || ''}${r.audit.via ? ' · API' : r.audit.slot != null ? ' · slot ' + r.audit.slot : ''}${r.audit.ms ? ' · ' + fmtMs(r.audit.ms) : ''}`));
-        const subs = r?._sub?.length ? r._sub : r?.sub || [];
-        const row = h('button.act-row.k-tool.s-' + st, { onclick: () => jumpTo(b.start, tc.id), title: name },
-          h('span.act-ico', { html: svg(busy ? 'loader' : toolIcon(name, src), busy ? 'spin' : '') }),
-          h('span.act-main', null,
-            h('span.act-name', null, nm),
-            h('span.act-sub', null, toolSummary(name, parseArgs(tc.function?.arguments)) || ''),
-            badges.length ? h('span.act-badges', null, badges) : null,
-            bad && r ? h('span.act-err', null, errLine(r)) : null,
-            subs.length ? h('span.act-subs', null, subs.slice(0, 8).map((x) => h('span.act-subs-i.s-' + x.status, null, x.name)), subs.length > 8 ? h('span.act-subs-i', null, '+' + (subs.length - 8)) : null,
-              h('span.act-subs-i.s-done', null, subs.filter((x) => x.status === 'ok').length + '/' + subs.length)) : null),
-          h('span.act-st', null, st === 'ok' ? (r?.ms != null ? fmtMs(r.ms) : '') : st === 'error' ? L('erro') : st === 'denied' ? L('negada') : st === 'approval' ? L('aguarda') : st === 'audit' ? L('auditando') : ''));
-        (holder || list).append(row);
-      }
-      if (holder && holder.children.length > 1) list.append(holder);
-      if (filt === 'all' && sp.text.trim() && !calls.length) list.append(h('button.act-row.k-answer', { onclick: () => jumpTo(b.start) }, h('span.act-ico', { html: svg('check') }), h('span.act-main', null, h('span.act-name', null, L('Resposta')), h('span.act-sub', null, sp.text.trim().replace(/\s+/g, ' ').slice(0, 120)))));
+      const text = sp.text.trim().replace(/\s+/g, ' ').slice(0, 120);
+      if (text && calls.length) rows.push({ ...stub, id: id + '-comment', kind: 'comment', classes: 'k-say', icon: svg('chat'), name: L('Comentário'), text });
+      const tools = calls.map((tc, ti) => activityToolRow(tc, results.get(tc.id), live, n, stub.start, id + '-tool-' + ti));
+      if (tools.length > 1) rows.push({ id: id + '-parallel', label: L('{0} no mesmo passo', tools.length), items: tools });
+      else rows.push(...tools);
+      if (text && !calls.length) rows.push({ ...stub, id: id + '-answer', kind: 'answer', classes: 'k-answer', icon: svg('check'), name: L('Resposta'), text });
     });
-    if (live) list.append(h('div.act-row.k-live', null, h('span.act-ico', { html: svg('loader', 'spin') }), h('span.act-main', null, h('span.act-name', null, c._waitingModel ? L('Esperando o modelo') : L('Trabalhando...')))));
+    if (live) rows.push({ id: stub.id + '-live', kind: 'live', classes: 'k-live', icon: svg('loader', 'spin'),
+      name: c._waitingModel ? L('Esperando o modelo') : L('Trabalhando...') });
   });
-  const stat = (big, label, cls, title) => h('div', { class: cls || '', title: title || '' }, h('b', null, big), h('span', null, label));
-  box.append(h('div.act-stats', null,
-    stat(String(n.tools), n.err ? L('ferramentas · {0} com erro', n.err) : L('ferramentas'), n.err ? 'bad' : ''),
-    stat(fmtMs(n.msModel), L('modelo · {0} ferramentas', fmtMs(n.msTools)) + (n.msAudit ? L(' · {0} auditor', fmtMs(n.msAudit)) : ''), '', L('Tempo do modelo lendo e escrevendo; das ferramentas rodando; do auditor decidindo')),
-    stat(String(n.re), n.re ? L('releituras · {0} tokens', fmtK(n.reTok)) : L('releituras'), n.re ? 'warn' : '', L('Vezes em que o servidor teve que reler boa parte da conversa')),
-    n.api ? stat(String(n.api), L('usos de API') + (n.apiTok ? ` · ${fmtK(n.apiTok)}` : ''), 'api') : stat(fmtK(n.gen), L('tokens gerados'))));
-  box.append(h('div.act-filter', null, ACT_FILTERS.map(([k, label]) => h('button' + (filt === k ? '.on' : ''), { type: 'button', onclick: () => { S.actFilter = k; drawActivity(); } },
-    label, k === 'err' && n.err ? h('span.act-fn', null, String(n.err)) : k === 'reread' && n.re ? h('span.act-fn', null, String(n.re)) : null))));
-  const chg = filt === 'all' ? changesSection(c) : null;
-  if (chg) box.append(chg);
-  box.append(list.children.length ? list : h('div.act-empty.small', null, filt === 'err' ? L('Nenhum erro nesta conversa.') : filt === 'reread' ? L('Nenhuma releitura grande nesta conversa.') : L('Nada aqui ainda.')));
+  const stats = [
+    { value: n.tools, label: n.err ? L('ferramentas · {0} com erro', n.err) : L('ferramentas'), classes: n.err ? 'bad' : '' },
+    { value: fmtMs(n.msModel), label: L('modelo · {0} ferramentas', fmtMs(n.msTools)) + (n.msAudit ? L(' · {0} auditor', fmtMs(n.msAudit)) : ''),
+      title: L('Tempo do modelo lendo e escrevendo; das ferramentas rodando; do auditor decidindo') },
+    { value: n.re, label: n.re ? L('releituras · {0} tokens', fmtK(n.reTok)) : L('releituras'), classes: n.re ? 'warn' : '',
+      title: L('Vezes em que o servidor teve que reler boa parte da conversa') },
+    n.api ? { value: n.api, label: L('usos de API') + (n.apiTok ? ' · ' + fmtK(n.apiTok) : ''), classes: 'api' }
+      : { value: fmtK(n.gen), label: L('tokens gerados') },
+  ];
+  const groups = chgGroups(c);
+  const changes = groups.length ? {
+    key: JSON.stringify([c.id, S.chg.section, groups.map((g) => {
+      const key = g.first.id + ':' + g.last.id;
+      const diff = S.chg.diffs.get(key);
+      return [g.path, key, S.chg.open.has(g.path), g.last.missing, diff?.exists, diff?.note, diff?.ops?.length];
+    })]),
+    nodes: () => [changesSection(c, groups)].filter(Boolean),
+  } : null;
+  chatHistory.state.activity = { stats, counts: { err: n.err, reread: n.re }, changes, rows };
   if (chgKey(c) !== S.chg.key) refreshChanges(c);
+}
+
+function activityToolRow(tc, r, live, n, start, id) {
+  const name = tc.function?.name || '?';
+  const state = r ? r.status || (r.isError ? 'error' : 'ok') : live ? 'running' : 'error';
+  const errorState = state === 'error' || state === 'denied';
+  const busy = state === 'running' || state === 'pending' || state === 'audit';
+  n.tools++;
+  if (errorState) n.err++;
+  if (r?.ms) n.msTools += r.ms;
+  if (r?.audit && !r.audit.rule) { n.msAudit += r.audit.ms || 0; if (r.audit.via) n.api++; }
+  if (r?.runOn?.api) { n.api++; n.apiTok += r.apiTokens || 0; }
+  const source = r?.source || (name.includes('__') ? 'mcp' : 'builtin');
+  const badges = [];
+  if (r?.runOn) badges.push({ id: 'runtime', classes: r.runOn.api ? 'api' : '',
+    title: r.runOn.api ? L('Rodou pela API {0} ({1})', r.runOn.api, r.runOn.model) : '',
+    text: r.runOn.api ? r.runOn.api + (r.apiTokens ? ' · ' + fmtK(r.apiTokens) : '') : r.runOn.fell ? L('local (API falhou)') : L('local') });
+  if (r?.audit) badges.push({ id: 'audit', classes: r.audit.approve ? 'ok' : 'bad', title: r.audit.reason || '', icon: svg('shield'),
+    text: r.audit.rule ? L('regra') : (r.audit.risk || '') + (r.audit.via ? ' · API' : r.audit.slot != null ? ' · slot ' + r.audit.slot : '') +
+      (r.audit.ms ? ' · ' + fmtMs(r.audit.ms) : '') });
+  const subs = r?._sub?.length ? r._sub : r?.sub || [];
+  const statusLabels = { error: L('erro'), denied: L('negada'), approval: L('aguarda'), audit: L('auditando') };
+  return {
+    id, start, toolId: tc.id, kind: 'tool', errorState, classes: ['k-tool', 's-' + state],
+    title: name, icon: svg(busy ? 'loader' : toolIcon(name, source), busy ? 'spin' : ''),
+    name: source === 'mcp' && name.includes('__') ? name.slice(name.indexOf('__') + 2) : name,
+    text: toolSummary(name, parseArgs(tc.function?.arguments)) || '', badges,
+    error: errorState && r ? String(r.content || '').split(/[\r\n]+/).map((x) => x.trim()).find(Boolean)?.slice(0, 160) : '',
+    subs: subs.length ? { items: subs.slice(0, 8), more: Math.max(subs.length - 8, 0), done: subs.filter((x) => x.status === 'ok').length, total: subs.length } : null,
+    status: state === 'ok' ? (r?.ms != null ? fmtMs(r.ms) : '') : statusLabels[state] || '',
+  };
 }
 
 /* ------------------------------------------------------------ telas estreitas */
