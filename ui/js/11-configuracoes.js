@@ -247,7 +247,8 @@ function renderSettings() {
     sw(L('Usar a placa de vídeo para desenhar a janela'), L('Desligado, a janela não ocupa VRAM do modelo. Vale na próxima vez que a janela abrir.'), S.info.windowGpu, async (v) => { await api('/api/config', { windowGpu: v }); S.info.windowGpu = v; saved(); }),
     sw(L('Fechar a janela deixa o studio na bandeja'), L('A janela é destruída e a memória dela volta para o sistema.'), S.info.closeToTray !== false, async (v) => { await api('/api/config', { closeToTray: v }); S.info.closeToTray = v; saved(); }));
 
-  section('api', L('API externa'), 'globe', S.info.cloud ? L('Escolha um provedor, informe a chave e selecione um modelo para conversar na nuvem.') : L('Provedores de IA na internet para tirar trabalho do modelo local, cada função no que você escolher. Auditor e exploradores pela API não ocupam slot do llama-server, então a conversa nunca perde o cache por causa deles. Se a API falhar (sem internet, limite do plano grátis), volta para o modelo local.'), h('div.api-stats-row', null, h('button.btn.sm', { type: 'button', onclick: () => showModelStats() }, ic('scale'), L('Desempenho dos modelos')), h('small.muted', null, L('Erros nas ferramentas, respostas vazias, repetições e tempo de cada modelo, pelas suas conversas.'))), apiSection(put, field2, saved));
+  const apis = apiSettings(put, saved);
+  section('api', L('API externa'), 'globe', S.info.cloud ? L('Escolha um provedor, informe a chave e selecione um modelo para conversar na nuvem.') : L('Provedores de IA na internet para tirar trabalho do modelo local, cada função no que você escolher. Auditor e exploradores pela API não ocupam slot do llama-server, então a conversa nunca perde o cache por causa deles. Se a API falhar (sem internet, limite do plano grátis), volta para o modelo local.'), { kind: 'apis', model: apis, search: apis.search });
 
   const sandbox = sandboxSettings();
   section('sandbox', L('Isolamento'), 'box', L('Opcional: os comandos dos agentes rodam num Linux próprio de cada pasta de trabalho (WSL2), que só enxerga essa pasta. O resto do disco e os programas do Windows ficam de fora. Os comandos comuns já vêm instalados, e o que faltar o agente baixa com apk add.'), {
@@ -339,7 +340,8 @@ function setSearchIndex() {
       if (entry.title && entry.key && !entry.hidden) {
         out.push({ page: p, key: entry.key, title: entry.title, desc: entry.description || '' });
       }
-      for (const hit of entry.search || []) out.push({ page: p, ...hit });
+      const hits = typeof entry.search === 'function' ? entry.search() : entry.search;
+      for (const hit of hits || []) out.push({ page: p, ...hit });
       if (entry.children) collect(entry.children);
       if (entry.control instanceof Element) collect([entry.control]);
     });
@@ -377,12 +379,15 @@ function runSetSearch(q0) {
       open: () => {
         settingsNavigation.query = '';
         if (it.view) { setView(it.view); return; }
+        it.prepare?.();
         showSetPage(it.page.id);
         if (!it.key && !it.el) return;
         const pane = $('#settings-form');
         const target = () => it.key ? $(`[data-setting="${it.key}"]`, pane) : it.el;
         const flash = (match) => {
           const el = match.closest('.tcard, .field, .set-group') || match;
+          const details = el.closest('details');
+          if (details) details.open = true;
           el.scrollIntoView({ block: 'center' });
           el.classList.remove('flash');
           void el.offsetWidth;
@@ -497,292 +502,361 @@ function recApply(a, rec) {
   return patch;
 }
 
-/** Rotação de chaves: a lista (só o fim de cada uma, como o servidor manda), o estado e como acrescentar. */
-function rotKeys(a, save) {
-  const list = a.keys?.list || [];
-  const fmt = (s) => (s >= 3600 ? L('{0} h', Math.ceil(s / 3600)) : s >= 60 ? L('{0} min', Math.ceil(s / 60)) : L('{0} s', s));
-  const rows = list.map((k, i) => h('div.rot-key' + (k.wait ? '.off' : i === a.keys.cur ? '.cur' : ''), null,
-    h('span.mono', null, `${i + 1}. ••••${k.tail}`),
-    h('span.small' + (k.wait ? '.err' : '.muted'), { title: k.why || '' }, k.wait ? L('esgotada, volta em {0}', fmt(k.wait)) + (k.why ? ` — ${k.why}` : '') : i === a.keys.cur ? L('em uso') : L('livre')),
-    h('span.spacer'),
-    h('button.icon-btn.sm', { type: 'button', title: L('Remover esta chave'), 'aria-label': L('Remover esta chave'), html: svg('trash'), onclick: async () => {
-      if (await confirmBox(L('Remover a chave ••••{0}?', k.tail), L('Remover'), true)) save({ apiProvider: { id: a.id, removeKey: i } });
-    } })));
-  const ta = h('textarea.textarea.mono', { rows: 3, placeholder: L('Cole uma ou mais chaves, uma por linha'), autocomplete: 'off', spellcheck: false });
-  const add = h('button.btn.sm', { type: 'button', onclick: () => {
-    const v = ta.value.trim();
-    if (!v) return;
-    save({ apiProvider: { id: a.id, addKeys: [v], rotate: true } });
-    ta.value = '';
-  } }, ic('plus'), L('Adicionar chaves'));
-  return h('div.field.rot-box', null,
-    h('label', null, L('Chaves (rotação)'), list.length ? h('span.muted', null, ` · ${list.length}`) : null),
-    rows.length ? h('div.rot-list', null, rows) : h('small.muted', null, L('Nenhuma chave ainda.')),
-    ta, h('div.rot-acts', null, add),
-    h('small', null, L('O studio usa uma chave até ela acabar (limite do dia, cota, crédito, 429 ou chave recusada) e passa na hora para a próxima. Cada chave tem a sua própria fila e o seu limite do dia. Chave esgotada volta sozinha: no tempo que o provedor pedir, à meia-noite UTC (limite do dia) ou em uma hora (chave recusada).')));
+let apiSettingsQueue = Promise.resolve();
+let drawApiSettings;
+
+function apiSettings(put, saved) {
+  const state = window.StudioChat.settingsItem({ cards: [], roles: [], toggles: [], options: [], count: '', allOpen: false });
+  const saveOpen = () => store.set('apiOpen', [...API_OPEN]);
+
+  function save(patch, after) {
+    const run = async () => {
+      try {
+        const data = typeof patch === 'function' ? patch() : patch;
+        if (!data) return false;
+        await api('/api/config', data);
+        S.info = await api('/api/state');
+        after?.();
+        saved();
+        drawApiSettings?.();
+        return true;
+      } catch (error) {
+        toast(error.message, 'err');
+        return false;
+      }
+    };
+    apiSettingsQueue = apiSettingsQueue.then(run);
+    return apiSettingsQueue;
+  }
+
+  function role(id, title, description, ready, options) {
+    if (id !== 'explorer') {
+      const configured = S.settings.apiRoles?.[id];
+      const selected = configured === true ? ready[0]?.id : configured;
+      return {
+        id, title, description, value: ready.some((entry) => entry.id === selected) ? selected : '',
+        save: (value) => { put({ apiRoles: { ...(S.settings.apiRoles || {}), [id]: value } }); draw(); },
+      };
+    }
+    const selected = apiForAll('explorer');
+    function set(ids) { put({ apiRoles: { ...(S.settings.apiRoles || {}), explorer: ids } }); draw(); }
+    return {
+      id, title,
+      description: description + ' ' + L('As marcadas formam uma equipe: no multi_explore (e nas cenas do app Vídeos) cada uma puxa a próxima tarefa ao terminar a dela, e se uma falhar outra assume do ponto em que parou. O modelo local só entra quando nenhuma responde.'),
+      team: {
+        entries: selected.map((pid, index) => {
+          const entry = apiById(pid);
+          return {
+            id: pid, title: apiLabel(entry), model: entry.model + (isNimApi(entry) ? ' · ' + L('fila do NIM') : ''),
+            concurrency: explorerConc(pid),
+            setConcurrency(input) {
+              const value = Math.max(1, Math.min(8, parseInt(input.value, 10) || 2));
+              input.value = value;
+              put({ explorerConc: { ...(S.settings.explorerConc || {}), [pid]: value } });
+              draw();
+            },
+            move(delta) {
+              const to = index + delta, ids = [...selected];
+              if (to < 0 || to >= ids.length) return;
+              [ids[index], ids[to]] = [ids[to], ids[index]];
+              set(ids);
+            },
+            remove: () => set(selected.filter((value) => value !== pid)),
+          };
+        }),
+        options: options.filter((entry) => !selected.includes(entry.id)),
+        add: (value) => { if (value) set([...selected, value]); },
+        capacity: L('Até {0} exploradores ao mesmo tempo.', selected.reduce((n, pid) => n + explorerConc(pid), 0)),
+      },
+    };
+  }
+
+  function draw() {
+    const apis = S.info.apis || [];
+    const ready = apis.filter((a) => a.ready);
+    const options = ready.map((a) => ({ id: a.id, label: apiLabel(a) + ' · ' + a.model }));
+    const toggle = (key, title, description, value) => ({
+      key, title, description, value, searchKey: 'apis-' + key,
+      save: (checked) => { put({ [key]: checked }); draw(); },
+    });
+    Object.assign(state, {
+      cards: apis.map((entry) => describeApiProvider(entry, save, draw, put, saveOpen)),
+      options, roles: API_ROLES.map(([id, title, description]) => role(id, title, description, ready, options)),
+      count: L('{0} APIs · clique numa para editar', apis.length),
+      allOpen: apis.length > 0 && apis.every((a) => API_OPEN.has(a.id) || !a.ready),
+      toggles: [
+        apiFor('explorer') && toggle('exploreMore', L('Delegar mais aos exploradores'), L('Com os exploradores numa API, o modelo é orientado a mandar a investigação para eles (vários em paralelo) em vez de ler tudo sozinho.'), S.settings.exploreMore !== false),
+        toggle('apiTools', L('Oferecer as APIs como ferramentas'), L('O modelo da conversa ganha uma ferramenta por API pronta (remote_api_...) para mandar um prompt a ela. Cada uma ocupa contexto em todo pedido; deixe desligado se não usa.'), S.settings.apiTools === true),
+      ].filter(Boolean),
+    });
+  }
+
+  const labels = {
+    stats: L('Desempenho dos modelos'), statsHint: L('Erros nas ferramentas, respostas vazias, repetições e tempo de cada modelo, pelas suas conversas.'),
+    closeAll: L('Fechar todas'), openAll: L('Abrir todas'), provider: L('Provedor'), another: L('Outra API'),
+    add: L('Adicionar uma API...'), providerHint: L('Dá para ter várias e mandar cada função para uma, espalhando os limites dos planos grátis.'),
+    incomplete: L('incompleta'), noModel: L('sem modelo'), ping: L('Ping'), pingHint: L('Verificar se a API responde'),
+    list: L('Listar modelos'), test: L('Testar'), remove: L('Remover'), params: L('Parâmetros'), apply: L('Aplicar'), applied: L('(em uso)'),
+    roles: L('Quem faz cada função'), emptyTeam: L('Nenhuma API na equipe: os exploradores usam o modelo local.'),
+    concurrency: L('Exploradores ao mesmo tempo nesta API'), atOnce: L('ao mesmo tempo'), up: L('Subir'), down: L('Descer'),
+    addTeam: L('Adicionar uma API à equipe...'), removeTeam: L('Tirar da equipe'), local: S.info.cloud ? L('A primeira API pronta') : L('Modelo local'),
+    privacy: L('Planos grátis costumam poder usar o que você manda para treinar modelos (o Gemini grátis avisa isso). Deixe no modelo local o que tiver dado sensível.'),
+  };
+  drawApiSettings = draw;
+  draw();
+  return {
+    state, labels, presets: API_PRESETS,
+    stats: showModelStats,
+    icons: { stats: svg('scale'), chevron: svg('chev'), x: svg('x'), ping: svg('refresh'), remove: svg('trash'),
+      list: svg('list'), test: svg('zap'), up: svg('chev', 'up'), down: svg('chev', 'down') },
+    toggleAll() {
+      if (state.allOpen) API_OPEN.clear();
+      else (S.info.apis || []).forEach(({ id }) => API_OPEN.add(id));
+      saveOpen();
+      draw();
+    },
+    add(preset) {
+      const p = API_PRESETS.find(([id]) => id === preset);
+      if (!p) return;
+      return save(() => {
+        let n = 1;
+        while (apiById('p' + n)) n++;
+        const patch = { id: 'p' + n, base: p[2], name: '' };
+        API_OPEN.add(patch.id);
+        saveOpen();
+        if (preset === 'cloudflare') Object.assign(patch, { name: 'Cloudflare', model: CF_MODELS[0], context: 262144 });
+        if (preset === 'rotation') patch.rotate = true;
+        return { apiProvider: patch };
+      });
+    },
+    search() {
+      return [
+        { key: 'api-preset', title: labels.provider, desc: labels.providerHint },
+        ...state.toggles.map((item) => ({ key: item.searchKey, title: item.title, desc: item.description })),
+        ...state.cards.flatMap((card) => card.search),
+      ];
+    },
+  };
 }
 
-function apiSection(put, field, saved) {
-  const box = h('div');
-  const save = async (patch) => {
-    try { await api('/api/config', patch); S.info = await api('/api/state'); saved(); draw(); } catch (e) { toast(e.message, 'err'); }
+function describeApiProvider(a, save, draw, put, saveOpen) {
+  const id = a.id;
+  const pre = presetOf(a.base);
+  const cf = (a.base || '').match(CF_RE);
+  const open = API_OPEN.has(id) || !a.ready;
+  const presetLink = pre?.[3] ? { url: pre[3], text: L('Pegar uma chave grátis'), icon: svg('external') } : null;
+  const set = (data) => save({ apiProvider: { id, ...data } });
+  const field = (key, label, value, save, extra) => ({ key, label, value: value ?? '', save, searchKey: 'provider-' + id + '-' + key, ...extra });
+  const text = (key, label, hint, placeholder, mono = false) => field(key, label, a[key], (value) => set({ [key]: value.trim() }), { hint, mono, attrs: { placeholder } });
+  const num = (key, label, hint, attrs, value, convert) => field(key, label, value, (raw) => set({ [key]: convert(raw) }), { type: 'number', mono: true, attrs, hint });
+  const integer = (value) => parseInt(value, 10) || 0;
+  const limit = (value) => Math.max(0, integer(value));
+  const list = 'api-models-' + id;
+  const identity = [
+    text('name', L('Nome'), L('Como aparece na lista de modelos. Vazio = id do modelo.'), L('ex.: Groq rápido')),
+    !a.rotate && !a.keys ? field('key', L('Chave'), '', (value) => value.trim() ? set({ key: value.trim() }) : false, {
+      type: 'password', mono: true, secret: true, link: presetLink, attrs: { autocomplete: 'off', placeholder: a.hasKey ? L('Chave salva (digite para trocar)') : L('Cole a chave da API') },
+    }) : null,
+  ].filter(Boolean);
+  const address = cf ? field('account', L('ID da conta'), cf[1] === 'ID_DA_CONTA' ? '' : cf[1], (value) => {
+    const account = value.trim().replace(/[^A-Za-z0-9]/g, '');
+    return account && set({ base: 'https://api.cloudflare.com/client/v4/accounts/' + account + '/ai/v1' });
+  }, { mono: true, attrs: { placeholder: L('ex.: 0123456789abcdef0123456789abcdef'), spellcheck: false }, hint: L('No painel da Cloudflare: Workers AI › Use REST API (ou a barra lateral da conta). O token precisa da permissão Workers AI.') }) :
+    pre ? null : text('base', L('Endereço'), L('O que vem antes de /chat/completions.'), 'https://.../v1', true);
+  const modelField = field('model', L('Modelo'), a.model, (raw) => save(() => {
+    const current = apiById(id);
+    if (!current) return null;
+    const model = raw.trim();
+    const rec = !Object.keys(current.params || {}).length && recFor({ ...current, model });
+    if (rec) toast(L('Usei os parâmetros recomendados para {0}.', model));
+    return { apiProvider: rec ? { ...recApply({ ...current, model }, rec), model } : { id, model } };
+  }), { mono: true, attrs: { list, placeholder: L('ex.: o id do modelo') } });
+  const fallback = text('fallbackModel', L('Modelo de fallback'), L('Se o principal falhar ou a API cair.'), L('ex.: modelo reserva se o principal falhar'), true);
+  fallback.attrs.list = list;
+  const rows = [
+    [fallback,
+      num('retries', L('Tentativas'), L('Reenvios em falha temporária (0 a 10).'), { min: 0, max: 10, placeholder: L('1 (padrão)') }, a.retries, (raw) => raw.trim() ? Math.max(0, Math.min(10, integer(raw))) : null),
+      num('context', L('Contexto (tokens)'), L('Janela do modelo, para o medidor e a compactação.'), { min: 1024, step: 1024, placeholder: L('131072 (padrão)') }, a.contextSet ? a.context : '', (raw) => integer(raw) >= 1024 ? integer(raw) : 0)],
+    [num('rpm', L('Pedidos por minuto'), L('O studio segura a fila antes de bater no limite e mostra o medidor na conversa. Vale para todas as APIs com o mesmo endereço e chave (a mesma conta).'), { min: 0, placeholder: a.nim ? L('40 (NIM)') : L('sem limite') }, a.rpm || '', limit),
+      num('rpd', L('Pedidos por dia'), L('Ao acabar, a API para até a meia-noite UTC e o pedido vai para outra API ou para o modelo local. Ex.: OpenRouter grátis, 50 por dia (1000 com créditos).'), { min: 0, placeholder: L('sem limite') }, a.rpd || '', limit)],
+  ];
+  const toggle = (key, title, description) => ({ key, title, description, value: a[key] === true, searchKey: 'provider-' + id + '-' + key, save: (value) => set({ [key]: value }) });
+  const toggles = [
+    toggle('vision', L('Aceita imagens'), L('Marque se o modelo enxerga imagens (Gemini, GPT-4o, Llama 4, Qwen-VL...). Aí ele recebe fotos anexadas, capturas de tela e os quadros dos vídeos.')),
+    toggle('preserveThinking', L('Raciocínio preservado'), L('O raciocínio de todas as respostas anteriores volta para o modelo, não só o do pedido atual. Deixa conversas longas mais coerentes nos modelos treinados assim (Qwen 3.8, GLM 5.3); gasta mais tokens. Nos outros, deixe desligado.')),
+  ];
+  const params = describeApiParams(a, field, save);
+  const roles = Object.keys(API_ROLE_SHORT).filter((role) => apiForAll(role).includes(id)).map((role) => ({ key: role, text: API_ROLE_SHORT[role], class: 'role' }));
+  if (mainApiForChat()?.id === id) roles.unshift({ key: 'main', text: L('Conversa'), class: 'role' });
+  const u = apiUse(null, id);
+  const usage = L('Hoje: {0} pedidos, {1} tokens, {2} falhas (voltaram para o modelo local).', u.calls, u.tokens.toLocaleString(LOCALE), u.fails);
+  const keys = a.keys?.list || [], exhausted = keys.filter((key) => key.wait).length;
+  const nim = isNimApi(a);
+  const badges = [
+    ...roles,
+    a.vision && { key: 'images', title: L('Aceita imagens'), icon: svg('image'), text: L('imagens') },
+    nim && { key: 'nim', title: L('Fila do NVIDIA NIM (40 pedidos por minuto)'), text: 'NIM' },
+    keys.length && { key: 'keys', title: L('Rotação de chaves: {0} esgotada(s) agora', exhausted), text: L('{0} chaves', keys.length) + (exhausted ? L(' · {0} esgotada(s)', exhausted) : '') },
+    !nim && a.limited && { key: 'limit', title: L('Limite configurado: a fila segura os pedidos antes do limite'), text: [a.rpm ? L('{0}/min', a.rpm) : '', a.rpd ? L('{0}/dia', a.rpd) : ''].filter(Boolean).join(' · ') || L('limite da conta') },
+    u.calls && { key: 'usage', class: 'use', title: usage, text: L('{0} hoje', u.calls) + (u.fails ? ' · ' + u.fails + '×' : '') },
+  ].filter(Boolean);
+  function show() { API_OPEN.add(id); saveOpen(); draw(); }
+  const rotation = a.rotate || a.keys ? apiRotation(a, set) : null;
+  const search = [...identity, address, modelField, ...rows.flat(), ...params.rows.flat(), params.extra].filter(Boolean).map((entry) => ({
+    key: entry.searchKey, title: entry.label, desc: entry.hint || '', prepare: show,
+  }));
+  for (const entry of toggles) search.push({ key: entry.searchKey, title: entry.title, desc: entry.description, prepare: show });
+  return {
+    id, open, title: apiLabel(a), model: a.model, ready: a.ready, identity, address, modelField, rows, toggles, params, usage,
+    rotation, badges, search, suggestions: cf ? CF_MODELS : [],
+    toggle() {
+      if (!a.ready) return;
+      if (open) API_OPEN.delete(id);
+      else API_OPEN.add(id);
+      saveOpen();
+      draw();
+    },
+    list: () => listApiModels(id, !!cf),
+    ping: () => pingSettingsApi(id),
+    test: (controller, update) => testSettingsApi(id, controller, update),
+    async remove() {
+      if (!await confirmBox(L('Remover a API {0}? As funções que usam ela voltam para o modelo local.', apiLabel(a)), L('Remover'), true)) return;
+      return save({ apiProviderDelete: id }, () => {
+        const roles = { ...(S.settings.apiRoles || {}) };
+        for (const [role, value] of Object.entries(roles)) {
+          if (value === id) roles[role] = '';
+          else if (Array.isArray(value)) roles[role] = value.filter((entry) => entry !== id);
+        }
+        API_OPEN.delete(id);
+        saveOpen();
+        put({ apiRoles: roles });
+      });
+    },
   };
-  const card = (a) => {
-    const pre = presetOf(a.base);
-    const key = h('input.input.mono', { type: 'password', autocomplete: 'off', placeholder: a.hasKey ? L('Chave salva (digite para trocar)') : L('Cole a chave da API') });
-    key.addEventListener('change', () => { if (key.value.trim()) save({ apiProvider: { id: a.id, key: key.value.trim() } }); });
-    const base = h('input.input.mono', { value: a.base || '', placeholder: 'https://.../v1' });
-    base.addEventListener('change', () => save({ apiProvider: { id: a.id, base: base.value.trim() } }));
-    const nome = h('input.input', { value: a.name || '', placeholder: L('ex.: Groq rápido') });
-    nome.addEventListener('change', () => save({ apiProvider: { id: a.id, name: nome.value.trim() } }));
-    const dl = h('datalist', { id: 'api-models-' + a.id });
-    const model = h('input.input.mono', { value: a.model || '', placeholder: L('ex.: o id do modelo'), list: 'api-models-' + a.id });
-    model.addEventListener('change', () => {
-      const m = model.value.trim();
-      // modelo novo sem parâmetros: entra com os recomendados para ele
-      const rec = !Object.keys(a.params || {}).length && recFor({ ...a, model: m });
-      if (rec) toast(L('Usei os parâmetros recomendados para {0}.', m));
-      save({ apiProvider: rec ? { ...recApply({ ...a, model: m }, rec), model: m } : { id: a.id, model: m } });
-    });
-    const fallbackModel = h('input.input.mono', { value: a.fallbackModel || '', placeholder: L('ex.: modelo reserva se o principal falhar'), list: 'api-models-' + a.id });
-    fallbackModel.addEventListener('change', () => save({ apiProvider: { id: a.id, fallbackModel: fallbackModel.value.trim() } }));
-    const retries = h('input.input.mono', { type: 'number', min: '0', max: '10', value: a.retries != null ? a.retries : '', placeholder: L('1 (padrão)') });
-    const ctxIn = h('input.input.mono', { type: 'number', min: '1024', step: '1024', value: a.contextSet ? a.context : '', placeholder: L('131072 (padrão)') });
-    ctxIn.addEventListener('change', () => { const n = parseInt(ctxIn.value, 10); save({ apiProvider: { id: a.id, context: n >= 1024 ? n : 0 } }); });
-    // limites da conta: o NIM já vem com 40 por minuto; as outras só com o que a pessoa puser
-    const rpmIn = h('input.input.mono', { type: 'number', min: '0', value: a.rpm || '', placeholder: a.nim ? L('40 (NIM)') : L('sem limite') });
-    rpmIn.addEventListener('change', () => save({ apiProvider: { id: a.id, rpm: Math.max(0, parseInt(rpmIn.value, 10) || 0) } }));
-    const rpdIn = h('input.input.mono', { type: 'number', min: '0', value: a.rpd || '', placeholder: L('sem limite') });
-    rpdIn.addEventListener('change', () => save({ apiProvider: { id: a.id, rpd: Math.max(0, parseInt(rpdIn.value, 10) || 0) } }));
-    retries.addEventListener('change', () => {
-      const v = retries.value.trim();
-      save({ apiProvider: { id: a.id, retries: v === '' ? null : Math.max(0, Math.min(10, parseInt(v, 10) || 0)) } });
-    });
-    const cf = (a.base || '').match(CF_RE);
-    const cfAcc = cf ? h('input.input.mono', { value: cf[1] === 'ID_DA_CONTA' ? '' : cf[1], placeholder: L('ex.: 0123456789abcdef0123456789abcdef'), spellcheck: false }) : null;
-    cfAcc?.addEventListener('change', () => { const id = cfAcc.value.trim().replace(/[^A-Za-z0-9]/g, ''); if (id) save({ apiProvider: { id: a.id, base: `https://api.cloudflare.com/client/v4/accounts/${id}/ai/v1` } }); });
-    if (cf) CF_MODELS.forEach((m) => dl.append(h('option', { value: m })));
-    const listBtn = h('button.btn.sm', { type: 'button', onclick: async () => {
-      // a Cloudflare não lista modelos pela API: as sugestões já estão no campo, o catálogo tem o resto
-      if (cf) { model.focus(); toast(L('A Cloudflare não lista modelos pela API: escolha uma das sugestões no campo ou veja o catálogo em developers.cloudflare.com/workers-ai/models.')); return; }
-      listBtn.disabled = true;
-      try { const r = await api('/api/remote/models?p=' + encodeURIComponent(a.id)); dl.innerHTML = ''; r.models.forEach((m) => dl.append(h('option', { value: m }))); toast(L('{0} modelos', r.models.length)); model.focus(); }
-      catch (e) { toast(e.message, 'err'); }
-      listBtn.disabled = false;
-    } }, ic('list'), L('Listar modelos'));
-    // teste em stream: mostra o tempo correndo, quando chega o primeiro sinal (o modelo pode pensar antes)
-    // e para assim que vem a resposta, sem esperar o provedor terminar
-    const testOut = h('div.api-test', { hidden: true });
-    const test = h('button.btn.sm', { type: 'button', disabled: !a.ready, onclick: async () => {
-      test.disabled = true; testOut.hidden = false; testOut.className = 'api-test';
-      const t0 = performance.now(); let first = 0, mine = false;
-      const m = { content: '', reasoning: '', tool_calls: [] };
-      const ac = new AbortController();
-      const show = () => {
-        const s = ((performance.now() - t0) / 1000).toFixed(1);
-        testOut.textContent = !first ? L('Esperando o primeiro sinal... {0} s', s)
-          : m.content ? L('Respondeu: "{0}" · primeiro sinal em {1} s · total {2} s', m.content.trim().slice(0, 40), (first / 1000).toFixed(1), s)
-          : L('Pensando ({0} caracteres de raciocínio) · primeiro sinal em {1} s · {2} s', m.reasoning.length, (first / 1000).toFixed(1), s);
-      };
-      const tick = setInterval(show, 250); show();
-      let settled = false;
-      const onDelta = () => {
-        if (!first && (m.content || m.reasoning)) first = performance.now() - t0;
-        if (!settled && m.content.trim().length >= 2) { settled = true; mine = true; ac.abort(); }
-      };
+}
+
+function describeApiParams(a, field, save) {
+  const known = ['temperature', 'top_p', 'max_tokens', 'reasoning_effort', 'reasoning_tokens'];
+  const current = a.params || {};
+  const other = Object.fromEntries(Object.entries(current).filter(([key]) => !known.includes(key)));
+  const patch = (update) => save(() => {
+    const provider = apiById(a.id);
+    if (!provider) return null;
+    const next = { ...(provider.params || {}) };
+    update(next);
+    return { apiProvider: { id: a.id, params: next } };
+  });
+  const param = (key, label, extra) => field(key, label, current[key], (raw) => patch((next) => {
+    if (!raw.trim()) delete next[key];
+    else next[key] = key === 'reasoning_effort' ? raw : Number(raw);
+  }), { mono: true, ...extra });
+  const numeric = (key, label, placeholder, step) => param(key, label, { type: 'number', attrs: { placeholder, step } });
+  const rec = recFor(a);
+  const same = rec && Object.entries(rec.params).every(([key, value]) => current[key] === value) && (current.top_p == null || 'top_p' in rec.params)
+    && (!rec.preserve || a.preserveThinking) && (!rec.think || Object.keys(a.thinkParams || {}).length > 0);
+  return {
+    count: Object.keys(current).length,
+    recommended: rec ? {
+      icon: svg(same ? 'check' : 'sparkles'), active: same, note: rec.note ? L(rec.note) : '',
+      text: L('Recomendado para este modelo: {0}', Object.entries(rec.params).map(([key, value]) => key + ' ' + value).join(', ')) +
+        (rec.think ? L(' + botão Pensar mapeado') : '') + (rec.preserve ? L(' + raciocínio preservado') : ''),
+      apply: () => save(() => {
+        const provider = apiById(a.id), recommended = provider && recFor(provider);
+        return recommended ? { apiProvider: recApply(provider, recommended) } : null;
+      }),
+    } : null,
+    rows: [
+      [numeric('temperature', L('Temperatura'), L('do studio'), 0.05), numeric('top_p', L('Top P'), L('do studio'), 0.01), numeric('max_tokens', L('Máx. de tokens'), L('do studio'), 1)],
+      [param('reasoning_effort', L('Esforço de raciocínio'), {
+        type: 'select', options: [['', L('automático')], ['low', L('baixo')], ['medium', L('médio')], ['high', L('alto')]], hint: L('Quanto o modelo pensa antes de responder (OpenAI, DeepSeek).'),
+      }), numeric('reasoning_tokens', L('Limite de raciocínio (tokens)'), L('sem limite'), 1)],
+    ],
+    extra: field('extra', L('Outros parâmetros (JSON)'), Object.keys(other).length ? JSON.stringify(other, null, 2) : '', (raw) => {
+      let data = {};
       try {
-        await streamApi([{ role: 'user', content: L('Responda só: ok') }], [], m, ac.signal, onDelta, { _p: a.id, _fixed: true, max_tokens: 300, temperature: 0, _timeout: 45000 });
-      } catch (e) {
-        if (!mine) { testOut.textContent = e.message; testOut.classList.add('err'); }
-      } finally {
-        settled = true;
-        clearInterval(tick);
-        show();
-        test.disabled = false;
+        if (raw.trim()) data = JSON.parse(raw);
+        if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error();
+      } catch {
+        toast(L('Os outros parâmetros precisam ser um objeto JSON.'), 'err');
+        return false;
       }
-    } }, ic('zap'), L('Testar'));
-    const del = h('button.icon-btn.sm', { type: 'button', title: L('Remover'), 'aria-label': L('Remover'), html: svg('trash'), onclick: async () => {
-      if (!(await confirmBox(L('Remover a API {0}? As funções que usam ela voltam para o modelo local.', apiLabel(a)), L('Remover'), true))) return;
-      const roles = { ...(S.settings.apiRoles || {}) };
-      for (const k in roles) {
-        if (roles[k] === a.id) roles[k] = '';
-        if (Array.isArray(roles[k])) roles[k] = roles[k].filter((x) => x !== a.id);
-      }
-      put({ apiRoles: roles }); save({ apiProviderDelete: a.id });
-    } });
-    // parâmetros deste provedor: vão em todo pedido e ganham dos do studio (temperatura 0 do auditor etc.)
-    const prm = { ...(a.params || {}) };
-    const num = (k, ph, step) => {
-      const i = h('input.input.mono', { type: 'number', step, value: prm[k] ?? '', placeholder: ph });
-      i.addEventListener('change', () => { const v = i.value.trim(); if (v === '') delete prm[k]; else prm[k] = Number(v); saveParams(); });
-      return i;
-    };
-    const known = ['temperature', 'top_p', 'max_tokens', 'reasoning_effort', 'reasoning_tokens'];
-    const others = Object.fromEntries(Object.entries(prm).filter(([k]) => !known.includes(k)));
-    const extra = h('textarea.input.mono', { rows: 3, spellcheck: false, placeholder: '{"seed": 42}' }, Object.keys(others).length ? JSON.stringify(others, null, 2) : '');
-    extra.addEventListener('change', () => {
-      let o = {};
-      if (extra.value.trim()) { try { o = JSON.parse(extra.value); if (!o || typeof o !== 'object' || Array.isArray(o)) throw new Error(); } catch { toast(L('Os outros parâmetros precisam ser um objeto JSON.'), 'err'); return; } }
-      for (const k of Object.keys(prm)) if (!known.includes(k)) delete prm[k];
-      Object.assign(prm, o); saveParams();
-    });
-    const saveParams = () => save({ apiProvider: { id: a.id, params: prm } });
-    const nParams = Object.keys(prm).length;
-    const rec = recFor(a);
-    const recSame = rec && Object.entries(rec.params).every(([k, v]) => prm[k] === v) && (prm.top_p == null || 'top_p' in rec.params)
-      && (!rec.preserve || a.preserveThinking) && (!rec.think || Object.keys(a.thinkParams || {}).length > 0);
-    const recRow = rec ? h('div.api-rec.small', null, ic(recSame ? 'check' : 'sparkles'),
-      h('span', null, L('Recomendado para este modelo: {0}', Object.entries(rec.params).map(([k, v]) => `${k} ${v}`).join(', ')), rec.think ? L(' + botão Pensar mapeado') : '', rec.preserve ? L(' + raciocínio preservado') : '', rec.note ? h('span.muted', null, ' — ' + L(rec.note)) : null),
-      recSame ? h('span.muted', null, L('(em uso)')) : h('button.btn.sm', { type: 'button', onclick: () => save({ apiProvider: recApply(a, rec) }) }, L('Aplicar'))) : null;
-    const params = h('details.api-params', nParams ? { open: true } : null,
-      h('summary', null, L('Parâmetros') + (nParams ? ` (${nParams})` : '')),
-      recRow,
-      h('div.api-params-row', null,
-        field(L('Temperatura'), num('temperature', L('do studio'), '0.05')),
-        field(L('Top P'), num('top_p', L('do studio'), '0.01')),
-        field(L('Máx. de tokens'), num('max_tokens', L('do studio'), '1'))),
-      h('div.api-params-row', null,
-        field(L('Esforço de raciocínio'), (() => {
-          const sel = h('select.select', null, h('option', { value: '' }, L('automático')), h('option', { value: 'low' }, L('baixo')), h('option', { value: 'medium' }, L('médio')), h('option', { value: 'high' }, L('alto')));
-          sel.value = prm.reasoning_effort || '';
-          sel.addEventListener('change', () => { const v = sel.value.trim(); if (v === '') delete prm.reasoning_effort; else prm.reasoning_effort = v; saveParams(); });
-          return sel;
-        })(), L('Quanto o modelo pensa antes de responder (OpenAI, DeepSeek).')),
-        field(L('Limite de raciocínio (tokens)'), num('reasoning_tokens', L('sem limite'), '1'))),
-      field(L('Outros parâmetros (JSON)'), extra, L('Vão em todo pedido para esta API, por cima dos do studio. Ex.: reasoning_effort, chat_template_kwargs, top_k. Vazio = o studio decide (o auditor usa temperatura 0, por exemplo).')));
-    const u = apiUse(null, a.id);
-    const pingBtn = h('button.icon-btn.sm', { type: 'button', title: L('Verificar se a API responde'), 'aria-label': L('Ping'), html: svg('refresh'), onclick: async () => {
-      pingBtn.classList.add('spinning');
-      try {
-        const r = await api('/api/remote/ping?p=' + encodeURIComponent(a.id));
-        if (r.ok) { toast(L('API online')); pingBtn.classList.remove('err'); pingBtn.classList.add('ok'); }
-        else { toast(r.error || L('API offline'), 'err'); pingBtn.classList.remove('ok'); pingBtn.classList.add('err'); }
-      } catch (e) { toast(e.message, 'err'); pingBtn.classList.remove('ok'); pingBtn.classList.add('err'); }
-      setTimeout(() => pingBtn.classList.remove('spinning', 'ok', 'err'), 3000);
-    } });
-    // fechado: uma linha com o essencial (nome, modelo, para que serve, uso de hoje); incompleta abre sozinha
-    const open = API_OPEN.has(a.id) || !a.ready;
-    const toggle = () => { API_OPEN.has(a.id) || !a.ready ? API_OPEN.delete(a.id) : API_OPEN.add(a.id); store.set('apiOpen', [...API_OPEN]); draw(); };
-    const roles = Object.keys(API_ROLE_SHORT).filter((r) => apiForAll(r).includes(a.id)).map((r) => API_ROLE_SHORT[r]);
-    if (mainApiForChat() && mainApiForChat().id === a.id) roles.unshift(L('Conversa'));
-    const head = h('div.api-head', { onclick: (e) => { if (!e.target.closest('button, a, input, select, label')) toggle(); } },
-      h('span.api-chev' + (open ? '.open' : ''), { html: svg('chev') }),
-      h('div.api-title', null,
-        h('div.api-name', null, h('b', null, apiLabel(a)), a.ready ? null : h('span.tag.off', null, L('incompleta'))),
-        h('small.muted.mono', { title: a.model || '' }, a.model || L('sem modelo'))),
-      h('div.api-badges', null,
-        ...roles.map((r) => h('span.tag.role', null, r)),
-        a.vision ? h('span.tag', { title: L('Aceita imagens') }, ic('image'), L('imagens')) : null,
-        isNimApi(a) ? h('span.tag', { title: L('Fila do NVIDIA NIM (40 pedidos por minuto)') }, 'NIM') : null,
-        a.keys?.list?.length ? h('span.tag', { title: L('Rotação de chaves: {0} esgotada(s) agora', a.keys.list.filter((k) => k.wait).length) }, L('{0} chaves', a.keys.list.length) + (a.keys.list.some((k) => k.wait) ? L(' · {0} esgotada(s)', a.keys.list.filter((k) => k.wait).length) : '')) : null,
-        !isNimApi(a) && a.limited ? h('span.tag', { title: L('Limite configurado: a fila segura os pedidos antes do limite') }, [a.rpm ? L('{0}/min', a.rpm) : '', a.rpd ? L('{0}/dia', a.rpd) : ''].filter(Boolean).join(' · ') || L('limite da conta')) : null,
-        u.calls ? h('span.tag.use', { title: L('Hoje: {0} pedidos, {1} tokens, {2} falhas (voltaram para o modelo local).', u.calls, u.tokens.toLocaleString(LOCALE), u.fails) }, L('{0} hoje', u.calls) + (u.fails ? ` · ${u.fails}×` : '')) : null),
-      h('div.api-acts', null, pingBtn, del));
-    if (!open) return h('div.api-card.closed', null, head);
-    return h('div.api-card', null,
-      head,
-      h('div.api-body', null,
-        h('div.api-grid', null,
-          field(L('Nome'), nome, L('Como aparece na lista de modelos. Vazio = id do modelo.')),
-          a.rotate || a.keys ? null : field(L('Chave'), key, pre?.[3] ? h('a.bin-link', { href: pre[3], target: '_blank', rel: 'noopener' }, ic('external'), L('Pegar uma chave grátis')) : null)),
-        a.rotate || a.keys ? rotKeys(a, save) : null,
-        cf ? field(L('ID da conta'), cfAcc, L('No painel da Cloudflare: Workers AI › Use REST API (ou a barra lateral da conta). O token precisa da permissão Workers AI.')) : pre ? null : field(L('Endereço'), base, L('O que vem antes de /chat/completions.')),
-        field(L('Modelo'), h('div.api-model-row', null, model, dl, listBtn, test)),
-        testOut,
-        h('div.api-grid.three', null,
-          field(L('Modelo de fallback'), fallbackModel, L('Se o principal falhar ou a API cair.')),
-          field(L('Tentativas'), retries, L('Reenvios em falha temporária (0 a 10).')),
-          field(L('Contexto (tokens)'), ctxIn, L('Janela do modelo, para o medidor e a compactação.'))),
-        h('div.api-grid', null,
-          field(L('Pedidos por minuto'), rpmIn, L('O studio segura a fila antes de bater no limite e mostra o medidor na conversa. Vale para todas as APIs com o mesmo endereço e chave (a mesma conta).')),
-          field(L('Pedidos por dia'), rpdIn, L('Ao acabar, a API para até a meia-noite UTC e o pedido vai para outra API ou para o modelo local. Ex.: OpenRouter grátis, 50 por dia (1000 com créditos).'))),
-        h('label.tcard.wrap', null, h('span.tc-main', null, h('span.tc-title', null, L('Aceita imagens')),
-          h('span.tc-desc', null, L('Marque se o modelo enxerga imagens (Gemini, GPT-4o, Llama 4, Qwen-VL...). Aí ele recebe fotos anexadas, capturas de tela e os quadros dos vídeos.'))),
-          h('span.switch', null, h('input', { type: 'checkbox', checked: a.vision === true, onchange: (e) => save({ apiProvider: { id: a.id, vision: e.target.checked } }) }), h('span'))),
-        h('label.tcard.wrap', null, h('span.tc-main', null, h('span.tc-title', null, L('Raciocínio preservado')),
-          h('span.tc-desc', null, L('O raciocínio de todas as respostas anteriores volta para o modelo, não só o do pedido atual. Deixa conversas longas mais coerentes nos modelos treinados assim (Qwen 3.8, GLM 5.3); gasta mais tokens. Nos outros, deixe desligado.'))),
-          h('span.switch', null, h('input', { type: 'checkbox', checked: a.preserveThinking === true, onchange: (e) => save({ apiProvider: { id: a.id, preserveThinking: e.target.checked } }) }), h('span'))),
-        params,
-        h('small.muted', null, L('Hoje: {0} pedidos, {1} tokens, {2} falhas (voltaram para o modelo local).', u.calls, u.tokens.toLocaleString(LOCALE), u.fails))));
+      return patch((next) => {
+        for (const key of Object.keys(next)) if (!known.includes(key)) delete next[key];
+        Object.assign(next, data);
+      });
+    }, { type: 'textarea', attrs: { rows: 3, spellcheck: false, placeholder: '{"seed": 42}' },
+      hint: L('Vão em todo pedido para esta API, por cima dos do studio. Ex.: reasoning_effort, chat_template_kwargs, top_k. Vazio = o studio decide (o auditor usa temperatura 0, por exemplo).') }),
   };
-  const draw = () => {
-    box.innerHTML = '';
-    const apis = S.info.apis || [];
-    const add = h('select.select', null, h('option', { value: '' }, L('Adicionar uma API...')), API_PRESETS.map(([id, name]) => h('option', { value: id }, name)));
-    add.addEventListener('change', () => {
-      const p = API_PRESETS.find((x) => x[0] === add.value); if (!p) return;
-      let n = 1; while (apis.some((a) => a.id === 'p' + n)) n++;
-      const patch = { id: 'p' + n, base: p[2], name: p[0] === 'custom' ? '' : '' };
-      API_OPEN.add(patch.id); store.set('apiOpen', [...API_OPEN]);
-      if (p[0] === 'cloudflare') { patch.name = 'Cloudflare'; patch.model = CF_MODELS[0]; patch.context = 262144; }
-      if (p[0] === 'rotation') patch.rotate = true;
-      save({ apiProvider: patch });
-    });
-    // por função: modelo local ou uma das APIs (só as prontas)
-    const roles = S.settings.apiRoles || {};
-    const ready = apis.filter((a) => a.ready);
-    const roleRows = API_ROLES.map(([id, title, desc]) => {
-      if (id === 'explorer') {
-        // o explorer aceita várias APIs: as subtarefas do multi_explore se distribuem entre as marcadas
-        const setRole = (ids) => { put({ apiRoles: { ...(S.settings.apiRoles || {}), explorer: ids } }); draw(); };
-        const picked = apiForAll('explorer');
-        // lista na ordem de preferência: a primeira atende o explore simples e assume quando outra falha
-        const move = (i, d) => { const ids = [...picked]; const j = i + d; if (j < 0 || j >= ids.length) return; [ids[i], ids[j]] = [ids[j], ids[i]]; setRole(ids); };
-        const rows = picked.map((pid, i) => {
-          const a = apiById(pid);
-          const conc = h('input.input.mono.team-conc', { type: 'number', min: '1', max: '8', value: explorerConc(pid), title: L('Exploradores ao mesmo tempo nesta API'), 'aria-label': L('Exploradores ao mesmo tempo nesta API') });
-          conc.addEventListener('change', () => { const n = Math.max(1, Math.min(8, parseInt(conc.value, 10) || 2)); conc.value = n; put({ explorerConc: { ...(S.settings.explorerConc || {}), [pid]: n } }); });
-          return h('div.team-row', null,
-            h('span.team-n', null, String(i + 1)),
-            h('div.team-name', null, h('b', null, apiLabel(a)), h('small.muted', null, a.model + (isNimApi(a) ? ' · ' + L('fila do NIM') : ''))),
-            h('label.team-conc-wrap', { title: L('Exploradores ao mesmo tempo nesta API') }, conc, h('small.muted', null, L('ao mesmo tempo'))),
-            h('button.icon-btn.sm', { type: 'button', disabled: i === 0, title: L('Subir'), 'aria-label': L('Subir'), html: svg('chev', 'up'), onclick: () => move(i, -1) }),
-            h('button.icon-btn.sm', { type: 'button', disabled: i === picked.length - 1, title: L('Descer'), 'aria-label': L('Descer'), html: svg('chev', 'down'), onclick: () => move(i, 1) }),
-            h('button.icon-btn.sm', { type: 'button', title: L('Tirar da equipe'), 'aria-label': L('Tirar da equipe'), html: svg('x'), onclick: () => setRole(picked.filter((x) => x !== pid)) }));
-        });
-        const rest = ready.filter((a) => !picked.includes(a.id));
-        const add = h('select.select', null, h('option', { value: '' }, L('Adicionar uma API à equipe...')), rest.map((a) => h('option', { value: a.id }, `${apiLabel(a)} · ${a.model}`)));
-        add.addEventListener('change', () => { if (add.value) setRole([...picked, add.value]); });
-        const seats = picked.reduce((n, pid) => n + explorerConc(pid), 0);
-        return h('div.api-role.team', null, h('div.api-role-main', null, h('b', null, title),
-          h('small.muted', null, desc + ' ' + L('As marcadas formam uma equipe: no multi_explore (e nas cenas do app Vídeos) cada uma puxa a próxima tarefa ao terminar a dela, e se uma falhar outra assume do ponto em que parou. O modelo local só entra quando nenhuma responde.'))),
-          h('div.team', null,
-            picked.length ? rows : h('div.muted.small', null, L('Nenhuma API na equipe: os exploradores usam o modelo local.')),
-            rest.length ? add : null,
-            picked.length ? h('small.muted', null, L('Até {0} exploradores ao mesmo tempo.', seats)) : null));
-      }
-      const cur0 = roles[id] === true ? ready[0]?.id || '' : roles[id] || '';
-      const sel = h('select.select', null, h('option', { value: '' }, S.info.cloud ? L('A primeira API pronta') : L('Modelo local')), ready.map((a) => h('option', { value: a.id }, `${apiLabel(a)} · ${a.model}`)));
-      sel.value = ready.some((a) => a.id === cur0) ? cur0 : '';
-      sel.addEventListener('change', () => put({ apiRoles: { ...(S.settings.apiRoles || {}), [id]: sel.value } }));
-      return h('div.api-role', null, h('div.api-role-main', null, h('b', null, title), h('small.muted', null, desc)), sel);
-    });
-    const allOpen = apis.length && apis.every((a) => API_OPEN.has(a.id) || !a.ready);
-    box.append(
-      apis.length > 1 ? h('div.api-list-head', null, h('small.muted', null, L('{0} APIs · clique numa para editar', apis.length)), h('span.spacer'),
-        h('button.btn.sm.ghost', { type: 'button', onclick: () => { if (allOpen) API_OPEN.clear(); else apis.forEach((a) => API_OPEN.add(a.id)); store.set('apiOpen', [...API_OPEN]); draw(); } }, allOpen ? L('Fechar todas') : L('Abrir todas'))) : '',
-      ...apis.map(card),
-      field(apis.length ? L('Outra API') : L('Provedor'), add, apis.length ? L('Dá para ter várias e mandar cada função para uma, espalhando os limites dos planos grátis.') : null),
-      h('div.field', null, h('label', null, L('Quem faz cada função')), ...roleRows,
-        apiFor('explorer')
-          ? h(
-              'label.tcard',
-              null,
-              h('span.tc-main', null,
-                h('span.tc-title', null, L('Delegar mais aos exploradores')),
-                h('span.tc-desc', null, L('Com os exploradores numa API, o modelo é orientado a mandar a investigação para eles (vários em paralelo) em vez de ler tudo sozinho.'))),
-              h('span.switch', null, h('input', { type: 'checkbox', checked: S.settings.exploreMore !== false, onchange: (e) => put({ exploreMore: e.target.checked }) }), h('span'))
-            )
-          : null,
-        h('label.tcard', null,
-          h('span.tc-main', null,
-            h('span.tc-title', null, L('Oferecer as APIs como ferramentas')),
-            h('span.tc-desc', null, L('O modelo da conversa ganha uma ferramenta por API pronta (remote_api_...) para mandar um prompt a ela. Cada uma ocupa contexto em todo pedido; deixe desligado se não usa.'))),
-          h('span.switch', null, h('input', { type: 'checkbox', checked: S.settings.apiTools === true, onchange: (e) => put({ apiTools: e.target.checked }) }), h('span'))),
-        h('small', null, L('Planos grátis costumam poder usar o que você manda para treinar modelos (o Gemini grátis avisa isso). Deixe no modelo local o que tiver dado sensível.'))));
+}
+
+function apiRotation(a, set) {
+  const format = (s) => s >= 3600 ? L('{0} h', Math.ceil(s / 3600)) : s >= 60 ? L('{0} min', Math.ceil(s / 60)) : L('{0} s', s);
+  return {
+    title: L('Chaves (rotação)'), empty: L('Nenhuma chave ainda.'), placeholder: L('Cole uma ou mais chaves, uma por linha'),
+    addIcon: svg('plus'), removeIcon: svg('trash'), addLabel: L('Adicionar chaves'), removeLabel: L('Remover esta chave'),
+    hint: L('O studio usa uma chave até ela acabar (limite do dia, cota, crédito, 429 ou chave recusada) e passa na hora para a próxima. Cada chave tem a sua própria fila e o seu limite do dia. Chave esgotada volta sozinha: no tempo que o provedor pedir, à meia-noite UTC (limite do dia) ou em uma hora (chave recusada).'),
+    add: (value) => set({ addKeys: [value], rotate: true }),
+    keys: (a.keys?.list || []).map((key, index) => {
+      const active = index === a.keys.cur;
+      const status = key.wait ? L('esgotada, volta em {0}', format(key.wait)) + (key.why ? ' — ' + key.why : '') : active ? L('em uso') : L('livre');
+      return {
+        index, tail: key.tail, why: key.why, state: key.wait ? 'off' : active ? 'cur' : '', status,
+        remove: async () => {
+          if (await confirmBox(L('Remover a chave ••••{0}?', key.tail), L('Remover'), true)) {
+            if (apiById(a.id)?.keys?.list?.[index]?.tail === key.tail) await set({ removeKey: index });
+          }
+        },
+      };
+    }),
   };
-  draw();
-  return box;
+}
+
+async function listApiModels(id, cloudflare) {
+  if (cloudflare) {
+    toast(L('A Cloudflare não lista modelos pela API: escolha uma das sugestões no campo ou veja o catálogo em developers.cloudflare.com/workers-ai/models.'));
+    return null;
+  }
+  try {
+    const { models } = await api('/api/remote/models?p=' + encodeURIComponent(id));
+    toast(L('{0} modelos', models.length));
+    return models;
+  } catch (error) { toast(error.message, 'err'); return null; }
+}
+
+async function pingSettingsApi(id) {
+  try {
+    const result = await api('/api/remote/ping?p=' + encodeURIComponent(id));
+    if (result.ok) toast(L('API online'));
+    else toast(result.error || L('API offline'), 'err');
+    return !!result.ok;
+  } catch (error) { toast(error.message, 'err'); return false; }
+}
+
+async function testSettingsApi(id, controller, update) {
+  const start = performance.now();
+  const answer = { content: '', reasoning: '', tool_calls: [] };
+  let first = 0;
+  let responded = false;
+  const publish = () => {
+    const elapsed = ((performance.now() - start) / 1000).toFixed(1);
+    const signal = (first / 1000).toFixed(1);
+    const text = !first ? L('Esperando o primeiro sinal... {0} s', elapsed)
+      : answer.content ? L('Respondeu: "{0}" · primeiro sinal em {1} s · total {2} s', answer.content.trim().slice(0, 40), signal, elapsed)
+      : L('Pensando ({0} caracteres de raciocínio) · primeiro sinal em {1} s · {2} s', answer.reasoning.length, signal, elapsed);
+    update({ text });
+  };
+  const tick = setInterval(publish, 250);
+  publish();
+  try {
+    await streamApi([{ role: 'user', content: L('Responda só: ok') }], [], answer, controller.signal, () => {
+      if (!first && (answer.content || answer.reasoning)) first = performance.now() - start;
+      if (!responded && answer.content.trim().length >= 2) { responded = true; controller.abort(); }
+    }, { _p: id, _fixed: true, max_tokens: 300, temperature: 0, _timeout: 45000 });
+    publish();
+  } catch (error) {
+    if (responded) publish();
+    else if (!controller.signal.aborted) update({ text: error.message, error: true });
+  } finally { clearInterval(tick); }
 }
 
 /* ------------------------------------------------------------ avisos recentes */
@@ -853,7 +927,6 @@ function cloudSettings() {
   };
 }
 function cloudAgo(s) { return s < 60 ? L('{0} s', s) : s < 3600 ? L('{0} min', Math.floor(s / 60)) : L('{0} h {1} min', Math.floor(s / 3600), Math.floor(s / 60) % 60); }
-function field2(label, ctl, hint) { return h('div.field', null, h('label', null, label), ctl, hint ? h('small', null, hint) : null); }
 
 function backupSettings() {
   const date = (time) => new Date(time * 1000).toLocaleString(LOCALE, { dateStyle: 'short', timeStyle: 'short' });

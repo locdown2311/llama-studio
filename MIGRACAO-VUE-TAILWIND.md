@@ -64,14 +64,19 @@
 
 - [x] Markdown da resposta e da linha do tempo em Vue, com streaming e prévias abertas preservados.
 
-## Lote de Configurações · 3.3.80
+## Lote integrado no PR #79 · 3.3.80
 
 - [x] Auditor, Atualizações, Backup, Nuvem, Isolamento e Workflows com estado reativo.
 - [x] Editor de Workflows em Vue.
 
+## Lote de API externa · 3.3.81
+
+- [x] Cadastro, configuração, teste, rotação de chaves e distribuição das funções pelas APIs externas em Vue.
+- [x] Controle de concorrência e ordem da equipe de exploradores, com formulários adaptados ao celular.
+
 ## Pendências das demais telas
 
-- [ ] API externa e painéis auxiliares de Configurações, como avisos recentes e economia de tokens.
+- [ ] Painéis auxiliares de Configurações, como avisos recentes, recursos automáticos e economia de tokens.
 - [ ] Migrar o conteúdo dos diálogos de edição que ainda usam campos antigos.
 
 ## Fechamento
