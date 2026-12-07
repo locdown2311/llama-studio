@@ -163,7 +163,7 @@ function markVisibleHistory() {
   const rail = $('#chat-history-rail');
   const box = $('#messages');
   if (!chatHistory || !rail.offsetWidth || box.hidden) return;
-  const visibleTurns = box.querySelectorAll(':scope > .msg-user[data-start]');
+  const visibleTurns = box.querySelectorAll(':scope > [data-kind="user"]');
   const bottom = box.scrollHeight > box.clientHeight && box.scrollHeight - box.scrollTop - box.clientHeight < 8;
   const nearest = [...visibleTurns].findLast((el) => historyOffset(el, box) <= 40) || visibleTurns[0];
   chatHistory.state.active = bottom ? chatHistory.state.turns.at(-1)?.start : Number(nearest?.dataset.start);

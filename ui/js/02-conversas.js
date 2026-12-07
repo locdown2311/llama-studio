@@ -1696,8 +1696,7 @@ function toBottom() {
   const el = $("#messages");
   el.scrollTop = el.scrollHeight;
   followBottom = true;
-  const b = $("#to-end");
-  if (b && b.classList.contains("on")) b.classList.remove("on");
+  if (toEnd) toEnd.show = false;
 }
 
 /* ---- rolagem: uma regra só ----
@@ -1758,19 +1757,21 @@ function watchSizes() {
   }
 }
 
-/** Botão "↓" quando você está lendo mais acima. */
+/** Botão "↓" quando você está lendo mais acima (componente Vue ToEndButton). */
+let toEnd;
 function drawToEnd() {
   const box = $("#messages");
   if (!box) return;
-  let b = $("#to-end");
-  const show = !followBottom && box.scrollHeight - box.scrollTop - box.clientHeight > 200;
-  if (!b) {
-    if (!show) return;
-    b = h("button.to-end#to-end", { type: "button", title: L("Ir para o fim"), "aria-label": L("Ir para o fim"), onclick: () => { box.scrollTo({ top: box.scrollHeight, behavior: scrollMotion() }); followBottom = true; setTimeout(drawToEnd, prefersReducedMotion() ? 0 : 400); } }, ic("down"));
-    box.parentElement.append(b);
+  if (!toEnd) {
+    const host = h("div.to-end-host");
+    box.after(host);
+    toEnd = window.StudioChat.mountToEnd(host, {
+      label: L("Ir para o fim"), icon: svg("down"),
+      go: () => { box.scrollTo({ top: box.scrollHeight, behavior: scrollMotion() }); followBottom = true; setTimeout(drawToEnd, prefersReducedMotion() ? 0 : 400); },
+    });
   }
-  b.classList.toggle("on", show);
-  if (show) b.classList.toggle("live", running(cur()));
+  toEnd.show = !followBottom && box.scrollHeight - box.scrollTop - box.clientHeight > 200;
+  toEnd.live = running(cur());
 }
 
 function initScrollFollow() {
@@ -2055,7 +2056,8 @@ function blockSig(b, gsig) {
   const ids = new Set();
   for (const m of b.msgs) {
     for (const [k, v] of Object.entries(m)) {
-      if (v == null) continue;
+      // __i é o índice que a montagem do pedido ao modelo grava: não muda o desenho (antes refazia todos os blocos)
+      if (v == null || k === "__i") continue;
       if (typeof v === "string") s += `|${k}${v.length}${v.length > 60 ? v.slice(0, 24) + v.slice(-24) : v}`;
       else if (typeof v !== "object") s += `|${k}=${v}`;
       else if (Array.isArray(v)) s += `|${k}[${v.length}]`;
@@ -2074,6 +2076,64 @@ function blockSig(b, gsig) {
 }
 
 let renderedConv;
+/** Bloco da lista (pergunta ou resposta) já no documento: o nó adotado dentro do .msg-block. */
+const blockNode = (wrap) => (wrap?.classList.contains("msg-block") ? wrap.firstElementChild : wrap);
+
+/** Solta um bloco que saiu da lista: para de medir o tamanho e desmonta as partes Vue dentro dele. */
+function releaseBlock(node) {
+  if (node._sizeWatched) { sizeObs?.unobserve(node); node._sizeWatched = false; }
+  disposeMessageViews(node);
+}
+
+function drawMessageList(box, items, more) {
+  // primeira vez: o que o HTML trouxe sai, a lista passa a ser do Vue
+  if (!box._vnode) box.replaceChildren();
+  window.StudioChat.renderMessageList(box, { items, more, icons: menuIcons(), release: releaseBlock });
+}
+
+/** Erro e aviso viram dados para os componentes Vue (ErrorBlock e NoticeLine). */
+function errorItem(b, conv, isLast) {
+  const m = b.msgs[0];
+  return {
+    kind: "error", key: "e" + b.start, start: b.start, text: m.content,
+    action: isLast && !running(conv) ? {
+      icon: m.limit || m.loop ? "play" : "refresh",
+      label: m.loop ? L("Continuar mesmo assim") : m.limit ? L("Continuar") : L("Tentar de novo"),
+      run: () => { conv.messages.splice(b.start, 1); runAgent(conv); },
+    } : null,
+  };
+}
+
+function noticeItem(b, conv) {
+  const nm = b.msgs[0];
+  const item = { kind: "notice", key: "n" + b.start, start: b.start, icon: nm.icon || (nm.skill ? "sparkles" : "arrowUp"), text: nm.content, actions: [], note: "" };
+  if (nm.skill) {
+    const draft = conv.skillDraft;
+    item.actions.push({ label: L("Revisar"), run: () => { if (draft) editSkill(null, draft); } });
+    if (draft?.verified) item.actions.push({ label: L("Ativar"), primary: true, run: async () => {
+      try {
+        await api('/api/skills/save', { name: draft.name, description: draft.description, body: draft.body });
+        toast(L('Habilidade criada: {0}', draft.name));
+        conv.skillDraft = null; nm.skill = false; nm.content = L('Habilidade criada: {0}', draft.name);
+        saveConvs(); scheduleRender(); renderSkillsPage?.();
+      } catch (er) { toast(er.message, 'err'); }
+    } });
+    else item.note = L("Revise este rascunho antes de ativar.");
+    item.actions.push({ label: L("Descartar"), run: () => { conv.skillDraft = null; nm.skill = false; nm.content = L('Sugestão de habilidade descartada.'); saveConvs(); scheduleRender(); } });
+  } else if (nm.skillGenerationFailed) item.actions.push({ label: L("Gerar habilidade novamente"), run: () => skillFromConv(conv) });
+  return item;
+}
+
+function compactItem(conv) {
+  return {
+    kind: "mark", key: "compact",
+    text: L("Conversa compactada{0}: {1} foi resumido para o modelo",
+      conv.compactions > 1 ? L(" {0} vezes", conv.compactions) : "",
+      conv.compactHead ? L("o trecho entre o primeiro pedido e aqui") : L("o que vem antes daqui")),
+    see: L("ver resumo"), html: md(conv.summary || ""),
+  };
+}
+
 function renderMessages(onlyLast) {
   const box = $("#messages");
 
@@ -2090,9 +2150,8 @@ function renderMessages(onlyLast) {
   const anchor = stick ? null : captureAnchor();
 
   if (!conv || !conv.messages.length) {
-    disposeMessageViews(box);
-    for (const el of box.children) if (el._sizeWatched) sizeObs?.unobserve(el);
-    box.replaceChildren(renderEmpty());
+    const prev = box.querySelector(':scope > [data-kind="empty"]');
+    drawMessageList(box, [{ kind: "dom", key: "empty", type: "empty", node: prev?.firstElementChild || renderEmpty() }], null);
     drawChatHistory(conv, []);
     coordTick();
     drawActivitySoon();
@@ -2105,18 +2164,23 @@ function renderMessages(onlyLast) {
   const shown = Math.min(all.length, MSG_WINDOW.get(conv.id) || MSG_PAGE);
   const blocks = all.slice(all.length - shown);
   const hidden = all.length - blocks.length;
+  const lastBlock = blocks[blocks.length - 1];
+  const lastWrap = box.querySelector(':scope > .msg-block:last-of-type');
 
   // o marcador de compactação não é bloco: conta só os blocos, senão tudo seria recriado a cada quadro
 
   if (
     onlyLast &&
-    box.lastElementChild?.dataset.start == blocks[blocks.length - 1].start &&
+    (lastBlock.type === "ai" || lastBlock.type === "user") &&
+    box.lastElementChild === lastWrap &&
+    lastWrap?.dataset.start == lastBlock.start &&
     box.querySelectorAll(":scope > [data-start]").length === blocks.length
   ) {
+    const lastEl = blockNode(lastWrap);
     // rolagem interna (raciocínio, código) sobrevive à troca do bloco; no fim, segue o texto
 
     const inner = new Map(
-      $$(".think-body", box.lastElementChild).map((e) => [
+      $$(".think-body", lastEl).map((e) => [
         e.dataset.key,
         e.scrollHeight - e.scrollTop - e.clientHeight < 24,
       ])
@@ -2126,64 +2190,39 @@ function renderMessages(onlyLast) {
 
     FREEZE_OK = true;
     FROZEN_PEND = [];
+    let now = lastEl;
     try {
-      morph(
-        box.lastElementChild,
-        renderBlock(blocks[blocks.length - 1], conv, true)
-      );
+      now = morph(lastEl, renderBlock(lastBlock, conv, true));
       // só elementos que estão de fato no documento entram no cache (o morph reaproveita os antigos)
       for (const p of FROZEN_PEND) {
-        const els = [...box.lastElementChild.querySelectorAll(`.tl-item[data-fz="${p.key}"]`)];
+        const els = [...now.querySelectorAll(`.tl-item[data-fz="${p.key}"]`)];
         if (els.length) FROZEN.set(p.m, { sig: p.sig, els });
       }
     } finally { FREEZE_OK = false; FROZEN_PEND = []; }
 
-    for (const e of $$(".think-body", box.lastElementChild))
+    for (const e of $$(".think-body", now))
       if (inner.get(e.dataset.key) !== false) e.scrollTop = e.scrollHeight;
 
   } else {
     // redesenho completo: blocos que não mudaram são reaproveitados (mesmo elemento, sem recriar o markdown e os
-    // cartões); só o último bloco e os que mudaram são refeitos. Os que ficam no lugar nem saem do documento,
-    // então prévias (iframes) não recarregam e a rolagem não pula.
+    // cartões); só o último bloco e os que mudaram são refeitos. O Vue casa os blocos pela chave: os que ficam no
+    // lugar nem saem do documento, então prévias (iframes) não recarregam e a rolagem não pula.
     const old = new Map();
-    for (const el of box.querySelectorAll(":scope > [data-start]")) old.set(el.dataset.start, el);
+    for (const w of box.querySelectorAll(":scope > .msg-block[data-start]")) old.set(w.dataset.start, blockNode(w));
     const gsig = globalSig(conv);
-    const list = [];
-
-    if (hidden)
-      list.push(
-        h(
-          "div.msg-more",
-          null,
-          h(
-            "button.btn.sm",
-            {
-              onclick: () => {
-                // mantém o que estava na tela no mesmo lugar depois de pôr os de cima
-                const before = box.scrollHeight - box.scrollTop;
-                MSG_WINDOW.set(conv.id, shown + MSG_PAGE);
-                renderMessages(false);
-                box.scrollTop = box.scrollHeight - before;
-              },
-            },
-            ic("up"),
-            L("Mostrar {0} anteriores", Math.min(hidden, MSG_PAGE))
-          ),
-          hidden > MSG_PAGE
-            ? h(
-                "button.link.small",
-                {
-                  onclick: () => {
-                    MSG_WINDOW.set(conv.id, all.length);
-                    renderMessages(false);
-                    box.scrollTop = 0;
-                  },
-                },
-                L("todas ({0})", hidden)
-              )
-            : null
-        )
-      );
+    const items = [];
+    const more = hidden ? {
+      label: L("Mostrar {0} anteriores", Math.min(hidden, MSG_PAGE)),
+      allLabel: hidden > MSG_PAGE ? L("todas ({0})", hidden) : "",
+      showMore: () => {
+        // mantém o que estava na tela no mesmo lugar depois de pôr os de cima
+        const before = box.scrollHeight - box.scrollTop;
+        MSG_WINDOW.set(conv.id, shown + MSG_PAGE);
+        renderMessages(false);
+        box.scrollTop = box.scrollHeight - before;
+      },
+      showAll: () => { MSG_WINDOW.set(conv.id, all.length); renderMessages(false); box.scrollTop = 0; },
+    } : null;
 
     const cut = conv.compactCut || 0;
     let marked = false;
@@ -2191,31 +2230,28 @@ function renderMessages(onlyLast) {
     blocks.forEach((b, i) => {
       if (cut && !marked && b.start >= cut) {
         marked = true;
-        list.push(compactMark(conv));
+        items.push(compactItem(conv));
       }
       const isLast = i === blocks.length - 1;
+      if (b.type === "error") { items.push(errorItem(b, conv, isLast)); return; }
+      if (b.type === "notice") { items.push(noticeItem(b, conv)); return; }
       const sig = isLast ? null : blockSig(b, gsig);
       const prev = old.get(String(b.start));
-      if (sig && prev && prev._sig === sig) list.push(prev);
+      let node;
+      if (sig && prev && prev._sig === sig) node = prev;
       else if (isLast && prev && !switched) {
         // o bloco que está rodando (ou o último) é atualizado no lugar: prévias não recarregam, a seleção e o que
         // está aberto ficam, e nada pisca
-        const el = morph(prev, renderBlock(b, conv, true));
-        el._sig = null;
-        list.push(el);
+        node = morph(prev, renderBlock(b, conv, true));
+        node._sig = null;
       } else {
-        const el = unfreeze(renderBlock(b, conv, isLast));
-        el._sig = sig;
-        list.push(el);
+        node = unfreeze(renderBlock(b, conv, isLast));
+        node._sig = sig;
       }
+      items.push({ kind: "dom", key: "b" + b.start, start: b.start, type: b.type, node });
     });
 
-    let at = box.firstChild;
-    for (const n of list) {
-      if (n === at) { at = at.nextSibling; continue; }
-      box.insertBefore(n, at);
-    }
-    while (at) { const nx = at.nextSibling; if (at._sizeWatched) sizeObs?.unobserve(at); disposeMessageViews(at); at.remove(); at = nx; }
+    drawMessageList(box, items, more);
   }
 
   if (stick) toBottom();
@@ -2308,35 +2344,6 @@ function renderHomeExtras() {
   const cat = cats.find((c) => c[1] === HOME_CAT);
   const examples = cat?.[2] ? h('div.home-examples', null, ...cat[2].map((t) => h('button.home-example', { type: 'button', onclick: () => { setEditorText(t); focusEditor(true); } }, ic('chev'), h('span', null, t)))) : null;
   box.replaceChildren(chips, row, examples);
-}
-
-function compactMark(conv) {
-  const d = h(
-    "details.compact-mark",
-    null,
-
-    h(
-      "summary",
-      null,
-      ic("archive"),
-      h(
-        "span",
-        null,
-        L(
-          "Conversa compactada{0}: {1} foi resumido para o modelo",
-          conv.compactions > 1 ? L(" {0} vezes", conv.compactions) : "",
-          conv.compactHead
-            ? L("o trecho entre o primeiro pedido e aqui")
-            : L("o que vem antes daqui")
-        )
-      ),
-      h("span.cm-see", null, L("ver resumo"))
-    ),
-
-    h("div.md", { html: md(conv.summary || "") })
-  );
-
-  return d;
 }
 
 function fmtStamp(t) {
@@ -2529,62 +2536,6 @@ function runOnChip(res) {
 
 function renderBlock(b, conv, isLast) {
   if (b.type === "user") return renderUser(b.msgs[0], b.start, conv);
-
-  if (b.type === "error") {
-    return h(
-      "div.err-box",
-      { dataset: { start: b.start } },
-      ic("alert"),
-      h("div", null, b.msgs[0].content),
-
-      isLast && !running(conv)
-        ? h(
-            "button.btn.sm",
-            {
-              onclick: () => {
-                conv.messages.splice(b.start, 1);
-                runAgent(conv);
-              },
-            },
-
-            ...(b.msgs[0].limit || b.msgs[0].loop
-              ? [
-                  ic("play"),
-                  b.msgs[0].loop ? L("Continuar mesmo assim") : L("Continuar"),
-                ]
-              : [ic("refresh"), L("Tentar de novo")])
-          )
-        : null
-    );
-  }
-
-  if (b.type === "notice") {
-    const nm = b.msgs[0];
-    if (nm.skill) {
-      const draft = conv.skillDraft;
-      return h("div.notice-line", { dataset: { start: b.start } }, ic(nm.icon || "sparkles"), h("span", null, nm.content),
-        h("button.btn.sm", { type: "button", onclick: () => { if (draft) editSkill(null, draft); } }, L("Revisar")),
-        draft?.verified ? h("button.btn.sm.primary", { type: "button", onclick: async (e) => {
-          if (!draft) return;
-          e.currentTarget.disabled = true;
-          try {
-            await api('/api/skills/save', { name: draft.name, description: draft.description, body: draft.body });
-            toast(L('Habilidade criada: {0}', draft.name));
-            conv.skillDraft = null; nm.skill = false; nm.content = L('Habilidade criada: {0}', draft.name);
-            saveConvs(); scheduleRender(); renderSkillsPage?.();
-          } catch (er) { toast(er.message, 'err'); e.currentTarget.disabled = false; }
-        } }, L("Ativar")) : h("small.muted", null, L("Revise este rascunho antes de ativar.")),
-        h("button.btn.sm", { type: "button", onclick: () => { conv.skillDraft = null; nm.skill = false; nm.content = L('Sugestão de habilidade descartada.'); saveConvs(); scheduleRender(); } }, L("Descartar")));
-    }
-    return h(
-      "div.notice-line",
-      { dataset: { start: b.start } },
-      ic(nm.icon || "arrowUp"),
-      h("span", null, nm.content),
-      nm.skillGenerationFailed ? h("button.btn.sm", { type: "button", onclick: () => skillFromConv(conv) }, L("Gerar habilidade novamente")) : null
-    );
-  }
-
   return renderAI(b, conv, isLast);
 }
 
