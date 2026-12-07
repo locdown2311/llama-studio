@@ -27,71 +27,60 @@ function putSchedule(s) {
 }
 
 function editSchedule(s0, conv) {
-  const isNew = !s0;
-  const s = s0 ? JSON.parse(JSON.stringify(s0)) : { id: 'a' + uid().slice(0, 8), name: '', prompt: '', on: true, created: Date.now(), when: { kind: 'daily', time: '08:00', days: [1, 2, 3, 4, 5] }, projectId: conv ? projectOf(conv)?.id || null : null, modelId: conv?.modelId || null, reuse: false };
-  const name = h('input.input', { value: s.name, placeholder: L('Ex.: Resumo das notícias') });
-  const prompt = h('textarea.textarea', { rows: 5, value: s.prompt, placeholder: L('O que pedir, como numa mensagem. Ex.: Pesquise as principais notícias de tecnologia de hoje e resuma em 5 tópicos com os links.') });
-  const time = h('input.input', { type: 'time', value: s.when.time || '08:00', style: { maxWidth: '140px' } });
-  const every = h('input.input', { type: 'number', min: 1, max: 720, value: s.when.every || 6, style: { maxWidth: '100px' } });
-  const pad = (n) => String(n).padStart(2, '0');
-  const atD = s.when.at ? new Date(s.when.at) : new Date(Date.now() + 3600000);
-  const at = h('input.input', { type: 'datetime-local', value: `${atD.getFullYear()}-${pad(atD.getMonth() + 1)}-${pad(atD.getDate())}T${pad(atD.getHours())}:${pad(atD.getMinutes())}`, style: { maxWidth: '230px' } });
-  let kind = s.when.kind || 'daily';
-  let days = new Set(s.when.days || [1, 2, 3, 4, 5]);
-  const dayBox = h('div.sched-days');
-  const drawDays = () => { dayBox.innerHTML = ''; WEEKDAYS().forEach((l, d) => dayBox.append(h('button.chip' + (days.has(d) ? '.on' : ''), { type: 'button', onclick: () => { days.has(d) ? days.delete(d) : days.add(d); drawDays(); } }, l))); };
-  drawDays();
-  const whenBox = h('div.sched-when');
-  const drawWhen = () => {
-    whenBox.innerHTML = '';
-    if (kind === 'daily') whenBox.append(h('div.inline', null, h('span', null, L('às')), time));
-    if (kind === 'weekly') whenBox.append(dayBox, h('div.inline', null, h('span', null, L('às')), time));
-    if (kind === 'hours') whenBox.append(h('div.inline', null, h('span', null, L('a cada')), every, h('span', null, L('horas'))));
-    if (kind === 'once') whenBox.append(at);
+  const initial = s0 || { id: 'a' + uid().slice(0, 8), name: '', prompt: '', on: true, created: Date.now(),
+    projectId: conv && projectOf(conv)?.id, modelId: conv?.modelId, reuse: false };
+  const savedWhen = initial.when || {};
+  const kind = savedWhen.kind || 'daily';
+  const pad = (value) => String(value).padStart(2, '0');
+  const at = new Date(savedWhen.at || Date.now() + 3600000);
+  const atText = at.getFullYear() + '-' + pad(at.getMonth() + 1) + '-' + pad(at.getDate()) + 'T' + pad(at.getHours()) + ':' + pad(at.getMinutes());
+  const kinds = [['daily', L('Todo dia')], ['weekly', L('Dias da semana')], ['hours', L('A cada N horas')], ['once', L('Uma vez')]];
+  if (!kinds.some(([value]) => value === kind)) kinds.unshift([kind, describeWhen(savedWhen)]);
+  const options = (values, id, defaultLabel) => {
+    const entries = [['', defaultLabel], ...values.map(({ id, name }) => [id, name])];
+    if (id && !values.some((value) => value.id === id)) entries.push([id, id]);
+    return entries;
   };
-  const kindSeg = h('div.seg', null, [['daily', L('Todo dia')], ['weekly', L('Dias da semana')], ['hours', L('A cada N horas')], ['once', L('Uma vez')]].map(([v, l]) => h('button', { type: 'button', class: kind === v ? 'on' : '', onclick: (e) => { kind = v; e.currentTarget.parentElement.querySelectorAll('button').forEach((b) => b.classList.remove('on')); e.currentTarget.classList.add('on'); drawWhen(); } }, l)));
-  drawWhen();
-  const proj = h('select.select', null, h('option', { value: '' }, L('Nenhum (conversa avulsa)')), S.projects.map((p) => h('option', { value: p.id }, p.name)));
-  proj.value = s.projectId || '';
-  const model = h('select.select', null, h('option', { value: '' }, L('O modelo padrão')), (S.models?.models || []).map((m) => h('option', { value: m.id }, m.name)));
-  model.value = s.modelId || '';
-  const reuse = h('input', { type: 'checkbox', checked: !!s.reuse });
-  let m;
-  const save = (runNow) => {
-    const n = name.value.trim(), p = prompt.value.trim();
-    if (!p) { toast(L('Escreva o que pedir.'), 'err'); return; }
-    if (kind === 'weekly' && !days.size) { toast(L('Escolha pelo menos um dia.'), 'err'); return; }
-    s.name = n || p.slice(0, 50);
-    s.prompt = p;
-    s.projectId = proj.value || null;
-    s.modelId = model.value || null;
-    s.reuse = reuse.checked;
-    s.when = { kind, tz: new Date().getTimezoneOffset() };
-    if (kind === 'daily' || kind === 'weekly') s.when.time = time.value || '08:00';
-    if (kind === 'weekly') s.when.days = [...days].sort();
-    if (kind === 'hours') { s.when.every = Math.max(1, Math.min(720, Number(every.value) || 6)); s.when.from = s0?.when?.kind === 'hours' && s0.when.from ? s0.when.from : Date.now(); }
-    if (kind === 'once') { const t = new Date(at.value).getTime(); if (!t || t < Date.now()) { toast(L('Escolha uma data no futuro.'), 'err'); return; } s.when.at = t; }
-    putSchedule(s);
-    m.close();
-    toast(isNew ? L('Tarefa agendada: {0}', describeWhen(s.when)) : L('Tarefa salva'));
-    if (runNow) schedRunNow(s.id);
-    if (S.view === 'settings') showSetPage('schedules');
-  };
-  m = modal({
-    title: isNew ? L('Nova tarefa agendada') : L('Tarefa: {0}', s.name), wide: true,
-    body: h('div.form', null,
-      h('div.field', null, h('label', null, L('Nome')), name),
-      h('div.field', null, h('label', null, L('O que pedir')), prompt, h('small', null, L('Roda sozinha, sem ninguém olhando: o modelo decide em vez de perguntar. Quando terminar, chega um aviso.'))),
-      h('div.field', null, h('label', null, L('Quando')), kindSeg, whenBox),
-      h('div.row', null,
-        h('div.field', null, h('label', null, L('Projeto')), proj),
-        h('div.field', null, h('label', null, L('Modelo')), model)),
-      h('label.kb-on', null, reuse, h('span', null, L('Sempre na mesma conversa (cada execução vê as anteriores)')))),
-    foot: [
-      h('button.btn', { onclick: () => m.close() }, L('Cancelar')),
-      h('button.btn', { onclick: () => save(true) }, L('Salvar e rodar agora')),
-      h('button.btn.primary', { onclick: () => save(false) }, isNew ? L('Agendar') : L('Salvar')),
-    ],
+  modal({
+    title: s0 ? L('Tarefa: {0}', initial.name) : L('Nova tarefa agendada'), wide: true,
+    editor: {
+      type: 'schedule', weekdays: WEEKDAYS(), kinds,
+      initial: { name: initial.name, prompt: initial.prompt, projectId: initial.projectId || '', modelId: initial.modelId || '',
+        reuse: !!initial.reuse, kind, time: savedWhen.time || '08:00', every: savedWhen.every || 6, at: atText, days: savedWhen.days || [1, 2, 3, 4, 5] },
+      projects: options(S.projects, initial.projectId, L('Nenhum (conversa avulsa)')),
+      models: options(S.models?.models || [], initial.modelId, L('O modelo padrão')),
+      labels: {
+        name: L('Nome'), nameExample: L('Ex.: Resumo das notícias'), prompt: L('O que pedir'),
+        promptExample: L('O que pedir, como numa mensagem. Ex.: Pesquise as principais notícias de tecnologia de hoje e resuma em 5 tópicos com os links.'),
+        promptHint: L('Roda sozinha, sem ninguém olhando: o modelo decide em vez de perguntar. Quando terminar, chega um aviso.'),
+        when: L('Quando'), weekdays: L('Dias da semana'), time: L('às'), every: L('a cada'), hours: L('horas'), at: L('Uma vez'),
+        project: L('Projeto'), model: L('Modelo'), reuse: L('Sempre na mesma conversa (cada execução vê as anteriores)'),
+        cancel: L('Cancelar'), run: L('Salvar e rodar agora'), save: s0 ? L('Salvar') : L('Agendar'),
+      },
+      save(draft, runNow) {
+        const prompt = draft.prompt.trim();
+        if (!prompt) { toast(L('Escreva o que pedir.'), 'err'); return false; }
+        if (draft.kind === 'weekly' && !draft.days.size) { toast(L('Escolha pelo menos um dia.'), 'err'); return false; }
+        const when = { kind: draft.kind, tz: new Date().getTimezoneOffset() };
+        if (draft.kind === 'daily' || draft.kind === 'weekly') when.time = draft.time || '08:00';
+        if (draft.kind === 'weekly') when.days = [...draft.days].sort();
+        if (draft.kind === 'hours') {
+          when.every = Math.max(1, Math.min(720, Number(draft.every) || 6));
+          when.from = savedWhen.kind === 'hours' && savedWhen.from ? savedWhen.from : Date.now();
+        }
+        if (draft.kind === 'once') {
+          when.at = new Date(draft.at).getTime();
+          if (!(when.at > Date.now())) { toast(L('Escolha uma data no futuro.'), 'err'); return false; }
+        }
+        const task = { ...initial, name: draft.name.trim() || prompt.slice(0, 50), prompt, projectId: draft.projectId || null,
+          modelId: draft.modelId || null, reuse: draft.reuse, when: ['daily', 'weekly', 'hours', 'once'].includes(draft.kind) ? when : savedWhen };
+        putSchedule(task);
+        toast(s0 ? L('Tarefa salva') : L('Tarefa agendada: {0}', describeWhen(task.when)));
+        if (runNow) schedRunNow(task.id);
+        if (S.view === 'settings') showSetPage('schedules');
+        return true;
+      },
+    },
   });
 }
 

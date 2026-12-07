@@ -63,3 +63,7 @@
 @source './SettingsItem.vue';
 @source './SettingsMemory.vue';
 @source './SettingsSchedules.vue';
+@source './PersonaEditor.vue';
+@source './CaptionEditor.vue';
+@source './PostEditor.vue';
+@source './ScheduleEditor.vue';

@@ -895,40 +895,38 @@ async function editCaptions(p, file) {
   let r;
   try { r = await api('/api/videos/speech', { id: p.id, file, gap: 0, from: 0, to: 0, query: '' }); }
   catch (e) { toast(e.message, 'err'); return; }
-  const rows = r.segments.map((s) => ({ ...s, orig: s.text }));
-  const list = h('div.cap-list');
-  const filter = h('input.input', { placeholder: L('Filtrar frases...'), type: 'search' });
-  const count = h('small.muted');
-  const draw = () => {
-    const q = norm(filter.value.trim());
-    list.innerHTML = '';
-    const shown = rows.filter((x) => !q || norm(x.text).includes(q) || norm(x.orig).includes(q)).slice(0, 400);
-    for (const x of shown) {
-      const ta = h('textarea.input.cap-text' + (x.text !== x.orig ? '.changed' : ''), { rows: 1, value: x.text });
-      ta.addEventListener('input', () => { x.text = ta.value; ta.classList.toggle('changed', x.text.trim() !== x.orig.trim()); upd(); });
-      const play = h('button.icon-btn.sm', { type: 'button', title: L('Ouvir este trecho no palco'), 'aria-label': L('Ouvir'), html: svg('play'), onclick: () => {
-        VID.watch = { project: p.id, file, from: 'public' }; drawVideos();
-        setTimeout(() => { const v = $('.vid-stage-media video, .vid-stage-media audio'); if (v) { v.currentTime = x.from; v.play().catch(() => {}); } }, 150);
-      } });
-      list.append(h('div.cap-row', null, h('code.cap-time', null, fmtDur(x.from)), ta, play));
-    }
-    if (rows.length > shown.length && !q) list.append(h('small.muted', null, L('Mostrando 400 de {0} frases: use o filtro para achar as outras.', rows.length)));
-  };
-  const changed = () => rows.filter((x) => x.text.trim() !== x.orig.trim() && x.text.trim());
-  const upd = () => { const n = changed().length; count.textContent = n ? L('{0} frase(s) alterada(s)', n) : ''; save.disabled = !n; };
-  filter.addEventListener('input', draw);
-  const save = h('button.btn.primary', { type: 'button', disabled: true, onclick: async () => {
-    save.disabled = true;
-    try {
-      const res = await api('/api/videos/captions-save', { id: p.id, file, edits: changed().map((x) => ({ from: x.from, to: x.to, text: x.text.trim() })) });
-      toast(L('Legenda salva ({0} frase(s)). Os vídeos que usam esta legenda já mostram a correção.', res.changed));
-      m.close();
-    } catch (e) { toast(e.message, 'err'); save.disabled = false; }
-  } }, L('Salvar'));
-  const m = modal({
+  modal({
     title: L('Legenda de {0}', file.replace(/^public\//, '')), wide: true,
-    body: h('div.cap-edit', null, h('p.muted.small', null, L('Corrija o que o Whisper errou (nomes, gírias, termos do jogo). Se mudar o número de palavras, o tempo da frase é dividido entre as palavras novas.')), filter, list),
-    foot: [count, h('span.spacer'), h('button.btn', { type: 'button', onclick: () => m.close() }, L('Cancelar')), save],
+    editor: {
+      type: 'captions', normalize: norm,
+      rows: r.segments.map((row) => ({ ...row, time: fmtDur(row.from) })),
+      labels: {
+        hint: L('Corrija o que o Whisper errou (nomes, gírias, termos do jogo). Se mudar o número de palavras, o tempo da frase é dividido entre as palavras novas.'),
+        filter: L('Filtrar frases...'), phrase: (time) => L('Legenda em {0}', time),
+        listen: L('Ouvir'), listenHint: L('Ouvir este trecho no palco'),
+        limit: (total) => L('Mostrando 400 de {0} frases: use o filtro para achar as outras.', total),
+        changed: (count) => L('{0} frase(s) alterada(s)', count),
+        cancel: L('Cancelar'), save: L('Salvar'),
+      },
+      playIcon: svg('play'),
+      play(from) {
+        VID.watch = { project: p.id, file, from: 'public' };
+        drawVideos();
+        setTimeout(() => {
+          const media = $('.vid-stage-media video, .vid-stage-media audio');
+          if (media) { media.currentTime = from; media.play().catch(() => {}); }
+        }, 150);
+      },
+      async save(edits) {
+        try {
+          const res = await api('/api/videos/captions-save', { id: p.id, file, edits });
+          toast(L('Legenda salva ({0} frase(s)). Os vídeos que usam esta legenda já mostram a correção.', res.changed));
+          return true;
+        } catch (e) {
+          toast(e.message, 'err');
+          return false;
+        }
+      },
+    },
   });
-  draw();
 }
