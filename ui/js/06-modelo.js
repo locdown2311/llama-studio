@@ -71,9 +71,9 @@ function thinkNow(conv) {
 }
 /* Tamanho do raciocínio: quantos tokens o modelo local pode pensar antes de ser obrigado a responder
    (o llama-server fecha o bloco de pensamento e insere a mensagem abaixo). Nas APIs vira o esforço. */
-const THINK_LEN = { short: 1024, med: 3072, long: 8192, max: 0 };
-const THINK_LEN_OPTIONS = [['short', L('Curto')], ['med', L('Médio')], ['long', L('Longo')], ['max', L('Sem limite')]];
-const THINK_EFFORT = { short: 'low', med: 'medium', long: 'high', max: 'high' };
+const THINK_LEN = { short: 1024, med: 3072, long: 8192, xhigh: 16384, max: 0 };
+const THINK_LEN_OPTIONS = [['short', L('Curto')], ['med', L('Médio')], ['long', L('Longo')], ['xhigh', L('Extra longo')], ['max', L('Sem limite')]];
+const THINK_EFFORT = { short: 'low', med: 'medium', long: 'high', xhigh: 'xhigh', max: 'high' };
 const THINK_STOP_MSG = '\n\nOkay, I have thought about this enough. Now I will write the complete answer for the user.\n';
 function thinkLen() { return Object.hasOwn(THINK_LEN, S.settings.thinkLen) ? S.settings.thinkLen : 'med'; }
 

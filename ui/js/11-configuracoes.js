@@ -44,7 +44,7 @@ function renderSettings() {
       field(L('Tamanho do raciocínio'), seg(THINK_LEN_OPTIONS, thinkLen(), (value) => { if (setThinkLen(value)) saved(); }, {
         label: L('Tamanho do raciocínio'), thinking: true, current: () => THINK_LEN_OPTIONS[chatHome?.thinkIndex]?.[0] ?? thinkLen(),
       }),
-        L('Quanto o modelo pode pensar antes de ser obrigado a escrever a resposta. Curto ≈ 1 mil tokens, médio ≈ 3 mil, longo ≈ 8 mil. Modelo local: o servidor corta o pensamento nesse ponto e manda responder. APIs: vira o esforço de raciocínio (baixo, médio, alto) e, se o modelo passar do tamanho sem escrever nada, o studio corta e pede a resposta direto, levando o que ele já pensou. Sem limite: vale o limite da página Servidor, se houver.')),
+        L('Curto ≈ 1 mil tokens, médio ≈ 3 mil, longo ≈ 8 mil e extra longo ≈ 16 mil. No modelo local, o servidor corta o raciocínio ao atingir o limite. Nas APIs, o tamanho define o esforço de raciocínio. Extra longo requer suporte a xhigh ou um mapeamento personalizado do provedor. Se a API continuar pensando sem responder, o studio usa o limite para pedir a resposta direta. Sem limite usa o limite da página Servidor, se houver.')),
       field(L('Enviar imagens ao modelo'), seg([['auto', L('Automático ({0})', S.vision ? L('tem visão') : L('sem visão'))], ['on', L('Sempre')], ['off', L('Nunca')]], st.vision, (v) => put({ vision: v })), L('Capturas de tela e imagens coladas na mensagem.'))));
 
   // 2) Respostas: como o studio responde e conversa com você
