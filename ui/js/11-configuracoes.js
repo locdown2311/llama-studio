@@ -191,7 +191,7 @@ function renderSettings() {
   section('look', L('Aparência e idioma'), 'palette', null,
     sw(L('Modo simples'), L('Para quem só quer perguntar: some com as ferramentas, os seletores, o raciocínio e os detalhes técnicos; fica a caixa de mensagem e as respostas. O studio decide o resto sozinho. Dá para voltar aqui a qualquer momento.'), simpleMode(), (v) => { put({ simple: v }); applySimple(); }),
     field(L('Seu nível'), nivelBox, L('O studio observa como você usa (perguntas, código, robôs, metas) e ajusta o quanto pergunta e explica. Escolher um nível aqui desliga a inferência automática.')),
-    field(L('Idioma'), seg(STUDIO_LANGUAGES, LANG, (v) => { if (v !== LANG) setLang(v); }), L('A tela recarrega quando você muda o idioma.')),
+    field(L('Idioma'), seg(STUDIO_LANGUAGES, LANG, setLang)),
     field(L('Tema'), seg([['auto', L('Automático')], ['dark', L('Escuro')], ['light', L('Claro')]], st.theme, (v) => { put({ theme: v }); applyTheme(); })));
 
   if (S.info.native) section('window', L('Janela'), 'monitor', L('Como a janela do studio usa o sistema.'),
@@ -260,8 +260,14 @@ function renderSettings() {
 
 /* As configurações são um painel só: as subpáginas de ajuste e as páginas de recursos (servidor,
    conectores, habilidades...) ficam no mesmo menu. Os itens da barra lateral são atalhos para elas. */
-const SET_EMBED = [['server', L('Servidor'), 'server'], ['mcp', L('Conectores'), 'plug'], ['plugins', L('Plugins'), 'puzzle'], ['skills', L('Habilidades'), 'sparkles'], ['personas', L('Personalidades'), 'user'], ['tools', L('Utilitários'), 'wrench']];
-const SET_GROUPS = [[L('Conversa'), ['set:model', 'set:replies', 'set:memory', 'set:schedules', 'set:tools', 'set:auto', 'set:context', 'set:economy']], [L('Modelos e recursos'), ['set:api', 'v:server', 'v:mcp', 'v:plugins', 'v:skills', 'set:workflows', 'v:personas', 'v:tools']], [L('Segurança'), ['set:safety', 'set:auditor', 'set:sandbox']], [L('Sistema'), ['set:look', 'set:window', 'set:backup', 'set:cloud', 'set:share', 'set:updates', 'set:advanced', 'set:tests']]];
+let SET_EMBED;
+localizeData(() => {
+  SET_EMBED = [['server', L('Servidor'), 'server'], ['mcp', L('Conectores'), 'plug'], ['plugins', L('Plugins'), 'puzzle'], ['skills', L('Habilidades'), 'sparkles'], ['personas', L('Personalidades'), 'user'], ['tools', L('Utilitários'), 'wrench']];
+});
+let SET_GROUPS;
+localizeData(() => {
+  SET_GROUPS = [[L('Conversa'), ['set:model', 'set:replies', 'set:memory', 'set:schedules', 'set:tools', 'set:auto', 'set:context', 'set:economy']], [L('Modelos e recursos'), ['set:api', 'v:server', 'v:mcp', 'v:plugins', 'v:skills', 'set:workflows', 'v:personas', 'v:tools']], [L('Segurança'), ['set:safety', 'set:auditor', 'set:sandbox']], [L('Sistema'), ['set:look', 'set:window', 'set:backup', 'set:cloud', 'set:share', 'set:updates', 'set:advanced', 'set:tests']]];
+});
 let SET_PAGES = [];
 let setPage = null;
 function openSettings(page) { setPage = page; setView('settings'); }
@@ -350,7 +356,7 @@ function runSetSearch(q0) {
 
 function drawSetNav(active) {
   settingsNavigation ||= window.StudioChat.mountSettingsNavigation($('#set-nav'), {
-    labels: { search: L('Buscar nas configurações'), category: L('Categoria das configurações'), results: L('Resultados da busca') },
+    labels: liveLabels(() => ({ search: L('Buscar nas configurações'), category: L('Categoria das configurações'), results: L('Resultados da busca') })),
     search: runSetSearch,
     openFirstResult: () => $('#settings-form .set-hit')?.click(),
   });
@@ -372,7 +378,9 @@ function drawSetNav(active) {
 
 /* ------------------------------------------------------------ API externa */
 // Provedores compatíveis com OpenAI com plano grátis; o endereço vem pronto e o modelo sai da lista do provedor
-const API_PRESETS = [
+let API_PRESETS;
+localizeData(() => {
+  API_PRESETS = [
   ['groq', 'Groq', 'https://api.groq.com/openai/v1', 'https://console.groq.com/keys'],
   ['gemini', 'Google Gemini', 'https://generativelanguage.googleapis.com/v1beta/openai', 'https://aistudio.google.com/apikey'],
   ['cerebras', 'Cerebras', 'https://api.cerebras.ai/v1', 'https://cloud.cerebras.ai'],
@@ -382,16 +390,23 @@ const API_PRESETS = [
   ['custom', L('Outro (compatível com OpenAI)'), '', ''],
   ['rotation', L('Outro (rotação de chaves)'), '', ''],
 ];
-const API_ROLES = [
+});
+let API_ROLES;
+localizeData(() => {
+  API_ROLES = [
   ['auditor', L('Auditor'), L('Manda o seu pedido, o que o agente disse e os argumentos da ação (comandos, caminhos).')],
   ['explorer', L('Subagentes exploradores'), L('Manda a tarefa e o que eles leem: trechos de arquivos e páginas.')],
   ['background', L('Tarefas de fundo'), L('Resumo do mapa da pasta, regras aprendidas, habilidades geradas, regras de arrumar pastas e temas de posts.')],
   ['compact', L('Resumo da compactação'), L('Manda a conversa inteira para resumir. Rápido, mas é o que mais expõe e mais gasta.')],
   ['apply', L('Aplicar edições (rascunho)'), L('Junta o rascunho do apply_edit no trecho do arquivo. Prefira um modelo rápido (Bolt, Nemo Light, Flash). Vazio: usa a das tarefas de fundo. Manda o trecho do arquivo e o rascunho.')],
 ];
+});
 /** Cartões de API abertos (o resto fica numa linha só). */
 const API_OPEN = new Set(store.get('apiOpen', []));
-const API_ROLE_SHORT = { auditor: L('Auditor'), explorer: L('Exploradores'), background: L('Fundo'), compact: L('Resumo'), apply: L('Aplicar') };
+let API_ROLE_SHORT;
+localizeData(() => {
+  API_ROLE_SHORT = { auditor: L('Auditor'), explorer: L('Exploradores'), background: L('Fundo'), compact: L('Resumo'), apply: L('Aplicar') };
+});
 /** Cloudflare: o endereço leva o ID da conta (https://api.cloudflare.com/client/v4/accounts/<ID>/ai/v1). */
 const CF_RE = /^https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\/([^/]*)\/ai\/v1\/?$/;
 const CF_MODELS = ['@cf/moonshotai/kimi-k2.6', '@cf/zai-org/glm-4.7-flash', '@cf/meta/llama-3.1-8b-instruct'];

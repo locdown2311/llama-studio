@@ -26,19 +26,25 @@ function approveMenu() {
   ] };
 }
 
-const THINK_OPTS = [
-  ['eco', L('Econômico'), L('Pensa no começo de cada pedido, quando algo falha e na conferência final; nos outros passos age direto. Gasta bem menos tokens.')],
-  ['sand', L('Sanduíche'), L('Pensa forte no planejamento e na conferência final e pouco no meio (APIs: esforço baixo nos passos de execução). Melhor equilíbrio para tarefas longas.')],
-  ['auto', L('Padrão do modelo'), L('O modelo decide (como vem no template dele).')],
-  ['on', L('Pensar'), L('Raciocina antes de responder. Melhor para tarefas difíceis.')],
-  ['off', L('Responder direto'), L('Sem raciocínio: bem mais rápido para pedidos simples.')],
-];
+let THINK_OPTS;
+localizeData(() => {
+  THINK_OPTS = [
+    ['eco', L('Econômico'), L('Pensa no começo de cada pedido, quando algo falha e na conferência final; nos outros passos age direto. Gasta bem menos tokens.')],
+    ['sand', L('Sanduíche'), L('Pensa forte no planejamento e na conferência final e pouco no meio (APIs: esforço baixo nos passos de execução). Melhor equilíbrio para tarefas longas.')],
+    ['auto', L('Padrão do modelo'), L('O modelo decide (como vem no template dele).')],
+    ['on', L('Pensar'), L('Raciocina antes de responder. Melhor para tarefas difíceis.')],
+    ['off', L('Responder direto'), L('Sem raciocínio: bem mais rápido para pedidos simples.')],
+  ];
+});
 /* ------------------------------------------------------------ modo plano */
 // O modelo só investiga e escreve um plano; nada é alterado até o usuário aprovar.
 // O aviso vai na mensagem do usuário (e não no prompt de sistema) para não invalidar o cache.
-const PLAN_NOTE = L('\n\n[Modo plano] Não altere nada ainda: não escreva nem edite arquivos, não rode comandos e não use ferramentas que mudem algo. ')
-  + L('Investigue só com leitura (e subagentes exploradores, se ajudar) e responda com um plano numerado: o que vai mudar, em quais arquivos, em que ordem, os riscos e como verificar. ')
-  + L('Termine perguntando se pode executar.');
+let PLAN_NOTE;
+localizeData(() => {
+  PLAN_NOTE = L('\n\n[Modo plano] Não altere nada ainda: não escreva nem edite arquivos, não rode comandos e não use ferramentas que mudem algo. ')
+    + L('Investigue só com leitura (e subagentes exploradores, se ajudar) e responda com um plano numerado: o que vai mudar, em quais arquivos, em que ordem, os riscos e como verificar. ')
+    + L('Termine perguntando se pode executar.');
+});
 function planOf(c) { return c ? !!c.plan : !!S.draftPlan; }
 function togglePlan() {
   const c = cur();
@@ -72,7 +78,10 @@ function thinkNow(conv) {
 /* Tamanho do raciocínio: quantos tokens o modelo local pode pensar antes de ser obrigado a responder
    (o llama-server fecha o bloco de pensamento e insere a mensagem abaixo). Nas APIs vira o esforço. */
 const THINK_LEN = { short: 1024, med: 3072, long: 8192, xhigh: 16384, max: 0 };
-const THINK_LEN_OPTIONS = [['short', L('Curto')], ['med', L('Médio')], ['long', L('Longo')], ['xhigh', L('Extra longo')], ['max', L('Sem limite')]];
+let THINK_LEN_OPTIONS;
+localizeData(() => {
+  THINK_LEN_OPTIONS = [['short', L('Curto')], ['med', L('Médio')], ['long', L('Longo')], ['xhigh', L('Extra longo')], ['max', L('Sem limite')]];
+});
 const THINK_EFFORT = { short: 'low', med: 'medium', long: 'high', xhigh: 'xhigh', max: 'high' };
 const THINK_STOP_MSG = '\n\nOkay, I have thought about this enough. Now I will write the complete answer for the user.\n';
 function thinkLen() { return Object.hasOwn(THINK_LEN, S.settings.thinkLen) ? S.settings.thinkLen : 'med'; }
@@ -92,11 +101,11 @@ function setThinkLen(value) {
 
 /** Os controles Vue da tela inicial e do menu leem a mesma configuração. */
 function thinkLengthBlock(place) {
-  return { type: 'slider', id: 'think-length-' + place, label: L('Tamanho do raciocínio'), title: L('Vale para todas as conversas.'),
+  return liveLabels(() => ({ type: 'slider', id: 'think-length-' + place, label: L('Tamanho do raciocínio'), title: L('Vale para todas as conversas.'),
     options: THINK_LEN_OPTIONS.map(([, label]) => label),
     get value() { return chatHome?.thinkIndex ?? THINK_LEN_OPTIONS.findIndex(([key]) => key === thinkLen()); },
     run: (i) => setThinkLen(THINK_LEN_OPTIONS[i][0]),
-  };
+  }));
 }
 
 function requestExtras(conv) {
@@ -556,7 +565,10 @@ function needsApproval(info, conv) {
    'auto'     sob demanda (catálogo + search_tools); citado no pedido, vai completo só se for pequeno
    'lazy'     sempre sob demanda: o modelo busca e carrega só as que vai usar
    'eager'    sempre completo (todas as ferramentas com os parâmetros) */
-const MCP_LOAD = [['auto', L('Automático'), L('Sob demanda; citado no pedido, vai completo se tiver até 12 ferramentas visíveis.')], ['lazy', L('Sob demanda'), L('Só o catálogo; o modelo busca e carrega as ferramentas que for usar.')], ['eager', L('Completo'), L('Todas as ferramentas com os parâmetros, sempre. Gasta mais contexto.')]];
+let MCP_LOAD;
+localizeData(() => {
+  MCP_LOAD = [['auto', L('Automático'), L('Sob demanda; citado no pedido, vai completo se tiver até 12 ferramentas visíveis.')], ['lazy', L('Sob demanda'), L('Só o catálogo; o modelo busca e carrega as ferramentas que for usar.')], ['eager', L('Completo'), L('Todas as ferramentas com os parâmetros, sempre. Gasta mais contexto.')]];
+});
 const EAGER_MAX = 12;
 function mcpLoadOf(name) { return S.settings.mcpLoad?.[name] || 'auto'; }
 function setMcpLoad(name, v) { S.settings.mcpLoad = { ...(S.settings.mcpLoad || {}), [name]: v }; if (v === 'auto') delete S.settings.mcpLoad[name]; store.set('settings', S.settings); }

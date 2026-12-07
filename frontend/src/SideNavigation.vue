@@ -87,7 +87,23 @@ function dismissGettingStarted() {
   <div class="side-foot">
     <GettingStarted v-if="state.gettingStarted" :steps="state.gettingStarted" :labels="labels.gettingStarted"
       :check-icon="icons.check" @dismiss="dismissGettingStarted" />
-    <div id="server-status" class="server-status"></div>
+    <button v-if="state.update" id="update-badge" class="update-badge" type="button" @click="actions.update">
+      <span class="tw:contents" aria-hidden="true" v-html="icons.download"></span>
+      <span class="ub-main"><b>{{ state.update.title }}</b><span>{{ state.update.detail }}</span></span>
+      <span class="ub-go">{{ state.update.action }}</span>
+    </button>
+    <div v-if="state.serverStatus" id="server-status" class="server-status">
+      <button class="ss-open" type="button" @click="actions.navigate(state.serverStatus.view)">
+        <span class="dot" :class="state.serverStatus.dot" aria-hidden="true"></span>
+        <span class="ss-main">
+          <span class="ss-title">{{ state.serverStatus.title }}</span>
+          <span class="ss-sub" :title="state.serverStatus.detailTitle">{{ state.serverStatus.detail }}</span>
+        </span>
+      </button>
+      <button v-if="state.serverStatus.start" class="btn sm" type="button" :title="state.serverStatus.start.title" @click="actions.startServer">
+        <span class="tw:contents" aria-hidden="true" v-html="icons.play"></span>{{ state.serverStatus.start.label }}
+      </button>
+    </div>
     <button ref="settingsButton" class="nav-item" :class="{ active: state.active === 'settings' }" type="button" data-view="settings"
       :aria-current="state.active === 'settings' ? 'page' : undefined" :title="labels.settings" :aria-label="labels.settings"
       @click="actions.navigate('settings')"><span class="nav-glyph tw:contents" aria-hidden="true" v-html="icons.settings"></span><span>{{ labels.settings }}</span></button>

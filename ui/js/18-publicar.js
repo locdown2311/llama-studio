@@ -106,7 +106,7 @@ async function renderPublicarPage() {
   const host = $('#view-publicar .page');
   if (!host) return;
   pubState ||= window.StudioChat.mountPublishPage(host, {
-    labels: {
+    labels: liveLabels(() => ({
       title: L('Publicar pasta'), lead: L('Arraste uma pasta e ela vira um repositório novo: o Studio cria o git, o commit e publica tudo.'),
       provider: L('Publicar em'), gitlabLimit: L('No GitLab cabem arquivos grandes: a cota gratuita é de 10 GB por projeto.'),
       token: L('Cole o token aqui'), saveToken: L('Salvar token'), changeToken: L('Trocar o token'),
@@ -119,15 +119,15 @@ async function renderPublicarPage() {
       lfs: L('Enviar os arquivos grandes com Git LFS'),
       steps: [['analisar', L('Analisar a pasta')], ['preparar', L('Preparar o git')], ['criar', L('Criar o repositório')]],
       status: { ok: L('Concluído'), run: L('Em andamento'), err: L('Erro') },
-    },
+    })),
     icons: { git: svg('git'), ok: svg('check'), err: svg('alert'), run: svg('loader'), wait: svg('clock') },
-    providers: Object.fromEntries(Object.entries(PUB_NOME).map(([id, name]) => [id, {
+    providers: liveLabels(() => Object.fromEntries(Object.entries(PUB_NOME).map(([id, name]) => [id, {
       name, tokenTitle: L('Token do {0}', name), saved: L('Token do {0} salvo.', name), missing: L('Sem token do {0} salvo.', name),
       help: id === 'gitlab' ? L('Token pessoal com o escopo api, criado em ') : L('Token clássico com o escopo repo, criado em '),
       link: PUB_TOKEN_LINK[id], linkLabel: PUB_TOKEN_LINK[id].replace('https://', ''), publish: L('Publicar no {0}', name), send: L('Enviar ao {0}', name),
       largeWithoutLfs: id === 'gitlab' ? L('Arquivos acima de 100 MB, que ficam de fora (sem Git LFS instalado):')
         : L('Arquivos acima de 100 MB, que ficam de fora (o GitHub bloqueia):'),
-    }])),
+    }]))),
     actions: { saveToken: pubSalvarToken, chooseFolder: pubProcurar, drop: pubDrop, analyze: pubAnalisar, publish: pubPublicar },
   });
   await pubTokenStatus();

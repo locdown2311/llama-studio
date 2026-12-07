@@ -59,11 +59,11 @@ function renderCoordPage() {
   const host = $('#view-coord .page');
   if (!host) return;
   coordinationPage ||= window.StudioChat.mountCoordinationPage(host, {
-    labels: {
+    labels: liveLabels(() => ({
       title: L('Equipes e metas'), lead: L('Tudo que trabalha sozinho, de todos os projetos: coordenações (um coordenador divide o objetivo e cada trabalhador faz uma parte, com revisão) e metas (/meta). As que estão rodando aparecem primeiro.'),
       create: L('Nova coordenação'), noArchive: L('Nenhuma arquivada.'), empty: L('Nenhuma coordenação ainda.'),
       hint: L('Comece uma aqui ou escreva /coordenar <objetivo> numa conversa.'),
-    },
+    })),
     icons: { add: svg('plus'), team: svg('users') },
     actions: { create: coordNewDialog, select: (id) => { S.coordSel = id; renderCoordPage(); narrowScrollTo('#view-coord .coord-main'); } },
   });

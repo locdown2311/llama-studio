@@ -189,7 +189,7 @@ function initChatHistory() {
   rail.setAttribute('aria-label', L('Histórico da conversa'));
   chatHistory = window.StudioChat.mountChatHistory(rail, {
     jumpTo, onExpand: drawActivity, initialFilter: S.actFilter || 'all',
-    labels: {
+    labels: liveLabels(() => ({
       details: L('Etapas e alterações'), filter: L('Filtrar atividade'),
       description: L('Os passos do modelo (raciocínio, ferramentas, respostas) desta conversa aparecem aqui conforme ele trabalha.'),
       filters: [
@@ -197,7 +197,7 @@ function initChatHistory() {
         { id: 'err', label: L('Erros') }, { id: 'reread', label: L('Releituras') },
       ],
       empty: { all: L('Nada aqui ainda.'), err: L('Nenhum erro nesta conversa.'), reread: L('Nenhuma releitura grande nesta conversa.') },
-    },
+    })),
   });
   const transcript = $('#messages');
   transcript.addEventListener('scroll', markVisibleHistory, { passive: true });

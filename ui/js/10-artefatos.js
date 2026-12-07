@@ -146,12 +146,12 @@ async function renderArtifactsPage() {
   const page = $('#view-artifacts .page');
   if (!page) return;
   artifactsPage ||= window.StudioChat.mountArtifactsPage(page, {
-    labels: {
+    labels: liveLabels(() => ({
       title: L('Artefatos'), lead: L('Páginas, documentos, diagramas e códigos que o modelo criou, com as versões.'),
       search: L('Buscar artefatos'), loading: L('Carregando...'), noMatch: L('Nada com esse nome.'),
       empty: L('Nenhum artefato ainda. Peça numa conversa: "faça uma página...", "escreva um relatório...", "desenhe um diagrama...".'),
       rename: L('Renomear'), delete: L('Apagar'),
-    },
+    })),
     icons: { rename: svg('edit'), delete: svg('trash') },
     actions: { open: openArtifactRow, rename: renameArtifactRow, remove: removeArtifactRow },
   });

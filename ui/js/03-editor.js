@@ -192,14 +192,14 @@ function initComposerNotices() {
   const q = (id) => () => { const c = cur(); return [c, c?.queue || [], (c?.queue || []).findIndex((it, i) => (it.id || 'i' + i) === id)]; };
   composerNotices = window.StudioChat.mountComposerNotices($('#composer-notices'), {
     icons: menuIcons(),
-    labels: {
+    labels: liveLabels(() => ({
       progress: L('Progresso'), waiting: L('aguardando você'), proceed: L('Seguir com este plano?'), adjust: L('Ajustar'), continue: L('Continuar'),
       clearPlan: L('Limpar lista'), queue: L('Fila de mensagens'), resume: L('Retomar'), clear: L('Limpar'),
       nowTitle: L('Entra logo depois do passo atual'), nextStep: L('próximo passo'), waitAgain: L('Voltar a esperar a resposta terminar'),
       runNext: L('Executar logo depois do passo atual (sem esperar a resposta inteira)'), runNextShort: L('Executar no próximo passo'),
       up: L('Subir'), editTitle: L('Editar (volta para a caixa de texto)'), edit: L('Editar'), remove: L('Tirar da fila'),
       configureModel: L('Configurar modelo'),
-    },
+    })),
     actions: {
       planToggle: (open) => {
         const c = cur(); if (!c) return;
@@ -236,11 +236,11 @@ function initChatComposer() {
   initComposerNotices();
   chatComposer = window.StudioChat.mountChatComposer($('#composer'), {
     initialSend: { icon: svg('send'), title: L('Enviar (Enter)') },
-    labels: {
+    labels: liveLabels(() => ({
       editor: L('Mensagem'), placeholder: L('Pergunte algo ou peça uma tarefa'), insert: L('Inserir'),
       options: L('Opções da conversa'), dropTitle: L('Solte para referenciar'),
       dropHelp: L('O arquivo não é enviado. Entra na mensagem como uma etiqueta com o caminho completo.'),
-    },
+    })),
     icons: { ...menuIcons(), insert: svg('plus'), options: svg('sliders'), mic: svg('mic'), caret: svg('chev', 'caret'), drop: svg('pin') },
     editorEvents: {
       keydown: editorKeyDown,
@@ -914,7 +914,10 @@ async function askVision(url, ask, signal, exceptId) {
   }
   throw last || new Error(L('Nenhuma API conseguiu olhar a imagem.'));
 }
-const DESCRIBE_IMG = L('Descreva esta imagem para um assistente que não consegue vê-la e vai trabalhar a partir da sua descrição. Transcreva exatamente todo texto visível (código, erros, números, nomes de arquivos, menus). Descreva o layout, os elementos importantes, cores quando importarem e o que parece estar acontecendo. Seja completo e objetivo, sem opinião e sem introdução.');
+let DESCRIBE_IMG;
+localizeData(() => {
+  DESCRIBE_IMG = L('Descreva esta imagem para um assistente que não consegue vê-la e vai trabalhar a partir da sua descrição. Transcreva exatamente todo texto visível (código, erros, números, nomes de arquivos, menus). Descreva o layout, os elementos importantes, cores quando importarem e o que parece estar acontecendo. Seja completo e objetivo, sem opinião e sem introdução.');
+});
 /** Antes do primeiro passo: as imagens da última mensagem viram texto (guardado na mensagem, vale para o resto da conversa). */
 async function describeImgs(conv, signal) {
   const seer = seerFor(conv);

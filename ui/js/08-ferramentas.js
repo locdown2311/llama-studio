@@ -2,32 +2,35 @@
 'use strict';
 
 /* ============================================================ ferramentas internas */
-const TOOL_INFO = {
-  web: { sec: L('Busca'), title: L('Pesquisar na web'), short: L('pesquisa'), desc: L('Pesquisa e lê páginas pelo servidor, sem abrir navegador; os links aparecem na conversa.') },
-  browser: { sec: L('Navegador'), title: L('Controlar o navegador'), short: 'navegador', desc: L('Abrir sites, ler páginas, clicar e preencher no navegador interno da conversa. Para sites com login ou que dependem de JavaScript.') },
-  computer: { sec: L('Computador'), title: L('Controlar o computador'), short: 'computador', desc: L('Abrir programas, ver janelas e elementos da tela, clicar, digitar e atalhos. Pede permissão, a não ser que você libere em Limites.') },
-  read: { sec: L('Arquivos'), title: L('Ler arquivos'), short: 'ler', desc: L('Listar pastas, ler e procurar arquivos.') },
-  edit: { sec: L('Arquivos'), title: L('Editar arquivos'), short: 'editar', desc: L('Trocar trechos de arquivos existentes.') },
-  write: { sec: L('Arquivos'), title: L('Escrever arquivos'), short: 'escrever', desc: L('Criar arquivos e pastas.') },
-  shell: { sec: L('Shell'), title: L('Executar comandos'), short: 'comandos', desc: L('Rodar comandos no PowerShell dentro da pasta de trabalho.') },
-  code: { sec: L('Shell'), title: L('Executar código de ferramentas'), short: L('código'), desc: L('JavaScript que chama várias ferramentas e combina os resultados.') },
-  history: { sec: L('Busca'), title: L('Lembrar conversas'), short: L('histórico'), desc: L('Procurar no histórico desta e das outras conversas.') },
-  toolsearch: { sec: L('Busca'), title: L('Buscar ferramentas'), short: L('buscar ferramentas'), desc: L('Achar e ativar ferramentas de conectores sob demanda.') },
-  ask: { sec: L('Planejamento'), title: L('Perguntar com sugestões'), short: L('perguntas'), desc: L('Quando houver uma escolha sua (abordagem, escopo, formato), o modelo pergunta com opções prontas antes de seguir. Você toca numa ou escreve outra.') },
-  todo: { sec: L('Planejamento'), title: L('Lista de tarefas'), short: 'tarefas', desc: L('O modelo escreve um plano e vai marcando cada passo; você acompanha acima da caixa de texto.') },
-  notebook: { sec: L('Planejamento'), title: L('Caderno de investigação'), short: 'caderno', desc: L('O modelo registra achados (endereços, funções, hipóteses) num caderno do projeto e consulta antes de repetir trabalho.') },
-  interface: { sec: L('Interface'), title: L('Personalizar a interface'), short: 'interface', desc: L('Temas, cores, fontes e layout do studio, pedidos ao modelo.') },
-  video: { sec: L('Vídeo'), title: L('Edição de vídeo'), short: L('vídeo'), desc: L('Só nas conversas de um projeto de vídeo: editar gravações (cortes, layouts, legendas), ver quadros, gerar legendas e criar cenas animadas em equipe.') },
-  peers: { sec: L('Planejamento'), title: L('Conversar com as outras conversas do projeto'), short: L('outras conversas'), desc: L('Nas conversas de um projeto: listar as outras e mandar um pedido para uma delas, que responde com o contexto dela (até 10 min de espera).') },
-  artifact: { sec: L('Planejamento'), title: L('Artefatos'), short: L('artefatos'), desc: L('Páginas, documentos, diagramas e códigos num painel ao lado da conversa, com versões (página Artefatos).') },
-  schedule: { sec: L('Planejamento'), title: L('Agendar tarefas'), short: L('agendar'), desc: L('Criar, listar e apagar tarefas que rodam sozinhas num horário (ex.: "todo dia às 8h, me mande um resumo das notícias").') },
-  memory: { sec: L('Planejamento'), title: L('Memória'), short: L('memória'), desc: L('Guardar e esquecer fatos sobre você e o projeto entre conversas (Configurações → Memória).') },
-  kb: { sec: L('Busca'), title: L('Base de conhecimento do projeto'), short: L('base de conhecimento'), desc: L('Liga em cada projeto (Configurar projeto): o modelo procura nos documentos escolhidos.') },
-  email: { sec: L('Busca'), title: L('Email'), short: 'email', desc: L('Listar, ler, marcar e criar rascunhos nas contas de email ligadas em Robôs › Contas de email. Nunca envia: as respostas ficam nos Rascunhos.') },
-  image: { sec: L('Busca'), title: L('Imagens'), short: L('imagens'), desc: L('Editar imagens no PC (cortar, redimensionar, texto, cores, converter) e gerar com IA (imagens e vídeos com o Cosmos3 Nano da NVIDIA, ou imagens com Alibaba e OpenAI, que também editam).') },
-  monitor: { sec: L('Busca'), title: L('Estado do PC'), short: 'pc', desc: L('Ver CPU, memória, discos e os programas que mais gastam, com aviso de janela travada.') },
-  explore: { sec: L('Subagentes'), title: L('Subagentes exploradores'), short: 'exploradores', desc: L('Investigação com contexto próprio, vários em paralelo. Com a escrita ligada, também criam e editam os arquivos que o modelo der a cada um.') },
-};
+let TOOL_INFO;
+localizeData(() => {
+  TOOL_INFO = {
+    web: { sec: L('Busca'), title: L('Pesquisar na web'), short: L('pesquisa'), desc: L('Pesquisa e lê páginas pelo servidor, sem abrir navegador; os links aparecem na conversa.') },
+    browser: { sec: L('Navegador'), title: L('Controlar o navegador'), short: 'navegador', desc: L('Abrir sites, ler páginas, clicar e preencher no navegador interno da conversa. Para sites com login ou que dependem de JavaScript.') },
+    computer: { sec: L('Computador'), title: L('Controlar o computador'), short: 'computador', desc: L('Abrir programas, ver janelas e elementos da tela, clicar, digitar e atalhos. Pede permissão, a não ser que você libere em Limites.') },
+    read: { sec: L('Arquivos'), title: L('Ler arquivos'), short: 'ler', desc: L('Listar pastas, ler e procurar arquivos.') },
+    edit: { sec: L('Arquivos'), title: L('Editar arquivos'), short: 'editar', desc: L('Trocar trechos de arquivos existentes.') },
+    write: { sec: L('Arquivos'), title: L('Escrever arquivos'), short: 'escrever', desc: L('Criar arquivos e pastas.') },
+    shell: { sec: L('Shell'), title: L('Executar comandos'), short: 'comandos', desc: L('Rodar comandos no PowerShell dentro da pasta de trabalho.') },
+    code: { sec: L('Shell'), title: L('Executar código de ferramentas'), short: L('código'), desc: L('JavaScript que chama várias ferramentas e combina os resultados.') },
+    history: { sec: L('Busca'), title: L('Lembrar conversas'), short: L('histórico'), desc: L('Procurar no histórico desta e das outras conversas.') },
+    toolsearch: { sec: L('Busca'), title: L('Buscar ferramentas'), short: L('buscar ferramentas'), desc: L('Achar e ativar ferramentas de conectores sob demanda.') },
+    ask: { sec: L('Planejamento'), title: L('Perguntar com sugestões'), short: L('perguntas'), desc: L('Quando houver uma escolha sua (abordagem, escopo, formato), o modelo pergunta com opções prontas antes de seguir. Você toca numa ou escreve outra.') },
+    todo: { sec: L('Planejamento'), title: L('Lista de tarefas'), short: 'tarefas', desc: L('O modelo escreve um plano e vai marcando cada passo; você acompanha acima da caixa de texto.') },
+    notebook: { sec: L('Planejamento'), title: L('Caderno de investigação'), short: 'caderno', desc: L('O modelo registra achados (endereços, funções, hipóteses) num caderno do projeto e consulta antes de repetir trabalho.') },
+    interface: { sec: L('Interface'), title: L('Personalizar a interface'), short: 'interface', desc: L('Temas, cores, fontes e layout do studio, pedidos ao modelo.') },
+    video: { sec: L('Vídeo'), title: L('Edição de vídeo'), short: L('vídeo'), desc: L('Só nas conversas de um projeto de vídeo: editar gravações (cortes, layouts, legendas), ver quadros, gerar legendas e criar cenas animadas em equipe.') },
+    peers: { sec: L('Planejamento'), title: L('Conversar com as outras conversas do projeto'), short: L('outras conversas'), desc: L('Nas conversas de um projeto: listar as outras e mandar um pedido para uma delas, que responde com o contexto dela (até 10 min de espera).') },
+    artifact: { sec: L('Planejamento'), title: L('Artefatos'), short: L('artefatos'), desc: L('Páginas, documentos, diagramas e códigos num painel ao lado da conversa, com versões (página Artefatos).') },
+    schedule: { sec: L('Planejamento'), title: L('Agendar tarefas'), short: L('agendar'), desc: L('Criar, listar e apagar tarefas que rodam sozinhas num horário (ex.: "todo dia às 8h, me mande um resumo das notícias").') },
+    memory: { sec: L('Planejamento'), title: L('Memória'), short: L('memória'), desc: L('Guardar e esquecer fatos sobre você e o projeto entre conversas (Configurações → Memória).') },
+    kb: { sec: L('Busca'), title: L('Base de conhecimento do projeto'), short: L('base de conhecimento'), desc: L('Liga em cada projeto (Configurar projeto): o modelo procura nos documentos escolhidos.') },
+    email: { sec: L('Busca'), title: L('Email'), short: 'email', desc: L('Listar, ler, marcar e criar rascunhos nas contas de email ligadas em Robôs › Contas de email. Nunca envia: as respostas ficam nos Rascunhos.') },
+    image: { sec: L('Busca'), title: L('Imagens'), short: L('imagens'), desc: L('Editar imagens no PC (cortar, redimensionar, texto, cores, converter) e gerar com IA (imagens e vídeos com o Cosmos3 Nano da NVIDIA, ou imagens com Alibaba e OpenAI, que também editam).') },
+    monitor: { sec: L('Busca'), title: L('Estado do PC'), short: 'pc', desc: L('Ver CPU, memória, discos e os programas que mais gastam, com aviso de janela travada.') },
+    explore: { sec: L('Subagentes'), title: L('Subagentes exploradores'), short: 'exploradores', desc: L('Investigação com contexto próprio, vários em paralelo. Com a escrita ligada, também criam e editam os arquivos que o modelo der a cada um.') },
+  };
+});
 function enabledGroups() { return TOOL_GROUPS.filter((g) => S.settings.tools[g]); }
 
 /** Liga grupos, conectores e habilidades que estavam desligados nesta conversa (ferramenta enable_tools).

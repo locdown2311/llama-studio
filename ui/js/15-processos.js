@@ -49,10 +49,10 @@ async function renderProcsPage() {
   if (!host) return;
   processesPage ||= window.StudioChat.mountProcessesPage(host, {
     initialView: store.get('procsView', 'board'),
-    labels: {
+    labels: liveLabels(() => ({
       title: L('Processos'), lead: L('O que está rodando agora e o que vai rodar: respostas, tarefas e metas em segundo plano, comandos, transcrições e tarefas agendadas.'),
       views: [['board', L('Quadro')], ['list', L('Lista')]],
-    },
+    })),
     select(view) {
       store.set('procsView', view);
       if (PROCS.data) drawProcesses(PROCS.data, view);

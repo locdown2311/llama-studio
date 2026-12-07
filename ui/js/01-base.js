@@ -443,7 +443,10 @@ function ftype(name, isDir) {
   return { color: 'var(--muted)', icon: 'file', lang: '' };
 }
 const LANG_ALIAS = { js: 'javascript', ts: 'typescript', py: 'python', sh: 'bash', shell: 'bash', ps1: 'powershell', ps: 'powershell', yml: 'yaml', html: 'xml', vue: 'xml', md: 'markdown', 'c++': 'cpp', 'c#': 'csharp', cs: 'csharp', rs: 'rust', bat: 'dos', cmd: 'dos', text: 'plaintext', txt: 'plaintext', jsonc: 'json' };
-const LANG_NAME = { javascript: L('JavaScript'), typescript: L('TypeScript'), python: L('Python'), bash: L('Bash'), powershell: L('PowerShell'), json: 'JSON', yaml: 'YAML', xml: 'HTML', css: 'CSS', markdown: L('Markdown'), cpp: 'C++', c: 'C', csharp: 'C#', java: L('Java'), go: L('Go'), rust: L('Rust'), sql: 'SQL', dos: L('Batch'), plaintext: L('Texto'), php: 'PHP', ruby: L('Ruby'), mermaid: L('Diagrama') };
+let LANG_NAME;
+localizeData(() => {
+  LANG_NAME = { javascript: L('JavaScript'), typescript: L('TypeScript'), python: L('Python'), bash: L('Bash'), powershell: L('PowerShell'), json: 'JSON', yaml: 'YAML', xml: 'HTML', css: 'CSS', markdown: L('Markdown'), cpp: 'C++', c: 'C', csharp: 'C#', java: L('Java'), go: L('Go'), rust: L('Rust'), sql: 'SQL', dos: L('Batch'), plaintext: L('Texto'), php: 'PHP', ruby: L('Ruby'), mermaid: L('Diagrama') };
+});
 const LANG_COLOR = { javascript: '#e5c07b', typescript: '#6aa5e8', python: '#5fa8d3', bash: '#8cc497', powershell: '#5f9fd6', json: '#d4a84b', yaml: '#b39ddb', xml: '#e57d5f', css: '#6a9fe8', markdown: '#9fb3c8', cpp: '#6c8fd8', c: '#8fa3c0', csharp: '#9b7fe0', java: '#e0875f', go: '#5fc4d6', rust: '#d98b5f', sql: '#e5c07b', dos: '#8cc497' };
 
 /* ============================================================ código e markdown */
@@ -702,5 +705,9 @@ function setView(v) {
   if (v === 'publicar') renderPublicarPage();
   if (v === 'addons') renderAddonsPage();
   if (v === 'videos') renderVideos();
-  if (v === 'chat') { renderConvList(); setTimeout(() => focusEditor(), 20); }
+  if (v === 'chat') {
+    renderConvList();
+    if (chatLocaleDirty) renderMessages();
+    setTimeout(() => focusEditor(), 20);
+  }
 }

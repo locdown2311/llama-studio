@@ -3,10 +3,13 @@
 
 let PLUG = { plugins: [], markets: [], commands: [], agents: [], events: {} };
 
-const PLUG_SUGGEST = [
-  ['anthropics/claude-plugins-official', L('Oficial da Anthropic (centenas de plugins)')],
-  ['anthropics/claude-code', L('Exemplos do Claude Code')],
-];
+let PLUG_SUGGEST;
+localizeData(() => {
+  PLUG_SUGGEST = [
+    ['anthropics/claude-plugins-official', L('Oficial da Anthropic (centenas de plugins)')],
+    ['anthropics/claude-code', L('Exemplos do Claude Code')],
+  ];
+});
 
 async function loadPlugins() {
   try { plugSet(await api('/api/plugins')); } catch { /* sem plugins */ }
@@ -219,14 +222,14 @@ async function renderPluginsPage(reload = true) {
   const host = $('#plugins-page');
   if (!host) return;
   pluginsPage ||= window.StudioChat.mountPluginsPage(host, {
-    labels: {
+    labels: liveLabels(() => ({
       title: L('Plugins'), lead: L('Pacotes no formato do Claude Code: trazem skills, comandos /, agentes, ganchos e conectores de uma vez.'),
       source: L('owner/repo, URL git, URL de um marketplace.json ou pasta'), add: L('Adicionar'), suggestions: L('Sugestões:'),
       installed: L('Instalados'), noPlugins: L('Nenhum plugin ainda. Adicione uma loja (como a oficial da Anthropic) e escolha os plugins, ou instale um direto pelo repositório.'),
       store: L('Loja'), on: L('Ligado'), off: L('Desligado'), details: L('Detalhes'), toggle: (name) => L('Ligar ou desligar {0}', name),
       stores: L('Lojas'), noStores: L('Nenhuma loja. Uma loja é um repositório com .claude-plugin/marketplace.json.'), catalog: L('Ver plugins'),
       compatibility: L('Compatível com o formato de plugins do Claude Code: skills/, commands/, agents/, hooks/hooks.json, .mcp.json e bin/. Ganchos rodam no bash (Git Bash no Windows) com CLAUDE_PLUGIN_ROOT, CLAUDE_PLUGIN_DATA e CLAUDE_PROJECT_DIR. Ganchos do tipo prompt/agent e servidores LSP ainda não são suportados.'),
-    },
+    })),
     icons: { add: svg('plus'), plugin: svg('puzzle'), store: svg('box'), chevron: svg('chev') },
     actions: { add: plugAdd, catalog: plugCatalog },
   });
@@ -275,11 +278,11 @@ async function renderAddonsPage() {
   const host = $('#view-addons .page');
   if (!host) return;
   addonsPage ||= window.StudioChat.mountAddonsPage(host, {
-    labels: {
+    labels: liveLabels(() => ({
       title: L('Plugins'), lead: L('O que o studio sabe usar além do modelo. Instale com um toque; o resto se ajusta em Gerenciar.'),
       manage: L('Gerenciar'), installed: L('Instalado'),
       tabs: [['all', L('Tudo')], ['mcp', L('Conectores')], ['skills', L('Habilidades')], ['plugins', L('Plugins do Claude Code')]],
-    },
+    })),
     icons: { settings: svg('gear'), add: svg('plus'), check: svg('check') },
     manage: () => setView('mcp'),
   });

@@ -1,4 +1,5 @@
 <script setup>
+import { computed } from 'vue';
 import OnboardingDialog from './OnboardingDialog.vue';
 import ChatHistoryDialog from './ChatHistoryDialog.vue';
 import BotTemplates from './BotTemplates.vue';
@@ -36,7 +37,9 @@ import ForkReviewDialog from './ForkReviewDialog.vue';
 import PreviewDialog from './PreviewDialog.vue';
 import ProcessOutputDialog from './ProcessOutputDialog.vue';
 
-defineProps({ model: { type: Object, required: true }, state: { type: Object, required: true } });
+const props = defineProps({ model: { type: Object, required: true }, state: { type: Object, required: true } });
+const onboardingLabels = computed(() => props.model.editor?.type === 'onboarding' ? props.model.editor.props.labels : null);
+const title = computed(() => onboardingLabels.value?.title ?? props.model.title);
 const editors = {
   persona: PersonaEditor, captions: CaptionEditor, post: PostEditor, schedule: ScheduleEditor,
   packages: SandboxPackages, form: DialogForm, list: DialogList, project: ProjectEditor, manual: ProjectManual,
@@ -52,10 +55,11 @@ const editors = {
 
 <template>
   <div class="modal-back" :class="{ closing: state.closing }" @mousedown.self="model.close">
-    <div class="modal" :class="[model.className, { wide: model.wide }]" role="dialog" tabindex="-1" aria-modal="true" :aria-label="model.title">
+    <div class="modal" :class="[model.className, { wide: model.wide }]" role="dialog" tabindex="-1" aria-modal="true" :aria-label="title">
       <header class="modal-head">
-        <h3>{{ model.title }}</h3>
-        <button type="button" class="icon-btn" :aria-label="model.closeLabel" @click="model.close" v-html="model.closeIcon"></button>
+        <h3>{{ title }}</h3>
+        <button type="button" class="icon-btn" :aria-label="onboardingLabels?.close ?? model.closeLabel"
+          @click="model.close" v-html="model.closeIcon"></button>
       </header>
       <OnboardingDialog v-if="model.editor?.type === 'onboarding'" v-bind="model.editor.props" :close="model.close" />
       <div v-else-if="model.editor?.type === 'history'" class="modal-body">

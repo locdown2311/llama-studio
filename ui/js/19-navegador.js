@@ -47,7 +47,7 @@ function navDock() {
   navEl = h('div.browser-dock');
   navUi = window.StudioChat.mountInternalBrowser(navEl, {
     mode: NAV.mode,
-    labels: {
+    labels: liveLabels(() => ({
       back: L('Voltar'), forward: L('Avançar'), reload: L('Recarregar'),
       address: L('URL do navegador interno'), placeholder: L('Digite um endereço'),
       live: L('Ao vivo'), liveTitle: L('Mostrando a tela do navegador do agente'), more: L('Mais opções'),
@@ -60,7 +60,7 @@ function navDock() {
       failed: L('A página não abriu. Confira o endereço (e se o servidor está ligado).'),
       empty: L('Digite um endereço acima ou peça ao agente para abrir uma página. Ele navega aqui e você acompanha.'),
       takeoverMessage: L('Você está com o mouse: o agente está pausado. Esc devolve.'),
-    },
+    })),
     icons: {
       back: svg('arrowLeft'), forward: svg('arrowRight'), reload: svg('refresh'), more: svg('more'),
       page: svg('globe'), live: svg('eye'), external: svg('external'), close: svg('x'),
