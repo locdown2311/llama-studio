@@ -1017,17 +1017,22 @@ body.tree-dragging, body.tree-dragging * { cursor: grabbing !important; user-sel
 .swatch.on { border-color: var(--text); }
 #pick-persona b { max-width: 140px; }
 
-/* ---------------------------------------------------------------- medidor de contexto */
-.ctx-meter { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 7px 0 6px; margin-right: 8px; flex-shrink: 0; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--muted); font: inherit; font-size: 12px; font-variant-numeric: tabular-nums; cursor: pointer; white-space: nowrap; }
-.ctx-meter:hover { background: var(--hover); border-color: var(--line); }
-.ctx-meter[hidden] { display: none; }
-.ctx-meter .trk { fill: none; stroke: var(--line-2); stroke-width: 2.4; }
-.ctx-meter .val { fill: none; stroke: var(--accent); stroke-width: 2.4; stroke-linecap: round; transition: stroke-dasharray .3s; }
-.ctx-meter.mid .val { stroke: #d99a1e; }
-.ctx-meter.hi .val { stroke: #dc4a3d; }
-.ctx-meter.hi { color: #c43c30; }
-#pop-ctx { width: 290px; padding: 12px 14px; bottom: calc(100% + 8px); top: auto; }
-#pop-ctx .pop-title { font-weight: 600; font-size: 13px; margin-bottom: 10px; }
+/* ---------------------------------------------------------------- uso: pedidos por minuto e contexto num ícone só */
+.usage-btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 6px; margin-right: 6px; flex-shrink: 0; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--muted); font: inherit; font-size: 12px; font-variant-numeric: tabular-nums; cursor: pointer; white-space: nowrap; }
+.usage-btn:hover { background: var(--hover); border-color: var(--line); }
+.usage-btn[hidden] { display: none; }
+.usage-btn svg { width: 18px; height: 18px; flex: none; }
+.usage-btn .trk { fill: none; stroke: var(--line-2); stroke-width: 2.4; }
+.usage-btn .val { fill: none; stroke: var(--accent); stroke-width: 2.4; stroke-linecap: round; transition: stroke-dasharray .3s, stroke .2s; }
+/* longe dos limites: só o anel, apagado */
+.usage-btn.calm .val { stroke: var(--muted); opacity: .55; }
+.usage-btn.mid .val { stroke: #d99a1e; }
+.usage-btn.hi .val, .usage-btn.full .val, .usage-btn.refused .val { stroke: #dc4a3d; }
+.usage-item.mid { color: #b7791f; }
+.usage-item.hi, .usage-item.full, .usage-item.refused { color: #c43c30; }
+.usage-item + .usage-item::before { content: '·'; margin-right: 6px; color: var(--muted); }
+.usage-pop { width: 320px; padding: 10px 12px; bottom: calc(100% + 8px); top: auto; }
+.usage-pop .pop-title { font-weight: 600; font-size: 13px; margin-bottom: 10px; }
 .ctx-bar { position: relative; height: 8px; border-radius: 4px; background: var(--hover); margin-bottom: 10px; }
 .ctx-bar i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; background: var(--accent); }
 .ctx-bar.mid i { background: #d99a1e; }
@@ -2007,7 +2012,7 @@ details.verify.warn summary svg { color: var(--warn); }
   .nim-meter .nm-long { display: none; }
   .nim-meter .nm-short { display: inline; }
   .modal { max-height: calc(100dvh - 40px); }
-  .ctx-meter { margin-right: 0; padding: 0 4px; }
+  .usage-btn { margin-right: 0; padding: 0 4px; }
   .bar-btn.icon-only svg { width: 18px; height: 18px; }
   #pick-model b { max-width: 104px; }
   .mic-btn { width: 34px; height: 36px; margin: 0; }
@@ -2015,7 +2020,7 @@ details.verify.warn summary svg { color: var(--warn); }
   .editor { font-size: 16px; } /* menos que 16 px faz o iPhone dar zoom ao tocar */
   .composer-wrap { padding-bottom: max(10px, env(safe-area-inset-bottom)); }
   /* menus da barra viram uma folha embaixo, na largura da tela */
-  .composer .popover, .popover.mention, #pop-ctx {
+  .composer .popover, .popover.mention, #pop-usage {
     position: fixed; left: 8px !important; right: 8px !important; bottom: max(8px, env(safe-area-inset-bottom)); top: auto;
     width: auto; max-width: none; max-height: 62vh; border-radius: 14px; z-index: 80;
   }
@@ -3482,17 +3487,9 @@ body.frameless .ws-head { padding-right: 124px; }
 @media (prefers-reduced-motion: reduce) { .ai-cursor { transition: opacity .2s; } .ai-cursor-ring { animation: none; opacity: 0; } }
 
 /* ================================================================ limite de pedidos (rodapé da caixa de texto) */
-.lim-chip { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 8px; margin-right: 2px; border: 0; border-radius: 999px; background: transparent; color: var(--muted); font: 500 11.5px/1 inherit; font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; flex-shrink: 0; }
-.lim-chip[hidden] { display: none; }
-.lim-chip:hover { background: var(--hover); color: var(--text); }
-.lim-chip svg { width: 15px; height: 15px; flex: none; }
-.lim-chip .lr-bg { fill: none; stroke: currentColor; stroke-opacity: .22; stroke-width: 2.4; }
-.lim-chip .lr-fg { fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; transition: stroke-dasharray .4s; }
-.lim-chip.mid { color: #b7791f; }
-.lim-chip.hi, .lim-chip.refused { color: #c05621; background: color-mix(in srgb, #dd6b20 12%, transparent); }
-.lim-chip.full { color: #c43c30; background: color-mix(in srgb, #dc4a3d 13%, transparent); }
 .composer-meters > button { height: 30px; gap: 5px; margin: 0; padding: 0 6px; font: 500 12px/1 var(--font); }
 .composer-meters > button > svg { width: 16px; height: 16px; }
+.usage-pop .lim-pop-sep { height: 1px; background: var(--line); margin: 10px -12px; }
 @container chat (max-width: 640px) {
   .composer-meters .meter-label { display: none; }
 }
@@ -3736,7 +3733,7 @@ body.frameless .ws-head { padding-right: 124px; }
   #side .nav-item, #side .conv, .home-cat, .home-example, .bar-btn, .ws-tabs button, .ws-made button[data-explorer] {
     transition: background-color var(--motion-fast), border-color var(--motion-fast), color var(--motion-fast);
   }
-  .lim-chip circle.lr-fg, .ctx-meter circle.val {
+  .usage-btn circle.val {
     transition: stroke-dasharray var(--motion-enter) var(--motion-ease), stroke var(--motion-fast);
   }
   #scrim:not([hidden]) { animation: fade 180ms ease-out; }

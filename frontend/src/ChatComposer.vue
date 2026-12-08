@@ -1,5 +1,5 @@
 <script setup>
-import ComposerMeter from './ComposerMeter.vue';
+import ComposerUsage from './ComposerUsage.vue';
 import ComposerMenu from './ComposerMenu.vue';
 import MentionMenu from './MentionMenu.vue';
 import { ref } from 'vue';
@@ -89,12 +89,9 @@ function keepEditorFocus(e) {
     </div>
     <div class="bar-actions tw:flex tw:items-center tw:gap-[inherit]">
       <div class="composer-meters pick-wrap">
-        <ComposerMeter id="nim-meter" class="lim-chip" aria-controls="pop-limits" :aria-expanded="state.menu?.id === 'pop-limits'" :meter="state.requests" :radius="6" :center="8"
-          :tracks="['lr-bg', 'lr-fg']" @click="actions.requests" />
-        <ComposerMeter id="ctx-meter" class="ctx-meter" aria-controls="pop-ctx" :aria-expanded="state.menu?.id === 'pop-ctx'" :meter="state.context" :radius="7" :center="9"
-          :tracks="['trk', 'val']" @click="actions.context" />
-        <ComposerMenu id="pop-limits" :menu="menuFor(state, 'pop-limits')" :icons="icons" @close="actions.closeMenu" />
-        <ComposerMenu id="pop-ctx" :menu="menuFor(state, 'pop-ctx')" :icons="icons" @close="actions.closeMenu" />
+        <!-- pedidos por minuto e contexto num ícone só: os números aparecem perto do limite; o clique mostra os dois -->
+        <ComposerUsage :requests="state.requests" :context="state.context" :labels="labels" :open="state.menu?.id === 'pop-usage'" @click="actions.usage" />
+        <ComposerMenu id="pop-usage" :menu="menuFor(state, 'pop-usage')" :icons="icons" @close="actions.closeMenu" />
       </div>
       <button id="voice-mode-btn" class="mic-btn" type="button" :class="{ rec: state.voiceOn }" :aria-pressed="String(!!state.voiceOn)"
         :title="labels.voiceMode" :aria-label="labels.voiceMode" @click="actions.voiceMode" v-html="icons.volume"></button>

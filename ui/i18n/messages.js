@@ -4310,4 +4310,5 @@ const STUDIO_MESSAGES = {
   "Tab aceita a sugestão; Esc descarta": { "en": "Tab accepts the suggestion; Esc dismisses", "zh-CN": "Tab 接受建议；Esc 取消" },
   "aceita a sugestão": { "en": "accepts the suggestion", "zh-CN": "接受建议" },
   "Toque na sugestão para aceitar": { "en": "Tap the suggestion to accept", "zh-CN": "点按建议即可接受" },
+  "Uso: pedidos por minuto e contexto": { "en": "Usage: requests per minute and context", "zh-CN": "用量：每分钟请求数和上下文" },
 };

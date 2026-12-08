@@ -1329,7 +1329,7 @@ function initLimitPolling() {
   }, { immediate: true });
   watchState(limitModel, (model) => {
     composerNotices.limit = requestLimitNotice(model);
-    refreshMenu('pop-limits');
+    refreshMenu('pop-usage');
   }, { immediate: true });
 }
 
@@ -1386,9 +1386,20 @@ function requestMeter() {
   // anel: quanto da janela já foi usado (sem limite conhecido, fica vazio e mostra só o contador)
   const txt = m.dayOut ? L("limite do dia") : m.wait ? L("vaga em {0}s", m.wait) : m.refused?.wait ? L("429 · {0}s", m.refused.wait) : m.max ? `${m.used}/${m.max}` : L("{0}/min", m.min);
   return {
+    // perto do limite: o número aparece ao lado do ícone (antes ficava o tempo todo)
+    near: !!(m.dayOut || m.wait || m.refused?.wait || (m.max && m.pct >= USAGE_NEAR)),
     level: m.level, label: L("Pedidos"), text: txt, percent: m.max ? m.pct : 0,
     title: L("Limite de pedidos de {0}: {1}", m.name, m.rows.map((x) => x.k + " " + x.v).join("; ")),
   };
+}
+
+/** A partir de quantos % o número aparece ao lado do ícone de uso. */
+const USAGE_NEAR = 70;
+/** Painel do ícone de uso: pedidos por minuto (com API) e contexto, um embaixo do outro. */
+function usageMenu() {
+  const lim = limitModel() ? limitsMenu().blocks : [];
+  const ctx = ctxMenu().blocks;
+  return { cls: 'usage-pop', label: L('Uso: pedidos por minuto e contexto'), blocks: [...lim, ...(lim.length ? [{ type: 'sep' }] : []), ...ctx] };
 }
 
 function requestLimitNotice(m) {
