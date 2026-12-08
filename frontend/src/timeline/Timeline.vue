@@ -8,13 +8,13 @@ defineProps({ timeline: { type: Object, required: true }, icons: { type: Object,
 </script>
 
 <template>
-  <div class="tl" :class="{ live: timeline.live }">
-    <button v-if="timeline.more" type="button" class="tl-more" @click="timeline.more.run()">
+  <TransitionGroup tag="div" name="activity-step" class="tl" :css="timeline.live" :class="{ live: timeline.live }">
+    <button v-if="timeline.more" key="more" type="button" class="tl-more" @click="timeline.more.run()">
       <span class="tl-node" v-html="icons.list"></span>{{ timeline.more.label }}
     </button>
     <template v-for="e in timeline.entries" :key="e.key">
       <StepGroup v-if="e.steps" :group="e" :icons="icons" />
       <TimelineStep v-else :step="e" :icons="icons" />
     </template>
-  </div>
+  </TransitionGroup>
 </template>

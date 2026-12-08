@@ -589,12 +589,26 @@ async function run() {
     await editor.fill('Primeira linha do rascunho\nSegunda linha do rascunho\nTerceira linha do rascunho');
     const expandedComposer = await composer.boundingBox();
     assert(expandedComposer.height - compactComposer.height >= 30);
+    await editor.evaluate((el) => {
+      const onTransition = (event) => {
+        if (event.propertyName !== 'min-height') return;
+        el.dataset.testCollapseMotion = 'played';
+        el.removeEventListener('transitionrun', onTransition);
+      };
+      el.addEventListener('transitionrun', onTransition);
+    });
     await page.locator('#chat-title').tap();
-    assert((await composer.boundingBox()).height <= compactComposer.height + 1);
+    await page.locator('#input[data-test-collapse-motion="played"]').waitFor();
+    await page.waitForFunction((height) => $('#composer').getBoundingClientRect().height <= height + 1, compactComposer.height);
     await editor.tap();
     assert.match(await editor.innerText(), /Terceira linha do rascunho/);
     assert((await composer.boundingBox()).height >= expandedComposer.height - 1);
-    console.log('Cabeçalho móvel, bordas dos menus e redução do editor ao sair do foco: ok.');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await editor.blur();
+    assert.equal(await editor.evaluate((el) => el.getAnimations().length), 0);
+    assert((await composer.boundingBox()).height <= compactComposer.height + 1);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    console.log('Cabeçalho móvel, bordas dos menus e redução animada do editor com movimento reduzido: ok.');
 
     await page.locator('.msg-user summary[aria-label="Ações da mensagem"]').tap();
     await page.locator('.msg-user').getByRole('button', { name: 'Editar', exact: true }).tap();
@@ -633,6 +647,7 @@ async function run() {
     await page.setViewportSize({ width: 390, height: 740 });
     await page.evaluate(() => closeDrawers());
     await page.locator('#chat-title').tap();
+    await page.waitForFunction(() => $('#input').offsetHeight === 38);
     const mobileToolbar = await page.evaluate(() => ({
       height: $('#composer').offsetHeight,
       centers: ['#plus-btn', '#pick-model', '#more-btn', '#nim-meter', '#ctx-meter', '#mic', '#send'].map((id) => {
@@ -1480,12 +1495,23 @@ async function run() {
     assert.equal(await turn.locator('.tl').count(), 0);
     await turn.locator('[data-chat-bubble="assistant"] .md', { hasText: 'Os dois arquivos foram lidos.' }).waitFor();
     await turn.locator('.followup', { hasText: 'Resuma os dois' }).waitFor();
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await turn.evaluate((el) => {
+      el.addEventListener('transitionrun', (event) => {
+        if (event.target.matches('.tl-host') && event.propertyName === 'transform') el.dataset.testActivityMotion = 'played';
+      });
+    });
     await turnSum.click();
     await turn.locator('.tl .tl-item').nth(1).waitFor({ state: 'attached' });
     assert.equal(await turn.locator('.turn-sum').getAttribute('aria-expanded'), 'true');
+    await page.locator('#messages > [data-test-activity-motion="played"]').waitFor();
     await turn.locator('.turn-sum').click();
     await page.waitForFunction(() => !document.querySelector('#messages > [data-kind="ai"]:last-child .tl'));
-    console.log('Resposta Vue: passos recolhidos, abrir e fechar, resposta final e sugestões: ok.');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await turnSum.click();
+    assert.equal(await turn.locator('.tl-host').evaluate((el) => el.getAnimations().length), 0);
+    await turnSum.click();
+    console.log('Resposta Vue: passos recolhidos, movimento reduzido, resposta final e sugestões: ok.');
 
     // Linha do tempo em Vue: passos concluídos ficam com o mesmo nó durante o streaming; raciocínio guarda aberto/fechado
     const stream = await page.evaluate(() => {

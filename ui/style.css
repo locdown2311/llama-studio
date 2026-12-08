@@ -2669,8 +2669,7 @@ details.verify.warn summary svg { color: var(--warn); }
 .grp.open .grp-chev svg { transform: rotate(90deg); }
 .grp-ms { font-size: 12px; flex: none; color: color-mix(in srgb, var(--text) 50%, transparent); }
 .grp-live svg { width: 13px; height: 13px; color: var(--accent); display: block; }
-.grp-body { display: none; border-top: 1px solid var(--line); padding: 4px 8px 6px; flex-direction: column; gap: 1px; }
-.grp.open .grp-body { display: flex; }
+.grp-body { display: flex; border-top: 1px solid var(--line); padding: 4px 8px 6px; flex-direction: column; gap: 1px; }
 .grp.has-err .grp-head b { color: var(--err); }
 .grp-more { align-self: flex-start; border: 0; background: transparent; color: var(--accent-ink); font: inherit; font-size: 12.5px; padding: 4px 6px; cursor: pointer; }
 /* barra lateral */
@@ -3687,6 +3686,7 @@ body.frameless .ws-head { padding-right: 124px; }
   }
 
   .send { transition: background-color var(--motion-fast), transform var(--motion-fast) var(--motion-ease); }
+  .composer { transition: border-color var(--motion-fast); }
   #side .nav-item, #side .conv, .home-cat, .home-example, .bar-btn, .ws-tabs button, .ws-made button[data-explorer] {
     transition: background-color var(--motion-fast), border-color var(--motion-fast), color var(--motion-fast);
   }
@@ -3694,6 +3694,47 @@ body.frameless .ws-head { padding-right: 124px; }
     transition: stroke-dasharray var(--motion-enter) var(--motion-ease), stroke var(--motion-fast);
   }
   #scrim:not([hidden]) { animation: fade 180ms ease-out; }
+
+  .popover.open.composer-menu { animation: none; transform-origin: bottom center; }
+  .popover.open.composer-menu.down { --menu-rise: -5px; transform-origin: top center; }
+  .popover.open.composer-menu:is(.composer-menu-enter-active, .composer-menu-leave-active) {
+    transition: opacity var(--motion-fast) ease-out, transform var(--motion-enter) var(--motion-ease);
+  }
+  .popover.open.composer-menu:is(.composer-menu-enter-from, .composer-menu-leave-to) {
+    opacity: 0;
+    transform: translateY(var(--menu-rise, 5px)) scale(.985);
+  }
+  .popover.open.composer-menu.composer-menu-leave-active {
+    pointer-events: none;
+    transition-duration: 95ms;
+  }
+
+  .activity-reveal-enter-active, .activity-step-enter-active {
+    transition: opacity var(--motion-fast) ease-out, transform var(--motion-enter) var(--motion-ease);
+  }
+  .activity-reveal-enter-from, .activity-step-enter-from { opacity: 0; transform: translateY(-4px); }
+  .activity-reveal-leave-active { transition: opacity 95ms ease-out; pointer-events: none; }
+  .activity-reveal-leave-to { opacity: 0; }
+  .turn-sum-chev { transition: transform var(--motion-enter) var(--motion-ease); }
+  .td.done .td-box svg, .to-end.live::after { animation: studio-icon var(--motion-enter) var(--motion-ease); }
+  .q-item, .grp-head { transition: background-color var(--motion-fast); }
+  .followup svg { transition: transform var(--motion-fast) var(--motion-ease); }
+  .followup:focus-visible svg, .followup:active svg { transform: translateX(3px); }
+  @media (hover: hover) {
+    .followup:hover svg { transform: translateX(3px); }
+  }
+  .to-end { transition: opacity var(--motion-fast), transform var(--motion-enter) var(--motion-ease), background-color var(--motion-fast); }
+  .to-end.on:active { transform: translateX(-50%) scale(.94); }
+
+  @media (forced-colors: none) {
+    .grp.live:not(.has-err) .grp-head b {
+      background: linear-gradient(105deg, var(--text-2) 35%, var(--text) 50%, var(--text-2) 65%);
+      background-size: 220% 100%;
+      background-clip: text;
+      color: transparent;
+      animation: activity-sweep 2.2s linear infinite;
+    }
+  }
 
   @media (max-width: 1100px) {
     body.ws-drawer #ws:not(.hidden) { animation: fade var(--motion-enter) var(--motion-ease); }
@@ -3704,6 +3745,11 @@ body.frameless .ws-head { padding-right: 124px; }
   }
 }
 
+.turn-sum.open .turn-sum-chev { transform: rotate(180deg); }
+@keyframes activity-sweep {
+  from { background-position: 100% 0; }
+  to { background-position: -80% 0; }
+}
 @keyframes studio-enter {
   from { opacity: .65; transform: translateY(4px); }
 }

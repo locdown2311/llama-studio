@@ -20,9 +20,11 @@ function toggle() {
       <span class="grp-chev" v-html="icons.chev"></span>
       <span class="tw:contents" data-message-view="tool-group"><ToolGroupIndicator :model="group.model" /></span>
     </button>
-    <div class="grp-body">
-      <button v-if="group.more" type="button" class="grp-more" @click.stop="group.more.run()">{{ group.more.label }}</button>
-      <TimelineStep v-for="s in group.steps" :key="s.key" :step="s" :icons="icons" />
-    </div>
+    <Transition name="activity-reveal">
+      <div v-show="open" class="grp-body" :inert="!open">
+        <button v-if="group.more" type="button" class="grp-more" @click.stop="group.more.run()">{{ group.more.label }}</button>
+        <TimelineStep v-for="s in group.steps" :key="s.key" :step="s" :icons="icons" />
+      </div>
+    </Transition>
   </div>
 </template>
