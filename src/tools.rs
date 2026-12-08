@@ -636,7 +636,9 @@ pub async fn call(app: &Arc<App>, ws: PathBuf, name: &str, args: Value, allow: &
         return out(crate::email::tool(app, name, &args).await.map(|t| (t, vec![])));
     }
     if name.starts_with("browser_") && def(name).is_some() {
-        return out(app.browser_internal.tool(&app.http, &ws, name, &args).await);
+        // cada conversa tem a sua aba (o dono do pedido é a conversa)
+        let conv = crate::shell::OWNER.try_with(|o| o.clone()).unwrap_or_default();
+        return out(app.browser_internal.open(&app.http, &conv).await.tool(&app.http, &ws, name, &args).await);
     }
     if name.starts_with("computer_") && def(name).is_some() {
         if let Some(msg) = app_has_connector(app, &args) {

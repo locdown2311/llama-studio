@@ -1909,9 +1909,13 @@ async fn tools_list(State(app): S, b: Bytes) -> Res {
 }
 
 /// Navegador interno da conversa: estado para o painel (URL, título, tamanho, takeover).
-async fn browser_state(State(app): S) -> Res {
-    let mut st = app.browser_internal.state(&app.http).await;
-    st["stream"] = json!(format!("/api/browser/stream?k={}", crate::browser::stream_key()));
+async fn browser_state(State(app): S, Query(q): Query<HashMap<String, String>>) -> Res {
+    let conv = q.get("conv").map(String::as_str).unwrap_or("");
+    let mut st = match app.browser_internal.get(conv) {
+        Some(tab) => tab.state(&app.http).await,
+        None => crate::browser::Tabs::empty_state(),
+    };
+    st["stream"] = json!(format!("/api/browser/stream?k={}&conv={}", crate::browser::stream_key(), crate::browser::tab_key(conv)));
     ok(st)
 }
 
@@ -1922,7 +1926,10 @@ async fn browser_stream(State(app): S, Query(q): Query<HashMap<String, String>>)
     if !same_secret(q.get("k").map(|s| s.as_bytes()).unwrap_or(b""), crate::browser::stream_key().as_bytes()) {
         return (StatusCode::FORBIDDEN, "k").into_response();
     }
-    let (viewer, rx) = match app.browser_internal.watch(&app.http).await {
+    let Some(tab) = app.browser_internal.get(q.get("conv").map(String::as_str).unwrap_or("")) else {
+        return (StatusCode::NOT_FOUND, "sem aba").into_response();
+    };
+    let (viewer, rx) = match tab.watch(&app.http).await {
         Ok(x) => x,
         Err(e) => return (StatusCode::NOT_FOUND, e).into_response(),
     };
@@ -1959,15 +1966,19 @@ async fn browser_rec_clean(b: Bytes) -> Res {
     ok(json!({ "deleted": crate::browser::rec_clean(&paths) }))
 }
 
-async fn browser_shot(State(app): S) -> Res {
-    match app.browser_internal.shot(&app.http).await {
+async fn browser_shot(State(app): S, Query(q): Query<HashMap<String, String>>) -> Res {
+    let Some(tab) = app.browser_internal.get(q.get("conv").map(String::as_str).unwrap_or("")) else {
+        return Err(ApiErr(StatusCode::BAD_REQUEST, L!("Esta conversa ainda não abriu nada no navegador.", "This conversation has not opened anything in the browser yet.").into()));
+    };
+    match tab.shot(&app.http).await {
         Ok(d) => ok(json!({"shot": d})),
         Err(e) => Err(ApiErr(StatusCode::BAD_REQUEST, e)),
     }
 }
 
-async fn browser_close(State(app): S) -> Res {
-    app.browser_internal.close(&app.http).await.map_err(bad)?;
+async fn browser_close(State(app): S, b: Bytes) -> Res {
+    let v = body(&b);
+    app.browser_internal.close(&app.http, st(&v, "conv")).await.map_err(bad)?;
     ok(json!({"ok": true}))
 }
 
@@ -1975,7 +1986,14 @@ async fn browser_close(State(app): S) -> Res {
 /// (mouse, tecla, texto) ou ligar/desligar o takeover.
 async fn browser_input(State(app): S, b: Bytes) -> Res {
     let v = body(&b);
-    match app.browser_internal.input(&app.http, &v).await {
+    let Some(tab) = app.browser_internal.get(st(&v, "conv")) else {
+        // sem aba: assumir/devolver o mouse não tem o que fazer; o resto avisa
+        if st(&v, "op") == "takeover" {
+            return ok(json!({"ok": true, "takeover": false}));
+        }
+        return Err(ApiErr(StatusCode::BAD_REQUEST, L!("Esta conversa ainda não abriu nada no navegador.", "This conversation has not opened anything in the browser yet.").into()));
+    };
+    match tab.input(&app.http, &v).await {
         Ok(r) => ok(r),
         Err(e) => Err(ApiErr(StatusCode::BAD_REQUEST, e)),
     }

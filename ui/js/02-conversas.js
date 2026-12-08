@@ -1532,7 +1532,7 @@ function renderMessages() {
   // descia, e qualquer evento (aprovação, fim da resposta, configuração) tirava você do ponto em que estava lendo
   const switched = renderedConv !== (conv && conv.id);
   renderedConv = conv && conv.id;
-  if (switched) { followBottom = true; ITEM_CACHE.clear(); }
+  if (switched) { followBottom = true; ITEM_CACHE.clear(); if (typeof navConvChanged === "function") navConvChanged(); }
   const stick = switched || pinned();
   const anchor = stick ? null : captureAnchor();
 

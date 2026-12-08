@@ -199,7 +199,7 @@ pub struct App {
     pub web: reqwest::Client,
     pub mcp: Mcp,
     /// Navegador interno da conversa (porta e perfil próprios, sem janela).
-    pub browser_internal: Browser,
+    pub browser_internal: crate::browser::Tabs,
     /// Navegador sem janela do web_fetch (porta e perfil próprios).
     pub browser_fetch: Browser,
     pub llama: Llama,
@@ -282,7 +282,7 @@ impl App {
             llama: Llama::new(&llama_dir, &app_dir, &root),
             app_dir,
             llama_dir,
-            browser_internal: Browser::internal(&root),
+            browser_internal: crate::browser::Tabs::internal(&root),
             browser_fetch: Browser::fetch_headless(&root),
             root,
             config: RwLock::new(config),
