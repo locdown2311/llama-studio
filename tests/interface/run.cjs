@@ -161,7 +161,7 @@ function testBackend() {
         };
         case '/api/share/apply': this.importedPackage = request; return { mcp: { added: 1 } };
         case '/api/context': return { text: '' };
-        case '/api/tools': return { tools: [], meta: {}, catalog: '' };
+        case '/api/tools': return this.toolsReply?.(request) ?? { tools: [], meta: {}, catalog: '' };
         case '/api/projmap':
           return { text: request.refresh ? 'pasta/novo-arquivo.txt' : 'pasta/arquivo.txt', files: 1, ms: 2, built: Date.now() };
         case '/api/sig/make':
@@ -174,6 +174,7 @@ function testBackend() {
           { name: 'Correspondência repetida', hits: [{ va: '0x401180' }, { va: '0x401190' }] },
         ] };
         case '/api/tools/call': {
+          if (this.toolCallReply) return this.toolCallReply(request);
           if (request?.name !== 'read_file' || request.arguments.path !== 'C:/teste/copia/pendente.patch') return {};
           this.coordPatchRequest = request;
           if (!this.coordPatchReads++) return { isError: true, content: 'A cópia ainda não respondeu.' };
@@ -312,7 +313,7 @@ async function run() {
           '/api/share/save', '/api/share/apply', '/api/arrumar/apply',
           '/api/hf/download', '/api/bench/start',
           '/api/plugins/install', '/api/plugins/enable',
-          '/api/tools/call',
+          '/api/tools/call', '/api/tools',
           '/api/projmap', '/api/sig/make', '/api/sig/save',
           '/api/fork/apply',
         ].includes(pathname) || (pathname === '/api/hf' && route.request().method() === 'POST');
@@ -2017,6 +2018,81 @@ async function run() {
     assert.deepEqual(swap.map((x) => x.log), [['api:A', 'api:B'], ['local:local', 'local:local2'], ['api:A', 'local:local']]);
     assert(swap.every((x) => x.notice), JSON.stringify(swap));
     console.log('Trocar o modelo no meio da resposta: o próximo passo já usa o novo: ok.');
+
+    // o modelo e o próprio contexto: #N em cada resultado, [medidor] depois de cada passo e forget
+    const T = (name) => ({ type: 'function', function: { name, description: name, parameters: { type: 'object', properties: {} } } });
+    backend.toolsReply = (req) => {
+      const names = { read: ['read_file'], shell: ['run_command', 'job_output'], context: ['forget'], write: ['write_file'] };
+      const tools = (req?.groups || []).flatMap((g) => names[g] || []).map(T);
+      return { tools, meta: Object.fromEntries(tools.map((t) => [t.function.name, { source: 'builtin', mutating: false }])), catalog: '' };
+    };
+    backend.toolCallReply = (req) => ({ content: 'conteúdo de ' + JSON.parse(req.arguments).path + '\n' + 'x'.repeat(2500) });
+    const selfCtx = await page.evaluate(async () => {
+      const keep = { streamRaw, apis: S.info.apis, models: S.models.models.slice(), approval: S.settings.approval, adv: S.settings.advanced, harness: S.settings.harness, tools: { ...S.settings.tools } };
+      S.info.apis = [{ id: 'A', ready: true, model: 'modelo-a', name: 'API A', context: 128000 }];
+      S.models.models.push({ id: 'api_A', model: 'remote:A', name: 'API A' });
+      S.settings.approval = 'never'; S.settings.tools.read = true;
+      const runs = [];
+      const call = (name, args) => ({ id: 'c' + Math.random().toString(36).slice(2), type: 'function', function: { name, arguments: JSON.stringify(args) } });
+      let script = [];
+      let step = 0, sent = [];
+      streamRaw = async (msgs, tools, m, signal, onDelta, extra) => {
+        sent.push({ msgs: msgs.map((x) => ({ role: x.role, content: typeof x.content === 'string' ? x.content : '' })), tools: (tools || []).map((t) => t.function.name), sys: msgs[0]?.content || '' });
+        const next = script[step++];
+        if (next) m.tool_calls = next; else m.content = 'Pronto.';
+        m.usage = { prompt_tokens: 1000, completion_tokens: 20, prompt_tokens_details: { cached_tokens: 800 } };
+        return {};
+      };
+      // modo normal: lê dois arquivos, esquece o primeiro, termina
+      script = [[call('read_file', { path: 'a.txt' }), call('read_file', { path: 'b.txt' })], [call('read_file', { path: 'c.txt' })], [call('forget', { results: [1], note: 'a.txt tem a configuração X' })]];
+      step = 0; sent = [];
+      let c = newConv(); c.modelId = 'api_A'; renderChat();
+      c.messages.push({ role: 'user', content: 'Leia os arquivos', ts: Date.now() });
+      await runAgent(c);
+      runs.push({ sent, forgot: c.messages.filter((m) => m.role === 'tool' && m.forgot != null).length });
+      // zona de Testes: só o terminal
+      S.settings.advanced = true; S.settings.harness = 'bash';
+      script = []; step = 0; sent = [];
+      c = newConv(); c.modelId = 'api_A'; renderChat();
+      c.messages.push({ role: 'user', content: 'Oi', ts: Date.now() });
+      await runAgent(c);
+      runs.push({ sent });
+      S.settings.harness = 'lean';
+      script = []; step = 0; sent = [];
+      c = newConv(); c.modelId = 'api_A'; renderChat();
+      c.messages.push({ role: 'user', content: 'Oi', ts: Date.now() });
+      await runAgent(c);
+      runs.push({ sent });
+      streamRaw = keep.streamRaw; S.info.apis = keep.apis; S.models.models = keep.models;
+      Object.assign(S.settings, { approval: keep.approval, advanced: keep.adv, harness: keep.harness, tools: keep.tools });
+      return runs;
+    });
+    backend.toolsReply = null; backend.toolCallReply = null;
+    {
+      const [normal, bash, lean] = selfCtx;
+      const tool = (req) => req.msgs.filter((x) => x.role === 'tool').map((x) => x.content);
+      // passo 2: os dois resultados numerados, o medidor no último
+      const s2 = tool(normal.sent[1]);
+      assert(s2[0].startsWith('[#1] conteúdo de a.txt') && s2[1].startsWith('[#2] conteúdo de b.txt'), JSON.stringify(s2.map((x) => x.slice(0, 30))));
+      assert(!s2[0].includes('[medidor]') && /\[medidor\] contexto ~[\d,.]+k? de 128k tokens \(\d+%\) · compactação automática em \d+% · 80% do último pedido veio do cache · passo 1 · \d+ s nesta resposta/.test(s2[1]), s2[1].slice(-260));
+      assert(/maiores resultados: #\d \(~/.test(s2[1]));
+      // o medidor do passo anterior fica igual no pedido seguinte (cache)
+      assert.equal(tool(normal.sent[2])[1], s2[1]);
+      // depois do forget: #1 vira a nota, o resto fica
+      const s4 = tool(normal.sent[3]);
+      assert.equal(s4[0], '[#1 esquecido pelo modelo] a.txt tem a configuração X');
+      assert(s4[1].startsWith('[#2] conteúdo de b.txt'));
+      assert(/^\[#4\] Esqueci #1 \(~/.test(s4[3]), s4[3]);
+      assert.equal(normal.forgot, 1);
+      assert(normal.sent[0].tools.includes('forget'));
+      // só o terminal: run_command, os jobs e o forget; instruções curtas
+      assert.deepEqual([...bash.sent[0].tools].sort(), ['forget', 'job_output', 'run_command']);
+      assert(bash.sent[0].sys.startsWith('Você é um agente rodando no Llama Studio') && bash.sent[0].sys.includes('Você tem só o terminal') && bash.sent[0].sys.length < 1500, bash.sent[0].sys.length);
+      // enxuto: as ferramentas de sempre, instruções curtas
+      assert(lean.sent[0].tools.includes('read_file') && lean.sent[0].tools.includes('forget'));
+      assert(lean.sent[0].sys.includes('Use as ferramentas da lista') && lean.sent[0].sys.length < 1500);
+    }
+    console.log('O modelo e o próprio contexto: #N, medidor, forget e os modos enxuto e só o terminal: ok.');
 
     // sugestão ao digitar pela API: cinza depois do cursor, encolhe enquanto você digita o mesmo, Tab aceita
     await page.evaluate(() => {

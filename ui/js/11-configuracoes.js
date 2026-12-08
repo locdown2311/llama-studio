@@ -168,7 +168,10 @@ function renderSettings() {
           value: Math.max(30, Math.min(95, Number(st.compactAt) || 30)), format: (v) => v + L('% do contexto'),
           save: (x) => put({ compactAt: Number(x.value) }),
         })),
-        field(L('O que resumir'), select([['meio', L('O meio (guarda início e fim)')], ['inicio', L('O começo (guarda só o fim)')]], st.compactMode || 'meio', (x) => put({ compactMode: x.value }))))));
+        field(L('O que resumir'), select([['meio', L('O meio (guarda início e fim)')], ['inicio', L('O começo (guarda só o fim)')]], st.compactMode || 'meio', (x) => put({ compactMode: x.value })))),
+    group(L('O modelo cuida do contexto'),
+      sw(L('Medidor para o modelo'), L('Depois de cada passo, o modelo vê uma linha com o tamanho do contexto, quanto veio do cache, o passo e o tempo. Assim ele decide sozinho quando ler menos ou enxugar.'), st.modelMeter !== false, (v) => put({ modelMeter: v })),
+      sw(L('Esquecer resultados (forget)'), L('Cada resultado de ferramenta ganha um número (#N) e o modelo pode trocar os que já aproveitou por uma nota curta, liberando contexto antes da compactação automática.'), st.selfPrune !== false, (v) => put({ selfPrune: v })))));
 
   // nível do usuário (inferido pelo comportamento, com troca manual): o
   // valor vem do servidor; a escolha manual vence a inferência.
@@ -240,7 +243,11 @@ function renderSettings() {
         field(L('Modelo maior'), msel, L('Carregar leva de segundos a minutos, conforme o tamanho. Não escala se outra conversa estiver usando o servidor, nem em segundo plano ou numa meta.')),
         layout('row',
           field(L('Escalar depois de'), seg([['2', L('2 falhas')], ['3', L('3 falhas')], ['4', L('4 falhas')]], String(esc.after || 3), (v) => putEsc({ after: Number(v) }))),
-          field(L('Depois da tarefa'), seg([['voltar', L('Volta ao modelo da conversa')], ['ficar', L('Fica no maior')]], esc.then || 'voltar', (v) => putEsc({ then: v })), L('Voltar troca de novo no próximo pedido.')))));
+          field(L('Depois da tarefa'), seg([['voltar', L('Volta ao modelo da conversa')], ['ficar', L('Fica no maior')]], esc.then || 'voltar', (v) => putEsc({ then: v })), L('Voltar troca de novo no próximo pedido.')))),
+      // ideia do Freehand (Microsoft Research): para modelos de ponta, menos regras e o modelo no controle
+      group(L('Modo do agente nas APIs'),
+        field(L('Modo'), seg([['', L('Normal')], ['lean', L('Enxuto')], ['bash', L('Só o terminal')]], st.harness || '', (v) => put({ harness: v })),
+          L('Só nas conversas com um modelo de API (não nos robôs). Enxuto: instruções curtas (só o ambiente, sem as regras do studio), o medidor e o forget, e o studio só compacta à beira do limite. Só o terminal: o mesmo, com run_command e os jobs como únicas ferramentas. Funciona melhor com modelos grandes; com modelos menores costuma piorar.'))));
   }
 
   section('advanced', L('Avançado'), 'sliders', null,
