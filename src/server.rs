@@ -369,6 +369,10 @@ async fn guard(req: Request, next: Next) -> Response {
     // a transmissão ao vivo do navegador (MJPEG num <img>) também não: ela confere a própria chave
     let is_api = path.starts_with("/api/") && !(req.method() == Method::GET && (path == "/api/videos/file" || path == "/api/browser/stream"));
     let is_proxy_write = req.method() != Method::GET && !is_api && path != "/" && !path.contains('.');
+    // a versão cloud não tem o editor de vídeo (Remotion, ffmpeg, Whisper e renders pesam demais no servidor)
+    if path.starts_with("/api/videos") && crate::app::cloud() {
+        return (StatusCode::NOT_FOUND, Json(json!({"error": L!("O editor de vídeo não existe na versão cloud. Use pelo studio do PC.", "The video editor isn't available in the cloud version. Use it from the PC studio.")}))).into_response();
+    }
     if (is_api || is_proxy_write) && req.headers().get("x-studio").map(|v| v.as_bytes()) != Some(b"1") {
         return (StatusCode::FORBIDDEN, Json(json!({"error":L!("Cabeçalho ausente", "Missing header")}))).into_response();
     }
@@ -1862,7 +1866,8 @@ async fn mcp_reconnect(State(app): S, b: Bytes) -> Res {
 
 fn groups_of(v: &Value) -> Vec<String> {
     match v.get("groups") {
-        Some(_) => strs(v, "groups"),
+        // a versão cloud não tem o editor de vídeo: as ferramentas video_* nem aparecem para o modelo
+        Some(_) => strs(v, "groups").into_iter().filter(|g| !(g == "video" && crate::app::cloud())).collect(),
         // compatibilidade: "builtin" = arquivos
         None if v.get("builtin").and_then(Value::as_bool).unwrap_or(true) => vec!["read".into(), "write".into(), "edit".into()],
         None => vec![],

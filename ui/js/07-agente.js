@@ -481,7 +481,7 @@ async function runAgent(conv) {
     // mesmo que o roteamento automático não tenha escolhido (só fica de fora se você desligou o grupo)
     if (!bot && !groups.includes('browser') && S.settings.tools.browser !== false && browserWanted(conv)) groups.push('browser');
     // conversa de um projeto de vídeo: a equipe escreve as cenas (video_scenes)
-    if (projectOf(conv)?.video && !groups.includes('video')) groups.push('video');
+    if (projectOf(conv)?.video && !groups.includes('video') && !S.info?.cloud) groups.push('video');
     // coordenador: os trabalhadores usam todos os grupos; ele mesmo fica só com ler, pesquisar e o quadro
     const allGroups = [...groups];
     if (coordOn(conv)) { for (let i = groups.length - 1; i >= 0; i--) if (!COORD_KEEP_GROUPS.includes(groups[i])) groups.splice(i, 1); if (!groups.includes('coord')) groups.push('coord'); }

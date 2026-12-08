@@ -58,6 +58,11 @@ function addNext() {
       <label class="kb-on"><input v-model="draft.notify" type="checkbox">{{ model.labels.windows }}</label>
       <label class="kb-on"><input v-model="draft.telegram" type="checkbox">{{ model.labels.telegram }}</label>
     </div></div>
+    <div class="field" data-setting="bot-cloud">
+      <label>{{ model.labels.cloud }}</label>
+      <label class="kb-on"><input v-model="draft.cloud" type="checkbox"><span>{{ model.labels.cloudToggle }}</span></label>
+      <small>{{ model.labels.cloudHint }}</small>
+    </div>
     <label class="field"><span>{{ model.labels.tag }}</span><input v-model="draft.tgTag" class="input tw:max-w-[220px]" :placeholder="model.labels.tagExample"><small>{{ model.labels.tagHint }}</small></label>
     <div class="field"><label>{{ model.labels.limits }}</label><div class="tw:flex tw:flex-wrap tw:gap-2">
       <label class="inline"><input v-model="draft.perDay" class="input tw:max-w-[100px]" type="number" min="0" max="1000">{{ model.labels.runs }}</label>

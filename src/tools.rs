@@ -612,6 +612,10 @@ fn out(r: Result<(String, Vec<String>), String>) -> ToolOut {
 
 /// Executa uma ferramenta do servidor (arquivos, shell, navegador, computador ou MCP).
 pub async fn call(app: &Arc<App>, ws: PathBuf, name: &str, args: Value, allow: &[String]) -> ToolOut {
+    // a versão cloud não tem o editor de vídeo (mesmo que o modelo chame pelo nome)
+    if crate::app::cloud() && def(name).is_some_and(|d| d.group == "video") {
+        return out(Err(L!("o editor de vídeo não existe na versão cloud; use pelo studio do PC.", "the video editor isn't available in the cloud version; use it from the PC studio.").into()));
+    }
     if name == "web_search" || name == "web_fetch" {
         let r = if name == "web_search" { crate::web::search(app, &args).await } else { crate::web::fetch(app, &args).await };
         return match r {

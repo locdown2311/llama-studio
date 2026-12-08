@@ -483,6 +483,7 @@ async function runBotSend(tctx, args) {
   if (!to) return { content: L('Robô "{0}" não existe. Robôs: {1}', args.bot, S.bots.filter((x) => x.id !== from.id).map((x) => x.name).join(', ') || L('nenhum')), isError: true };
   if (to.id === from.id) return { content: L('Esse é você.'), isError: true };
   if (to.on === false) return { content: L('{0} está desligado. Diga ao usuário.', to.name), isError: true };
+  if (botCloudOff(to)) return { content: L('{0} está desligado na versão cloud (só roda no studio do PC). Diga ao usuário.', to.name), isError: true };
   const text = String(args.message || '').trim();
   if (!text) return { content: L('Passe message.'), isError: true };
   // quantos repasses o pedido que acordou este robô já tinha
@@ -903,8 +904,12 @@ function clearBotDraft(b, text) {
   if (botsPage?.selected?.id === b.id) botsPage.selected = { ...botsPage.selected, draft: '' };
 }
 
+/** Robô desligado só na versão cloud (Editar › Mais opções › Versão cloud): lá ele não roda nem acorda. */
+function botCloudOff(b) { return !!(S.info?.cloud && b?.cloudOff); }
+
 async function botRunNow(b, text, opt = {}) {
   if (b.on === false) { botRequestError(b, L('{0} está desligado.', b.name)); return false; }
+  if (botCloudOff(b)) { botRequestError(b, L('{0} está desligado na versão cloud. Ligue em Editar › Mais opções, ou use pelo studio do PC.', b.name)); return false; }
   const c = ensureBotConv(b);
   if (running(c) || c.bg || (botSendingFiles.has(b.id) && !opt.refs?.length)) { toast(L('{0} já está trabalhando.', b.name)); return false; }
   let prompt = String(text || b.task || '').trim();
@@ -935,6 +940,7 @@ async function botFiles(b, files, text) {
   files = [...files].filter((f) => typeof f === 'string' ? !!f : f?.size != null);
   if (!files.length) { botRequestError(b, L('Nenhum arquivo foi recebido. Selecione arquivos e tente de novo.')); return false; }
   if (b.on === false) { botRequestError(b, L('{0} está desligado.', b.name)); return false; }
+  if (botCloudOff(b)) { botRequestError(b, L('{0} está desligado na versão cloud. Ligue em Editar › Mais opções, ou use pelo studio do PC.', b.name)); return false; }
   const c = ensureBotConv(b);
   if (running(c) || c.bg || botSendingFiles.has(b.id)) { toast(L('{0} já está trabalhando.', b.name)); return false; }
   const ws = wsOf(c) || S.ws.path || '';
@@ -1153,6 +1159,7 @@ function botAvatar(bot) {
 function botStatus(b) {
   const c = botConv(b);
   if (b.on === false) return ['off', L('desligado')];
+  if (botCloudOff(b)) return ['off', L('desligado na versão cloud')];
   if (c && (running(c) || c.bg)) return ['run', L('trabalhando')];
   return ['idle', b.when?.kind === 'email' ? L('vigiando o email') : b.when?.kind === 'watch' ? L('vigiando') : b.when?.kind === 'taskdone' ? L('esperando uma tarefa terminar') : b.when?.kind === 'boot' ? L('roda ao ligar o PC') : b.when ? L('esperando') : L('manual')];
 }
@@ -1296,7 +1303,9 @@ function robotEditorOptions(bot, groups) {
     nextModes: BOT_NEXT_WHEN(), newNext: (entry) => ({ id: uid(), bot: entry.id, when: botKind(entry) === 'expenses' ? 'receipts' : 'news' }),
     icons: { remove: svg('x') },
     labels: {
-      more: L('Mais opções'), moreHint: L('aprovação, limites, avisos, Telegram, encadear, modelo'),
+      more: L('Mais opções'), moreHint: L('aprovação, limites, avisos, Telegram, encadear, modelo, versão cloud'),
+      cloud: L('Versão cloud'), cloudToggle: L('Rodar este robô na versão cloud'),
+      cloudHint: L('Desligado, ele continua funcionando no studio do PC, mas na versão cloud não acorda (horário, email, vigia, Telegram) nem roda pelo botão. Use para robôs que precisam do PC: arquivos locais, tela, programas instalados.'),
       tools: L('O que cada ferramenta faz'), loading: L('Carregando…'), toolEmail: L('Ligue uma conta de email para usar estas ferramentas.'), noTools: L('Nenhuma ferramenta disponível.'),
       observe: L('Observador'), observeToggle: L('Observar os pedidos do usuário e aprender com eles'),
       observeHint: L('A cada vez que acorda, ele recebe o que o usuário pediu desde a última vez (com a resposta que estava na tela e as suas avaliações 👍/👎) e anota o que vale guardar, no caderno dele ou no do robô certo.'),
@@ -1378,6 +1387,7 @@ function botEditDialog(b0, tpl) {
         brief: b.brief !== false, briefTime: b.briefTime || '08:00', tidy: b.tidy !== false, perDay: b.perDay ?? 24, tokDay: b.tokDay || 0,
         onlyNews: !!b.onlyNews, nexts: botNexts(b).map((entry) => ({ ...entry, when: entry.when || 'news', id: uid() })),
         modelId: defaultModel || options.models[0]?.[0] || '', notify: b.notify !== false, telegram: b.telegram !== false, tgTag: b.tgTag || '',
+        cloud: b.cloudOff !== true,
       },
       labels: {
         work: L('O que ele faz'), name: L('Nome'), nameExample: L('Ex.: Leitor de email'),
@@ -1408,7 +1418,7 @@ function botEditDialog(b0, tpl) {
           tidy: draft.observe && !draft.tidy ? false : undefined, perDay: Math.max(0, Number(draft.perDay) || 0),
           tokDay: Math.max(0, Number(draft.tokDay) || 0) || undefined, onlyNews: draft.onlyNews || undefined,
           next: undefined, nexts: nexts.length ? nexts : undefined, modelId: draft.modelId || null,
-          notify: draft.notify, telegram: draft.telegram,
+          notify: draft.notify, telegram: draft.telegram, cloudOff: draft.cloud ? undefined : true,
           tgTag: draft.tgTag.trim().split(/[,\s]+/).filter(Boolean).map((s) => (s.startsWith('#') ? s : '#' + s).toLowerCase()).join(', ') || undefined,
           imageAi: enabled.has('image') ? { ...image } : undefined, when,
         });
