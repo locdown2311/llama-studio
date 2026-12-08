@@ -4318,4 +4318,5 @@ const STUDIO_MESSAGES = {
   "Versão cloud": { "en": "Cloud version", "zh-CN": "云端版本" },
   "Rodar este robô na versão cloud": { "en": "Run this bot in the cloud version", "zh-CN": "在云端版本中运行此机器人" },
   "Desligado, ele continua funcionando no studio do PC, mas na versão cloud não acorda (horário, email, vigia, Telegram) nem roda pelo botão. Use para robôs que precisam do PC: arquivos locais, tela, programas instalados.": { "en": "When off, it keeps working on the PC studio, but in the cloud version it doesn't wake up (schedule, email, watch, Telegram) or run from the button. Use it for bots that need the PC: local files, the screen, installed programs.", "zh-CN": "关闭后，它在电脑上的 studio 中照常工作，但在云端版本中不会被唤醒（定时、邮件、监视、Telegram），也不能通过按钮运行。适用于需要电脑的机器人：本地文件、屏幕、已安装的程序。" },
+  "Modelo trocado para {0} a partir daqui.": { "en": "Model switched to {0} from here on.", "zh-CN": "从这里开始已切换到模型 {0}。" },
 };
