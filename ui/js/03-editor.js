@@ -271,6 +271,7 @@ function initChatComposer() {
       editor: L('Mensagem'), placeholder: L('Pergunte algo ou peça uma tarefa'), insert: L('Inserir'),
       options: L('Opções da conversa'), dropTitle: L('Solte para referenciar'),
       dropHelp: L('O arquivo não é enviado. Entra na mensagem como uma etiqueta com o caminho completo.'),
+      voiceMode: L('Conversa por voz'),
       attachments: { tray: L('Anexos da mensagem'), remove: L('Remover anexo'), removeName: (name) => L('Remover {0}', name) },
     })),
     icons: { ...menuIcons(), insert: svg('plus'), options: svg('sliders'), mic: svg('mic'), caret: svg('chev', 'caret'), drop: svg('pin') },
@@ -318,6 +319,7 @@ function initChatComposer() {
       plan: togglePlan,
       options: () => togglePop('#bar-more', updatePickers),
       mic: () => VOICE.on ? stopDictation() : startDictation(),
+      voiceMode: () => toggleVoiceMode(),
       // Desfocar no pointerdown encolhe a caixa antes de o toque chegar ao botão.
       holdSend: (event) => { if (document.activeElement === editor()) event.preventDefault(); },
       send: (event) => {
@@ -1224,28 +1226,105 @@ async function stopDictation(cancel) {
   finally { VOICE.busy = false; drawMic(); }
 }
 
-/** Float32 na taxa do microfone → WAV PCM 16 bits, 16 kHz, mono (média simples por janela). */
-function encodeWav16k(chunks, rate) {
-  const total = chunks.reduce((n, c) => n + c.length, 0);
-  if (total < rate * 0.3) return null;
-  const ratio = rate / 16000;
-  const n = Math.floor(total / ratio);
-  const out = new Int16Array(n);
-  let ci = 0, off = 0, acc = 0, cnt = 0, oi = 0, pos = 0, next = ratio;
-  while (ci < chunks.length && oi < n) {
-    const c = chunks[ci];
-    acc += c[off]; cnt++; pos++;
-    if (pos >= next) { const v = Math.max(-1, Math.min(1, acc / cnt)); out[oi++] = v < 0 ? v * 0x8000 : v * 0x7fff; acc = 0; cnt = 0; next += ratio; }
-    if (++off >= c.length) { off = 0; ci++; }
-  }
-  const buf = new ArrayBuffer(44 + oi * 2);
-  const dv = new DataView(buf);
-  const w = (o, s) => { for (let i = 0; i < s.length; i++) dv.setUint8(o + i, s.charCodeAt(i)); };
-  w(0, 'RIFF'); dv.setUint32(4, 36 + oi * 2, true); w(8, 'WAVE'); w(12, 'fmt ');
-  dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true); dv.setUint32(24, 16000, true);
-  dv.setUint32(28, 32000, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true); w(36, 'data'); dv.setUint32(40, oi * 2, true);
-  new Int16Array(buf, 44, oi).set(out.subarray(0, oi));
-  return buf;
+/** Float32 → WAV 16 kHz mono (o mesmo codificador do modo conversa, em frontend/src/voice/wav.js). */
+function encodeWav16k(chunks, rate) { return window.StudioChat.encodeWav16k(chunks, rate); }
+
+/* ------------------------------------------------------------ conversa por voz
+   O painel (frontend/src/voice) escuta sem parar, corta cada frase sua, transcreve e envia; a resposta é falada
+   frase por frase e você pode interromper falando. Aqui ficam os serviços: ouvir (Whisper local ou NVIDIA),
+   falar (voz do sistema ou NVIDIA) e acompanhar a resposta que está chegando. */
+let voiceMode = null;
+let voiceTimer = 0;
+const VOICE_DEFAULTS = { listen: 'local', speak: 'system', api: '', voice: '' };
+
+function voiceCfg() { return { ...VOICE_DEFAULTS, ...(S.settings.voice || {}) }; }
+
+async function voiceTranscribe(wav) {
+  const cfg = voiceMode.cfg;
+  const lang = LOCALE || 'pt-BR';
+  const local = cfg.listen === 'local';
+  const url = local
+    ? `/api/dictate?lang=${encodeURIComponent(S.settings.whisperLang ?? lang.split('-')[0])}&model=${encodeURIComponent(S.settings.dictModel || '')}`
+    : `/api/voice/stt?api=${encodeURIComponent(cfg.api)}&model=${encodeURIComponent(cfg.listen)}&lang=${encodeURIComponent(lang)}`;
+  const res = await fetch(url, { method: 'POST', headers: { 'x-studio': '1', 'content-type': 'audio/wav' }, body: wav });
+  const r = await res.json().catch(() => ({}));
+  if (!res.ok || r.error) throw new Error(r.error || res.statusText);
+  if (r.needSetup) throw new Error(L('O Whisper não está instalado: use o ditado (microfone) uma vez para baixar.'));
+  return r.text || '';
+}
+
+async function voiceSynth(text) {
+  const cfg = voiceMode.cfg;
+  if (cfg.speak !== 'nvidia' || !cfg.api) return null;
+  const r = await api('/api/voice/tts', { api: cfg.api, text, lang: LOCALE || 'pt-BR', voice: cfg.voice });
+  return r.audio || null;
+}
+
+/** Frase ouvida: interrompe a resposta em andamento (se houver) e envia. */
+function voiceUtterance(text) {
+  const c = cur();
+  if (c && running(c)) S.runs.get(c.id)?.abort();
+  setTimeout(() => { editor().textContent = text; send(); voiceFollow(); }, c && running(c) ? 150 : 0);
+}
+
+/** Acompanha a resposta: o texto das mensagens do assistente depois da última pergunta, até terminar. */
+function voiceFollow() {
+  clearInterval(voiceTimer);
+  let lastText = null;
+  voiceTimer = setInterval(() => {
+    const c = cur();
+    if (!voiceMode?.state.on || !c) { clearInterval(voiceTimer); return; }
+    const at = c.messages.findLastIndex((m) => m.role === 'user');
+    const text = c.messages.slice(at + 1).filter((m) => m.role === 'assistant').map((m) => splitThink(m.content || '').text).filter((t) => t.trim()).join('\n\n');
+    const done = !running(c);
+    if (text !== lastText || done) {
+      lastText = text;
+      voiceMode.state.reply = { key: c.id + ':' + at, text, done };
+    }
+    if (done) clearInterval(voiceTimer);
+  }, 300);
+}
+
+function toggleVoiceMode() {
+  initVoiceMode();
+  const on = !voiceMode.state.on;
+  if (on && VOICE.on) stopDictation(true);
+  voiceMode.state.on = on;
+}
+
+function initVoiceMode() {
+  if (voiceMode) return;
+  voiceMode = window.StudioChat.mountVoiceMode($('#voice-mode-host'), {
+    icons: menuIcons(),
+    labels: liveLabels(() => ({
+      title: L('Conversa por voz'), listening: L('Ouvindo'), hearing: L('Ouvindo você...'), transcribing: L('Entendendo...'),
+      waiting: L('Pensando...'), speaking: L('Falando'), off: L('Desligado'),
+      hint: L('Fale normalmente. Para interromper a resposta, é só começar a falar.'),
+      heard: (t) => L('Você: {0}', t), error: (m) => L('Erro: {0}', m),
+      quiet: L('Silenciar'), end: L('Encerrar'), settings: L('Configurar a voz'),
+      listen: L('Ouvir com'), listenLocal: L('Whisper no seu PC (grátis, não sai do computador)'),
+      listenWhisper: L('NVIDIA · Whisper Large v3'), listenParakeet: L('NVIDIA · Parakeet multilíngue'),
+      speak: L('Falar com'), speakSystem: L('Voz do sistema (grátis)'), speakNvidia: L('NVIDIA · Magpie (pt-BR, mais natural)'),
+      api: L('Chave da NVIDIA'), pickApi: L('Escolha a API da NVIDIA'), noApi: L('Adicione a NVIDIA em Configurações › API externa.'),
+      voice: L('Voz'), voiceDefault: L('Padrão do idioma'), loadingVoices: L('Carregando as vozes...'),
+      privacyLocal: L('O áudio é transcrito no seu PC.'), privacyCloud: L('O áudio de cada frase vai para a NVIDIA para ser transcrito.'),
+      test: L('Testar voz'), testPhrase: L('Olá! Esta é a voz que vou usar na nossa conversa.'), done: L('Pronto'),
+    })),
+    services: { transcribe: voiceTranscribe, synth: voiceSynth, utterance: voiceUtterance, lang: () => LOCALE || 'pt-BR' },
+    // ligou ou desligou (Encerrar, microfone recusado): o botão da caixa acompanha
+    onToggle: (on) => { chatComposer.voiceOn = on; if (!on) clearInterval(voiceTimer); },
+    settings: {
+      cfg: voiceCfg(),
+      apis: () => (S.info.apis || []).filter(isNimApi).map((a) => ({ id: a.id, name: a.name || a.id })),
+      save: () => { S.settings.voice = { ...voiceMode.cfg }; store.set('settings', S.settings); },
+      voices: async (apiId) => {
+        const r = await api('/api/voice/voices', { api: apiId });
+        const all = r.voices || [];
+        const lang = (LOCALE || 'pt-BR').toUpperCase();
+        return [...all.filter((v) => v.toUpperCase().includes(lang)), ...all.filter((v) => !v.toUpperCase().includes(lang))];
+      },
+    },
+  });
 }
 
 /** Primeira vez: baixa o Whisper e um modelo (no Windows); em outro sistema, explica como instalar. */
