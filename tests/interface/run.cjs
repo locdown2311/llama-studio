@@ -2056,6 +2056,40 @@ async function run() {
     });
     console.log('Sugestão ao digitar: cinza, encolhe, Tab, Esc, toque no celular e desligada sem API: ok.');
 
+    // versão cloud: sem editor de vídeo; robô pode ser desligado só lá
+    const cloudCheck = await page.evaluate(() => {
+      const keep = { cloud: S.info.cloud, videos: S.settings.videos, bots: S.bots };
+      S.settings.videos = true;
+      S.info.cloud = true;
+      const videosCloud = videosOn();
+      const appsCloud = typeof preferenceGroups === 'function' ? preferenceGroups().some((g) => g.id === 'apps-opts') : null;
+      S.info.cloud = false;
+      const videosPc = videosOn();
+      const appsPc = typeof preferenceGroups === 'function' ? preferenceGroups().some((g) => g.id === 'apps-opts') : null;
+      const b = { id: 'bc1', name: 'Leitor', task: 'Ler', cloudOff: true, when: { kind: 'hours', every: 6 } };
+      S.bots = [b];
+      const pcStatus = botStatus(b)[1];
+      S.info.cloud = true;
+      const cloudStatus = botStatus(b)[1];
+      Object.assign(S.info, { cloud: keep.cloud }); S.settings.videos = keep.videos; S.bots = keep.bots;
+      return { videosCloud, videosPc, appsCloud, appsPc, pcStatus, cloudStatus };
+    });
+    assert.equal(cloudCheck.videosCloud, false);
+    assert.equal(cloudCheck.videosPc, true);
+    if (cloudCheck.appsCloud !== null) { assert.equal(cloudCheck.appsCloud, false); assert.equal(cloudCheck.appsPc, true); }
+    assert.equal(cloudCheck.cloudStatus, 'desligado na versão cloud');
+    assert.notEqual(cloudCheck.pcStatus, 'desligado na versão cloud');
+    // no editor: "Rodar este robô na versão cloud" grava cloudOff
+    await page.evaluate(() => { S.bots.push({ id: 'bc2', name: 'Robô da nuvem', task: 'Ler', when: null }); botEditDialog(S.bots.at(-1)); });
+    const cloudToggle = page.getByLabel('Rodar este robô na versão cloud');
+    if (!(await cloudToggle.isVisible())) await page.locator('.modal summary', { hasText: 'Mais opções' }).click();
+    assert.equal(await cloudToggle.isChecked(), true);
+    await cloudToggle.uncheck();
+    await page.getByRole('button', { name: 'Salvar', exact: true }).click();
+    await page.waitForFunction(() => S.bots.find((b) => b.id === 'bc2')?.cloudOff === true);
+    await page.evaluate(() => { S.bots = S.bots.filter((b) => b.id !== 'bc2'); saveBots(); setView('chat'); });
+    console.log('Versão cloud: sem editor de vídeo e robô desligado só na nuvem: ok.');
+
     // Corpo do cartão em Vue: diff de edição, resultado e pedido de permissão que responde pelo botão
     await page.evaluate(() => {
       const c = newConv();
