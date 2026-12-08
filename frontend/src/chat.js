@@ -11,6 +11,8 @@ import MessageList from './messages/MessageList.vue';
 import ToEndButton from './messages/ToEndButton.vue';
 import Overlays from './overlays/Overlays.vue';
 import InternalBrowser from './InternalBrowser.vue';
+import WindowControls from './WindowControls.vue';
+import SideButton from './SideButton.vue';
 import StudioDialog from './StudioDialog.vue';
 import ToastList from './ToastList.vue';
 import ArtifactsPage from './ArtifactsPage.vue';
@@ -277,8 +279,22 @@ export function createCheckpointState(sectionOpen) {
   return reactive({ sectionOpen, open: new Set(), diffs: new Map() });
 }
 
+/** Botões da janela sem moldura; devolve o estado { max }. */
+export function mountWindowControls(element, props) {
+  const state = shallowReactive({ max: false });
+  createApp(WindowControls, { ...props, state }).mount(element);
+  return state;
+}
+
+/** Botão do menu lateral; devolve o estado { expanded }. */
+export function mountSideButton(element, props) {
+  const state = shallowReactive({ expanded: false });
+  createApp(SideButton, { ...props, state }).mount(element);
+  return state;
+}
+
 export function mountInternalBrowser(element, { mode, ...props }) {
-  const state = shallowReactive({ mode, address: '', url: '', hasPage: false, failed: false, takeover: false });
+  const state = shallowReactive({ mode, address: '', url: '', hasPage: false, failed: false, takeover: false, cursor: null });
   const app = createApp(InternalBrowser, { ...props, state });
   app.mount(element);
   return { state, unmount: () => app.unmount() };

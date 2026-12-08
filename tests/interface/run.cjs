@@ -534,7 +534,7 @@ async function run() {
 
     for (const width of [320, 390, 640]) {
       await page.setViewportSize({ width, height: 520 });
-      await page.locator('#chat-header > #side-btn').waitFor();
+      await page.locator('#chat-header > #side-btn-host > #side-btn').waitFor();
       const header = await page.evaluate(() => ({
         centers: [$('#side-btn'), ...$$('.head-btns .square-btn:not([hidden])')].map((button) => {
           const rect = button.getBoundingClientRect();
@@ -1495,6 +1495,28 @@ async function run() {
     await liveAnswer.getByText('Último trecho transmitido.', { exact: true }).waitFor();
     await page.waitForFunction(() => !running(cur()));
     assert(await previewCode.locator('iframe').evaluate((element) => element === window.testCodePreview));
+    // comentar um elemento da prévia (HtmlPreview + PickPopover): a página avisa o elemento escolhido
+    await previewCode.getByRole('button', { name: 'Comentar um elemento', exact: true }).tap();
+    await previewCode.locator('.html-prev.picking').waitFor();
+    const pickFrame = page.frames().find((frame) => frame.parentFrame() && frame !== page.mainFrame() && frame.url() === 'about:srcdoc');
+    await pickFrame.evaluate(() => parent.postMessage({ studioPick: 1, sel: 'body > p', tag: 'p', text: 'Prévia Vue intacta', html: '<p>Prévia Vue intacta</p>', r: { x: 8, y: 8, w: 120, h: 20 } }, '*'));
+    const pickBox = previewCode.getByRole('dialog', { name: 'Comentar um elemento' });
+    await pickBox.getByRole('textbox').fill('Deixe em negrito');
+    await pickBox.getByRole('textbox').press('Enter');
+    await page.waitForFunction(() => /no elemento `body > p`.*Deixe em negrito/.test(editor().textContent));
+    await pickBox.waitFor({ state: 'detached' });
+    // a mensagem cresceu e a lista rola: o clique vai direto para o botão
+    await previewCode.getByRole('button', { name: 'Comentar um elemento', exact: true }).dispatchEvent('click');
+    await page.waitForFunction(() => !document.querySelector('.html-prev.picking'));
+    // o comentário pôs o foco no texto; sem foco, a caixa encolhe (com transição): espera a lista parar antes de tocar
+    await page.evaluate(() => { editor().innerHTML = ''; editor().blur(); });
+    await page.evaluate(() => new Promise((done) => {
+      let last = -1, still = 0;
+      const tick = () => { const h = $('#composer').getBoundingClientRect().height; still = h === last ? still + 1 : 0; last = h; if (still > 3) done(); else requestAnimationFrame(tick); };
+      tick();
+    }));
+    // o aviso "Comentário adicionado" fica sobre as ações da resposta no celular: espera sumir
+    await page.waitForFunction(() => !document.querySelector('#toasts')?.textContent.trim(), null, { timeout: 8000 });
     const replyActions = page.locator('.msg-ai [data-message-view="actions"]').last();
     const rating = replyActions.getByRole('button', { name: 'Boa resposta', exact: true });
     await rating.tap();
