@@ -307,6 +307,40 @@ function explorerConc(id) { return Math.max(1, Math.min(8, Number(S.settings.exp
 const API_COOL = new Map();
 function apiCool(id) { API_COOL.set(id, Date.now() + 60000); }
 function apiCooled(id) { return (API_COOL.get(id) || 0) > Date.now(); }
+/** Quantos segundos um pedido novo nesta API teria de esperar agora: a fila do limite por minuto, um 429
+ *  recente do provedor ou o cabeçalho dizendo que os pedidos acabaram. Lido do servidor (no máximo 1 vez por
+ *  segundo por API). 0 = livre. */
+const API_BUSY = new Map();
+async function apiBusySecs(id) {
+  if (!id) return 0;
+  const hit = API_BUSY.get(id);
+  if (hit && Date.now() - hit.at < 1000) return hit.secs;
+  let secs = 0;
+  try {
+    const d = await api('/api/limit-status?id=' + encodeURIComponent(id));
+    const hdr = d?.seen?.api;
+    secs = Math.max(
+      Number(d?.wait_secs) || 0,
+      Number(d?.refused?.wait) || 0,
+      Number(d?.seen?.r429?.wait) || 0,
+      hdr && hdr.req_rem === 0 ? Number(hdr.req_reset) || 0 : 0,
+    );
+  } catch { /* sem leitura: trata como livre */ }
+  API_BUSY.set(id, { at: Date.now(), secs });
+  return secs;
+}
+/** Uma API da equipe livre agora (sem fila), fora as já tentadas; null se todas estão esperando. */
+async function explorerFree(tried, conv) {
+  if (sameApiMode(conv)) return null;
+  for (const id of apiForAll('explorer')) {
+    if (tried.has(id) || apiCooled(id)) continue;
+    if ((await apiBusySecs(id)) === 0) return id;
+  }
+  return null;
+}
+/** A partir de quantos segundos de espera vale trocar de API (perde o cache do provedor, então não por pouco). */
+const API_BUSY_MOVE = 10;
+
 /** Próxima API da equipe dos exploradores para assumir uma tarefa: na ordem de preferência, fora as já
     tentadas e as que falharam há pouco. null = só resta o modelo local. */
 function explorerNext(tried, conv) {
@@ -355,26 +389,33 @@ function apiUse(add, pid) {
   if (add) { u.calls += add.calls || 0; u.tokens += add.tokens || 0; u.fails += add.fails || 0; store.set('apiUse2', all); }
   return u;
 }
-/** Pede pela API externa; se ela falhar (sem internet, limite do plano grátis...), o chamador volta ao modelo local. */
+/** Pede pela API externa; se ela falhar (sem internet, limite do plano grátis...), o chamador volta ao modelo local.
+ *  _timeout: prazo para o primeiro sinal (inclui a fila do limite por minuto). _idle: com a resposta já chegando,
+ *  só corta se ela parar de chegar por esse tempo (uma resposta longa não é cortada no meio). Sem _idle, o
+ *  _timeout vale para o pedido inteiro, como antes. */
 async function streamApi(messages, tools, msg, signal, onDelta, extra = {}) {
   // prazo: uma API lenta não pode segurar o agente; estourou, o chamador volta para o modelo local
-  const { _timeout = 60000, ...ex } = extra;
+  const { _timeout = 60000, _idle = 0, ...ex } = extra;
   const ac = new AbortController();
   const onAbort = () => ac.abort();
   signal?.addEventListener('abort', onAbort, { once: true });
-  let late = false;
-  const timer = setTimeout(() => { late = true; ac.abort(); }, _timeout);
+  let late = false, quiet = false;
+  let timer = setTimeout(() => { late = true; ac.abort(); }, _timeout);
+  // limite total, para nada ficar pendurado para sempre mesmo chegando aos pinguinhos
+  const hardCap = _idle ? setTimeout(() => { late = true; ac.abort(); }, Math.max(_timeout, 600000)) : 0;
+  const tick = _idle ? () => { clearTimeout(timer); timer = setTimeout(() => { quiet = true; ac.abort(); }, _idle); onDelta?.(); } : onDelta;
   try {
-    await streamRaw(messages, tools, msg, ac.signal, onDelta, { ...ex, _remote: true, _bg: true });
+    await streamRaw(messages, tools, msg, ac.signal, tick, { ...ex, _remote: true, _bg: true });
     apiUse({ calls: 1, tokens: msg.usage?.total_tokens || 0 }, extra._p);
     msg.via = msg._fallbackModel || apiById(extra._p)?.model || '';
   } catch (e) {
     if (signal?.aborted) throw e;
     if (!e.local) apiUse({ fails: 1 }, extra._p); // servidor local fora não é falha da API
+    if (quiet) throw new Error(L('a API {0} parou de responder no meio da resposta ({1} s sem nada chegar)', apiLabel(apiById(extra._p) || {}), Math.round(_idle / 1000)));
     if (late) throw new Error(L('a API {0} não respondeu em {1} s', apiLabel(apiById(extra._p) || {}), Math.round(_timeout / 1000)));
     throw e;
   } finally {
-    clearTimeout(timer);
+    clearTimeout(timer); clearTimeout(hardCap);
     signal?.removeEventListener('abort', onAbort);
   }
 }

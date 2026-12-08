@@ -4299,4 +4299,6 @@ const STUDIO_MESSAGES = {
   "{0} entrada · {1} saída": { "en": "{0} in · {1} out", "zh-CN": "{0} 输入 · {1} 输出" },
   "{0} por passo": { "en": "{0} per step", "zh-CN": "每步 {0}" },
   "{0}% do cache": { "en": "{0}% cached", "zh-CN": "{0}% 缓存" },
+  "Assumiu a tarefa porque {0} estava esperando o limite de pedidos por minuto.": { "en": "Took over the task because {0} was waiting for its requests-per-minute limit.", "zh-CN": "接手了任务，因为 {0} 正在等待每分钟请求限制。" },
+  "a API {0} parou de responder no meio da resposta ({1} s sem nada chegar)": { "en": "the API {0} stopped responding mid-answer ({1} s with nothing arriving)", "zh-CN": "API {0} 在回答中途停止响应（{1} 秒没有任何数据）" },
 };

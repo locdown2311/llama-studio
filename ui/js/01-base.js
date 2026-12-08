@@ -13,6 +13,10 @@ for (const P of [Element.prototype, DocumentFragment.prototype]) {
 /* ============================================================ ícones */
 const ICONS = {
   users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  // subagente (explore): um robozinho; vários (multi_explore, coordenação): três. Cada um num <g class="rb">, que
+  // pula enquanto o cartão está rodando (style.css)
+  robot: '<g class="rb" stroke-width="1.8"><rect x="5" y="9" width="14" height="11" rx="3"/><path d="M12 9V6"/><circle cx="12" cy="4.5" r="1.2"/><circle cx="9.5" cy="14.5" r=".9" fill="currentColor"/><circle cx="14.5" cy="14.5" r=".9" fill="currentColor"/><path d="M3 13.5v2.5M21 13.5v2.5"/></g>',
+  robots: '<g class="rb" stroke-width="1.6"><rect x="1" y="4.5" width="8.5" height="7.5" rx="2"/><circle cx="3.7" cy="8.2" r=".55" fill="currentColor"/><circle cx="6.8" cy="8.2" r=".55" fill="currentColor"/></g><g class="rb" stroke-width="1.6"><rect x="14.5" y="4.5" width="8.5" height="7.5" rx="2"/><circle cx="17.2" cy="8.2" r=".55" fill="currentColor"/><circle cx="20.3" cy="8.2" r=".55" fill="currentColor"/></g><g class="rb" stroke-width="1.8"><rect x="6.5" y="10.5" width="11" height="10" rx="2.6" fill="var(--card, #fff)"/><path d="M12 10.5V8"/><circle cx="10" cy="15.3" r=".9" fill="currentColor"/><circle cx="14" cy="15.3" r=".9" fill="currentColor"/></g>',
   bot: '<rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 8V4"/><circle cx="12" cy="3" r="1"/><circle cx="9" cy="14" r="1.2"/><circle cx="15" cy="14" r="1.2"/><path d="M2 13v3M22 13v3"/>',
   target: '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
   flask: '<path d="M9 3h6M10 3v6.5L4.6 18.4A1.7 1.7 0 0 0 6 21h12a1.7 1.7 0 0 0 1.4-2.6L14 9.5V3"/><path d="M7.5 15h9"/>',

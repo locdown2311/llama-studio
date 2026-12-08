@@ -189,7 +189,8 @@ function testBackend() {
         case '/api/videos/media': return { files: this.videoMedia, whisperInstalled: true, whisperModels: ['base', 'small'] };
         case '/api/videos/speech': return { segments: [{ from: 0, to: 1, text: 'Primeira frase' }, { from: 1, to: 2, text: 'Segunda frase' }] };
         case '/api/videos/captions-save': this.captionEdits.push(...request.edits); return { changed: request.edits.length };
-        case '/api/limit-status': return query.get('id') === 'teste-secundario'
+        case '/api/limit-status': if (this.limitBusy?.[query.get('id')]) return { limited: true, max: 40, used: 40, wait_secs: this.limitBusy[query.get('id')] };
+          return query.get('id') === 'teste-secundario'
           ? { limited: true, max: 20, used: 3 }
           : { limited: true, max: 40, used: 12 };
         case '/api/ws/list': return { items: this.workspaceDirectories?.[query.get('path')] ?? [{ name: 'relatorio.md', rel: 'relatorio.md', path: 'C:/teste/relatorio.md', size: 12 }] };
@@ -1909,6 +1910,71 @@ async function run() {
     await page.setViewportSize(wide);
     await page.evaluate(() => { $('#toasts').style.visibility = ''; });
     console.log('Subagentes pela API: raciocínio por passo, contexto enxuto e desempenho no cartão: ok.');
+
+    // ícone dos subagentes: robozinho (explore) e vários (multi_explore), pulando enquanto rodam
+    assert(await page.locator('#messages [data-k="t:x1"] svg .rb').count() >= 1);
+    await page.evaluate(() => {
+      const c = newConv();
+      const tc = { id: 'm1', type: 'function', function: { name: 'multi_explore', arguments: JSON.stringify({ task: 'Mapear o projeto', subtasks: [{ task: 'Interface' }, { task: 'Servidor' }, { task: 'Testes' }] }) } };
+      c.messages.push({ role: 'user', content: 'Mapeie.', ts: Date.now() }, { role: 'assistant', content: '', tool_calls: [tc] },
+        { role: 'tool', tool_call_id: 'm1', name: 'multi_explore', status: 'running', content: '', subs: [
+          { status: 'ok', task: 'Interface', runOn: { api: 'API B', model: 'rapido', moved: 'API A', why: 'limit' }, perf: [{ think: 'on', ms: 1200, in: 900, out: 30, cached: 0 }] },
+          { status: 'running', task: 'Servidor', steps: 2, runOn: { api: 'API A', model: 'rapido' } },
+          { status: 'queued', task: 'Testes' }] });
+      S.runs.set(c.id, { abort() {} });
+      S.openTools.add('m1');
+      renderChat();
+    });
+    const multiStep = page.locator('#messages [data-k="t:m1"]');
+    await multiStep.locator('svg .rb').nth(2).waitFor({ state: 'attached' });
+    assert.equal(await multiStep.locator('svg .rb').count() >= 3, true);
+    assert.match(await multiStep.getAttribute('class'), /s-running/);
+    assert.match(await multiStep.locator('.run-on').first().getAttribute('title'), /esperando o limite de pedidos por minuto/);
+    await page.evaluate(() => { $('#toasts').style.visibility = 'hidden'; });
+    const wide2 = page.viewportSize();
+    await page.setViewportSize({ width: 1366, height: 900 });
+    await multiStep.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: '/tmp/subagentes-robos-pc.png' });
+    await page.setViewportSize({ width: 390, height: 780 });
+    await multiStep.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: '/tmp/subagentes-robos-celular.png' });
+    await page.setViewportSize(wide2);
+    await page.evaluate(() => { $('#toasts').style.visibility = ''; S.runs.delete(cur().id); });
+
+    // limite por minuto: a API da equipe que está esperando o limite cede a tarefa para uma livre
+    backend.limitBusy = { fa: 30 };
+    const moved = await page.evaluate(async () => {
+      const keep = { streamApi, apis: S.info.apis, roles: S.settings.apiRoles };
+      S.info.apis = [{ id: 'fa', ready: true, model: 'm', name: 'API A' }, { id: 'fb', ready: true, model: 'm', name: 'API B' }];
+      S.settings.apiRoles = { explorer: ['fa', 'fb'] };
+      API_BUSY.clear();
+      const used = [];
+      streamApi = async (msgs, tools, m, signal, onDelta, extra) => { used.push(extra._p); m.content = 'Relatório.'; m.usage = { prompt_tokens: 10, completion_tokens: 2 }; };
+      const tmsg = {};
+      await runExplorer({ task: 'Olhe.' }, { signal: new AbortController().signal, conv: cur(), groups: ['read'], ctxText: '', ws: 'C:/teste', mcp: [] }, tmsg, null);
+      streamApi = keep.streamApi; S.info.apis = keep.apis; S.settings.apiRoles = keep.roles; API_BUSY.clear();
+      return { used, runOn: tmsg.runOn };
+    });
+    backend.limitBusy = null;
+    assert.deepEqual(moved.used, ['fb']);
+    assert.equal(moved.runOn.why, 'limit');
+    assert.equal(moved.runOn.moved, 'API A');
+
+    // resposta que para de chegar no meio: corta pelo silêncio, não pelo tempo total
+    const idle = await page.evaluate(async () => {
+      const keep = streamRaw;
+      streamRaw = async (msgs, tools, m, signal, onDelta) => {
+        onDelta?.();
+        await new Promise((resolve, reject) => { signal.addEventListener('abort', () => reject(new DOMException('abort', 'AbortError'))); });
+      };
+      const t0 = Date.now();
+      try { await streamApi([], [], { content: '', reasoning: '', tool_calls: [] }, new AbortController().signal, null, { _p: 'x', _timeout: 5000, _idle: 300 }); return { ok: true }; }
+      catch (e) { return { msg: String(e.message), ms: Date.now() - t0 }; }
+      finally { streamRaw = keep; }
+    });
+    assert.match(idle.msg, /parou de responder no meio da resposta/);
+    assert(idle.ms < 2000, 'cortou pelo silêncio');
+    console.log('Subagentes: robozinhos no cartão, desvio do limite por minuto e corte por silêncio: ok.');
 
     // Corpo do cartão em Vue: diff de edição, resultado e pedido de permissão que responde pelo botão
     await page.evaluate(() => {
