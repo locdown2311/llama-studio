@@ -887,7 +887,7 @@ async function run() {
       return { fb, cached, back, plain: mdPlain(t), fail: MD_FAIL.last?.error || '' };
     });
     assert.match(mdFail.fb, /<strong>1\.<\/strong>/);
-    assert.match(mdFail.fb, /<pre><code>let a = 1<\/code><\/pre>/);
+    assert.match(mdFail.fb, /<div class="code"><pre><code>let a = 1<\/code><\/pre><\/div>/);
     assert.doesNotMatch(mdFail.fb, /\*\*/);
     assert.equal(mdFail.cached, false);
     assert.match(mdFail.back, /class="code/);

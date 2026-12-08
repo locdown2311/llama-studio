@@ -82,6 +82,7 @@ pub fn router(app: Arc<App>) -> Router {
     Router::new()
         .route("/api/state", get(state))
         .route("/api/ui", get(ui_all).post(ui_put))
+        .route("/api/ui/erro", post(ui_error))
         .route("/api/cloud", get(cloud_status))
         .route("/api/cloud/link", post(cloud_link))
         .route("/api/cloud/enable", post(cloud_enable))
@@ -837,6 +838,18 @@ async fn ui_put(State(app): S, b: Bytes) -> Res {
         return crate::uistate::remove(&app, st(&v, "key"), t).map(|saved| ok(json!({ "saved": saved }))).map_err(bad)?;
     }
     crate::uistate::put(&app, st(&v, "key"), t, &v["v"]).map(|saved| ok(json!({ "saved": saved }))).map_err(bad)?
+}
+/// Erro da interface (o app de PC não tem console aberto): vai para dados\ui-erros.log, que fica pequeno.
+async fn ui_error(State(app): S, b: Bytes) -> Res {
+    let v = body(&b);
+    let cut = |k: &str, n: usize| v[k].as_str().unwrap_or("").chars().take(n).collect::<String>();
+    let line = format!("{} {} [{}] {} | {}\n", crate::app::now_ms(), cut("at", 30), cut("where", 40), cut("error", 2000).replace('\n', " ⏎ "), cut("ua", 200));
+    let path = app.root.join("ui-erros.log");
+    let old = std::fs::read_to_string(&path).unwrap_or_default();
+    // guarda só o fim (uns 100 KB)
+    let keep = if old.len() > 100_000 { let mut i = old.len() - 80_000; while !old.is_char_boundary(i) { i += 1; } old[i..].split_once('\n').map(|x| x.1).unwrap_or("").to_string() } else { old };
+    std::fs::write(&path, keep + &line).map_err(|e| bad(e.to_string()))?;
+    ok(json!({ "ok": true }))
 }
 async fn state(State(app): S) -> Res {
     let c = app.cfg();

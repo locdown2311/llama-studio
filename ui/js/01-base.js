@@ -524,6 +524,7 @@ function md(text) {
     // itálico. O resultado da falha não entra no cache: na próxima vez tenta de novo.
     console.error('md', e);
     MD_FAIL.last = { at: Date.now(), error: String(e?.stack || e), size: text.length };
+    uiError('md', e);
     try { return mdParse(text, true); } catch { return mdPlain(text); }
   }
   if (mdCache.size > 400) mdCache.clear();
@@ -531,10 +532,22 @@ function md(text) {
   return html;
 }
 const MD_FAIL = { last: null };
+/** Erros da interface vão para dados\ui-erros.log (no app de PC não há console aberto). Repetidos, só uma vez por minuto. */
+const UI_ERR = new Map();
+function uiError(where, e) {
+  const error = String(e?.stack || e?.message || e || '');
+  const k = where + ':' + error.slice(0, 200);
+  if (Date.now() - (UI_ERR.get(k) || 0) < 60000) return;
+  UI_ERR.set(k, Date.now());
+  try { fetch('/api/ui/erro', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Studio': '1' }, body: JSON.stringify({ where, error, at: new Date().toLocaleString(), ua: navigator.userAgent }) }).catch(() => {}); } catch {}
+}
+window.addEventListener('error', (ev) => uiError('janela', ev.error || ev.message));
+window.addEventListener('unhandledrejection', (ev) => uiError('promessa', ev.reason));
+if (!window.marked || !window.DOMPurify) uiError('início', 'marked=' + typeof window.marked + ' DOMPurify=' + typeof window.DOMPurify);
 const MD_ATTR = ['data-copy', 'data-expand', 'data-code', 'data-prevact', 'data-keep', 'data-lang'];
 function mdParse(text, plainCode = false) {
   const out = plainCode
-    ? marked.parse(text, { renderer: Object.assign(new marked.Renderer(), { code: (tok) => `<pre><code>${esc(tok.text || '')}</code></pre>` }) })
+    ? marked.parse(text, { renderer: Object.assign(new marked.Renderer(), { code: (tok) => `<div class="code"><pre><code>${esc(tok.text || '')}</code></pre></div>` }) })
     : marked.parse(text);
   if (typeof out !== 'string') throw new Error('marked.parse não devolveu texto');
   return DOMPurify.sanitize(out, { ADD_ATTR: MD_ATTR });
