@@ -112,6 +112,8 @@ async function init() {
       conversation: L('Mais opções'),
       export: L('Exportar a tarefa'),
       browser: L('Navegador interno'),
+      browserOpen: L('Navegador interno: aberto nesta conversa (feche pela aba para desligar)'),
+      browserBusy: L('Navegador interno: o agente está usando agora'),
       history: L('Histórico da conversa'),
       workspaceToggle: L('Mostrar ou ocultar o espaço de trabalho'),
       workspace: L('Espaço de trabalho'),
@@ -125,7 +127,7 @@ async function init() {
     showConversation: () => setCoordChatView(false),
     showTeam: () => setCoordChatView(true),
     showHistory: openChatHistory,
-    toggleBrowser: () => navToggle(),
+    toggleBrowser: () => navIconClick(),
     toggleWorkspace: toggleWs,
   });
   initChatComposer();

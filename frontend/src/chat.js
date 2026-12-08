@@ -57,7 +57,7 @@ export function liveLabels(build) {
 
 export function mountChatHeader(element, { title, ...props }) {
   const state = shallowReactive({
-    title, details: [], coordination: null, hasHistory: false, browserOpen: false, workspaceOpen: false,
+    title, details: [], coordination: null, hasHistory: false, browserOpen: false, browserTab: '', workspaceOpen: false,
     openMenu: null, menu: null,
   });
   createApp(ChatHeader, { ...props, state }).mount(element);
@@ -67,6 +67,8 @@ export function mountChatHeader(element, { title, ...props }) {
     setCoordination(coordination) { state.coordination = coordination; },
     setHasHistory(visible) { state.hasHistory = visible; },
     setBrowserOpen(open) { state.browserOpen = open; },
+    /** A aba da conversa no navegador interno: '' (nenhuma), 'open' (aberta) ou 'busy' (o agente está usando). */
+    setBrowserTab(kind) { state.browserTab = kind; },
     setWorkspaceOpen(open) { state.workspaceOpen = open; },
     toggleMenu(id, buildMenu) {
       const wasOpen = state.openMenu === id;

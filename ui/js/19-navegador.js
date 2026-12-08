@@ -7,7 +7,40 @@
    devolver. */
 
 /** Cada conversa tem a sua aba no navegador interno: o painel mostra só a da conversa aberta (NAV.conv). */
-const NAV_CONVS = new Set(); // conversas com o painel do navegador aberto
+const NAV_CONVS = new Set(); // conversas com aba aberta no navegador interno
+const NAV_BUSY = new Map(); // conversa -> ferramentas browser_* rodando agora
+const NAV_SHOWN = new Set(); // conversas em que o painel do navegador estava à mostra
+const NAV_HIDDEN = new Set(); // conversas em que você escondeu o painel pelo ícone (o agente não reabre)
+
+/** O ícone do navegador no topo da conversa: apagado, aceso (a conversa tem aba) ou animado (o agente usando). */
+function navIcon() {
+  const conv = navConv();
+  chatHeader?.setBrowserTab(NAV_BUSY.get(conv) ? 'busy' : NAV_CONVS.has(conv) ? 'open' : '');
+}
+/** Uma ferramenta browser_* começou ou terminou nesta conversa. */
+function navBusy(conv, on) {
+  if (!conv) return;
+  const n = Math.max(0, (NAV_BUSY.get(conv) || 0) + (on ? 1 : -1));
+  if (n) NAV_BUSY.set(conv, n); else NAV_BUSY.delete(conv);
+  if (on) NAV_CONVS.add(conv);
+  navIcon();
+}
+/** Clique no ícone: mostra ou esconde o painel. A aba continua aberta; ela só fecha (e o navegador desliga, se
+ *  for a última) pelo X da aba ou por "Fechar o navegador". */
+function navIconClick() {
+  const showing = NAV.open && S.wsTab === 'browser' && $('#ws').offsetWidth > 0;
+  if (showing) { NAV_SHOWN.delete(navConv()); NAV_HIDDEN.add(navConv()); navHide(); navIcon(); return; }
+  navToggle(true);
+}
+/** Depois de recarregar a página o studio não sabe quais conversas têm aba: pergunta ao abrir cada uma. */
+const NAV_ASKED = new Set();
+function navProbe(conv) {
+  if (!conv || NAV_CONVS.has(conv) || NAV_ASKED.has(conv)) return;
+  NAV_ASKED.add(conv);
+  api('/api/browser/state?conv=' + encodeURIComponent(conv)).then((st) => {
+    if (st?.has_page) { NAV_CONVS.add(conv); if (navConv() === conv) navIcon(); }
+  }).catch(() => {});
+}
 function navConv() { return S.curId || ''; }
 const navQ = () => '?conv=' + encodeURIComponent(NAV.conv || navConv());
 
@@ -127,6 +160,9 @@ async function navToggle(open) {
   if (NAV.open) {
     NAV.conv = navConv();
     NAV_CONVS.add(NAV.conv);
+    NAV_SHOWN.add(NAV.conv);
+    NAV_HIDDEN.delete(NAV.conv);
+    navIcon();
     navPlace();
     if (S.wsTab !== 'browser') navPrevTab = S.wsTab || 'files';
     navRevealWs();
@@ -135,7 +171,10 @@ async function navToggle(open) {
     navClosing = true;
     const conv = NAV.conv || navConv();
     NAV_CONVS.delete(conv);
+    NAV_SHOWN.delete(conv);
+    NAV_HIDDEN.delete(conv);
     navHide();
+    navIcon();
     // fecha só a aba desta conversa (o navegador continua para as outras)
     try { await api('/api/browser/close', { conv }); }
     catch (error) { toast(L('Não foi possível fechar o navegador: {0}', error.message), 'err'); }
@@ -162,10 +201,13 @@ function navHide() {
 /** Trocou de conversa: o painel passa a mostrar a aba dela, ou some se ela não usa o navegador. */
 function navConvChanged() {
   const conv = navConv();
+  navIcon();
+  navProbe(conv);
   if (NAV.conv === conv) return;
   if (navEl || NAV.open) navHide();
   NAV.conv = conv;
-  if (NAV_CONVS.has(conv)) navToggle(true);
+  // a conversa tem aba: o painel volta como estava nela (escondido pelo ícone, continua escondido)
+  if (NAV_CONVS.has(conv) && NAV_SHOWN.has(conv)) navToggle(true);
 }
 
 /** A aba ficou visível: atualiza e liga a atualização do modo Ao vivo. */
@@ -174,6 +216,9 @@ function navOnShow() {
   if (navClosing) return;
   if (NAV.conv !== navConv()) { NAV.conv = navConv(); NAV.url = ''; NAV.stream = ''; }
   NAV_CONVS.add(NAV.conv);
+  NAV_SHOWN.add(NAV.conv);
+  NAV_HIDDEN.delete(NAV.conv);
+  navIcon();
   navPlace();
   if (!NAV.open) { NAV.open = true; workspacePanel.browserOpen = true; chatHeader?.setBrowserOpen(true); }
   navShow();
@@ -338,10 +383,11 @@ async function navBeforeTool(name, args, conv) {
 /** Chamado depois de uma ferramenta browser_* do agente: abre o painel na primeira navegação e acompanha. */
 function navAfterTool(name, revision = NAV.revision, conv = '') {
   // outra conversa mexeu na aba dela: o painel desta não muda; quando você abrir aquela, o navegador aparece lá
-  if (conv && conv !== navConv()) { if (name === 'browser_navigate') NAV_CONVS.add(conv); return; }
+  if (conv && conv !== navConv()) { if (name === 'browser_navigate') { NAV_CONVS.add(conv); if (!NAV_HIDDEN.has(conv)) NAV_SHOWN.add(conv); } return; }
   if (navClosing || revision !== NAV.revision) return;
   // o modelo clicou, digitou ou rodou script: só o Ao vivo mostra o estado da página dele (a Página é outra sessão)
   if (NAV.mode === 'page' && /^browser_(click|type|press|eval)$/.test(name)) { NAV.mode = 'live'; navShow(); }
-  if (name === 'browser_navigate' && !(NAV.open && S.wsTab === 'browser')) navToggle(true);
+  // primeira navegação abre o painel; se você o escondeu pelo ícone, ele fica escondido (o ícone mostra o uso)
+  if (name === 'browser_navigate' && !(NAV.open && S.wsTab === 'browser')) { if (!NAV_HIDDEN.has(navConv())) navToggle(true); else navIcon(); }
   else if (NAV.open) { navRefresh(true); if (NAV.mode === 'live') navRefreshShot(); }
 }

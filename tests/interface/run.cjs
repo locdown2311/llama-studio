@@ -1543,11 +1543,27 @@ async function run() {
     await page.waitForFunction(() => NAV.open && NAV.url.endsWith('/browser-fixture.html'));
     await page.evaluate((b) => navAfterTool('browser_navigate', NAV.revision, b), convB);
     assert.deepEqual(await page.evaluate((a) => [NAV.conv === a, NAV.open, NAV_CONVS.size >= 2], convA), [true, true, true]);
+    // ícone: aceso com aba, girando com o agente usando, e o clique só esconde o painel (a aba continua)
+    const browserIcon = page.locator('#browser-btn');
+    assert.equal(await browserIcon.getAttribute('data-browser'), 'open');
+    await page.evaluate((a) => navBusy(a, true), convA);
+    await page.locator('#browser-btn.browser-busy .browser-dot').waitFor();
+    await page.evaluate((a) => navBusy(a, false), convA);
+    await page.locator('#browser-btn[data-browser="open"]').waitFor();
+    await browserIcon.click();
+    await page.waitForFunction(() => !NAV.open);
+    assert.equal(await browserIcon.getAttribute('data-browser'), 'open');
+    // escondido pelo ícone: o agente navegar de novo não reabre o painel
+    await page.evaluate(() => navAfterTool('browser_navigate', NAV.revision, cur().id));
+    assert.equal(await page.evaluate(() => NAV.open), false);
+    await browserIcon.click();
+    await page.waitForFunction(() => NAV.open && NAV.url.endsWith('/browser-fixture.html'));
     // fechar fecha só a aba desta conversa
     const closedTab = page.waitForResponse((response) => response.url().endsWith('/api/browser/close'));
     await page.evaluate(() => navToggle(false));
     assert.equal(JSON.parse((await closedTab).request().postData()).conv, convA);
     await page.waitForFunction(() => !navClosing && !NAV.open);
+    await page.locator('#browser-btn[data-browser="off"]').waitFor();
     backend.browserByConv = null;
     await page.evaluate((b) => NAV_CONVS.delete(b), convB);
     console.log('Navegador interno com uma aba por conversa: ok.');

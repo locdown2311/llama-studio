@@ -167,13 +167,8 @@ fn key_parts(key: &str) -> Option<(&'static str, u32, &'static str)> {
 }
 
 impl Browser {
-    /// Navegador interno da conversa: sem janela, perfil próprio
-    /// (`navegador-interno`) e porta própria (9335). É ele que as ferramentas
-    /// browser_* controlam — o usuário vê no painel da conversa e pode assumir
-    /// o mouse (takeover). O web_fetch continua com a instância dele.
-    pub fn internal(root: &Path) -> Self {
-        Self::new(root.join("navegador-interno"), 9335, String::new())
-    }
+    // o navegador interno da conversa (perfil `navegador-interno`, porta 9335) é montado por `Tabs::internal`,
+    // uma aba por conversa
 
     /// Instância sem janela para o web_fetch: porta própria (9334) e perfil
     /// próprio (`navegador-fetch`), para não roubar a janela do usuário nem
