@@ -499,7 +499,10 @@ async function runAgent(conv) {
     act.skills = [...new Set([...act.skills, ...(au.skills || [])])].filter((id) => S.skills.some((s) => s.id === id));
     const sel = { groups, mcp: act.mcp.filter((n) => S.mcp.some((s) => s.name === n && s.status === 'connected')), skills: act.skills };
     const refs = collectRefs(conv);
-    const lazy = S.settings.lazyLoad !== false;
+    // zona de Testes: conectores só pelo código (execute_code). As ferramentas deles ficam no catálogo, não na lista
+    const codeMode = codeModeOn() && !bot && sel.mcp.length > 0;
+    if (codeMode && !groups.includes('code')) groups.push('code');
+    const lazy = codeMode || S.settings.lazyLoad !== false;
     const lastUserMsg = [...conv.messages].reverse().find((m) => m.role === 'user' && !m.hidden);
     const mentioned = (lastUserMsg?.parts || []).filter((p) => p.kind === 'mcp').map((p) => p.id);
     // conector citado continua completo até o fim da conversa: se voltasse ao catálogo na mensagem
@@ -577,7 +580,7 @@ async function runAgent(conv) {
     // e é renovado quando o manual mudou desde então (um item novo, ou o estudo que você mandou fazer):
     // custa o cache do prompt uma vez, só quando o texto de fato mudou
     { const mn = manualNote(conv); if (typeof conv.manualNote !== 'string' || (mn && mn !== conv.manualNote)) conv.manualNote = mn; }
-    const fetchTools = () => api('/api/tools', { ...sel, skillCatalog: skillCat, skillTools: [...new Set([...sel.skills, ...(conv.usedSkills || [])])], apis: S.settings.apiTools === true, extra: conv.extraTools || [], lazy, eager: eagerList(sel.mcp, conv.auto?.eager || []), full: sel.mcp.filter((n) => mcpLoadOf(n) === 'eager') })
+    const fetchTools = () => api('/api/tools', { ...sel, skillCatalog: skillCat, skillTools: [...new Set([...sel.skills, ...(conv.usedSkills || [])])], apis: S.settings.apiTools === true, extra: codeMode ? [] : conv.extraTools || [], lazy, eager: codeMode ? [] : eagerList(sel.mcp, conv.auto?.eager || []), full: codeMode ? [] : sel.mcp.filter((n) => mcpLoadOf(n) === 'eager') })
       .then((r) => {
         // numa API, o explore aponta para o multi_explore (a descrição padrão manda chamar explore várias vezes)
         if (preferMulti(conv)) for (const t of r.tools || []) if (t.function?.name === 'explore') t.function.description = L('Um subagente explorador para UMA investigação pequena (só leitura, contexto próprio, devolve um relatório). Com mais de uma parte, use multi_explore: aqui ele é bem mais rápido.');
@@ -591,6 +594,7 @@ async function runAgent(conv) {
         if (!visionOn(conv) && !visionQueue(mainApiForChat(conv)?.id).length) r.tools = (r.tools || []).filter((t) => t.function?.name !== 'analyze_image');
         if (coordOn(conv)) r.tools = (r.tools || []).filter((t) => COORD_TOOLS.has(t.function?.name));
         if (hmode === 'bash') r.tools = (r.tools || []).filter((t) => BASH_ONLY.has(t.function?.name));
+        if (codeMode) r.tools = (r.tools || []).filter((t) => !String(t.function?.name || '').includes('__') && t.function?.name !== 'search_tools');
         return applyPrune(conv, r);
       });
     let [{ tools, meta, catalog, offered, savedTok }, ctx] = await Promise.all([
@@ -636,6 +640,7 @@ async function runAgent(conv) {
       conv.manualNote || '',
       ctx.text,
       catalogSys,
+      codeMode ? CODE_MODE_NOTE() : '',
     ].filter(Boolean).join('\n\n');
     // zona de Testes: instruções curtas (só o ambiente), mais o que você escreveu (personalidade e projeto)
     if (hmode) system = [leanPrompt(conv, hmode, ctx.text), persona?.prompt?.trim() ? L('# Personalidade: {0}\n{1}', persona.name, persona.prompt.trim()) : '', proj?.instructions?.trim() ? L('# Instruções do projeto "{0}"\n{1}', proj.name, proj.instructions.trim()) : '', conv.manualNote || ''].filter(Boolean).join('\n\n');
@@ -685,6 +690,23 @@ async function runAgent(conv) {
       // exploradores, se ele chamar explore): o primeiro pedido não espera o aperto de mão TLS
       const warmAud = apiFor('auditor'), warmExp = apiFor('explorer'), warmMain = mainApiForChat(conv)?.id;
       if (warmMain) apiWarm(warmMain);
+      // zona de Testes: leituras adiantadas. Assim que o JSON de uma chamada de leitura (ler arquivo, listar,
+      // procurar, buscar na web) fica completo no streaming, ela já roda, sem esperar o modelo terminar a resposta
+      // (que pode ter mais chamadas). Quando o passo executa as ferramentas, usa o resultado se a chamada for a mesma.
+      const spec = new Map();
+      const specT = specToolsOn() ? setInterval(() => {
+        for (const tc of msg.tool_calls || []) {
+          const name = tc?.function?.name;
+          if (!PARALLEL_READS.has(name)) continue;
+          const args = parseArgs(tc.function.arguments);
+          if (!args || Array.isArray(args) || typeof args !== 'object') continue;
+          const key = name + ' ' + normArgs(tc.function.arguments);
+          if (spec.has(key)) continue;
+          const info = meta[name] || { source: 'builtin', mutating: false };
+          if (needsApproval(info, conv) || shouldAudit(info, conv)) continue;
+          spec.set(key, { at: Date.now(), p: execTool(name, args, info, tctx, {}).catch((e) => ({ content: String(e?.message || e), isError: true })) });
+        }
+      }, 100) : null;
       const warmT = warmAud || warmExp ? setInterval(() => {
         if (!msg.tool_calls?.length) return;
         apiWarm(warmAud);
@@ -703,6 +725,7 @@ async function runAgent(conv) {
         }
       } finally {
         if (warmT) clearInterval(warmT);
+        if (specT) clearInterval(specT);
         msg.t1 = Date.now();
         msg.tool_calls = msg.tool_calls.filter((t) => t && t.function?.name);
         // a chamada veio escrita no texto (<tool_call>…, [TOOL_CALLS]…, call:x{…}): vira chamada de verdade
@@ -847,8 +870,10 @@ async function runAgent(conv) {
           await flushWave();
           tmsg.status = 'running'; tmsg._t0 = Date.now(); scheduleRender();
           const ts = performance.now();
-          reads.push(execTool(tc.function.name, parseArgs(tc.function.arguments) ?? tc.function.arguments, info, tctx, tmsg).then((r) => {
-            if (ac.dead) return; tmsg.ms = performance.now() - ts; tmsg.content = r.content; tmsg.isError = r.isError; if (r.data) tmsg.data = r.data; tmsg.status = r.isError ? 'error' : 'ok'; saveConvs(); scheduleRender();
+          const early = spec.get(tc.function.name + ' ' + normArgs(tc.function.arguments));
+          if (early) { tmsg.spec = true; tmsg._t0 = early.at; }
+          reads.push((early ? early.p : execTool(tc.function.name, parseArgs(tc.function.arguments) ?? tc.function.arguments, info, tctx, tmsg)).then((r) => {
+            if (ac.dead) return; tmsg.ms = early ? Date.now() - early.at : performance.now() - ts; tmsg.content = r.content; tmsg.isError = r.isError; if (r.data) tmsg.data = r.data; tmsg.status = r.isError ? 'error' : 'ok'; saveConvs(); scheduleRender();
           }));
           continue;
         }
@@ -1181,6 +1206,11 @@ function factIndex(msgs, from, cut, max = 60) {
    Zona de Testes (só em conversas numa API): "enxuto" (instruções curtas, sem compactação automática) e
    "só o terminal" (run_command e os jobs, mais o forget). */
 function selfPruneOn() { return S.settings.selfPrune !== false; }
+/** Zona de Testes: leituras adiantadas (rodam enquanto o modelo ainda escreve a resposta). */
+function specToolsOn() { return !!(S.settings.advanced && S.settings.specTools === true); }
+/** Zona de Testes: conectores só pelo código. */
+function codeModeOn() { return !!(S.settings.advanced && S.settings.codeMode === true); }
+const CODE_MODE_NOTE = () => L('# Conectores pelo código\nAs ferramentas dos conectores (servidor__ferramenta, no catálogo acima) não vêm como ferramentas, e search_tools não existe aqui: use-as dentro do execute_code. `await tool(\'servidor__ferramenta\', {argumentos})` devolve o texto do resultado, `await toolJson(...)` já devolve o objeto e `await describe(\'servidor__ferramenta\')` mostra os parâmetros. Filtre, junte e resuma no próprio código e devolva só o que importa com return: o resultado bruto não entra no seu contexto. Várias chamadas podem ir no mesmo código (laços, Promise.all).');
 function modelMeterOn() { return S.settings.modelMeter !== false; }
 /** Modo do agente da zona de Testes nesta conversa: '' (normal), 'lean' ou 'bash'. Só numa API e fora de robôs. */
 function harnessMode(conv) {
