@@ -2166,6 +2166,70 @@ async function run() {
     assert.match(described.content, /"repo"/);
     console.log('Testes: leitura adiantada com ⚡ e conectores só pelo código (describe incluso): ok.');
 
+    // zona de Testes: prever a próxima leitura (PASTE leve). Depois do web_search, as primeiras páginas já abrem
+    // enquanto o modelo pensa; quando ele pede uma delas, o resultado está pronto
+    {
+      const T3 = (name) => ({ type: 'function', function: { name, description: name, parameters: { type: 'object', properties: {} } } });
+      const calls = [];
+      backend.toolsReply = (req) => {
+        const tools = (req?.groups || []).flatMap((g) => ({ web: ['web_search', 'web_fetch'], read: ['search_files', 'read_file'] })[g] || []).map(T3);
+        return { tools, meta: Object.fromEntries(tools.map((t) => [t.function.name, { source: 'builtin', mutating: false }])), catalog: '' };
+      };
+      backend.toolCallReply = (req) => {
+        const a = JSON.parse(req.arguments || '{}');
+        calls.push({ name: req.name, key: a.url || a.path || a.query || a.name, at: Date.now() });
+        if (req.name === 'web_search') return { content: '[1] Primeira\nhttps://a.test/1\ntrecho\n\n[2] Segunda\nhttps://a.test/2\ntrecho\n\nIMPORTANTE: leia com web_fetch.' };
+        if (req.name === 'search_files') return { content: 'src/app.js:12: const x = 1\nsrc/util.js:3: export\nsrc/\n' };
+        return { content: 'conteúdo de ' + (a.url || a.path) };
+      };
+      const r = await page.evaluate(async () => {
+        const keep = { streamRaw, apis: S.info.apis, models: S.models.models.slice(), approval: S.settings.approval, adv: S.settings.advanced, paste: S.settings.pasteSpec, tools: { ...S.settings.tools } };
+        S.info.apis = [{ id: 'A', ready: true, model: 'modelo-a', name: 'API A', context: 128000 }];
+        S.models.models.push({ id: 'api_A', model: 'remote:A', name: 'API A' });
+        Object.assign(S.settings, { approval: 'never', advanced: true, pasteSpec: true });
+        S.settings.tools.web = true; S.settings.tools.read = true;
+        const call = (name, args) => ({ id: 'p' + Math.random().toString(36).slice(2, 8), type: 'function', function: { name, arguments: JSON.stringify(args) } });
+        const script = [
+          [call('web_search', { query: 'lhamas' })],
+          [call('web_fetch', { url: 'https://a.test/1' })],
+          [call('search_files', { content: 'x' })],
+          [call('read_file', { path: 'src/util.js' })],
+        ];
+        const asked = [];
+        let step = 0;
+        streamRaw = async (msgs, tools, m) => {
+          if (!tools?.length) { m.content = 'ok'; return {}; } // pedidos laterais (título etc.)
+          // o modelo "pensa" um pouco antes de pedir a próxima
+          await new Promise((ok) => setTimeout(ok, 300));
+          const next = script[step++];
+          if (next) { m.tool_calls = next; asked.push({ name: next[0].function.name, at: Date.now() }); } else m.content = 'ok';
+          return {};
+        };
+        const c = newConv(); c.modelId = 'api_A'; renderChat();
+        c.messages.push({ role: 'user', content: 'pesquise', ts: Date.now() });
+        await runAgent(c);
+        renderMessages();
+        await new Promise((ok) => setTimeout(ok, 50));
+        const tools = c.messages.filter((m) => m.role === 'tool').map((m) => ({ name: m.name, spec: m.spec || null }));
+        const labels = [...document.querySelectorAll('#messages .tl-item')].map((e) => e.innerText).join('\n');
+        Object.assign(S.settings, { approval: keep.approval, advanced: keep.adv, pasteSpec: keep.paste, tools: keep.tools });
+        streamRaw = keep.streamRaw; S.info.apis = keep.apis; S.models.models = keep.models;
+        return { asked, tools, stats: c._pasteStats, labels };
+      });
+      backend.toolsReply = null; backend.toolCallReply = null;
+      const fetch1 = calls.filter((x) => x.name === 'web_fetch' && x.key === 'https://a.test/1');
+      const askedFetch = r.asked.find((x) => x.name === 'web_fetch');
+      assert.equal(fetch1.length, 1, 'a página prevista não é aberta de novo');
+      assert(fetch1[0].at < askedFetch.at, 'a página abriu antes de o modelo pedir');
+      assert(calls.some((x) => x.name === 'web_fetch' && x.key === 'https://a.test/2'), 'a segunda também foi prevista');
+      assert.equal(calls.filter((x) => x.name === 'read_file' && x.key === 'src/util.js').length, 1);
+      assert(!calls.some((x) => x.name === 'read_file' && x.key === 'src/'), 'pasta não vira leitura');
+      assert.deepEqual(r.tools.map((t) => t.spec), [null, 'paste', null, 'paste']);
+      assert.deepEqual(r.stats, { tried: 4, hit: 2 });
+      assert.match(r.labels, /🔮/);
+    }
+    console.log('Testes: prever a próxima leitura (PASTE leve) com 🔮: ok.');
+
     // sugestão ao digitar pela API: cinza depois do cursor, encolhe enquanto você digita o mesmo, Tab aceita
     await page.evaluate(() => {
       window.__completeKeep = { streamApi, apis: S.info.apis, roles: S.settings.apiRoles };

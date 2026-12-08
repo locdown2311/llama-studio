@@ -2489,7 +2489,8 @@ function toolItem(tc, res, live) {
     audit: ["loader", L("auditando")],
     running: ["loader", L("executando")],
     // ⚡: leitura adiantada (rodou enquanto o modelo ainda escrevia a resposta)
-    ok: ["check", (meta.spec ? "⚡ " : "") + (meta.ms != null ? fmtMs(meta.ms) : "ok")],
+    // 🔮: prevista (rodou antes de o modelo pedir); ⚡: adiantada (rodou enquanto ele terminava de escrever)
+    ok: ["check", (meta.spec === "paste" ? "🔮 " : meta.spec ? "⚡ " : "") + (meta.ms != null ? fmtMs(meta.ms) : "ok")],
     error: ["alert", res ? L("erro") : L("interrompida")],
     denied: ["ban", L("negada")],
     question: ["chat", L("esperando sua resposta")],

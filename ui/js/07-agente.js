@@ -694,6 +694,7 @@ async function runAgent(conv) {
       // procurar, buscar na web) fica completo no streaming, ela já roda, sem esperar o modelo terminar a resposta
       // (que pode ter mais chamadas). Quando o passo executa as ferramentas, usa o resultado se a chamada for a mesma.
       const spec = new Map();
+      if (pasteOn()) pasteSweep(conv, step);
       const specT = specToolsOn() ? setInterval(() => {
         for (const tc of msg.tool_calls || []) {
           const name = tc?.function?.name;
@@ -870,10 +871,14 @@ async function runAgent(conv) {
           await flushWave();
           tmsg.status = 'running'; tmsg._t0 = Date.now(); scheduleRender();
           const ts = performance.now();
-          const early = spec.get(tc.function.name + ' ' + normArgs(tc.function.arguments));
-          if (early) { tmsg.spec = true; tmsg._t0 = early.at; }
+          const readKey = tc.function.name + ' ' + normArgs(tc.function.arguments);
+          const predicted = !spec.get(readKey) && pasteOn() ? pasteTake(conv, readKey) : null;
+          const early = spec.get(readKey) || predicted;
+          if (early) { tmsg.spec = predicted ? 'paste' : true; tmsg._t0 = early.at; }
           reads.push((early ? early.p : execTool(tc.function.name, parseArgs(tc.function.arguments) ?? tc.function.arguments, info, tctx, tmsg)).then((r) => {
-            if (ac.dead) return; tmsg.ms = early ? Date.now() - early.at : performance.now() - ts; tmsg.content = r.content; tmsg.isError = r.isError; if (r.data) tmsg.data = r.data; tmsg.status = r.isError ? 'error' : 'ok'; saveConvs(); scheduleRender();
+            if (ac.dead) return; tmsg.ms = early ? Date.now() - early.at : performance.now() - ts;
+            // a leitura que costuma vir depois já começa (enquanto o modelo lê este resultado)
+            if (pasteOn() && !r.isError) pasteLaunch(conv, pastePredict(tc.function.name, r.content), meta, tctx, step); tmsg.content = r.content; tmsg.isError = r.isError; if (r.data) tmsg.data = r.data; tmsg.status = r.isError ? 'error' : 'ok'; saveConvs(); scheduleRender();
           }));
           continue;
         }
@@ -1208,6 +1213,54 @@ function factIndex(msgs, from, cut, max = 60) {
 function selfPruneOn() { return S.settings.selfPrune !== false; }
 /** Zona de Testes: leituras adiantadas (rodam enquanto o modelo ainda escreve a resposta). */
 function specToolsOn() { return !!(S.settings.advanced && S.settings.specTools === true); }
+/* ---- zona de Testes: prever a próxima leitura (versão leve do PASTE, "Act While Thinking") ----
+   Quando uma ferramenta termina, o studio já roda a leitura que costuma vir depois, enquanto o modelo ainda lê
+   o resultado e pensa: depois de web_search, abre as primeiras páginas; depois de search_files, lê os primeiros
+   arquivos. Só leituras que não pedem aprovação nem auditoria, no máximo 3 por resultado. O resultado fica
+   guardado e só é usado se o modelo pedir exatamente aquela chamada (o que ele vê não muda); o resto é
+   descartado depois de dois passos. */
+function pasteOn() { return !!(S.settings.advanced && S.settings.pasteSpec === true); }
+const PASTE_MAX = 3;
+/** As leituras que costumam vir depois deste resultado. */
+function pastePredict(name, content) {
+  const text = String(content || '');
+  if (name === 'web_search') {
+    // formato do web_search: "[n] título", a URL na linha seguinte
+    const urls = [...text.matchAll(/^\[\d+\][^\n]*\n(https?:\/\/\S+)/gm)].map((m) => m[1]);
+    return [...new Set(urls)].slice(0, PASTE_MAX).map((url) => ({ name: 'web_fetch', args: { url } }));
+  }
+  if (name === 'search_files') {
+    // "caminho", "caminho/" (pasta) ou "caminho:linha: trecho"
+    const paths = text.split('\n').map((l) => l.match(/^((?:[A-Za-z]:)?[^:\n]+?)(?::\d+:.*)?$/)?.[1]?.trim()).filter((p) => p && !p.endsWith('/') && !/^(Nada encontrado|Nothing found|\.\.\.|\(|\[)/.test(p) && /\.[\w]{1,8}$/.test(p));
+    return [...new Set(paths)].slice(0, PASTE_MAX).map((path) => ({ name: 'read_file', args: { path } }));
+  }
+  return [];
+}
+/** Roda as previsões em segundo plano (só leituras liberadas e que existem nesta conversa). */
+function pasteLaunch(conv, preds, meta, tctx, step) {
+  const box = (conv._paste ||= new Map());
+  const stats = (conv._pasteStats ||= { tried: 0, hit: 0 });
+  for (const pr of preds) {
+    const info = meta[pr.name];
+    if (!info || needsApproval(info, conv) || shouldAudit(info, conv)) continue;
+    const key = pr.name + ' ' + normArgs(JSON.stringify(pr.args));
+    if (box.has(key)) continue;
+    stats.tried++;
+    box.set(key, { step, at: Date.now(), p: execTool(pr.name, pr.args, info, tctx, {}).catch((e) => ({ content: String(e?.message || e), isError: true })) });
+  }
+}
+/** O resultado previsto para esta chamada, se houver (sai da caixa: vale uma vez). */
+function pasteTake(conv, key) {
+  const hit = conv._paste?.get(key);
+  if (!hit) return null;
+  conv._paste.delete(key);
+  conv._pasteStats.hit++;
+  return hit;
+}
+/** Previsões de dois passos atrás que ninguém pediu: descarta. */
+function pasteSweep(conv, step) {
+  for (const [k, v] of conv._paste || []) if (v.step < step - 1) conv._paste.delete(k);
+}
 /** Zona de Testes: conectores só pelo código. */
 function codeModeOn() { return !!(S.settings.advanced && S.settings.codeMode === true); }
 const CODE_MODE_NOTE = () => L('# Conectores pelo código\nAs ferramentas dos conectores (servidor__ferramenta, no catálogo acima) não vêm como ferramentas, e search_tools não existe aqui: use-as dentro do execute_code. `await tool(\'servidor__ferramenta\', {argumentos})` devolve o texto do resultado, `await toolJson(...)` já devolve o objeto e `await describe(\'servidor__ferramenta\')` mostra os parâmetros. Filtre, junte e resuma no próprio código e devolva só o que importa com return: o resultado bruto não entra no seu contexto. Várias chamadas podem ir no mesmo código (laços, Promise.all).');
