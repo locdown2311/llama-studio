@@ -859,6 +859,27 @@ async function run() {
     await editor.fill('');
     console.log('Menus Vue da caixa: teclado, foco, submenu, caixas de marcar, toque fora e 320 px: ok.');
 
+    // Anexos em prévia acima do texto: miniatura para imagem, cartão para PDF, remover sempre visível
+    await page.evaluate(async () => {
+      const png = await (await fetch('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==')).blob();
+      editor().focus();
+      addRef({ name: 'foto.png', size: png.size, file: new File([png], 'foto.png', { type: 'image/png' }), path: '' , status: 'loading' });
+      addRef({ name: 'relatorio.pdf', size: 245760, path: 'C:/docs/relatorio.pdf' });
+    });
+    const tray = page.getByRole('list', { name: 'Anexos da mensagem' });
+    await tray.locator('img').waitFor();
+    await tray.locator('li', { hasText: 'relatorio.pdf' }).waitFor();
+    assert.match(await tray.locator('li', { hasText: 'relatorio.pdf' }).textContent(), /PDF · 240/);
+    const removePdf = tray.getByRole('button', { name: 'Remover relatorio.pdf' });
+    assert(await removePdf.isVisible(), 'remover fica visível sem passar o mouse');
+    await removePdf.click();
+    await page.waitForFunction(() => !document.querySelector('#input .pill[data-kind="file"][data-name="relatorio.pdf"]') && document.querySelectorAll('[data-attach]').length === 1);
+    // apagar a etiqueta no texto também tira a prévia
+    await page.evaluate(() => document.querySelector('#input .pill[data-kind="file"]').remove());
+    await page.waitForFunction(() => !document.querySelector('[data-attach]'));
+    await page.evaluate(() => { editor().innerHTML = ''; S.refs = []; updatePickers(); });
+    console.log('Anexos em prévia: miniatura, cartão de PDF, remover visível e sincronia com o texto: ok.');
+
     // Faixas acima da caixa (Vue): plano, fila, aviso de limite e faixa de ramo, sem desenhar DOM à mão
     await page.evaluate(() => {
       const c = cur();
