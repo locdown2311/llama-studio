@@ -10,7 +10,7 @@ watch(() => props.content.thumbnail?.src, () => { imageFailed.value = false; });
 </script>
 
 <template>
-  <div class="md tw:text-[15px] tw:leading-[1.65] tw:[overflow-wrap:anywhere]">
+  <div class="md tw:text-[15px] tw:leading-[1.65] tw:[overflow-wrap:anywhere]" :class="{ 'md-live': content.live }">
     <button v-if="content.thumbnail && !imageFailed" class="ans-thumb" type="button" :title="content.thumbnail.title"
       :aria-label="content.thumbnail.title" @click="content.thumbnail.open">
       <img :src="content.thumbnail.src" alt="" loading="lazy" referrerpolicy="no-referrer" @error="imageFailed = true">

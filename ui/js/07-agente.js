@@ -1475,6 +1475,16 @@ if (!EXECUTOR) {
   setInterval(() => { if (!document.hidden) reconcileBg(); }, 3000);
   // o tempo na faixa anda a cada segundo
   setInterval(() => { if (!document.hidden && cur()?.bg) BG.now = Date.now(); }, 1000);
+  // conversa aberta rodando em outro lugar: busca o texto ao vivo a cada segundo e redesenha quando ele muda
+  let liveSeen = '';
+  setInterval(async () => {
+    const c = cur();
+    if (document.hidden || !c?.bg || EXECUTOR) return;
+    try { await refreshBackgroundJobs(); } catch { return; }
+    const j = BG.jobs.get(c.id);
+    const key = c.id + '|' + (j?.state || '') + '|' + (j?.live ? j.live.n + ':' + j.live.from + ':' + j.live.text.length : '');
+    if (key !== liveSeen) { liveSeen = key; scheduleRender(); }
+  }, 1000);
 }
 
 /* ------------------------------------------------------------ o executor
@@ -1513,6 +1523,32 @@ const BG_VERBS = {
   explore: 'Pesquisando com um subagente', multi_explore: 'Pesquisando com subagentes', generate_image: 'Criando uma imagem',
   analyze_image: 'Olhando uma imagem', update_todos: 'Organizando as etapas', send_to_chat: 'Conversando com outra conversa', memory: 'Guardando na memória',
 };
+/** Conversa rodando em outro lugar (executor no PC ou na nuvem): o que ele está escrevendo agora, ou null. */
+function remoteLive(conv) {
+  if (!conv?.bg || running(conv) || typeof EXECUTOR !== 'undefined' && EXECUTOR) return null;
+  const j = BG.jobs.get(conv.id);
+  return j?.state === 'running' ? { live: j.live || null } : null;
+}
+/** As mensagens para desenhar: as sincronizadas e, rodando em outro lugar, o texto que chegou ao vivo. */
+function liveMessages(conv) {
+  const r = remoteLive(conv);
+  if (!r) return conv.messages;
+  const ms = conv.messages.slice();
+  const lv = r.live;
+  if (lv && lv.n <= ms.length) {
+    const prev = ms[lv.n];
+    if (lv.n === ms.length || prev?.role === 'assistant') {
+      const base = String(prev?.content || '');
+      // só junta se o começo já sincronizado alcança o pedaço que chegou
+      if (base.length >= lv.from && base.length < lv.from + lv.text.length) ms[lv.n] = { ...(prev || { role: 'assistant' }), content: base.slice(0, lv.from) + lv.text };
+      else if (!prev && lv.from === 0) ms[lv.n] = { role: 'assistant', content: lv.text };
+    }
+  }
+  // pediu e o modelo ainda não começou: um turno vazio, que mostra "pensando"
+  const last = ms.at(-1);
+  if (last && (last.role === 'user' || last.role === 'tool') && !last.hidden) ms.push({ role: 'assistant', content: '' });
+  return ms;
+}
 function bgStatus(conv) {
   if (conv.goal?.status === 'active' && conv.goal.checking) return L('Conferindo a meta');
   if (typeof coordOn === 'function' && coordOn(conv)) { const ph = coordPhase(conv); if (ph[0] === 'wait') return ph[1]; }
@@ -1548,6 +1584,17 @@ function bgStatus(conv) {
   return L('Pensando') + tag;
 }
 
+/** Fim da mensagem que o modelo está escrevendo (para o texto ao vivo de quem pediu a tarefa). */
+const LIVE_TAIL = 8000;
+function liveTail(c) {
+  const n = c.messages.length - 1;
+  const m = c.messages[n];
+  const text = m?.role === 'assistant' ? String(m.content || '') : '';
+  if (!text) return n >= 0 && m.role === 'assistant' ? { n, from: 0, text: '' } : null;
+  const from = Math.max(0, text.length - LIVE_TAIL);
+  return { n, from, text: text.slice(from) };
+}
+
 function execTick() {
   if (EXEC.tick) return;
   EXEC.tick = setInterval(async () => {
@@ -1561,9 +1608,12 @@ function execTick() {
       if (!c) continue;
       const t = (c.goal?.status === 'active' ? (c.goal.max ? L('Meta, rodada {0}/{1}', c.goal.round + 1, c.goal.max) : L('Meta, rodada {0}', c.goal.round + 1)) + ' · ' : '') + bgStatus(c);
       prog.push({ job: run.job.id, text: t });
-      if (t !== run.prog || Date.now() - (run.progAt || 0) > 15000) {
-        run.prog = t; run.progAt = Date.now();
-        api('/api/jobs/progress', { job: run.job.id, text: t }).catch(() => {});
+      // o texto que está sendo escrito vai junto: quem pediu (o celular) vê a resposta sendo digitada
+      const live = liveTail(c);
+      const liveKey = live ? live.n + ':' + live.from + ':' + live.text.length : '';
+      if (t !== run.prog || liveKey !== run.liveKey || Date.now() - (run.progAt || 0) > 15000) {
+        run.prog = t; run.progAt = Date.now(); run.liveKey = liveKey;
+        api('/api/jobs/progress', { job: run.job.id, text: t, live }).catch(() => {});
       }
     }
     // o andamento também vai num cookie: qualquer pedido do executor (subagentes, ferramentas) leva junto, mesmo

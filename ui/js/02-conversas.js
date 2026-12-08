@@ -1025,11 +1025,11 @@ function splitThink(content) {
 // Passos concluídos durante o streaming podem ser reaproveitados pela linha do tempo.
 const STEP_CACHE = new WeakMap();
 
-function blocksOf(conv) {
+function blocksOf(conv, messages = conv.messages) {
   const out = [];
   let ai = null;
 
-  conv.messages.forEach((m, i) => {
+  messages.forEach((m, i) => {
     if (m.hidden) return;
 
     if (m.role === "user" || m.role === "error" || m.role === "notice") {
@@ -1544,7 +1544,7 @@ function renderMessages() {
     return;
   }
 
-  const all = blocksOf(conv);
+  const all = blocksOf(conv, typeof liveMessages === "function" ? liveMessages(conv) : conv.messages);
   drawChatHistory(conv, all);
   // conversa longa: só os últimos blocos ficam no documento (os de cima entram pelo botão "anteriores")
   const shown = Math.min(all.length, MSG_WINDOW.get(conv.id) || MSG_PAGE);
@@ -2013,7 +2013,8 @@ function describeAssistantCode(block) {
 
 /** Dados reativos do turno do assistente. */
 function aiItem(b, conv, isLast) {
-  const live = isLast && running(conv);
+  // rodando aqui, ou em outro lugar (executor no PC ou na nuvem) com o texto chegando ao vivo
+  const live = isLast && (running(conv) || (typeof remoteLive === "function" && !!remoteLive(conv)));
 
   const results = new Map(
     b.msgs.filter((m) => m.role === "tool").map((m) => [m.tool_call_id, m])
@@ -2244,10 +2245,18 @@ function aiItem(b, conv, isLast) {
     .filter((t) => t.trim())
     .join("\n\n");
 
+  // "digitando" enquanto a resposta chega; "pensando" enquanto o modelo raciocina ou prepara o próximo passo
+  // (com uma ferramenta rodando, o cartão dela já mostra o que está acontecendo)
+  const toolBusy = live && (last?.tool_calls || []).some((tc) => { const r = results.get(tc.id); return !r || !DONE.has(r.status || (r.isError ? "error" : "ok")); });
+  const activity = !live || toolBusy || nowLabel || rateLimitWait ? null
+    : finalResponse ? { kind: "typing", label: L("digitando") }
+    : { kind: "thinking", label: L("pensando") };
+  if (finalResponse && live) finalResponse.live = true;
+
   const pp = personaOf(conv);
   return {
     kind: "ai", key: "b" + b.start, start: b.start,
-    head: { color: pp?.color || "", initial: pp ? (pp.name[0] || "L").toUpperCase() : "L", name: pp ? pp.name : "llama", stamp: fmtStamp(t0) },
+    head: { color: pp?.color || "", initial: pp ? (pp.name[0] || "L").toUpperCase() : "L", name: pp ? pp.name : "llama", stamp: fmtStamp(t0), activity },
     rateLimit: rateLimitWait ? L("Rate limit NIM") : "",
     status, summary, timeline, final: finalResponse,
     interrupted: interrupted ? L("Execução interrompida.") : "",
