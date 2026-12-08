@@ -174,6 +174,7 @@ async function execTool(name, args, info, tctx, tmsg) {
     if (name === 'video_captions') return await runVideoCaptions(args || {}, tctx, tmsg);
     if (name === 'recall_history') return recallHistory(args || {}, tctx.conv);
     if (name === 'update_todos') return await updateTodos(tctx.conv, args, tctx.signal);
+    if (name === 'forget') return forgetResults(tctx.conv, args);
     if (name === 'coord_plan') return coordPlan(tctx.conv, args || {});
     if (name === 'coord_run') return await coordRun(args || {}, tctx, tmsg);
     if (name === 'ask_user') return await askUser(tctx, tmsg, args);

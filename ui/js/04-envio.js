@@ -532,6 +532,9 @@ function apiMessages(conv, system) {
   msgs.forEach((m, i) => { if (m.role === 'user' && !m.hidden) lastUserIdx = i; });
   const cut = conv.compactCut || 0;
   const head = cut ? Math.min(conv.compactHead || 0, cut) : 0;
+  // #N em cada resultado de ferramenta (o forget usa); resultados esquecidos viram a nota do modelo
+  const numbered = typeof selfPruneOn === 'function' && (selfPruneOn() || harnessMode(conv));
+  const nums = numbered ? toolNumbers(conv) : null;
   let summaryDone = !(cut && conv.summary);
   const pushSummary = () => {
     if (summaryDone) return; summaryDone = true;
@@ -578,6 +581,12 @@ function apiMessages(conv, system) {
         if (broken.has(t.id)) c = L('A chamada foi interrompida antes de os argumentos terminarem de ser gerados (JSON incompleto) e não foi executada.') + (r?.content ? '\n' + r.content : '');
         if (r?.short && c.length > 1500) c = c.slice(0, 1500) + L('\n[... resultado antigo encurtado pela compactação]');
         if (r?.studioNote) c += '\n\n' + r.studioNote;
+        if (nums && r) {
+          const n = nums.get(r);
+          if (r.forgot != null) c = r.forgotWith ? L('[#{0} esquecido pelo modelo; nota em #{1}]', n, r.forgotWith) : L('[#{0} esquecido pelo modelo] {1}', n, r.forgot || '');
+          else c = `[#${n}] ` + c;
+        }
+        if (r?.meter) c += '\n\n' + r.meter;
         out.push({ role: 'tool', tool_call_id: t.id, content: c });
       }
     }

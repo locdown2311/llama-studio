@@ -482,6 +482,10 @@ async function runAgent(conv) {
     if (!bot && !groups.includes('browser') && S.settings.tools.browser !== false && browserWanted(conv)) groups.push('browser');
     // conversa de um projeto de vídeo: a equipe escreve as cenas (video_scenes)
     if (projectOf(conv)?.video && !groups.includes('video') && !S.info?.cloud) groups.push('video');
+    // o modelo pode esquecer resultados já aproveitados (forget); no modo "só o terminal", é só isso e o shell
+    const hmode = harnessMode(conv);
+    if (hmode === 'bash') groups.splice(0, groups.length, 'shell', 'context');
+    else if ((selfPruneOn() || hmode) && !groups.includes('context')) groups.push('context');
     // coordenador: os trabalhadores usam todos os grupos; ele mesmo fica só com ler, pesquisar e o quadro
     const allGroups = [...groups];
     if (coordOn(conv)) { for (let i = groups.length - 1; i >= 0; i--) if (!COORD_KEEP_GROUPS.includes(groups[i])) groups.splice(i, 1); if (!groups.includes('coord')) groups.push('coord'); }
@@ -586,6 +590,7 @@ async function runAgent(conv) {
         // analyze_image só com alguém que enxergue (o modelo da conversa ou uma API com visão)
         if (!visionOn(conv) && !visionQueue(mainApiForChat(conv)?.id).length) r.tools = (r.tools || []).filter((t) => t.function?.name !== 'analyze_image');
         if (coordOn(conv)) r.tools = (r.tools || []).filter((t) => COORD_TOOLS.has(t.function?.name));
+        if (hmode === 'bash') r.tools = (r.tools || []).filter((t) => BASH_ONLY.has(t.function?.name));
         return applyPrune(conv, r);
       });
     let [{ tools, meta, catalog, offered, savedTok }, ctx] = await Promise.all([
@@ -612,7 +617,7 @@ async function runAgent(conv) {
     } else conv.catalogBase = catalogSys;
     const tctx = { signal: ac.signal, conv, refs, groups, allGroups, ctxText: ctx.text, ws: wsOf(conv), mcp: sel.mcp || [] };
     const persona = personaOf(conv); const proj = projectOf(conv);
-    const system = [
+    let system = [
       S.settings.systemPrompt.trim(),
       // o Caveman já cobre (e aperta mais) a instrução de respostas enxutas
       S.settings.concise !== false && !['on', 'ultra'].includes(packLevels().caveman) ? CONCISE_NOTE : '',
@@ -632,6 +637,8 @@ async function runAgent(conv) {
       ctx.text,
       catalogSys,
     ].filter(Boolean).join('\n\n');
+    // zona de Testes: instruções curtas (só o ambiente), mais o que você escreveu (personalidade e projeto)
+    if (hmode) system = [leanPrompt(conv, hmode, ctx.text), persona?.prompt?.trim() ? L('# Personalidade: {0}\n{1}', persona.name, persona.prompt.trim()) : '', proj?.instructions?.trim() ? L('# Instruções do projeto "{0}"\n{1}', proj.name, proj.instructions.trim()) : '', conv.manualNote || ''].filter(Boolean).join('\n\n');
     conv._sys = system; // a comparação A/B usa o mesmo prompt de sistema
     conv.ctxParts = ctxBreakdown(system, ctx.text, catalogSys, tools, meta, conv);
     const g = stepGuard(autonomous(conv) ? AUTO_STEPS : Math.max(1, Number(S.settings.maxSteps) || 40));
@@ -667,6 +674,13 @@ async function runAgent(conv) {
       // ganchos assíncronos (asyncRewake) que terminaram: o retorno entra antes do próximo passo
       for (const n of await plugPending(conv)) conv.messages.splice(conv.messages.length - 1, 0, { role: 'user', hidden: true, note: true, content: n });
       await maybeCompact(conv, system, tools, ac.signal);
+      // medidor: o último resultado do passo anterior leva a linha (gravada nele, para o pedido seguinte ser igual)
+      if (step > 0 && (modelMeterOn() || hmode)) {
+        const before = conv.messages.slice(0, -1);
+        const prevAi = before.findLastIndex((m) => m.role === 'assistant' && m.tool_calls?.length);
+        const lastTool = prevAi >= 0 ? before.slice(prevAi + 1).findLast((m) => m.role === 'tool') : null;
+        if (lastTool && !lastTool.meter) lastTool.meter = meterLine(conv, system, tools, before[prevAi], step, t0);
+      }
       // enquanto o modelo ainda escreve a chamada de ferramenta, abre a conexão com a API do auditor (e a dos
       // exploradores, se ele chamar explore): o primeiro pedido não espera o aperto de mão TLS
       const warmAud = apiFor('auditor'), warmExp = apiFor('explorer'), warmMain = mainApiForChat(conv)?.id;
@@ -739,7 +753,7 @@ async function runAgent(conv) {
       }
       if (!msg.tool_calls?.length) {
         // verificador determinístico (uma vez por resposta): fatos checados em código antes de concluir
-        if (!g.preflown && step < g.limit - 2) {
+        if (!g.preflown && step < g.limit - 2 && !hmode) {
           g.preflown = true;
           const pre = await preflight(conv, g, msg);
           if (pre) {
@@ -750,7 +764,7 @@ async function runAgent(conv) {
           }
         }
         // ia terminar, mas mudou arquivos e não conferiu: pede a checagem (pensando, no econômico/sanduíche)
-        if (needsCheck(conv, g) && step < g.limit - 2) {
+        if (needsCheck(conv, g) && step < g.limit - 2 && !hmode) {
           g.checked = true;
           msg.precheck = true;
           conv.messages.push({ role: 'user', hidden: true, note: true, content: checkNote(conv, g) });
@@ -1159,6 +1173,89 @@ function factIndex(msgs, from, cut, max = 60) {
   return out.reverse();
 }
 
+/* ---- o modelo e o próprio contexto (a ideia do Freehand, da Microsoft Research) ----
+   1. Medidor: depois de cada passo, o último resultado de ferramenta leva uma linha com o tamanho do contexto,
+      quanto do pedido veio do cache, o passo e o tempo; o modelo decide sozinho quando enxugar.
+   2. forget: cada resultado de ferramenta começa com #N e o modelo pode trocar os que já aproveitou por uma
+      nota curta. A linha do medidor fica gravada no resultado (o mesmo texto em todo pedido: o cache vale).
+   Zona de Testes (só em conversas numa API): "enxuto" (instruções curtas, sem compactação automática) e
+   "só o terminal" (run_command e os jobs, mais o forget). */
+function selfPruneOn() { return S.settings.selfPrune !== false; }
+function modelMeterOn() { return S.settings.modelMeter !== false; }
+/** Modo do agente da zona de Testes nesta conversa: '' (normal), 'lean' ou 'bash'. Só numa API e fora de robôs. */
+function harnessMode(conv) {
+  if (!S.settings.advanced || !['lean', 'bash'].includes(S.settings.harness) || !mainApiForChat(conv) || botOf(conv)) return '';
+  return S.settings.harness;
+}
+const BASH_ONLY = new Set(['run_command', 'job_output', 'job_kill', 'job_list', 'forget']);
+/** Número (#N) de cada resultado de ferramenta da conversa, na ordem em que aparecem. */
+function toolNumbers(conv) {
+  const out = new Map();
+  let n = 0;
+  for (const m of conv.messages) if (m.role === 'tool') out.set(m, ++n);
+  return out;
+}
+/** A linha do medidor que o modelo vê depois de um passo. */
+function meterLine(conv, system, tools, prev, step, t0) {
+  const tok = estimateTokens(conv, system, tools);
+  const max = ctxLimit(conv) || 0;
+  const u = prev?.usage;
+  const cached = u ? cachedTokens(u) : prev?.cacheN || 0;
+  const sent = u ? u.prompt_tokens || u.input_tokens || 0 : (prev?.promptN || 0) + (prev?.cacheN || 0);
+  const secs = Math.round((Date.now() - t0) / 1000);
+  const auto = harnessMode(conv) || !S.settings.autoCompact ? L('sem compactação automática') : L('compactação automática em {0}%', Number(S.settings.compactAt) || 75);
+  const bits = [
+    max ? L('contexto ~{0} de {1} tokens ({2}%)', fmtK(tok), fmtK(max), Math.round((tok / max) * 100)) : L('contexto ~{0} tokens', fmtK(tok)),
+    auto,
+    sent ? L('{0}% do último pedido veio do cache', Math.round((cached / sent) * 100)) : '',
+    L('passo {0}', step), secs >= 60 ? L('{0} min {1} s nesta resposta', Math.floor(secs / 60), secs % 60) : L('{0} s nesta resposta', secs),
+  ];
+  if (selfPruneOn() || harnessMode(conv)) {
+    const nums = toolNumbers(conv);
+    const big = conv.messages.filter((m) => m.role === 'tool' && m.forgot == null && String(m.apiContent || m.content || '').length >= 2000)
+      .sort((a, b) => String(b.apiContent || b.content).length - String(a.apiContent || a.content).length).slice(0, 3)
+      .map((m) => `#${nums.get(m)} (~${fmtK(Math.round(String(m.apiContent || m.content).length * tokR(conv)))})`);
+    if (big.length) bits.push(L('maiores resultados: {0}', big.join(', ')));
+  }
+  return '[' + L('medidor') + '] ' + bits.filter(Boolean).join(' · ');
+}
+/** forget: troca resultados já aproveitados por uma nota (o último resultado fica). */
+function forgetResults(conv, args) {
+  const want = [...new Set((Array.isArray(args?.results) ? args.results : [args?.results]).map(Number).filter((n) => n > 0))];
+  if (!want.length) return { content: L('Diga quais resultados esquecer: results=[3, 5].'), isError: true };
+  const nums = toolNumbers(conv);
+  const byN = new Map([...nums].map(([m, n]) => [n, m]));
+  // o resultado mais novo antes desta chamada não pode sair (o modelo ainda está trabalhando nele)
+  const done = conv.messages.filter((m) => m.role === 'tool' && m.status !== 'running' && m.status !== 'pending' && m.name !== 'forget');
+  const newest = done.at(-1);
+  const gone = [], skipped = [];
+  let chars = 0;
+  for (const n of want) {
+    const m = byN.get(n);
+    if (!m || m === newest || m.name === 'forget' || m.forgot != null) { skipped.push(n); continue; }
+    chars += String(m.apiContent || m.content || '').length;
+    m.forgot = gone.length ? '' : String(args.note || '').trim().slice(0, 2000);
+    m.forgotWith = gone.length ? gone[0] : 0;
+    gone.push(n);
+  }
+  if (!gone.length) return { content: L('Nada esquecido: {0} não existe, é o resultado mais recente ou já foi esquecido.', skipped.map((n) => '#' + n).join(', ')), isError: true };
+  saveConvs();
+  return { content: L('Esqueci {0} (~{1} tokens a menos no contexto).', gone.map((n) => '#' + n).join(', '), fmtK(Math.round(chars * tokR(conv)))) + (skipped.length ? ' ' + L('Ficaram: {0}.', skipped.map((n) => '#' + n).join(', ')) : '') };
+}
+/** Instruções curtas dos modos da zona de Testes: só o ambiente, sem regras de estratégia. */
+function leanPrompt(conv, mode, ctxText) {
+  const env = (ctxText || '').split('\n\n').filter((p) => /^(Data de hoje|Today|Sistema do usuário|User's system|Pasta de trabalho|Workspace)/.test(p)).join('\n');
+  return [
+    L('Você é um agente rodando no Llama Studio, no computador do usuário.'),
+    env,
+    mode === 'bash'
+      ? L('Você tem só o terminal (run_command): monte com comandos e scripts o que precisar (ler, procurar, editar, testar). Escolha o timeout de cada comando; para algo longo use background=true e acompanhe com job_output.')
+      : L('Use as ferramentas da lista como achar melhor.'),
+    L('Contexto: cada resultado de ferramenta começa com #N e, depois de cada passo, uma linha [medidor] mostra o tamanho do contexto, o cache e o tempo. Não há compactação automática: quando o contexto encher, use forget para tirar resultados já aproveitados, deixando uma nota com o que importa.'),
+    L('Responda na língua do usuário. Ao terminar, diga o que fez e o que ficou faltando.'),
+  ].filter(Boolean).join('\n\n');
+}
+
 function estimateTokens(conv, system, tools) {
   return Math.ceil((JSON.stringify(apiMessages(conv, system)).length + JSON.stringify(tools || []).length) * tokR(conv));
 }
@@ -1215,8 +1312,9 @@ async function registrarEpisodios(conv, msgs, from, cut) {
 /** Mantém a conversa abaixo do limite: 1) encurta resultados antigos; 2) resume o começo. */
 async function maybeCompact(conv, system, tools, signal, force = false, opts = {}) {
   const nCtx = ctxLimit(conv) || 32768;
-  const limit = nCtx * (Number(S.settings.compactAt) || 75) / 100;
-  if (!force && (!S.settings.autoCompact || estimateTokens(conv, system, tools) < limit)) return false;
+  // modos enxuto e só o terminal: quem cuida do contexto é o modelo (forget); o studio só compacta à beira do limite
+  const limit = nCtx * (harnessMode(conv) ? 95 : Number(S.settings.compactAt) || 75) / 100;
+  if (!force && ((!S.settings.autoCompact && !harnessMode(conv)) || estimateTokens(conv, system, tools) < limit)) return false;
   const msgs = conv.messages;
   let lastUser = msgs.length - 1;
   while (lastUser > 0 && !(msgs[lastUser].role === 'user' && !msgs[lastUser].hidden)) lastUser--;
