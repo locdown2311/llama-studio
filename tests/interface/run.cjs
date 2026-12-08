@@ -850,8 +850,8 @@ async function run() {
       c.todos = [{ text: 'Ler o código', status: 'done' }, { text: 'Escrever o teste', status: 'in_progress' }, { text: 'Abrir o PR', status: 'pending' }];
       c.queue = [{ id: 'qa', content: 'primeira', parts: [] }, { id: 'qb', content: 'segunda', parts: [] }];
       c.forkWs = { dir: '/tmp/ramo', kind: 'worktree' };
-      store.set('todosShut', {});
-      drawTodos(); drawQueue(); drawForkBar();
+      planPreferences.collapsed = {};
+      drawForkBar();
     });
     const plan = page.locator('#todos');
     await plan.locator('.td-count', { hasText: '1/3' }).waitFor();
@@ -889,7 +889,46 @@ async function run() {
     assert.deepEqual(await page.evaluate(() => cur().queue.map((q) => q.id)), ['qb', 'qa']);
     await page.locator('#queue .q-item').first().getByRole('button', { name: 'Tirar da fila' }).click();
     await page.waitForFunction(() => document.querySelectorAll('#queue .q-item').length === 1);
-    await page.evaluate(() => { const c = cur(); c.todos = []; c.queue = []; delete c.forkWs; drawTodos(); drawQueue(); drawForkBar(); composerNotices.limit = null; });
+    await page.evaluate(() => nextInQueue(cur(), true));
+    await page.locator('#queue').getByText('Fila pausada (1)', { exact: true }).waitFor();
+    await page.locator('#queue').getByRole('button', { name: 'Retomar', exact: true }).waitFor();
+
+    const queuedConv = await page.evaluate(() => {
+      const original = S.curId;
+      const other = observeConversation({
+        id: 'fila-em-outra-conversa', messages: [],
+        queue: [{ content: 'Rascunho da outra conversa' }],
+        todos: [{ text: 'Outro plano', status: 'done' }],
+      });
+      S.convs.push(other);
+      S.curId = other.id;
+      return original;
+    });
+    await page.locator('#queue').getByText('Rascunho da outra conversa', { exact: true }).waitFor();
+    await plan.locator('.td-count', { hasText: '1/1' }).waitFor();
+    assert(await page.evaluate(() => !!cur().queue[0].id));
+
+    await page.evaluate((id) => {
+      S.curId = id;
+      S.convs.splice(S.convs.findIndex((c) => c.id === 'fila-em-outra-conversa'), 1);
+      const c = cur();
+      c.todos = [];
+      window.testPlanApproval = updateTodos(c, { todos: [
+        { text: 'Conferir o plano', status: 'in_progress' },
+        { text: 'Finalizar', status: 'pending' },
+      ] }, new AbortController().signal);
+    }, queuedConv);
+    await page.locator('#queue').getByText('Fila pausada (1)', { exact: true }).waitFor();
+    await plan.getByText('Seguir com este plano?', { exact: true }).waitFor();
+    await plan.getByRole('button', { name: 'Continuar', exact: true }).tap();
+    assert.match((await page.evaluate(() => window.testPlanApproval)).content, /aprovou o plano/);
+    await plan.getByText('Seguir com este plano?', { exact: true }).waitFor({ state: 'hidden' });
+    await page.evaluate(() => {
+      const c = cur();
+      c.todos = c.todos.map((task) => ({ ...task, status: 'done' }));
+    });
+    await plan.locator('.td-count', { hasText: '2/2' }).waitFor();
+    await page.evaluate(() => { const c = cur(); c.todos = []; c.queue = []; c.queuePaused = false; delete c.forkWs; drawForkBar(); composerNotices.limit = null; });
     await page.waitForFunction(() => !document.querySelector('#todos, #queue, #forkbar, #lim-warn'));
     console.log('Faixas Vue acima da caixa: plano, fila reordenável, limite e ramo: ok.');
 

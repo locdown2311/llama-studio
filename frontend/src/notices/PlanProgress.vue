@@ -16,7 +16,7 @@ const dash = computed(() => `${(props.plan.done / props.plan.total * C).toFixed(
 <template>
   <div id="todos" class="todos">
     <button type="button" class="td-head" :class="{ ask: plan.ask }" :aria-expanded="plan.open" aria-controls="todos-list"
-      @click="actions.planToggle(!plan.open)">
+      @click="actions.planToggle(plan.conversationId, !plan.open)">
       <span class="td-ring" aria-hidden="true">
         <svg viewBox="0 0 16 16" width="16" height="16">
           <circle cx="8" cy="8" r="6" fill="none" stroke="var(--line-2)" stroke-width="2.2" />
@@ -42,11 +42,11 @@ const dash = computed(() => `${(props.plan.done / props.plan.total * C).toFixed(
         </ol>
         <div v-if="plan.ask" class="td-ask">
           <span>{{ labels.proceed }}</span>
-          <button type="button" class="btn ghost sm" @click="actions.planAdjust()">{{ labels.adjust }}</button>
-          <button type="button" class="btn primary sm" @click="actions.planContinue()"><span class="tw:contents" aria-hidden="true" v-html="icons.check"></span>{{ labels.continue }}</button>
+          <button type="button" class="btn ghost sm" @click="actions.planAdjust(plan.conversationId)">{{ labels.adjust }}</button>
+          <button type="button" class="btn primary sm" @click="actions.planContinue(plan.conversationId)"><span class="tw:contents" aria-hidden="true" v-html="icons.check"></span>{{ labels.continue }}</button>
         </div>
         <div v-else-if="plan.canClear" class="td-foot">
-          <button type="button" class="btn ghost sm" @click="actions.planClear()">{{ labels.clearPlan }}</button>
+          <button type="button" class="btn ghost sm" @click="actions.planClear(plan.conversationId)">{{ labels.clearPlan }}</button>
         </div>
       </div>
     </Transition>
