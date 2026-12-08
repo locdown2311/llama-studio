@@ -124,6 +124,7 @@ function insideWs(p, ws) {
 
 function shouldAudit(info, conv) {
   if (!S.settings.auditor || conv.autoApprove) return false;
+  if (inAppBrowser(info)) return false;
   if (S.settings.auditMcp && info.source === 'mcp') return true;
   // em "Nunca perguntar" o auditor continua olhando o que altera algo (como em "Alterar arquivos")
   if (S.settings.approval === 'never') return (info.source === 'builtin' || info.source === 'client') && !!info.mutating;
