@@ -4270,4 +4270,9 @@ const STUDIO_MESSAGES = {
   "Voz": { "en": "Voice", "zh-CN": "语音" },
   "Voz do sistema (grátis)": { "en": "System voice (free)", "zh-CN": "系统语音（免费）" },
   "Whisper no seu PC (grátis, não sai do computador)": { "en": "Whisper on your PC (free, stays on your computer)", "zh-CN": "电脑上的 Whisper（免费，不离开电脑）" },
+  "Modelos de visão": { "en": "Vision models", "zh-CN": "视觉模型" },
+  "Olham as imagens para o modelo que não enxerga (imagens anexadas, analyze_image, capturas e quadros de vídeo). Manda as imagens e a pergunta.": { "en": "Look at images for a model that can't see them (attached images, analyze_image, screenshots and video frames). Sends the images and the question.", "zh-CN": "为看不到图像的模型查看图像（附加的图像、analyze_image、截图和视频帧）。发送图像和问题。" },
+  "Sem ordem definida: olha a primeira API com \"Aceita imagens\" que estiver pronta (as da equipe de exploradores antes).": { "en": "No order set: the first ready API with \"Accepts images\" looks (the explorer team's first).", "zh-CN": "未设置顺序：由第一个就绪且勾选了“接受图像”的 API 查看（探索者团队的优先）。" },
+  "Nenhuma API marcada com \"Aceita imagens\".": { "en": "No API marked \"Accepts images\".", "zh-CN": "没有标记为“接受图像”的 API。" },
+  "Na ordem: se uma falhar ou estiver no limite, a próxima olha. As outras com \"Aceita imagens\" ficam de reserva no fim.": { "en": "In order: if one fails or hits its limit, the next one looks. The others with \"Accepts images\" are kept as a fallback at the end.", "zh-CN": "按顺序：如果一个失败或达到限制，由下一个查看。其他勾选了“接受图像”的作为末尾的备用。" },
 };

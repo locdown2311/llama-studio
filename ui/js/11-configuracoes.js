@@ -396,6 +396,7 @@ localizeData(() => {
   API_ROLES = [
   ['auditor', L('Auditor'), L('Manda o seu pedido, o que o agente disse e os argumentos da ação (comandos, caminhos).')],
   ['explorer', L('Subagentes exploradores'), L('Manda a tarefa e o que eles leem: trechos de arquivos e páginas.')],
+  ['vision', L('Modelos de visão'), L('Olham as imagens para o modelo que não enxerga (imagens anexadas, analyze_image, capturas e quadros de vídeo). Manda as imagens e a pergunta.')],
   ['background', L('Tarefas de fundo'), L('Resumo do mapa da pasta, regras aprendidas, habilidades geradas, regras de arrumar pastas e temas de posts.')],
   ['compact', L('Resumo da compactação'), L('Manda a conversa inteira para resumir. Rápido, mas é o que mais expõe e mais gasta.')],
   ['apply', L('Aplicar edições (rascunho)'), L('Junta o rascunho do apply_edit no trecho do arquivo. Prefira um modelo rápido (Bolt, Nemo Light, Flash). Vazio: usa a das tarefas de fundo. Manda o trecho do arquivo e o rascunho.')],
@@ -405,7 +406,7 @@ localizeData(() => {
 const API_OPEN = new Set(store.get('apiOpen', []));
 let API_ROLE_SHORT;
 localizeData(() => {
-  API_ROLE_SHORT = { auditor: L('Auditor'), explorer: L('Exploradores'), background: L('Fundo'), compact: L('Resumo'), apply: L('Aplicar') };
+  API_ROLE_SHORT = { auditor: L('Auditor'), explorer: L('Exploradores'), vision: L('Visão'), background: L('Fundo'), compact: L('Resumo'), apply: L('Aplicar') };
 });
 /** Cloudflare: o endereço leva o ID da conta (https://api.cloudflare.com/client/v4/accounts/<ID>/ai/v1). */
 const CF_RE = /^https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\/([^/]*)\/ai\/v1\/?$/;
@@ -480,6 +481,7 @@ function apiSettings(put, saved) {
   }
 
   function role(id, title, description, ready, options) {
+    if (id === 'vision') return visionRole(id, title, description, ready);
     if (id !== 'explorer') {
       const configured = S.settings.apiRoles?.[id];
       const selected = configured === true ? ready[0]?.id : configured;
@@ -517,6 +519,36 @@ function apiSettings(put, saved) {
         options: options.filter((entry) => !selected.includes(entry.id)),
         add: (value) => { if (value) set([...selected, value]); },
         capacity: L('Até {0} exploradores ao mesmo tempo.', selected.reduce((n, pid) => n + explorerConc(pid), 0)),
+      },
+    };
+  }
+
+  /** Modelos de visão: uma fila em ordem de prioridade (como a equipe de exploradores, mas um de cada vez):
+   *  a primeira olha; se falhar ou estiver no limite, a próxima. Só as APIs com "Aceita imagens". */
+  function visionRole(id, title, description, ready) {
+    const seers = ready.filter((entry) => entry.vision);
+    const selected = apiForAll('vision').filter((pid) => seers.some((entry) => entry.id === pid));
+    function set(ids) { put({ apiRoles: { ...(S.settings.apiRoles || {}), vision: ids } }); draw(); }
+    return {
+      id, title, description,
+      team: {
+        empty: seers.length ? L('Sem ordem definida: olha a primeira API com "Aceita imagens" que estiver pronta (as da equipe de exploradores antes).') : L('Nenhuma API marcada com "Aceita imagens".'),
+        entries: selected.map((pid, index) => {
+          const entry = apiById(pid);
+          return {
+            id: pid, title: apiLabel(entry), model: entry.model, concurrency: 0,
+            move(delta) {
+              const to = index + delta, ids = [...selected];
+              if (to < 0 || to >= ids.length) return;
+              [ids[index], ids[to]] = [ids[to], ids[index]];
+              set(ids);
+            },
+            remove: () => set(selected.filter((value) => value !== pid)),
+          };
+        }),
+        options: seers.filter((entry) => !selected.includes(entry.id)).map((a) => ({ id: a.id, label: apiLabel(a) + ' · ' + a.model })),
+        add: (value) => { if (value) set([...selected, value]); },
+        capacity: L('Na ordem: se uma falhar ou estiver no limite, a próxima olha. As outras com "Aceita imagens" ficam de reserva no fim.'),
       },
     };
   }

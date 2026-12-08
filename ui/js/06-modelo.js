@@ -296,7 +296,7 @@ function apiForAll(role) {
   const ids = Array.isArray(v) ? v : [v === true ? apis[0]?.id : v];
   const out = [...new Set(ids.map((id) => apis.find((a) => a.id === id)?.id).filter(Boolean))];
   // na nuvem não há modelo local: sem escolha, a função usa a primeira API pronta
-  if (!out.length && S.info?.cloud && apis.length) out.push(apis[0].id);
+  if (!out.length && S.info?.cloud && apis.length && role !== 'vision') out.push(apis[0].id);
   return out;
 }
 /** Quantos exploradores a API aguenta ao mesmo tempo (Configurações › API externa; padrão 2). */

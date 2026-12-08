@@ -11,11 +11,11 @@ const id = 'api-role-' + useId();
     <div v-for="role in state.roles" :key="role.id" class="api-role" :class="{ team: !!role.team }">
       <div class="api-role-main"><b :id="`${id}-${role.id}`">{{ role.title }}</b><small class="muted">{{ role.description }}</small></div>
       <div v-if="role.team" class="team">
-        <div v-if="!role.team.entries.length" class="muted small">{{ labels.emptyTeam }}</div>
+        <div v-if="!role.team.entries.length" class="muted small">{{ role.team.empty || labels.emptyTeam }}</div>
         <div v-for="(entry, index) in role.team.entries" :key="entry.id" class="team-row">
           <span class="team-n">{{ index + 1 }}</span>
           <div class="team-name"><b>{{ entry.title }}</b><small class="muted">{{ entry.model }}</small></div>
-          <label class="team-conc-wrap" :title="labels.concurrency">
+          <label v-if="entry.concurrency" class="team-conc-wrap" :title="labels.concurrency">
             <input class="input mono team-conc" type="number" min="1" max="8" :value="entry.concurrency" :aria-label="labels.concurrency" @change="entry.setConcurrency($event.target)">
             <small class="muted">{{ labels.atOnce }}</small>
           </label>
