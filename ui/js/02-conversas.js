@@ -1802,6 +1802,32 @@ function sendRing() {
 /** Onde o subagente rodou: numa API externa (qual, modelo e tokens) ou no modelo local. */
 
 /** Onde o subagente rodou (local ou API), para o RunOnChip (Vue). */
+/** Desempenho de um subagente para o cartão: total numa linha e cada passo ao abrir. */
+function perfData(perf, owner) {
+  const sum = (k) => perf.reduce((t, p) => t + (p[k] || 0), 0);
+  const total = sum("ms"), inTok = sum("in"), cached = sum("cached"), out = sum("out");
+  const thinkLabel = { on: L("pensando"), eco: L("pouco"), off: L("direto") };
+  const cachePct = (c, i) => (i ? Math.round((c / i) * 100) : 0);
+  const bits = [
+    perf.length === 1 ? L("1 passo") : L("{0} passos", perf.length),
+    fmtMs(total),
+    perf.length > 1 ? L("{0} por passo", fmtMs(total / perf.length)) : "",
+    inTok ? L("entrada {0}", fmtK(inTok)) + (cached ? " " + L("({0}% do cache)", cachePct(cached, inTok)) : "") : "",
+    out ? L("saída {0}", fmtK(out)) : "",
+  ].filter(Boolean);
+  return {
+    summary: bits.join(" · "),
+    open: !!owner?._perfOpen, toggle: (on) => { if (owner) owner._perfOpen = on; },
+    labels: { show: L("Ver cada passo"), hide: L("Esconder os passos"), first: L("Tempo até o primeiro sinal"), total: L("Tempo do passo"), tokens: L("Tokens de entrada (do cache) e de saída") },
+    rows: perf.map((p, i) => ({
+      n: i + 1, think: p.think || "auto", thinkLabel: thinkLabel[p.think] || L("padrão"),
+      ttft: p.ttft ? L("1º sinal {0}", fmtMs(p.ttft)) : "",
+      ms: fmtMs(p.ms),
+      tokens: p.in || p.out ? L("{0} entrada · {1} saída", fmtK(p.in || 0), fmtK(p.out || 0)) + (p.cached ? " · " + L("{0}% do cache", cachePct(p.cached, p.in)) : "") : "",
+    })),
+  };
+}
+
 function runOnData(res) {
   const r = res.runOn;
   if (r.local) return {
@@ -2524,6 +2550,7 @@ function toolItem(tc, res, live) {
   const stepIcon = (st) => svg(st === "running" ? "loader" : st === "queued" ? "clock" : st === "error" ? "alert" : "check", st === "running" ? "spin" : "");
   const stepList = (list) => list.map((st) => ({ status: st.status, icon: stepIcon(st.status), name: st.name, summary: st.summary || "" }));
   const subs = res?._sub?.length ? res._sub : res?.sub || [];
+  if (name === "explore" && res?.perf?.length) sec({ label: L("Desempenho"), perf: perfData(res.perf, res) });
   if (subs.length)
     sec({ label: name === "explore" ? L("Passos do subagente ({0})", subs.length) : L("Ferramentas chamadas pelo código ({0})", subs.length), steps: stepList(subs) });
 
@@ -2539,8 +2566,9 @@ function toolItem(tc, res, live) {
         return {
           key: i + ":" + s.task, status: s.status, icon: stepIcon(s.status), task: s.task,
           sub: s.status === "queued" ? L("na fila") : s._sub?.[s._sub.length - 1]?.summary || "",
-          stepText: s.status === "running" && s.steps ? L("passo {0}", s.steps) : "",
+          stepText: s.status === "running" && s.steps ? L("passo {0}", s.steps) : s.perf?.length ? fmtMs(s.perf.reduce((t, p) => t + p.ms, 0)) : "",
           runOn: s.runOn ? runOnData(s) : null,
+          perf: s.perf?.length ? perfData(s.perf, s) : null,
           steps: stepList(stepsArr), open: !!s._open, toggle: (on) => { s._open = on; },
         };
       }),

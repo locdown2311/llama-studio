@@ -1837,6 +1837,79 @@ async function run() {
     assert.equal((await streamed.locator('[data-k="t:s1"] .tool-state').textContent()).trim(), 'ok');
     console.log('Cartão de ferramenta Vue: abrir, fechar e estado com o tempo: ok.');
 
+    // Subagente pela API: raciocínio por passo, resultados antigos encurtados, contexto enxuto e desempenho no cartão
+    const subRun = await page.evaluate(async () => {
+      const keep = { streamApi, execTool, repairCalls, apis: S.info.apis, roles: S.settings.apiRoles, subThink: S.settings.subThink };
+      S.info.apis = [{ id: 'fa', ready: true, model: 'modelo-rapido', name: 'API de teste' }];
+      S.settings.apiRoles = { explorer: ['fa'] };
+      delete S.settings.subThink;
+      const calls = [];
+      let n = 0;
+      streamApi = async (msgs, tools, m, signal, onDelta, extra) => {
+        const step = n++;
+        calls.push({ think: extra._think || '', effort: extra._effort || '', sys: msgs[0].content, tools: msgs.filter((x) => x.role === 'tool').map((x) => x.content.length) });
+        m.ttft = 200 + step * 10;
+        m.usage = { prompt_tokens: 1000 * (step + 1), completion_tokens: 40, total_tokens: 1000 * (step + 1) + 40, prompt_tokens_details: { cached_tokens: step ? 800 * step : 0 } };
+        if (step < 5) m.tool_calls = [{ id: 'r' + step, type: 'function', function: { name: 'read_file', arguments: JSON.stringify({ path: 'arquivo' + step + '.txt' }) } }];
+        else m.content = 'Relatório: achei o que precisava.';
+        await new Promise((r) => setTimeout(r, 5));
+      };
+      let reads = 0;
+      repairCalls = () => {}; // o servidor de teste não lista ferramentas: a chamada vale como veio
+      execTool = async () => (reads++ === 3 ? { content: 'Arquivo não encontrado.', isError: true } : { content: 'linha\n'.repeat(600) });
+      const tmsg = {};
+      const tctx = { signal: new AbortController().signal, conv: cur(), groups: ['read'], ctxText: 'Data de hoje: hoje.\n\nDiagramas: use mermaid.\n\nPasta de trabalho: C:/teste\n\nPerguntar ao usuário: quando for ambíguo.', ws: 'C:/teste', mcp: [] };
+      const r = await runExplorer({ task: 'Ache a configuração.' }, tctx, tmsg, null);
+      streamApi = keep.streamApi; execTool = keep.execTool; repairCalls = keep.repairCalls;
+      S.info.apis = keep.apis; S.settings.apiRoles = keep.roles; if (keep.subThink) S.settings.subThink = keep.subThink;
+      return { r, calls, perf: tmsg.perf };
+    });
+    assert.equal(subRun.r.isError, false);
+    assert.deepEqual(subRun.calls.map((c) => c.think), ['on', 'off', 'off', 'off', 'eco', 'off']);
+    assert.equal(subRun.calls[0].effort, 'medium');
+    // o passo 6 já recebe os 3 resultados mais antigos encurtados; os 2 últimos inteiros
+    const lastTools = subRun.calls[5].tools;
+    assert(lastTools.slice(0, 3).every((len) => len < 1000) && lastTools[4] > 2000, JSON.stringify(lastTools));
+    assert(subRun.calls[0].sys.includes('Pasta de trabalho') && !subRun.calls[0].sys.includes('Diagramas') && !subRun.calls[0].sys.includes('Perguntar ao usuário'));
+    assert.equal(subRun.perf.length, 6);
+    assert.deepEqual(subRun.perf.map((p) => p.cached), [0, 800, 1600, 2400, 3200, 4000]);
+
+    // o cartão do explore mostra o desempenho (PC e celular)
+    await page.evaluate((perf) => {
+      const c = newConv();
+      const tc = { id: 'x1', type: 'function', function: { name: 'explore', arguments: JSON.stringify({ task: 'Ache a configuração.' }) } };
+      c.messages.push(
+        { role: 'user', content: 'Investigue.', ts: Date.now() },
+        { role: 'assistant', content: '', tool_calls: [tc] },
+        { role: 'tool', tool_call_id: 'x1', name: 'explore', status: 'ok', content: 'Relatório: achei o que precisava.', ms: 4200, perf, runOn: { api: 'API de teste', model: 'modelo-rapido' }, apiTokens: 21240,
+          sub: [{ name: 'read_file', summary: 'arquivo0.txt', status: 'ok' }, { name: 'read_file', summary: 'arquivo1.txt', status: 'ok' }] },
+        { role: 'assistant', content: 'Pronto.' },
+      );
+      S.openTools.add('x1');
+      S.openTools.add('tl-open-' + 1);
+      renderChat();
+    }, subRun.perf);
+    const perfBox = page.locator('#messages .step-perf').first();
+    await perfBox.waitFor();
+    assert.match(await perfBox.textContent(), /6 passos .* entrada 21k \(57% do cache\) · saída 240/);
+    await perfBox.getByRole('button', { name: 'Ver cada passo' }).click();
+    assert.equal(await perfBox.locator('.perf-row').count(), 6);
+    assert.equal((await perfBox.locator('.perf-row').first().locator('.perf-think').textContent()).trim(), 'pensando');
+    const hideToasts = () => page.evaluate(() => { $('#toasts').style.visibility = 'hidden'; });
+    const wide = page.viewportSize();
+    await hideToasts();
+    await page.setViewportSize({ width: 1366, height: 900 });
+    await perfBox.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: '/tmp/subagentes-pc.png' });
+    await page.setViewportSize({ width: 390, height: 780 });
+    await perfBox.scrollIntoViewIfNeeded();
+    const rowBox = await perfBox.locator('.perf-row').first().boundingBox();
+    assert(rowBox && rowBox.x >= 0 && rowBox.x + rowBox.width <= 390, 'linha do passo cabe no celular');
+    await page.screenshot({ path: '/tmp/subagentes-celular.png' });
+    await page.setViewportSize(wide);
+    await page.evaluate(() => { $('#toasts').style.visibility = ''; });
+    console.log('Subagentes pela API: raciocínio por passo, contexto enxuto e desempenho no cartão: ok.');
+
     // Corpo do cartão em Vue: diff de edição, resultado e pedido de permissão que responde pelo botão
     await page.evaluate(() => {
       const c = newConv();
@@ -2238,6 +2311,16 @@ async function run() {
     assert.equal(backend.sandbox.distro, 'debian');
     await page.evaluate(() => showSetPage('api'));
     const apiSettings = page.locator('#set-api');
+    // raciocínio dos subagentes: escolha gravada nas configurações
+    const subThink = apiSettings.getByLabel('Raciocínio dos subagentes', { exact: true });
+    assert.equal(await subThink.inputValue(), 'eco');
+    await subThink.selectOption('low');
+    await page.waitForFunction(() => S.settings.subThink === 'low');
+    await page.evaluate(() => { $('#toasts').style.visibility = 'hidden'; });
+    await apiSettings.locator('[data-setting="apis-subThink"]').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: '/tmp/subagentes-config.png' });
+    await page.evaluate(() => { $('#toasts').style.visibility = ''; });
+    await subThink.selectOption('eco');
     await apiSettings.getByLabel(/^(Provedor|Outra API)$/).selectOption('custom').catch(async (cause) => {
       throw new Error(`Seletor de API indisponível: ${JSON.stringify({ text: await apiSettings.textContent(), errors })}`, { cause });
     });
