@@ -534,6 +534,11 @@ async function streamRaw(messages, tools, msg, signal, onDelta, extra = {}) {
   }
 }
 
+// o navegador interno é do próprio studio (painel ao lado, perfil separado do seu navegador):
+// abrir, clicar e rodar JavaScript nele não pede permissão nem passa pelo auditor
+function inAppBrowser(info) {
+  return info?.source === 'builtin' && info.group === 'browser';
+}
 function needsApproval(info, conv) {
   // robô: a aprovação é a do perfil dele
   const bot = typeof botOf === 'function' ? botOf(conv) : null;
@@ -545,6 +550,7 @@ function needsApproval(info, conv) {
     const rule = bot.rules?.[info.group];
     if (rule === 'auto') return false;
     if (rule === 'ask') return true;
+    if (inAppBrowser(info)) return false;
     if (bot.approve === 'all') return true;
     if (info.source === 'mcp') return !!info.mutating;
     return (info.source === 'builtin' || info.source === 'client') && !!info.mutating;
@@ -555,6 +561,7 @@ function needsApproval(info, conv) {
   if (typeof autonomous === 'function' && autonomous(conv)) return false;
   // controle do computador automático (abrir, mover o mouse, digitar) se você liberou
   if (info.group === 'computer' && (S.settings.trustComputer || conv.trustComputer)) return false;
+  if (inAppBrowser(info)) return false;
   if (mode === 'all') return true;
   // conectores também: o que altera algo (pela anotação do servidor ou pelo nome: write_, delete_,
   // Execute..., Set...) pede confirmação, a não ser que você confie no conector
