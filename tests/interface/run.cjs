@@ -2094,6 +2094,78 @@ async function run() {
     }
     console.log('O modelo e o próprio contexto: #N, medidor, forget e os modos enxuto e só o terminal: ok.');
 
+    // zona de Testes: leitura adiantada (roda enquanto o modelo ainda escreve) e conectores só pelo código
+    {
+      const T2 = (name) => ({ type: 'function', function: { name, description: name, parameters: { type: 'object', properties: {} } } });
+      const calls = [];
+      backend.toolsReply = (req) => {
+        const names = [...(req?.groups || []).flatMap((g) => ({ read: ['read_file'], code: ['execute_code'], toolsearch: ['search_tools'] })[g] || [])];
+        const mcp = (req?.mcp || []).length && !req.lazy ? ['gh__list_issues'] : [];
+        const tools = [...names, ...mcp, ...(req?.lazy ? [] : ['search_tools'])].map(T2);
+        return { tools, meta: Object.fromEntries(tools.map((t) => [t.function.name, { source: t.function.name.includes('__') ? 'mcp' : 'builtin', mutating: t.function.name === 'execute_code' }])), catalog: req?.lazy && (req?.mcp || []).length ? 'Catálogo de ferramentas dos conectores\n\n## gh\n- gh__list_issues' : '', _req: req };
+      };
+      backend.toolCallReply = (req) => { calls.push({ name: req.name, at: Date.now() }); return { content: 'conteúdo de ' + JSON.parse(req.arguments || '{}').path }; };
+      const r = await page.evaluate(async () => {
+        const keep = { streamRaw, apis: S.info.apis, models: S.models.models.slice(), approval: S.settings.approval, adv: S.settings.advanced, spec: S.settings.specTools, code: S.settings.codeMode, tools: { ...S.settings.tools }, mcp: S.mcp };
+        S.info.apis = [{ id: 'A', ready: true, model: 'modelo-a', name: 'API A', context: 128000 }];
+        S.models.models.push({ id: 'api_A', model: 'remote:A', name: 'API A' });
+        Object.assign(S.settings, { approval: 'never', advanced: true, specTools: true });
+        S.settings.tools.read = true;
+        const out = {};
+        let step = 0, ended = 0;
+        streamRaw = async (msgs, tools, m, signal, onDelta, extra) => {
+          out.sys = msgs[0]?.content || ''; out.tools = (tools || []).map((t) => t.function.name);
+          if (step++ === 0) {
+            // o JSON da chamada chega aos pedaços; depois de completo, o modelo ainda demora para terminar
+            m.tool_calls = [{ id: 'r1', type: 'function', function: { name: 'read_file', arguments: '{"path":"a' } }];
+            await new Promise((ok) => setTimeout(ok, 250));
+            m.tool_calls[0].function.arguments += '.txt"}';
+            await new Promise((ok) => setTimeout(ok, 600));
+            ended = Date.now();
+          } else m.content = 'ok';
+          return {};
+        };
+        let c = newConv(); c.modelId = 'api_A'; renderChat();
+        c.messages.push({ role: 'user', content: 'leia', ts: Date.now() });
+        await runAgent(c);
+        out.ended = ended;
+        out.spec = c.messages.find((m) => m.role === 'tool')?.spec === true;
+        renderMessages();
+        await new Promise((ok) => setTimeout(ok, 50));
+        out.label = document.querySelector('#messages [data-k="t:r1"]')?.innerText || '';
+        // conectores só pelo código
+        S.settings.specTools = false; S.settings.codeMode = true;
+        S.mcp = [{ name: 'gh', status: 'connected', tools: [] }];
+        step = 1;
+        c = newConv(); c.modelId = 'api_A'; renderChat();
+        c.messages.push({ role: 'user', content: 'liste as issues', ts: Date.now(), parts: [{ kind: 'text', text: 'liste as issues' }, { kind: 'mcp', id: 'gh' }] });
+        await runAgent(c);
+        out.codeSys = out.sys; out.codeTools = out.tools;
+        Object.assign(S.settings, { approval: keep.approval, advanced: keep.adv, specTools: keep.spec, codeMode: keep.code, tools: keep.tools });
+        streamRaw = keep.streamRaw; S.info.apis = keep.apis; S.models.models = keep.models; S.mcp = keep.mcp;
+        return out;
+      });
+      backend.toolsReply = null; backend.toolCallReply = null;
+      const read = calls.find((x) => x.name === 'read_file');
+      assert(read && read.at < r.ended, 'a leitura rodou antes de o modelo terminar a resposta');
+      assert.equal(calls.filter((x) => x.name === 'read_file').length, 1);
+      assert.equal(r.spec, true);
+      assert.match(r.label, /⚡/);
+      assert(r.codeTools.includes('execute_code') && !r.codeTools.some((n) => n.includes('__')) && !r.codeTools.includes('search_tools'), JSON.stringify(r.codeTools));
+      assert(r.codeSys.includes('# Conectores pelo código') && r.codeSys.includes('gh__list_issues'), r.codeSys.slice(-400));
+    }
+    // describe() no execute_code: os parâmetros vêm da busca por nome
+    const described = await page.evaluate(async () => {
+      const keep = api;
+      api = async (path, body) => path === '/api/tools/search' ? { tools: [{ name: 'gh__list_issues', server: 'gh', description: 'Lista issues', parameters: { type: 'object', properties: { repo: { type: 'string' } } } }] } : keep(path, body);
+      const out = await runCode("const d = JSON.parse(await describe('gh__list_issues')); return Object.keys(d.parameters.properties);", { signal: new AbortController().signal, conv: cur() }, {});
+      api = keep;
+      return out;
+    });
+    assert.equal(described.isError, false);
+    assert.match(described.content, /"repo"/);
+    console.log('Testes: leitura adiantada com ⚡ e conectores só pelo código (describe incluso): ok.');
+
     // sugestão ao digitar pela API: cinza depois do cursor, encolhe enquanto você digita o mesmo, Tab aceita
     await page.evaluate(() => {
       window.__completeKeep = { streamApi, apis: S.info.apis, roles: S.settings.apiRoles };

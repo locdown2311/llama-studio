@@ -441,7 +441,12 @@ pub fn search_tools(app: &App, q: &str, names: &[String]) -> Value {
         };
         if score > 0 {
             index.insert(name.clone(), (sname.clone(), tname.to_string()));
-            found.push((score, json!({"name": name, "server": sname, "description": first_sentence(desc, 160)})));
+            // pedida pelo nome: vai também o esquema dos parâmetros (o describe() do execute_code usa)
+            let mut item = json!({"name": name, "server": sname, "description": first_sentence(desc, 160)});
+            if exact {
+                item["parameters"] = t.get("inputSchema").cloned().unwrap_or_else(|| json!({}));
+            }
+            found.push((score, item));
         }
     }
     app.mcp.set_index(index);

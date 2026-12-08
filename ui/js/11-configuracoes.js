@@ -244,6 +244,9 @@ function renderSettings() {
         layout('row',
           field(L('Escalar depois de'), seg([['2', L('2 falhas')], ['3', L('3 falhas')], ['4', L('4 falhas')]], String(esc.after || 3), (v) => putEsc({ after: Number(v) }))),
           field(L('Depois da tarefa'), seg([['voltar', L('Volta ao modelo da conversa')], ['ficar', L('Fica no maior')]], esc.then || 'voltar', (v) => putEsc({ then: v })), L('Voltar troca de novo no próximo pedido.')))),
+      group(L('Execução'),
+        sw(L('Adiantar leituras'), L('Assim que o modelo termina de escrever uma chamada de leitura (ler arquivo, listar, procurar, buscar na web), ela já roda, sem esperar o resto da resposta. Leituras que pediriam aprovação ou auditoria não são adiantadas. As adiantadas aparecem com ⚡ no tempo.'), st.specTools === true, (v) => put({ specTools: v })),
+        sw(L('Conectores só pelo código'), L('As ferramentas dos conectores saem da lista e o modelo as usa dentro do execute_code: várias chamadas num código só, e o resultado bruto fica fora do contexto (só volta o que o código devolver). Com aprovação para alterações, cada execute_code pede a sua.'), st.codeMode === true, (v) => put({ codeMode: v }))),
       // ideia do Freehand (Microsoft Research): para modelos de ponta, menos regras e o modelo no controle
       group(L('Modo do agente nas APIs'),
         field(L('Modo'), seg([['', L('Normal')], ['lean', L('Enxuto')], ['bash', L('Só o terminal')]], st.harness || '', (v) => put({ harness: v })),

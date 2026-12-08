@@ -304,12 +304,25 @@ function codeProblem(code) {
   return '';
 }
 
+/** describe() do execute_code: os parâmetros de uma ferramenta de conector (esquema JSON). */
+async function describeTool(name) {
+  if (!name) return { content: L('describe(nome): diga a ferramenta, ex.: describe(\'github__list_issues\').'), isError: true };
+  try {
+    const r = await api('/api/tools/search', { query: '', names: [name] });
+    const t = (r.tools || []).find((x) => x.name === name) || (r.tools || [])[0];
+    if (!t) return { content: L('Ferramenta não encontrada: {0}', name), isError: true };
+    return { content: JSON.stringify({ name: t.name, description: t.description, parameters: t.parameters || {} }, null, 1), isError: false };
+  } catch (e) { return { content: String(e.message || e), isError: true }; }
+}
+
 function runCode(code, tctx, tmsg) {
   const bad = codeProblem(code);
   if (bad) return Promise.resolve({ content: bad, isError: true });
   const src = `
     const pending = new Map(); let seq = 0;
     self.tool = (name, args = {}) => new Promise((res, rej) => { const id = ++seq; pending.set(id, { res, rej }); postMessage({ t: 'call', id, name, args }); });
+    self.toolJson = async (name, args = {}) => { const t = await self.tool(name, args); try { return JSON.parse(t); } catch { return t; } };
+    self.describe = (name) => self.tool('__describe', { name });
     const fmt = (a) => a.map((x) => typeof x === 'string' ? x : (() => { try { return JSON.stringify(x); } catch { return String(x); } })()).join(' ');
     console.log = console.info = console.warn = console.error = (...a) => postMessage({ t: 'log', s: fmt(a) });
     onmessage = async (e) => {
@@ -342,6 +355,7 @@ function runCode(code, tctx, tmsg) {
         let r;
         if (++calls > 200) r = { content: L('Limite de 200 chamadas por execução.'), isError: true };
         else if (['execute_code', 'explore'].includes(m.name)) r = { content: L('{0} não pode ser chamada de dentro do código.', m.name), isError: true };
+        else if (m.name === '__describe') r = await describeTool(m.args?.name);
         else {
           const step = { name: m.name, summary: toolSummary(m.name, m.args), status: 'running' };
           tmsg._sub.push(step); scheduleRender();
