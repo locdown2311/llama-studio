@@ -933,19 +933,38 @@ async function run() {
     await page.evaluate(() => { editor().innerHTML = ''; S.refs = []; updatePickers(); });
     console.log('Anexos em prévia: miniatura, cartão de PDF, remover visível e sincronia com o texto: ok.');
 
-    // Celular: com o cursor no texto, tocar numa ação da resposta não se perde (a caixa só encolhe depois do clique)
+    // Celular: com o cursor no texto, tocar num botão da resposta não se perde (a caixa só encolhe depois do clique).
+    // O botão Copiar do bloco de código fica sempre visível (as ações da mensagem podem ficar no menu no celular).
     const viewportBefore = page.viewportSize();
     await page.setViewportSize({ width: 390, height: 640 });
     await page.evaluate(() => {
       const c = newConv();
-      c.messages.push({ role: 'user', content: 'Oi', ts: Date.now() }, { role: 'assistant', content: 'Uma resposta curta.' });
+      window.testTapCopy = null;
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text) => { window.testTapCopy = text; } } });
+      // conversa longa, lida no fim: quando a caixa encolhe, a lista cresce e o fim desce junto
+      for (let i = 0; i < 12; i++) c.messages.push({ role: 'user', content: 'Pergunta ' + i, ts: Date.now() }, { role: 'assistant', content: 'Resposta ' + i + '.' });
+      c.messages.push({ role: 'user', content: 'Oi', ts: Date.now() }, { role: 'assistant', content: 'Veja:\n\n```js\nconst toque = 1;\n```' });
       renderChat();
     });
-    await page.locator('#input').tap();
-    await page.keyboard.type('Rascunho com\nvárias\nlinhas');
-    const goodReply = page.locator('#messages > [data-kind="ai"]').last().getByRole('button', { name: 'Boa resposta', exact: true });
-    await goodReply.tap();
-    assert.equal(await goodReply.getAttribute('aria-pressed'), 'true', 'o toque chegou mesmo com a caixa encolhendo');
+    await page.locator('#input').click();
+    await page.keyboard.type('Rascunho com várias palavras para ocupar a caixa');
+    // apertar fora do texto: o foco sai, mas a caixa mantém o tamanho até o clique chegar ao botão
+    const copyRect = () => page.evaluate(() => {
+      const b = [...document.querySelectorAll('#messages > [data-kind="ai"]')].at(-1).querySelector('.code .copy-btn');
+      const r = b.getBoundingClientRect();
+      return { x: r.x, y: r.y, w: r.width, h: r.height };
+    });
+    await page.evaluate(() => [...document.querySelectorAll('#messages > [data-kind="ai"]')].at(-1).querySelector('.code .copy-btn').scrollIntoView({ block: 'center' }));
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    const heightTyping = await page.locator('#input').evaluate((el) => el.getBoundingClientRect().height);
+    const before = await copyRect();
+    await page.mouse.move(before.x + before.w / 2, before.y + before.h / 2);
+    await page.mouse.down();
+    assert(await page.evaluate(() => document.activeElement?.id !== 'input' && document.querySelector('#input.hold-open')), 'segura a caixa enquanto aperta');
+    assert.equal(await page.locator('#input').evaluate((el) => el.getBoundingClientRect().height), heightTyping, 'a caixa não encolhe antes de soltar');
+    assert.deepEqual(await copyRect(), before, 'o botão continua sob o dedo');
+    await page.mouse.up();
+    await page.waitForFunction(() => window.testTapCopy === 'const toque = 1;');
     await page.waitForFunction(() => !document.querySelector('#input.hold-open'));
     await page.evaluate(() => { editor().innerHTML = ''; });
     await page.setViewportSize(viewportBefore);
