@@ -150,6 +150,16 @@ function testBackend() {
           return this.response('/api/plugins', query);
         }
         case '/api/jobs': return { jobs: this.processJobs, executor: true };
+        case '/api/schedules/wakes':
+          this.wakes ||= [];
+          if (!request) return { wakes: this.wakes };
+          this.wakes.push({ ...request, id: 'w' + this.wakes.length });
+          return { id: 'w' + (this.wakes.length - 1), at: request.at };
+        case '/api/schedules/wakes/cancel': {
+          const n = (this.wakes || []).length;
+          this.wakes = (this.wakes || []).filter((w) => w.id !== request.id);
+          return { removed: n - this.wakes.length };
+        }
         case '/api/bins': return { dir: 'C:/teste/bin', items: [{ id: 'ripgrep', name: 'ripgrep', cmd: 'rg', repo: 'BurntSushi/ripgrep', source: 'studio', version: '14.1.1' }] };
         case '/api/arrumar': return { rules: [{ id: 'prints', name: 'Organizar capturas', src: 'C:/Capturas', dest: 'Guardadas' }], runs: [] };
         case '/api/arrumar/plan': return { count: 1, moves: [['C:/Capturas/foto.png', 'C:/Capturas/Guardadas/foto.png']] };
@@ -305,7 +315,7 @@ async function run() {
       if (pathname === '/props') return route.fulfill({ json: { model_alias: 'Modelo de teste', n_ctx: 32768 } });
       if (pathname.startsWith('/api/')) {
         if (pathname === '/api/engines' && searchParams.has('check') && pendingSetupCatalog) await pendingSetupCatalog;
-        const hasJson = pathname.startsWith('/api/publicar/') || [
+        const hasJson = pathname.startsWith('/api/publicar/') || pathname.startsWith('/api/schedules/wakes') || [
           '/api/ws/git/action', '/api/ws/import-file', '/api/skills/save', '/api/skills/test-tool', '/api/mcp/hide', '/api/artifacts/rename', '/api/llama/config',
           '/api/videos/captions-save',
           '/api/backup/settings', '/api/sandbox/settings', '/api/config', '/api/mcp/upsert', '/api/stat',
@@ -2352,6 +2362,104 @@ async function run() {
     await page.waitForFunction(() => S.bots.find((b) => b.id === 'bc2')?.cloudOff === true);
     await page.evaluate(() => { S.bots = S.bots.filter((b) => b.id !== 'bc2'); saveBots(); setView('chat'); });
     console.log('Versão cloud: sem editor de vídeo e robô desligado só na nuvem: ok.');
+
+    // Autonomia dos robôs: retorno marcado, nova tentativa (com outra API a partir da segunda), lição e proposta
+    backend.wakes = [];
+    const auto1 = await page.evaluate(async () => {
+      const b = { id: 'ba1', name: 'Vigia autônomo', role: 'Vigia um site', task: 'Veja o site', when: null, telegram: false, notify: false };
+      S.bots.push(b);
+      const c = ensureBotConv(b);
+      const tctx = { conv: c };
+      const wake = await runBotWake(tctx, { action: 'set', in_minutes: 120, task: 'Conferir se o site voltou' });
+      const tooSoon = await runBotWake(tctx, { action: 'set', in_minutes: 2, task: 'x' });
+      const list = await runBotWake(tctx, { action: 'list' });
+      const cancel = await runBotWake(tctx, { action: 'cancel', id: 'w0' });
+      // falha passageira: 1ª nova tentativa (mesma API), 2ª com outra API pronta
+      const realAlt = window.botAltModel; window.botAltModel = () => ({ m: { id: 'alt-model', name: 'Alt' }, a: { name: 'API reserva' } });
+      const realLesson = window.sideAsk; const asks = []; window.sideAsk = async (conv, sys, user) => { asks.push(user); return 'Abra a página de status antes de concluir que o site caiu.'; };
+      c.modelId = 'orig-model';
+      const fail = (wake) => {
+        c.messages.push({ role: 'user', content: wake ? 'Continue' : 'Veja o site', ts: Date.now(), sched: 's', ...(wake ? { wake: 'retry' } : {}) });
+        c.messages.push({ role: 'error', content: 'A API não respondeu (502).' });
+        botAfterRun(c);
+      };
+      fail(false);
+      const r1 = { n: c.botRetry?.n, model: c.modelId, retrying: BOT_RETRYING.has(c.id) };
+      fail(true);
+      const r2 = { n: c.botRetry?.n, model: c.modelId };
+      fail(true); fail(true);
+      await new Promise((ok) => setTimeout(ok, 50));
+      const gaveUp = { retry: c.botRetry, model: c.modelId, notice: c.messages.some((m) => m.role === 'notice' && /Desisti depois de 4 tentativas/.test(m.content)) };
+      await new Promise((ok) => setTimeout(ok, 50));
+      const lesson = { mem: [...(c.botMemory || [])], learned: c.botLearned?.at(-1)?.text, asked: asks.length, notice: c.messages.some((m) => /Lição anotada/.test(m.content)) };
+      // 👎 numa resposta também vira lição (uma por pedido)
+      c.messages.push({ role: 'user', content: 'Resuma', ts: Date.now() }, { role: 'assistant', content: 'Resumo ruim.' });
+      window.sideAsk = async () => 'Resuma em tópicos curtos, com o link de cada item.';
+      rateMsg(c, c.messages.at(-1), -1);
+      await new Promise((ok) => setTimeout(ok, 50));
+      const down = c.botMemory.at(-1);
+      window.botAltModel = realAlt; window.sideAsk = realLesson;
+      // proposta: Sim manda o pedido para o robô escolhido
+      const prop = runBotPropose(tctx, { task: 'Conferir de novo o site e avisar se voltou', why: 'Ficou fora ontem à noite' });
+      const q = c.botAsks.find((x) => x.kind === 'task');
+      const realDeliver = window.botDeliver; const sent = [];
+      window.botDeliver = async (from, to, content) => { sent.push({ to: to.id, content }); return ''; };
+      const feed = botNotices().find((n) => n.id === 'asks')?.items.map((i) => i.text) || [];
+      botAskAnswer(c, q, true);
+      await new Promise((ok) => setTimeout(ok, 30));
+      window.botDeliver = realDeliver;
+      const report = await runBotsReport(tctx, { pending: true, hours: 48 });
+      return { wake: wake.content, tooSoon: tooSoon.isError, list: list.content, cancel: cancel.content, r1, r2, gaveUp, lesson, down, prop: prop.content, state: q.state, sent, feed, report: report.content };
+    });
+    assert.match(auto1.wake, /Retorno marcado para/);
+    assert.equal(auto1.tooSoon, true);
+    assert.match(auto1.list, /w0 · .*Conferir se o site voltou/);
+    assert.match(auto1.cancel, /cancelado/);
+    assert.deepEqual(auto1.r1, { n: 1, model: 'orig-model', retrying: true });
+    assert.deepEqual(auto1.r2, { n: 2, model: 'alt-model' });
+    assert.equal(auto1.gaveUp.retry, null);
+    assert.equal(auto1.gaveUp.model, 'orig-model');
+    assert.equal(auto1.gaveUp.notice, true);
+    const retries = backend.wakes.filter((w) => w.kind === 'retry');
+    assert.equal(retries.length, 3);
+    assert.deepEqual(retries.map((w) => w.n), [1, 2, 3]);
+    assert.match(retries[0].prompt, /Continue a tarefa de onde parou.*502/);
+    assert.deepEqual(auto1.lesson.mem, ['Abra a página de status antes de concluir que o site caiu.']);
+    assert.equal(auto1.lesson.learned, 'Abra a página de status antes de concluir que o site caiu.');
+    assert.equal(auto1.lesson.notice, true);
+    assert.equal(auto1.down, 'Resuma em tópicos curtos, com o link de cada item.');
+    assert.match(auto1.prop, /Proposta enviada/);
+    assert.ok(auto1.feed.some((t) => /Ficou fora ontem à noite — Conferir de novo o site/.test(t)));
+    assert.equal(auto1.state, 'yes');
+    assert.deepEqual(auto1.sent, [{ to: 'ba1', content: 'Proposta aprovada pelo usuário: Conferir de novo o site e avisar se voltou' }]);
+    assert.match(auto1.report, /## Retornos marcados/);
+    assert.match(auto1.report, /## Última execução deu erro/);
+    // editor: as duas opções de autonomia, no celular
+    const vpAuto = page.viewportSize();
+    await page.setViewportSize({ width: 390, height: 800 });
+    await page.evaluate(() => botEditDialog(S.bots.find((b) => b.id === 'ba1')));
+    const retryToggle = page.getByLabel('Tentar de novo sozinho quando der erro passageiro');
+    if (!(await retryToggle.isVisible())) await page.locator('.modal summary', { hasText: 'Mais opções' }).click();
+    await retryToggle.scrollIntoViewIfNeeded();
+    assert.equal(await retryToggle.isChecked(), true);
+    await page.screenshot({ path: '/tmp/robo-autonomia-cel.png' });
+    await retryToggle.uncheck();
+    await page.getByLabel('Anotar uma lição no caderno quando falhar ou receber 👎').uncheck();
+    await page.getByRole('button', { name: 'Salvar', exact: true }).click();
+    await page.waitForFunction(() => S.bots.find((b) => b.id === 'ba1')?.retry === false && S.bots.find((b) => b.id === 'ba1')?.lessons === false);
+    // desligado: erro passageiro não marca nova tentativa
+    const off = await page.evaluate(() => {
+      const c = botConv(S.bots.find((b) => b.id === 'ba1'));
+      c.messages.push({ role: 'user', content: 'Veja', ts: Date.now() }, { role: 'error', content: 'A API não respondeu (502).' });
+      const n = c.messages.length;
+      botAfterRun(c);
+      return { retry: c.botRetry, extra: c.messages.length - n };
+    });
+    assert.equal(off.retry, null);
+    assert.equal(off.extra, 0);
+    await page.setViewportSize(vpAuto);
+    await page.evaluate(() => { S.bots = S.bots.filter((b) => b.id !== 'ba1'); saveBots(); setView('chat'); });
+    console.log('Robôs autônomos: retorno marcado, nova tentativa com outra API, desistência com lição, 👎 vira lição e proposta com Sim: ok.');
 
     // Corpo do cartão em Vue: diff de edição, resultado e pedido de permissão que responde pelo botão
     await page.evaluate(() => {

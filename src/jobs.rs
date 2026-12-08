@@ -357,6 +357,10 @@ pub async fn done(app: Arc<App>, v: &Value) {
     if ok && quiet_now(&app) {
         return;
     }
+    // falha que a interface já marcou para tentar de novo: o aviso fica para quando desistir
+    if !ok && v["retrying"].as_bool() == Some(true) {
+        return;
+    }
     crate::cloud::notify(&app, &head, &text, &format!("/?c={conv}")).await;
 }
 

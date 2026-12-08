@@ -1880,7 +1880,9 @@ async function executorRun(job) {
   let text = said ? splitThink(said.content).text.trim() : '';
   const gEnd = [...conv.messages].reverse().find((m) => m.role === 'notice' && m.goalEnd);
   if (conv.goal && gEnd) text = gEnd.content + (text ? '\n\n' + text : '');
-  await api('/api/jobs/done', { job: job.id, ok, title: conv.goal ? L('Meta: {0}', conv.goal.text.slice(0, 60)) : conv.title, text, note }).catch(() => {});
+  // falha com nova tentativa marcada (robôs): o aviso fica para quando ele desistir
+  const retrying = !ok && typeof BOT_RETRYING !== 'undefined' && BOT_RETRYING.delete(conv.id);
+  await api('/api/jobs/done', { job: job.id, ok, title: conv.goal ? L('Meta: {0}', conv.goal.text.slice(0, 60)) : conv.title, text, note, retrying }).catch(() => {});
 }
 
 async function executorLoop() {

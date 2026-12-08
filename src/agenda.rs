@@ -350,6 +350,18 @@ pub fn fire(app: &App, s: &Value) -> Result<String, String> {
             "\n\n(Message from the user via Telegram: they read the answer on their phone. Be short and direct; don't ask what you can decide yourself. They don't see the studio panel: artifacts you create are sent to them in Telegram (code as text, pages as a file), so don't say \"in the panel on the side\".)"
         )
         .to_string()
+    } else if s["wake"].as_str() == Some("wake") {
+        L!(
+            "\n\n(Retorno que você mesmo marcou com bot_wake. Ninguém está olhando agora: confira o que precisava e diga o que achou. Se ainda não aconteceu, marque outro retorno com bot_wake em vez de esperar.)",
+            "\n\n(A wake-up you set yourself with bot_wake. Nobody is watching right now: check what you needed and say what you found. If it hasn't happened yet, set another wake-up with bot_wake instead of waiting.)"
+        )
+        .to_string()
+    } else if s["wake"].as_str() == Some("retry") {
+        L!(
+            "\n\n(Nova tentativa automática depois de um erro. Ninguém está olhando agora: continue a tarefa de onde parou, sem refazer o que já deu certo, e diga no fim o que fez.)",
+            "\n\n(Automatic retry after an error. Nobody is watching right now: continue the task where it stopped, without redoing what already worked, and say at the end what you did.)"
+        )
+        .to_string()
     } else {
         LF!(
             "\n\n(Tarefa agendada \"{name}\", rodando sozinha: ninguém está olhando agora. Não pergunte; decida o que for preciso e diga no fim o que decidiu.)",
@@ -361,7 +373,7 @@ pub fn fire(app: &App, s: &Value) -> Result<String, String> {
     if let Some(digest) = observe_digest(app, s) {
         content.push_str(&digest);
     }
-    let msg = json!({ "role": "user", "content": content, "parts": [{ "t": "text", "v": content }], "refs": if s["refs"].is_array() { s["refs"].clone() } else { json!([]) }, "ts": t, "sched": id, "via": s["via"], "tgMsg": s["tgMsg"] });
+    let msg = json!({ "role": "user", "content": content, "parts": [{ "t": "text", "v": content }], "refs": if s["refs"].is_array() { s["refs"].clone() } else { json!([]) }, "ts": t, "sched": id, "via": s["via"], "tgMsg": s["tgMsg"], "wake": s["wake"] });
     // mesma conversa de sempre: acrescenta o pedido nela, se ainda existir
     if s["reuse"].as_bool() == Some(true) {
         if let Some(cid) = s["convId"].as_str().filter(|c| crate::uistate::valid_key(&format!("c-{c}"))) {
@@ -455,6 +467,107 @@ pub fn fire_and_record(app: &App, s: &Value) -> Result<String, String> {
     Ok(cid)
 }
 
+/* ---------------------------------------------------------------- retornos (bot_wake) e novas tentativas
+   Um robô pode marcar a própria volta ("confira daqui a 2 h se o pedido saiu") e, quando a execução falha por
+   algo passageiro (API fora, limite, rede), a interface marca uma nova tentativa. Ficam em dados/retornos.json,
+   fora da lista "schedules" da interface: uma tela aberta com a lista antiga não apaga um retorno ao salvar. */
+
+/// Retornos pendentes por robô (no máximo; as novas tentativas não contam).
+pub const WAKES_PER_BOT: usize = 3;
+
+fn wakes_file(app: &App) -> std::path::PathBuf {
+    app.root.join("retornos.json")
+}
+
+pub fn wakes(app: &App) -> Vec<Value> {
+    std::fs::read(wakes_file(app)).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).and_then(|v| v.as_array().cloned()).unwrap_or_default()
+}
+
+fn save_wakes(app: &App, list: &[Value]) {
+    let _ = std::fs::write(wakes_file(app), Value::Array(list.to_vec()).to_string());
+}
+
+/// Marca um retorno: {bot, conv, name, prompt, at (ms UTC), kind: "wake" | "retry", why}. Devolve o id.
+pub fn wake_add(app: &App, v: &Value) -> Result<Value, String> {
+    let bot = v["bot"].as_str().filter(|b| !b.is_empty()).ok_or("bot")?;
+    let conv = v["conv"].as_str().filter(|c| crate::uistate::valid_key(&format!("c-{c}"))).ok_or("conv")?;
+    let prompt = v["prompt"].as_str().map(str::trim).filter(|p| !p.is_empty()).ok_or(L!("O retorno precisa de um pedido.", "The wake-up needs a request."))?;
+    let t = now();
+    let at = v["at"].as_u64().ok_or("at")?;
+    let kind = if v["kind"].as_str() == Some("retry") { "retry" } else { "wake" };
+    // de 1 minuto a 30 dias
+    let at = at.clamp(t + 60_000, t + 30 * DAY);
+    let mut list = wakes(app);
+    if kind == "retry" {
+        // uma nova tentativa por robô: a mais nova vale
+        list.retain(|w| !(w["bot"].as_str() == Some(bot) && w["kind"].as_str() == Some("retry")));
+    } else if list.iter().filter(|w| w["bot"].as_str() == Some(bot) && w["kind"].as_str() != Some("retry")).count() >= WAKES_PER_BOT {
+        return Err(LF!("Já há {WAKES_PER_BOT} retornos marcados para este robô. Cancele um (bot_wake action cancel) ou espere.", "There are already {WAKES_PER_BOT} wake-ups set for this bot. Cancel one (bot_wake action cancel) or wait."));
+    }
+    let id = format!("w{:x}", t);
+    let name = v["name"].as_str().unwrap_or("").chars().take(80).collect::<String>();
+    let why = v["why"].as_str().unwrap_or("").chars().take(300).collect::<String>();
+    list.push(json!({ "id": id, "bot": bot, "conv": conv, "name": name, "prompt": prompt.chars().take(4000).collect::<String>(), "at": at, "kind": kind, "why": why, "created": t, "n": v["n"].as_u64().unwrap_or(0) }));
+    save_wakes(app, &list);
+    Ok(json!({ "id": id, "at": at }))
+}
+
+/// Cancela por id (ou todos os de um robô, com `bot`; `kind` restringe a "wake" ou "retry").
+pub fn wake_cancel(app: &App, v: &Value) -> usize {
+    let mut list = wakes(app);
+    let before = list.len();
+    let id = v["id"].as_str().unwrap_or("");
+    let bot = v["bot"].as_str().unwrap_or("");
+    let kind = v["kind"].as_str().unwrap_or("");
+    list.retain(|w| {
+        let hit = if !id.is_empty() { w["id"].as_str() == Some(id) } else { !bot.is_empty() && w["bot"].as_str() == Some(bot) && (kind.is_empty() || w["kind"].as_str() == Some(kind)) };
+        !hit
+    });
+    let n = before - list.len();
+    if n > 0 {
+        save_wakes(app, &list);
+    }
+    n
+}
+
+/// Os retornos que venceram viram um pedido na conversa do robô. Se ela estiver rodando, espera a próxima passada
+/// (até 6 h; depois desiste e avisa).
+fn tick_wakes(app: &App, t: u64, errors: &mut Vec<(String, String)>) {
+    let list = wakes(app);
+    if list.is_empty() {
+        return;
+    }
+    let mut keep = vec![];
+    let mut changed = false;
+    for w in list {
+        let at = w["at"].as_u64().unwrap_or(0);
+        if t < at {
+            keep.push(w);
+            continue;
+        }
+        // a conversa do robô sumiu (robô apagado): o retorno sai sem criar conversa solta
+        if ui_get(app, &format!("c-{}", w["conv"].as_str().unwrap_or(""))).is_none() {
+            changed = true;
+            continue;
+        }
+        let s = json!({ "id": w["id"], "name": w["name"], "prompt": w["prompt"], "reuse": true, "convId": w["conv"], "botId": w["bot"], "wake": w["kind"] });
+        match fire(app, &s) {
+            Ok(_) => changed = true,
+            Err(err) => {
+                if t - at < 6 * 3_600_000 && err.contains(L!("já está rodando", "already running")) {
+                    keep.push(w);
+                } else {
+                    changed = true;
+                    errors.push((w["name"].as_str().unwrap_or("").to_string(), err));
+                }
+            }
+        }
+    }
+    if changed {
+        save_wakes(app, &keep);
+    }
+}
+
 /// Uma passada: roda o que venceu e recalcula as próximas.
 fn tick(app: &App) -> Vec<(String, String)> {
     let mut st = load_state(app);
@@ -462,6 +575,7 @@ fn tick(app: &App) -> Vec<(String, String)> {
     let t = now();
     let mut changed = false;
     let mut errors = vec![];
+    tick_wakes(app, t, &mut errors);
     for s in &list {
         let Some(id) = s["id"].as_str() else { continue };
         if s["on"].as_bool() == Some(false) {

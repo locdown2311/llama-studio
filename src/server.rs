@@ -137,6 +137,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/gitlab", get(gitlab_info).post(gitlab_token))
         .route("/api/schedules/state", get(sched_state))
         .route("/api/schedules/run", post(sched_run))
+        .route("/api/schedules/wakes", get(wakes_list).post(wake_add))
+        .route("/api/schedules/wakes/cancel", post(wake_cancel))
         .route("/api/os-notify", post(os_notify))
         .route("/api/image/test", post(image_test))
         .route("/api/telegram", get(tg_status))
@@ -1463,6 +1465,15 @@ async fn gitlab_token(State(app): S, b: Bytes) -> Res {
 }
 async fn sched_state(State(app): S) -> Res {
     ok(crate::agenda::state(&app))
+}
+async fn wakes_list(State(app): S) -> Res {
+    ok(json!({ "wakes": crate::agenda::wakes(&app) }))
+}
+async fn wake_add(State(app): S, b: Bytes) -> Res {
+    ok(crate::agenda::wake_add(&app, &body(&b)).map_err(bad)?)
+}
+async fn wake_cancel(State(app): S, b: Bytes) -> Res {
+    ok(json!({ "removed": crate::agenda::wake_cancel(&app, &body(&b)) }))
 }
 async fn sched_run(State(app): S, b: Bytes) -> Res {
     let v = body(&b);

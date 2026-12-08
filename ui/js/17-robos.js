@@ -107,6 +107,10 @@ const BOT_TEMPLATES = () => [
     role: L('Você lê os sites, blogs e fóruns que o usuário acompanha e entrega só o que importa.'),
     task: L('Leia as fontes abaixo (troque pelas suas) e traga o que saiu nas últimas 24 horas sobre os temas do usuário. No máximo 8 itens, cada um com uma frase e o link. Pule repetidos, rumores sem fonte e o que já estiver no seu caderno; anote no caderno os links que mandou. Sem nada novo, responda "Nada novo.".\n\nFontes: https://www.reddit.com/r/LocalLLaMA/top/?t=day, https://huggingface.co/blog\nTemas: modelos locais que cabem numa GPU de 12 GB, llama.cpp, ferramentas de agente'),
     groups: ['web'], onlyNews: true, when: { kind: 'daily', time: '08:30' } },
+  { key: 'planner', name: L('Planejador'), color: '#4338ca',
+    role: L('Você tem iniciativa pelo usuário: uma vez por dia olha o que ficou pendente no studio e propõe o que vale fazer. Você não faz o trabalho: propõe, e o usuário aprova com Sim ou Não.'),
+    task: L('Veja o que está pendente com bots_report (pending: true, hours: 48). Escolha no máximo 3 coisas que valem ser feitas hoje e que ninguém pediu: destravar uma meta parada, refazer o que deu erro, continuar um assunto que um robô deixou pela metade, conferir algo que ficou de voltar. Para cada uma, use bot_propose com o pedido completo, o robô que faz (bot) e por que vale a pena. Não proponha o que já está esperando resposta do usuário nem o que um robô já faz sozinho no horário dele. No fim, liste em uma linha cada proposta. Se não houver nada que valha, responda "Nada novo.".'),
+    groups: [], onlyNews: true, when: { kind: 'daily', time: '09:00' } },
   { key: 'blank', name: L('Robô em branco'), color: '#5b5bd6', role: '', task: '', groups: ['web'], when: null },
 ];
 
@@ -160,6 +164,7 @@ function botNote(conv, b) {
     b.onlyNews ? L('Quando acordar sozinho e não houver nada novo ou importante, responda exatamente "Nada novo." e mais nada (o usuário não é avisado).') : '',
     mem.length ? L('## Seu caderno (o que o usuário te ensinou)\n{0}', botMemForPrompt(conv).join('\n')) : '',
     L('Se você não tem certeza de que algo é preferência do usuário (viu uma vez só, ou é um palpite), pergunte com bot_ask em vez de anotar: ele responde Sim ou Não no chat ou no Telegram, e o Sim já entra no caderno.'),
+    L('Se o trabalho depende de algo que ainda não aconteceu (uma resposta, uma entrega, um site voltar, um preço cair), marque a sua volta com bot_wake em vez de esperar ou desistir. Se der erro passageiro, o studio tenta de novo sozinho.'),
     b.observe ? botChiefGuide() : '',
     conv._fileNote || '',
     botChiefNote(b),
@@ -284,6 +289,7 @@ function botLearnUndo(c, x) {
 function botAskAnswer(c, q, yes, via) {
   if (q.state !== 'open') return;
   q.state = yes ? 'yes' : 'no'; q.answered = Date.now(); q.via = via || 'ui';
+  if (yes && q.kind === 'task') botProposalGo(c, q).catch(() => {});
   if (yes && q.rule) {
     const tb = S.bots.find((b) => b.id === q.bot) || botOf(c);
     const tc = tb ? ensureBotConv(tb) : c;
@@ -600,13 +606,13 @@ function botLinkAnswer(from, to, yes) {
   if (yes) toast(L('Pronto: {0} passa as notas fiscais para {1}.', from.name, to.name));
 }
 
-function runBotsReport(tctx, args) {
+async function runBotsReport(tctx, args) {
   const me = tctx.conv?.botId;
   const hours = Math.max(1, Math.min(24 * 14, Number(args.hours) || 24));
   const since = Date.now() - hours * 3600e3;
   let list = S.bots.filter((x) => x.id !== me);
   if (args.bot) { const one = botFind(args.bot); list = one ? [one] : []; }
-  if (!list.length) return { content: args.bot ? L('Robô "{0}" não existe.', args.bot) : L('Não há outros robôs.') };
+  if (!list.length) return { content: (args.bot ? L('Robô "{0}" não existe.', args.bot) : L('Não há outros robôs.')) + (args.pending ? '\n\n' + await botPendingReport() : '') };
   const day = new Date().toDateString();
   const out = list.map((b) => {
     const c = botConv(b);
@@ -623,7 +629,7 @@ function runBotsReport(tctx, args) {
       last.length ? L('Resultados (últimas {0} h):\n{1}', hours, last.join('\n')) : L('Nada nas últimas {0} h.', hours),
     ].filter(Boolean).join('\n');
   });
-  return { content: out.join('\n\n') };
+  return { content: out.join('\n\n') + (args.pending ? '\n\n' + await botPendingReport() : '') };
 }
 
 /* ============================================================ avisos: Windows e Telegram
@@ -698,6 +704,13 @@ function botAfterRun(conv) {
   saveConvs();
   // teste: nada vai para fora; "só com novidade": "Nada novo." fica só na conversa
   if (trig?.dry) return;
+  // falha passageira: tenta de novo sozinho e só avisa quando desistir; trava, limite ou desistência viram lição
+  if (last.role === 'error') {
+    if (b.retry !== false && botTransient(last) && botRetryLater(conv, b, trig, last)) return;
+    botLesson(conv, b, 'fail').catch(() => {});
+  } else if (conv.botRetry || conv.botModelBack !== undefined) {
+    conv.botRetry = null; botModelRestore(conv); saveConvs();
+  }
   if (last.role !== 'error') botChain(conv, b, trig, text).catch(() => {});
   if (b.onlyNews && botNoNews(text)) return;
   const looking = !EXECUTOR && document.hasFocus() && ((S.view === 'bots' && S.botSel === b.id) || (S.view === 'chat' && S.curId === conv.id));
@@ -712,6 +725,197 @@ function botAfterRun(conv) {
     if (m.role === 'tool' && m.data?.image && !m.isError) images.push(m.data.image);
   }
   if (b.telegram !== false) api('/api/telegram/send', { botId: b.id, name: b.name, text, replyTo: trig?.tgMsg ?? null, artifacts: [...arts.values()], images: images.slice(-4) }).catch(() => {});
+}
+
+/* ============================================================ autonomia
+   1. bot_wake: o robô marca a própria volta ("confira daqui a 2 h se o pedido saiu"). Fica em dados/retornos.json
+      e a Agenda do studio acorda a conversa dele na hora, com a janela fechada.
+   2. Nova tentativa: uma execução que falhou por algo passageiro (API fora, limite, rede) volta sozinha em 1, 5 e
+      30 minutos; da segunda em diante com outra API pronta. Só avisa quando desiste.
+   3. Lição: quando desiste, para num limite, trava ou recebe 👎, o robô anota no caderno uma linha do que fazer
+      diferente (com Desfazer, como as outras regras).
+   4. Planejador: um robô que uma vez por dia olha o que está pendente (bots_report com pending) e propõe tarefas
+      com bot_propose; você responde Sim ou Não no chat ou no Telegram, e o Sim manda o pedido ao robô certo. */
+
+const BOT_RETRY_MIN = [1, 5, 30];
+/** Conversas cuja falha já tem nova tentativa marcada: o aviso de erro (executor) fica para quando desistir. */
+const BOT_RETRYING = new Set();
+
+/** "AAAA-MM-DD HH:MM" no horário local → ms, ou NaN. */
+function botLocalAt(s) {
+  const m = String(s || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{1,2}):(\d{2})$/);
+  return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]).getTime() : NaN;
+}
+
+async function runBotWake(tctx, args) {
+  const conv = tctx.conv, b = botOf(conv);
+  if (!b) return { content: L('bot_wake só existe na conversa de um robô.'), isError: true };
+  const act = String(args.action || 'set');
+  try {
+    if (act === 'list') {
+      const r = await api('/api/schedules/wakes');
+      const mine = (r.wakes || []).filter((w) => w.bot === b.id && w.kind !== 'retry');
+      return { content: mine.length ? mine.map((w) => `- ${w.id} · ${fmtStamp(w.at)} · ${clipText(w.prompt, 200)}`).join('\n') : L('Nenhum retorno marcado.') };
+    }
+    if (act === 'cancel') {
+      const id = String(args.id || '').trim();
+      if (!id) return { content: L('Passe id (veja com list).'), isError: true };
+      const r = await api('/api/schedules/wakes/cancel', { id });
+      return r.removed ? { content: L('Retorno {0} cancelado.', id) } : { content: L('Retorno {0} não existe.', id), isError: true };
+    }
+    const task = String(args.task || '').trim();
+    if (!task) return { content: L('Passe task: o que fazer quando acordar.'), isError: true };
+    let at;
+    if (args.at) {
+      at = botLocalAt(args.at);
+      if (!Number.isFinite(at)) return { content: L('Horário inválido: use AAAA-MM-DD HH:MM.'), isError: true };
+      if (at < Date.now() + 5 * 60000) return { content: L('O retorno precisa ser daqui a pelo menos 5 minutos.'), isError: true };
+    } else {
+      const mins = Number(args.in_minutes);
+      if (!(mins >= 5)) return { content: L('Passe in_minutes (5 ou mais) ou at.'), isError: true };
+      at = Date.now() + Math.min(mins, 43200) * 60000;
+    }
+    if (conv._dry) return { content: L('(Teste) Marcaria o retorno para {0}.', fmtStamp(at)) };
+    const r = await api('/api/schedules/wakes', { bot: b.id, conv: conv.id, name: L('{0}: retorno', b.name), prompt: task, at, kind: 'wake' });
+    conv.messages.push({ role: 'notice', icon: 'clock', content: L('Retorno marcado para {0}.', fmtStamp(r.at)) });
+    return { content: L('Retorno marcado para {0} (id {1}). Nessa hora você acorda nesta conversa com o pedido: {2}', fmtStamp(r.at), r.id, clipText(task, 300)) };
+  } catch (e) {
+    return { content: e.message || String(e), isError: true };
+  }
+}
+
+/** bot_propose: uma tarefa que ninguém pediu, para o usuário aprovar com Sim ou Não. */
+function runBotPropose(tctx, args) {
+  const conv = tctx.conv, me = botOf(conv);
+  if (!me) return { content: L('bot_propose só existe na conversa de um robô.'), isError: true };
+  const task = String(args.task || '').trim().slice(0, 2000);
+  const why = String(args.why || '').trim().slice(0, 300);
+  if (!task || !why) return { content: L('Passe task e why.'), isError: true };
+  let target = me;
+  if (args.bot) {
+    target = botFind(args.bot);
+    if (!target) return { content: L('Robô "{0}" não existe. Robôs: {1}', args.bot, S.bots.map((x) => x.name).join(', ')), isError: true };
+    if (target.on === false) return { content: L('{0} está desligado.', target.name), isError: true };
+  }
+  const asks = (conv.botAsks ||= []);
+  const open = asks.filter((x) => x.state === 'open' && x.kind === 'task');
+  if (open.some((x) => x.task.toLowerCase() === task.toLowerCase())) return { content: L('Essa proposta já está esperando o usuário.') };
+  if (open.length >= 3) return { content: L('Já há 3 propostas esperando o usuário. Espere ele responder antes de propor mais.'), isError: true };
+  if (conv._dry) return { content: L('(Teste) Proporia: {0}', why) };
+  const x = { id: 'q' + uid().slice(0, 8), ts: Date.now(), kind: 'task', q: L('{0} — {1}', why, clipText(task, 160)), why, task, rule: '', bot: target.id, by: me.name, state: 'open' };
+  asks.push(x);
+  if (asks.length > 40) asks.splice(0, asks.length - 40);
+  saveConvs();
+  if (me.telegram !== false) api('/api/telegram/ask', { key: x.id, text: L('💡 {0} propõe:\n{1}\n\n{2}\n\nFazer agora?', me.name, why, clipText(task, 600)) }).catch(() => {});
+  return { content: L('Proposta enviada ao usuário (no chat e no Telegram, se estiver ligado). Se ele disser Sim, {0} recebe o pedido e faz na hora; não faça antes da resposta.', target.id === me.id ? L('você') : target.name) };
+}
+
+/** Sim numa proposta: o pedido vai para o robô escolhido. Ocupado: tenta de novo em 10 minutos (retorno). */
+async function botProposalGo(c, q) {
+  const from = botOf(c) || S.bots.find((b) => b.id === q.bot);
+  const to = S.bots.find((b) => b.id === q.bot) || from;
+  if (!to) return;
+  const body = L('Proposta aprovada pelo usuário: {0}', q.task);
+  const err = await botDeliver(from || to, to, body, 1);
+  if (!err) return;
+  const tc = ensureBotConv(to);
+  try {
+    await api('/api/schedules/wakes', { bot: to.id, conv: tc.id, name: L('{0}: proposta aprovada', to.name), prompt: body, at: Date.now() + 10 * 60000, kind: 'wake' });
+    toast(L('{0} está ocupado: o pedido vai para ele daqui a 10 minutos.', to.name));
+  } catch (e) { toast(err, 'err'); }
+}
+
+/** Erro que vale tentar de novo: não é trava, limite de passos, plugin, nem falta de pedido. */
+function botTransient(last) {
+  return last?.role === 'error' && !last.loop && !last.limit && !/plugin|não tem pedido|has no request/i.test(String(last.content || ''));
+}
+/** Outra API pronta (e não esfriando) para a próxima tentativa: o perfil de modelo "remote:<id>" dela. */
+function botAltModel(conv) {
+  const cur0 = mainApiForChat(conv)?.id;
+  for (const a of (S.info?.apis || []).filter((x) => x.ready && x.id !== cur0 && !apiCooled(x.id))) {
+    const m = S.models.models.find((x) => x.model === 'remote:' + a.id);
+    if (m) return { m, a };
+  }
+  return null;
+}
+function botModelRestore(conv) {
+  if (conv.botModelBack === undefined) return;
+  conv.modelId = conv.botModelBack;
+  delete conv.botModelBack;
+}
+/** Falhou por algo passageiro: marca a nova tentativa. Devolve true se marcou (não avisa agora). */
+function botRetryLater(conv, b, trig, last) {
+  const n = (trig?.wake === 'retry' ? conv.botRetry?.n || 0 : 0) + 1;
+  if (n > BOT_RETRY_MIN.length) {
+    conv.botRetry = null;
+    botModelRestore(conv);
+    conv.messages.push({ role: 'notice', icon: 'alert', content: L('Desisti depois de {0} tentativas.', BOT_RETRY_MIN.length + 1) });
+    return false;
+  }
+  const mins = BOT_RETRY_MIN[n - 1];
+  const alt = n >= 2 ? botAltModel(conv) : null;
+  if (alt) { if (conv.botModelBack === undefined) conv.botModelBack = conv.modelId ?? null; conv.modelId = alt.m.id; }
+  conv.botRetry = { n, at: Date.now() + mins * 60000 };
+  BOT_RETRYING.add(conv.id);
+  conv.messages.push({ role: 'notice', icon: 'refresh', retry: n, content: alt
+    ? L('Deu erro. Tento de novo em {0} min com {1} (tentativa {2} de {3}).', mins, alt.a.name || alt.m.name, n + 1, BOT_RETRY_MIN.length + 1)
+    : L('Deu erro. Tento de novo em {0} min (tentativa {1} de {2}).', mins, n + 1, BOT_RETRY_MIN.length + 1) });
+  saveConvs();
+  api('/api/schedules/wakes', { bot: b.id, conv: conv.id, name: L('{0}: nova tentativa', b.name), prompt: L('Continue a tarefa de onde parou. O erro foi: {0}', clipText(String(last.content || ''), 400)), at: conv.botRetry.at, kind: 'retry', n }).catch((e) => {
+    BOT_RETRYING.delete(conv.id);
+    conv.messages.push({ role: 'notice', icon: 'alert', content: L('Não consegui marcar a nova tentativa: {0}', e.message) });
+    saveConvs();
+  });
+  return true;
+}
+
+/** Lição: uma linha no caderno do que fazer diferente. why: 'fail' (desistiu ou trava) ou 'down' (👎). */
+async function botLesson(conv, b, why, msg) {
+  if (!b || b.lessons === false || conv._dry) return;
+  const at = msg ? conv.messages.indexOf(msg) : conv.messages.length - 1;
+  const trig = conv.messages.slice(0, at + 1).findLast((m) => m.role === 'user');
+  if (!trig || trig.lesson) return;
+  trig.lesson = true;
+  const run = conv.messages.slice(conv.messages.indexOf(trig) + 1, at + 1);
+  const trail = [];
+  for (const m of run) {
+    if (m.role === 'assistant') for (const tc of m.tool_calls || []) trail.push('→ ' + tc.function.name + ' ' + String(tc.function.arguments || '').slice(0, 200));
+    else if (m.role === 'tool') trail.push('← ' + (m.isError ? 'ERRO ' : '') + String(m.content || '').replace(/\s+/g, ' ').slice(0, 220));
+  }
+  const end = msg || run.findLast((m) => m.role === 'error' || (m.role === 'assistant' && String(m.content || '').trim()));
+  const sys = L('Você ajuda um robô de IA a aprender com os próprios erros. Leia o pedido, os passos e o resultado e escreva UMA regra curta (no máximo 25 palavras), no imperativo, que faria a próxima execução dar certo: o que fazer diferente, onde procurar, o que evitar. Generalize: não cite valores que só valem desta vez. Se o problema foi passageiro (internet, servidor fora, limite de uso) ou não houver lição útil, responda só NADA.');
+  const user = L('FUNÇÃO DO ROBÔ: {0}\n\nPEDIDO:\n{1}\n\nPASSOS (→ chamada, ← resultado):\n{2}\n\nRESULTADO:\n{3}\n\nO QUE ACONTECEU: {4}', b.role || b.name, clipText(String(trig.content || ''), 1500), trail.slice(-14).join('\n') || '-', clipText(splitThink(String(end?.content || '')).text, 1200), why === 'down' ? L('o usuário deu 👎 nesta resposta') : L('a execução falhou'));
+  let rule = '';
+  try { rule = await sideAsk(conv, sys, user, { maxTokens: 120, timeout: 45000 }); } catch { return; }
+  rule = String(rule || '').split('\n').map((x) => x.trim()).find(Boolean)?.replace(/^[-*•\d.)\s]+/, '').replace(/^["'“]|["'”]$/g, '').trim() || '';
+  if (!rule || /^nada\b|^none\b/i.test(rule) || rule.length < 8) return;
+  rule = rule.slice(0, 300);
+  const mem = (conv.botMemory ||= []), meta = (conv.botMemMeta ||= {});
+  const k = rule.toLowerCase();
+  if (mem.some((x) => x.toLowerCase() === k)) { const m = (meta[k] ||= { ts: Date.now(), src: L('lição'), hits: 1 }); m.hits = (m.hits || 1) + 1; m.last = Date.now(); saveConvs(); return; }
+  mem.push(rule);
+  meta[k] = { ts: Date.now(), src: why === 'down' ? L('lição: 👎') : L('lição: falha'), hits: 1, last: Date.now() };
+  if (mem.length > 40) for (const x of mem.splice(0, mem.length - 40)) delete meta[x.toLowerCase()];
+  botLearnedPush(conv, b, b, rule);
+  conv.messages.push({ role: 'notice', icon: 'book' in ICONS ? 'book' : 'check', content: L('Lição anotada no caderno: {0}', rule) });
+  saveConvs();
+}
+
+/** O que está pendente no studio (bots_report com pending): metas, perguntas e propostas, retornos e erros. */
+async function botPendingReport() {
+  const out = [];
+  const goals = S.convs.filter((c) => c.goal && ['active', 'stuck', 'review', 'limit'].includes(c.goal.status));
+  if (goals.length) out.push(L('## Metas abertas') + '\n' + goals.slice(0, 12).map((c) => `- ${clipText(c.goal.text, 160)} · ${c.goal.status}${c.goal.why ? ' (' + clipText(c.goal.why, 100) + ')' : ''} · ${L('conversa')} "${c.title}"`).join('\n'));
+  const asks = botLearnFeed().filter((i) => i.kind === 'ask');
+  if (asks.length) out.push(L('## Esperando o usuário responder') + '\n' + asks.map(({ b, x }) => `- ${b.name}: ${clipText(x.q, 200)}${x.kind === 'task' ? ' ' + L('(proposta)') : ''}`).join('\n'));
+  try {
+    const r = await api('/api/schedules/wakes');
+    const ws = (r.wakes || []);
+    if (ws.length) out.push(L('## Retornos marcados') + '\n' + ws.map((w) => `- ${S.bots.find((b) => b.id === w.bot)?.name || w.bot} · ${fmtStamp(w.at)} · ${w.kind === 'retry' ? L('nova tentativa') : clipText(w.prompt, 160)}`).join('\n'));
+  } catch { /* sem a lista */ }
+  const failed = S.bots.filter((b) => { const l = botConv(b)?.botLog?.at(-1); return l && !l.ok; });
+  if (failed.length) out.push(L('## Última execução deu erro') + '\n' + failed.map((b) => { const e = botConv(b).messages.findLast((m) => m.role === 'error'); return `- ${b.name}: ${clipText(String(e?.content || ''), 200)}`; }).join('\n'));
+  return out.length ? out.join('\n\n') : L('Nada pendente.');
 }
 
 /** A resposta é "nada novo" (o robô olhou e não achou nada)? */
@@ -1137,7 +1341,7 @@ function botPageAction(id, label, icon, run, extra) {
   return { id, label, icon: svg(icon), run, ...extra };
 }
 
-const TPL_TAGS = { email: ['work'], news: ['news'], downloads: ['pc', 'home'], pc: ['pc'], site: ['dev'], chief: ['work'], imgedit: ['home'], expenses: ['home', 'work'], review: ['dev'], price: ['home'], weekly: ['work'], backup: ['pc'], models: ['dev', 'news'], cloud: ['dev'], reader: ['news'], blank: [] };
+const TPL_TAGS = { email: ['work'], news: ['news'], downloads: ['pc', 'home'], pc: ['pc'], site: ['dev'], chief: ['work'], imgedit: ['home'], expenses: ['home', 'work'], review: ['dev'], price: ['home'], weekly: ['work'], backup: ['pc'], models: ['dev', 'news'], cloud: ['dev'], reader: ['news'], planner: ['work'], blank: [] };
 const TPL_TAG_NAMES = () => [['', L('Todos')], ['home', L('Casa')], ['work', L('Trabalho')], ['pc', L('PC')], ['dev', L('Programação')], ['news', L('Notícias')]];
 
 function botTemplateData(pick) {
@@ -1303,7 +1507,7 @@ function robotEditorOptions(bot, groups) {
     nextModes: BOT_NEXT_WHEN(), newNext: (entry) => ({ id: uid(), bot: entry.id, when: botKind(entry) === 'expenses' ? 'receipts' : 'news' }),
     icons: { remove: svg('x') },
     labels: {
-      more: L('Mais opções'), moreHint: L('aprovação, limites, avisos, Telegram, encadear, modelo, versão cloud'),
+      more: L('Mais opções'), moreHint: L('aprovação, limites, autonomia, avisos, Telegram, encadear, modelo, versão cloud'),
       cloud: L('Versão cloud'), cloudToggle: L('Rodar este robô na versão cloud'),
       cloudHint: L('Desligado, ele continua funcionando no studio do PC, mas na versão cloud não acorda (horário, email, vigia, Telegram) nem roda pelo botão. Use para robôs que precisam do PC: arquivos locais, tela, programas instalados.'),
       tools: L('O que cada ferramenta faz'), loading: L('Carregando…'), toolEmail: L('Ligue uma conta de email para usar estas ferramentas.'), noTools: L('Nenhuma ferramenta disponível.'),
@@ -1323,6 +1527,10 @@ function robotEditorOptions(bot, groups) {
       observerNext: L('O chefe de gabinete já recebe o resultado de todos os robôs sozinho: não precisa estar aqui.'),
       nextHint: L('O resultado de cada execução vai para estes robôs, que acordam com ele (ex.: o Leitor de email passa as notas fiscais para o robô de Despesas). No máximo 3 robôs em cadeia.'),
       onlyNews: L('Quando não houver nada novo, ele responde "Nada novo." e não manda notificação nem Telegram'), model: L('Modelo'),
+      autonomy: L('Autonomia'), retry: L('Tentar de novo sozinho quando der erro passageiro'),
+      retryHint: L('API fora, limite ou rede: ele tenta de novo em 1, 5 e 30 minutos (da segunda vez em diante, com outra API pronta) e só avisa quando desistir.'),
+      lessons: L('Anotar uma lição no caderno quando falhar ou receber 👎'),
+      lessonsHint: L('Uma linha do que fazer diferente na próxima vez. Aparece um aviso com Desfazer, como as outras regras.'),
     },
   };
 }
@@ -1387,7 +1595,7 @@ function botEditDialog(b0, tpl) {
         brief: b.brief !== false, briefTime: b.briefTime || '08:00', tidy: b.tidy !== false, perDay: b.perDay ?? 24, tokDay: b.tokDay || 0,
         onlyNews: !!b.onlyNews, nexts: botNexts(b).map((entry) => ({ ...entry, when: entry.when || 'news', id: uid() })),
         modelId: defaultModel || options.models[0]?.[0] || '', notify: b.notify !== false, telegram: b.telegram !== false, tgTag: b.tgTag || '',
-        cloud: b.cloudOff !== true,
+        cloud: b.cloudOff !== true, retry: b.retry !== false, lessons: b.lessons !== false,
       },
       labels: {
         work: L('O que ele faz'), name: L('Nome'), nameExample: L('Ex.: Leitor de email'),
@@ -1419,6 +1627,7 @@ function botEditDialog(b0, tpl) {
           tokDay: Math.max(0, Number(draft.tokDay) || 0) || undefined, onlyNews: draft.onlyNews || undefined,
           next: undefined, nexts: nexts.length ? nexts : undefined, modelId: draft.modelId || null,
           notify: draft.notify, telegram: draft.telegram, cloudOff: draft.cloud ? undefined : true,
+          retry: draft.retry ? undefined : false, lessons: draft.lessons ? undefined : false,
           tgTag: draft.tgTag.trim().split(/[,\s]+/).filter(Boolean).map((s) => (s.startsWith('#') ? s : '#' + s).toLowerCase()).join(', ') || undefined,
           imageAi: enabled.has('image') ? { ...image } : undefined, when,
         });

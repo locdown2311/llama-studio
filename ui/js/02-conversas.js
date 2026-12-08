@@ -912,6 +912,8 @@ function speakText(text, msg) {
 function rateMsg(conv, msg, v) {
   msg.rating = msg.rating === v ? 0 : v; msg.rateTs = Date.now();
   saveConvs(); renderMessages(false);
+  // robô: 👎 vira uma lição no caderno dele
+  if (msg.rating === -1 && conv.botId && typeof botLesson === 'function') botLesson(conv, botOf(conv), 'down', msg).catch(() => {});
   if (msg.rating) toast(msg.rating > 0 ? L('Obrigado! Isso entra no desempenho do modelo.') : L('Anotado. Diga na conversa o que faltou, que ele corrige.'));
 }
 
@@ -2767,7 +2769,7 @@ const TOOL_VERBS = {
   update_todos: 'Plano', forget: 'Esqueceu', memory: 'Memória', recall_history: 'Lembrou', artifact: 'Artefato', coord_plan: 'Quadro',
   coord_run: 'Equipe', ask_user: 'Pergunta', computer_screenshot: 'Olhou a tela', computer_click: 'Clicou',
   computer_type: 'Digitou', computer_key: 'Tecla', computer_open: 'Abriu', computer_mouse: 'Mouse', computer_zoom: 'Aproximou',
-  email_list: 'Olhou os emails', email_read: 'Leu o email', email_draft: 'Rascunho', email_mark: 'Marcou', system_status: 'Olhou o PC', image_edit: 'Editou a imagem', image_generate: 'Gerou a imagem', image_ai_edit: 'Editou com IA', video_generate: 'Gerou o vídeo', bot_send: 'Passou para outro robô', bots_report: 'Viu os outros robôs',
+  email_list: 'Olhou os emails', email_read: 'Leu o email', email_draft: 'Rascunho', email_mark: 'Marcou', system_status: 'Olhou o PC', image_edit: 'Editou a imagem', image_generate: 'Gerou a imagem', image_ai_edit: 'Editou com IA', video_generate: 'Gerou o vídeo', bot_send: 'Passou para outro robô', bots_report: 'Viu os outros robôs', bot_wake: 'Marcou um retorno', bot_propose: 'Propôs uma tarefa',
 };
 function toolVerb(name) { const v = TOOL_VERBS[name]; return v ? L(v) : ''; }
 
