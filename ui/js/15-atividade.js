@@ -334,20 +334,21 @@ function fitWsDrawer() {
   document.body.style.setProperty('--ws-drawer-height', `${Math.max(0, top - 4)}px`);
 }
 
+/** Estado do botão do menu lateral (SideButton, Vue); o contêiner dele muda de lugar com o layout. */
+let sideButton = null;
 function placeSideButton() {
-  const sideButton = $('#side-btn');
-  const sideButtonParent = S.view === 'chat' && MQ_CHAT_HEADER.matches ? $('#chat-header') : $('#app');
-  if (sideButton.parentElement !== sideButtonParent) {
-    const restoreFocus = document.activeElement === sideButton;
-    sideButtonParent.prepend(sideButton);
-    if (restoreFocus) sideButton.focus({ preventScroll: true });
+  const host = $('#side-btn-host');
+  const parent = S.view === 'chat' && MQ_CHAT_HEADER.matches ? $('#chat-header') : $('#app');
+  if (host.parentElement !== parent) {
+    const restoreFocus = document.activeElement?.id === 'side-btn';
+    parent.prepend(host);
+    if (restoreFocus) $('#side-btn')?.focus({ preventScroll: true });
   }
-  return sideButton;
 }
 
 function applyLayout() {
   const narrow = MQ_WS.matches;
-  const sideButton = placeSideButton();
+  placeSideButton();
   if (!MQ_SIDE.matches) S.sideDrawer = false;
   const drawer = S.sideDrawer ? 'side' : narrow && S.wsDrawer ? 'ws' : '';
   if (drawer && !activeDrawer) drawerReturnFocus = document.activeElement;
@@ -356,7 +357,7 @@ function applyLayout() {
   workspacePanel.hidden = hid;
   workspacePanel.inert = hid || autoHid;
   chatHeader?.setWorkspaceOpen(!hid && !autoHid);
-  sideButton.setAttribute('aria-expanded', String(S.sideDrawer));
+  if (sideButton) sideButton.expanded = S.sideDrawer;
   // no computador a barra pode ficar recolhida (botão no topo dela; o de menu traz de volta)
   document.body.classList.toggle('side-collapsed', !MQ_SIDE.matches && store.get('sideCollapsed', false));
   document.body.classList.toggle('side-open', S.sideDrawer);
@@ -365,7 +366,7 @@ function applyLayout() {
   fitWsDrawer();
 
   $('#side').inert = (MQ_SIDE.matches && !S.sideDrawer) || drawer === 'ws';
-  sideButton.inert = !!drawer;
+  const sideBtn = $('#side-btn'); if (sideBtn) sideBtn.inert = !!drawer;
   for (const view of $$('.view')) view.inert = drawer === 'side';
   for (const child of $$('#chat > :not(.composer-wrap)')) child.inert = drawer === 'ws';
   navigation.compact = MQ_SIDE.matches;

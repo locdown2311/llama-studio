@@ -118,3 +118,6 @@
 @source './ProcessOutputDialog.vue';
 
 @source "./overlays";
+@source "./preview";
+@source "./WindowControls.vue";
+@source "./SideButton.vue";

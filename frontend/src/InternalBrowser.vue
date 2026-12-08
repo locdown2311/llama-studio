@@ -106,7 +106,16 @@ onBeforeUnmount(() => {
     <iframe class="browser-frame" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals"
       :title="labels.browser" referrerpolicy="no-referrer" :hidden="!state.hasPage || live"></iframe>
     <img class="browser-shot" :class="{ takeover: state.takeover }" :alt="labels.pageImage" draggable="false" tabindex="0"
-      :hidden="!state.hasPage || !live" @error="actions.shotError">
+      :hidden="!state.hasPage || !live" @error="actions.shotError"
+      @mousedown="actions.shotInput('pressed', $event)" @mouseup="actions.shotInput('released', $event)"
+      @mousemove="actions.shotInput('moved', $event)" @wheel="actions.shotInput('wheel', $event)" @keydown="actions.shotKey($event)">
+    <!-- cursor da IA no Ao vivo: vai até o elemento, mostra o que vai fazer e "clica" (anel) -->
+    <div v-if="state.cursor" class="ai-cursor" :class="{ on: state.cursor.on }" aria-hidden="true"
+      :style="{ left: state.cursor.left + 'px', top: state.cursor.top + 'px', transition: state.cursor.jump ? 'none' : null }">
+      <span class="ai-cursor-ico"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M4 2.5 19.5 12l-6.6 1.6 3.9 7-2.8 1.5-3.9-7-5 4.6z" fill="#0f9d7a" stroke="#fff" stroke-width="1.6" stroke-linejoin="round" /></svg></span>
+      <span class="ai-cursor-tag">{{ state.cursor.label }}</span>
+      <span v-for="ring in state.cursor.rings" :key="ring" class="ai-cursor-ring"></span>
+    </div>
     <div class="browser-empty" :class="{ err: state.failed }" :hidden="state.hasPage">
       <span class="browser-empty-ico" aria-hidden="true" v-html="icons.page"></span>
       <b>{{ labels.browser }}</b><span class="muted browser-empty-msg">{{ state.failed ? labels.failed : labels.empty }}</span>

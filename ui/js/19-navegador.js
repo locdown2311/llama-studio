@@ -44,7 +44,10 @@ let navUi = null;
  *  avançar, recarregar e o endereço; a página ocupa o resto da altura. */
 function navDock() {
   if (navEl) return navEl;
-  navEl = h('div.browser-dock');
+  // o painel do navegador já existe no espaço de trabalho (WorkspacePanel): o Vue monta direto nele
+  navEl = $('#ws-browser > .browser-dock');
+  let lastMove = 0;
+  const pos = (e) => { const r = e.currentTarget.getBoundingClientRect(); return navToPage(e.clientX - r.left, e.clientY - r.top, r.width, r.height, NAV.vw, NAV.vh); };
   navUi = window.StudioChat.mountInternalBrowser(navEl, {
     mode: NAV.mode,
     labels: liveLabels(() => ({
@@ -69,6 +72,24 @@ function navDock() {
       history: navHist, go: navGo, mode: navMode, takeover: navTakeover,
       close: () => navToggle(false),
       system: () => window.open(NAV.url, '_blank', 'noopener'),
+      // entrada do usuário no modo Ao vivo com o mouse assumido
+      shotInput: (kind, e) => {
+        if (!NAV.takeover) return;
+        if (kind === 'pressed') { e.preventDefault(); e.currentTarget.focus(); }
+        if (kind === 'moved') {
+          if (e.buttons !== 1) return;
+          const now = Date.now(); if (now - lastMove < 80) return; lastMove = now;
+        }
+        if (kind === 'wheel') { e.preventDefault(); navInput({ op: 'mouse', kind, ...pos(e), dx: e.deltaX, dy: e.deltaY }); return; }
+        navInput({ op: 'mouse', kind, ...pos(e) });
+      },
+      shotKey: (e) => {
+        if (!NAV.takeover) return;
+        if (e.key === 'Escape') { e.preventDefault(); navTakeover(false); return; }
+        const kind = navKeyKind(e); if (!kind) return;
+        e.preventDefault();
+        navInput(kind === 'text' ? { op: 'text', text: e.key } : { op: 'key', key: e.key });
+      },
       shotError: () => {
         if (!NAV.streaming) return;
         NAV.streaming = false;
@@ -79,32 +100,11 @@ function navDock() {
   });
   const shot = $('.browser-shot', navEl);
   Object.assign(navEl, { _frame: $('.browser-frame', navEl), _shot: shot });
-  // entrada do usuário no modo Ao vivo com o mouse assumido
-  const pos = (e) => { const r = shot.getBoundingClientRect(); return navToPage(e.clientX - r.left, e.clientY - r.top, r.width, r.height, NAV.vw, NAV.vh); };
-  let lastMove = 0;
-  shot.addEventListener('mousedown', (e) => { if (!NAV.takeover) return; e.preventDefault(); shot.focus(); navInput({ op: 'mouse', kind: 'pressed', ...pos(e) }); });
-  shot.addEventListener('mouseup', (e) => { if (!NAV.takeover) return; navInput({ op: 'mouse', kind: 'released', ...pos(e) }); });
-  shot.addEventListener('mousemove', (e) => {
-    if (!NAV.takeover || e.buttons !== 1) return;
-    const now = Date.now(); if (now - lastMove < 80) return; lastMove = now;
-    navInput({ op: 'mouse', kind: 'moved', ...pos(e) });
-  });
-  shot.addEventListener('wheel', (e) => { if (!NAV.takeover) return; e.preventDefault(); navInput({ op: 'mouse', kind: 'wheel', ...pos(e), dx: e.deltaX, dy: e.deltaY }); }, { passive: false });
-  shot.addEventListener('keydown', (e) => {
-    if (!NAV.takeover) return;
-    if (e.key === 'Escape') { e.preventDefault(); navTakeover(false); return; }
-    const kind = navKeyKind(e); if (!kind) return;
-    e.preventDefault();
-    navInput(kind === 'text' ? { op: 'text', text: e.key } : { op: 'key', key: e.key });
-  });
   return navEl;
 }
 
 function navPlace() {
-  const dock = navDock();
-  const host = $('#ws-browser');
-  if (host && dock.parentNode !== host) host.replaceChildren(dock);
-  return dock;
+  return navDock();
 }
 
 let navPrevTab = 'files';
@@ -132,7 +132,6 @@ async function navToggle(open) {
     navStreamSync();
     navUi?.unmount();
     navUi = null;
-    navEl?.remove();
     navEl = null;
     Object.assign(NAV, { url: '', typed: '', title: '', takeover: false, vw: 0, vh: 0, stream: '', streaming: false, shotAt: 0, streamFail: 0 });
     workspacePanel.browserLabel = ''; workspacePanel.browserTitle = '';
@@ -260,17 +259,6 @@ async function navGo(raw) {
 }
 
 /* ---- cursor da IA no Ao vivo: vai até o elemento, mostra o que vai fazer e "clica" */
-const CURSOR_SVG = '<svg viewBox="0 0 24 24" width="22" height="22"><path d="M4 2.5 19.5 12l-6.6 1.6 3.9 7-2.8 1.5-3.9-7-5 4.6z" fill="#0f9d7a" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg>';
-function navCursorEl() {
-  const view = navEl?.querySelector('.browser-view');
-  if (!view) return null;
-  let c = view.querySelector('.ai-cursor');
-  if (!c) {
-    c = h('div.ai-cursor', { 'aria-hidden': 'true' }, h('span.ai-cursor-ico', { html: CURSOR_SVG }), h('span.ai-cursor-tag'));
-    view.append(c);
-  }
-  return c;
-}
 /** Ponto da página (px CSS) -> ponto dentro da vista, considerando a captura encaixada (contain, no topo). */
 function navPagePoint(x, y) {
   const shot = navEl?._shot;
@@ -283,20 +271,25 @@ function navPagePoint(x, y) {
   return { left: dx + x * sx * k, top: y * sx * k };
 }
 let navCursorHide = 0;
+/** O cursor da IA (desenhado pelo InternalBrowser) vai até o ponto; na primeira vez entra de baixo à esquerda. */
 function navCursorTo(x, y, label, kind) {
-  const c = navCursorEl(); const p = navPagePoint(x, y);
-  if (!c || !p) return;
+  const p = navPagePoint(x, y);
+  if (!navUi || !p) return;
   clearTimeout(navCursorHide);
-  const first = !c.classList.contains('on');
-  if (first) { c.style.transition = 'none'; c.style.left = (p.left - 60) + 'px'; c.style.top = (p.top + 50) + 'px'; void c.offsetWidth; c.style.transition = ''; }
-  c.classList.add('on');
-  c.querySelector('.ai-cursor-tag').textContent = (kind === 'type' ? L('Digitando em') : L('Clicando em')) + (label ? ` “${label}”` : '');
-  c.style.left = p.left + 'px'; c.style.top = p.top + 'px';
-  navCursorHide = setTimeout(() => c.classList.remove('on'), 4500);
+  const text = (kind === 'type' ? L('Digitando em') : L('Clicando em')) + (label ? ` “${label}”` : '');
+  const was = navUi.state.cursor;
+  if (!was?.on) {
+    navUi.state.cursor = { on: true, jump: true, left: p.left - 60, top: p.top + 50, label: text, rings: [] };
+    requestAnimationFrame(() => requestAnimationFrame(() => { navUi && (navUi.state.cursor = { ...navUi.state.cursor, jump: false, left: p.left, top: p.top }); }));
+  } else navUi.state.cursor = { ...was, jump: false, left: p.left, top: p.top, label: text };
+  navCursorHide = setTimeout(() => { if (navUi?.state.cursor) navUi.state.cursor = { ...navUi.state.cursor, on: false }; }, 4500);
 }
+/** "Clica": um anel que some em 0,7 s. */
 function navCursorClick() {
-  const c = navCursorEl(); if (!c?.classList.contains('on')) return;
-  const ring = h('span.ai-cursor-ring'); c.append(ring); setTimeout(() => ring.remove(), 700);
+  const c = navUi?.state.cursor; if (!c?.on) return;
+  const id = uid();
+  navUi.state.cursor = { ...c, rings: [...c.rings, id] };
+  setTimeout(() => { const now = navUi?.state.cursor; if (now) navUi.state.cursor = { ...now, rings: now.rings.filter((r) => r !== id) }; }, 700);
 }
 /** Antes de browser_click/browser_type: só com o painel em Ao vivo e visível; atrasa o agente menos de 1 s. */
 async function navBeforeTool(name, args) {

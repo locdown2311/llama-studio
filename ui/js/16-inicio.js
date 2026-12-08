@@ -144,11 +144,13 @@ async function init() {
   initChatHistory();
   initWsResize();
   initWsTabs();
+  sideButton = window.StudioChat.mountSideButton($('#side-btn-host'), {
+    icon: svg('menu'), labels: liveLabels(() => ({ menu: L('Menu'), open: L('Abrir o menu') })),
+    actions: { toggle: () => (MQ_SIDE.matches ? toggleSide() : setSideCollapsed(false)) },
+  });
   applyLayout();
   for (const media of [MQ_WS, MQ_SIDE, MQ_CHAT_HEADER]) media.addEventListener('change', applyLayout);
   $('#scrim').addEventListener('click', closeDrawers);
-  $('#side-btn').innerHTML = svg('menu');
-  $('#side-btn').addEventListener('click', () => (MQ_SIDE.matches ? toggleSide() : setSideCollapsed(false)));
   initSideResize();
   document.addEventListener('keydown', (e) => {
     if (!activeDrawer || $('#app').inert) return;
@@ -251,21 +253,16 @@ if (document.readyState === 'loading') {
   if (!window.__studioFrameless || !window.ipc) return;
   const send = (c) => { try { window.ipc.postMessage('win:' + c); } catch {} };
   document.body.classList.add('frameless');
-  const G = {
-    min: '<svg viewBox="0 0 10 10"><path d="M0 5h10"/></svg>',
-    max: '<svg viewBox="0 0 10 10"><rect x=".5" y=".5" width="9" height="9"/></svg>',
-    restore: '<svg viewBox="0 0 10 10"><rect x=".5" y="2.5" width="7" height="7"/><path d="M2.5 2.5V.5h7v7h-2"/></svg>',
-    close: '<svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0 0 10"/></svg>',
-  };
-  const bMax = h('button.win-btn', { type: 'button', title: L('Maximizar'), 'aria-label': L('Maximizar'), html: G.max, onclick: () => send('max') });
-  document.body.append(h('div#win-ctrl', null,
-    h('button.win-btn', { type: 'button', title: L('Minimizar'), 'aria-label': L('Minimizar'), html: G.min, onclick: () => send('min') }),
-    bMax,
-    h('button.win-btn.close', { type: 'button', title: L('Fechar'), 'aria-label': L('Fechar'), html: G.close, onclick: () => send('close') })));
+  const host = document.createElement('div');
+  host.className = 'tw:contents';
+  document.body.append(host);
+  const win = window.StudioChat.mountWindowControls(host, {
+    labels: liveLabels(() => ({ min: L('Minimizar'), max: L('Maximizar'), restore: L('Restaurar'), close: L('Fechar') })),
+    actions: { send },
+  });
   window.studioWinMax = (m) => {
     document.body.classList.toggle('win-max', !!m);
-    bMax.innerHTML = m ? G.restore : G.max;
-    bMax.title = m ? L('Restaurar') : L('Maximizar');
+    win.max = !!m;
   };
   // arrastar pelos cabeçalhos (fora de botões e campos); duplo clique maximiza
   const DRAG = '.side-top, .chat-head, .ws-head, .page-head, #win-drag';
