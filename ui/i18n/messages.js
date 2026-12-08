@@ -4310,4 +4310,11 @@ const STUDIO_MESSAGES = {
   "Tab aceita a sugestão; Esc descarta": { "en": "Tab accepts the suggestion; Esc dismisses", "zh-CN": "Tab 接受建议；Esc 取消" },
   "aceita a sugestão": { "en": "accepts the suggestion", "zh-CN": "接受建议" },
   "Toque na sugestão para aceitar": { "en": "Tap the suggestion to accept", "zh-CN": "点按建议即可接受" },
+  "{0} está desligado na versão cloud. Ligue em Editar › Mais opções, ou use pelo studio do PC.": { "en": "{0} is turned off in the cloud version. Turn it on in Edit › More options, or use it from the PC studio.", "zh-CN": "{0} 在云端版本中已关闭。可在 编辑 › 更多选项 中开启，或在电脑上的 studio 中使用。" },
+  "{0} está desligado na versão cloud (só roda no studio do PC). Diga ao usuário.": { "en": "{0} is turned off in the cloud version (it only runs on the PC studio). Tell the user.", "zh-CN": "{0} 在云端版本中已关闭（只在电脑上的 studio 中运行）。请告诉用户。" },
+  "desligado na versão cloud": { "en": "off in the cloud version", "zh-CN": "云端版本中已关闭" },
+  "aprovação, limites, avisos, Telegram, encadear, modelo, versão cloud": { "en": "approval, limits, alerts, Telegram, chaining, model, cloud version", "zh-CN": "审批、限制、提醒、Telegram、串联、模型、云端版本" },
+  "Versão cloud": { "en": "Cloud version", "zh-CN": "云端版本" },
+  "Rodar este robô na versão cloud": { "en": "Run this bot in the cloud version", "zh-CN": "在云端版本中运行此机器人" },
+  "Desligado, ele continua funcionando no studio do PC, mas na versão cloud não acorda (horário, email, vigia, Telegram) nem roda pelo botão. Use para robôs que precisam do PC: arquivos locais, tela, programas instalados.": { "en": "When off, it keeps working on the PC studio, but in the cloud version it doesn't wake up (schedule, email, watch, Telegram) or run from the button. Use it for bots that need the PC: local files, the screen, installed programs.", "zh-CN": "关闭后，它在电脑上的 studio 中照常工作，但在云端版本中不会被唤醒（定时、邮件、监视、Telegram），也不能通过按钮运行。适用于需要电脑的机器人：本地文件、屏幕、已安装的程序。" },
 };

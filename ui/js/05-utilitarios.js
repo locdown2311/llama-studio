@@ -54,10 +54,11 @@ function drawUtilityOptions() {
       option('useRtk', L('Passar comandos pelo RTK'), L('Quando o RTK está instalado, git, cargo, pytest, docker, gh e outros rodam por ele, que devolve só o essencial (falhas, arquivos alterados).'), S.info, setServer),
       option('lazyLoad', L('Carregar ferramentas e habilidades sob demanda'), L('Em vez de mandar o esquema de todas as ferramentas dos conectores e o texto inteiro das habilidades em todo pedido, manda só um catálogo com nome e uma linha. O modelo carrega o que for usar. Reduz muito o contexto fixo.'), S.settings, setPreference),
     ] },
-    { id: 'apps-opts', title: L('Apps opcionais'), items: [
+    // a versão cloud não tem o editor de vídeo: o grupo some de lá
+    ...(S.info?.cloud ? [] : [{ id: 'apps-opts', title: L('Apps opcionais'), items: [
       option('videos', L('Vídeos (Remotion)'), L('Põe "Vídeos" na barra lateral: projetos do Remotion em que o modelo escreve o vídeo em React, com prévia ao vivo e render para MP4. Precisa do Node.js e do Git. O Remotion é grátis para pessoas e empresas pequenas; empresas maiores precisam de licença (remotion.dev/license).'),
         { videos: videosOn() }, (_, enabled) => setVideosOn(enabled), svg('film')),
-    ] },
+    ] }]),
   ];
 }
 

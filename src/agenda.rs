@@ -310,6 +310,15 @@ fn observe_digest(app: &App, s: &Value) -> Option<String> {
 }
 
 /// "Pausar todos" na página Robôs (settings.botsPausedUntil, em ms).
+/// Robô desligado só na versão cloud (Editar › Mais opções › Versão cloud): lá ele não acorda nem roda.
+fn cloud_off(app: &App, s: &Value) -> bool {
+    if !crate::app::cloud() {
+        return false;
+    }
+    let Some(id) = s["botId"].as_str() else { return false };
+    ui_get(app, "bots").and_then(|v| v.as_array().cloned()).unwrap_or_default().iter().any(|b| b["id"].as_str() == Some(id) && b["cloudOff"].as_bool() == Some(true))
+}
+
 fn bots_paused(app: &App, t: u64) -> bool {
     crate::uistate::get(app, "settings").and_then(|w| w["v"]["botsPausedUntil"].as_u64()).is_some_and(|u| u > t)
 }
@@ -323,6 +332,13 @@ pub fn fire(app: &App, s: &Value) -> Result<String, String> {
         return Err(L!("A tarefa não tem pedido.", "The task has no request.").into());
     }
     let t = now();
+    // robô desligado na versão cloud: pelo Telegram avisa; os gatilhos automáticos (horário, email, vigia) só não acordam
+    if cloud_off(app, s) {
+        if s["via"].as_str() == Some("telegram") {
+            return Err(L!("Este robô está desligado na versão cloud (só roda no studio do PC).", "This bot is turned off in the cloud version (it only runs on the PC studio).").into());
+        }
+        return Ok(s["convId"].as_str().unwrap_or("").to_string());
+    }
     // robôs pausados (página Robôs › Pausar todos): os gatilhos automáticos não acordam; pelo Telegram, sim
     if s["botId"].is_string() && s["via"].as_str() != Some("telegram") && bots_paused(app, t) {
         return Ok(s["convId"].as_str().unwrap_or("").to_string());
@@ -395,6 +411,9 @@ pub fn state(app: &App) -> Value {
 /// "Rodar agora" e os gatilhos que vêm da interface (tarefa do chat terminada): `extra` vai no fim do pedido.
 pub fn run_now(app: &App, id: &str, extra: &str) -> Result<Value, String> {
     let mut s = schedules(app).into_iter().find(|s| s["id"].as_str() == Some(id)).ok_or(L!("Tarefa não encontrada.", "Task not found."))?;
+    if cloud_off(app, &s) {
+        return Err(L!("Este robô está desligado na versão cloud (só roda no studio do PC).", "This bot is turned off in the cloud version (it only runs on the PC studio).").into());
+    }
     if !extra.trim().is_empty() {
         let p = s["prompt"].as_str().unwrap_or("").trim().to_string();
         s["prompt"] = json!(format!("{p}\n\n{}", extra.trim()));

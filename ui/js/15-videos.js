@@ -11,7 +11,8 @@ localizeData(() => {
   VIDEO_NOTE = L('Este projeto é um vídeo do Remotion (React). Para editar gravações que estão em public/ (cortes, tirar pausas, recorte vertical, react com facecam em cima, legendas, transições, zoom, música), use video_edit com uma lista de edição: o studio monta com um modelo pronto, sem você escrever React. Antes de escolher os tempos, veja o vídeo com video_look, a fala com video_find (gere a legenda com video_captions) e os momentos barulhentos (tiros, gritos, risadas) com video_peaks. Miniaturas: video_thumbnail. Para animações criadas do zero, use video_scenes: você escreve o roteiro e a equipe escreve as cenas em paralelo. Depois de mudar código à mão, confira com video_check. A prévia do Remotion Studio atualiza sozinha.');
 });
 
-function videosOn() { return S.settings.videos === true; }
+// a versão cloud não tem o editor de vídeo (Remotion, ffmpeg, Whisper e renders pesam demais no servidor)
+function videosOn() { return S.settings.videos === true && !S.info?.cloud; }
 function applyVideosNav() {
   if (navigation) navigation.videos = videosOn();
   if (!videosOn() && S.view === 'videos') setView('chat');
