@@ -726,17 +726,17 @@ async function runVideoLook(args, tctx, tmsg) {
   } catch { /* sem legenda */ }
   const imgs = sheets.filter(Boolean);
   if (visionOn(tctx?.conv)) return { content: text, isError: false, images: imgs };
-  // o modelo da conversa não enxerga: uma API da equipe (ou outra pronta) que enxergue descreve os quadros
-  const seer = [...apiForAll('explorer'), ...(S.info.apis || []).filter((a) => a.ready).map((a) => a.id)].map(apiById).find((a) => a?.vision && !apiCooled(a.id));
+  // o modelo da conversa não enxerga: a fila de modelos de visão descreve os quadros (se um falhar, o próximo)
+  const seer = visionApi();
   if (!seer) return { content: text + '\n\n' + L('O modelo desta conversa não recebe imagens, e nenhuma API marcada como "Aceita imagens" está disponível para descrever os quadros. Os tempos e a fala acima ainda servem para planejar os cortes.'), isError: false };
   tmsg.phase = L('{0} está descrevendo os quadros...', apiLabel(seer)); scheduleRender();
-  const m = { content: '', reasoning: '', tool_calls: [] };
+  let seen;
   try {
-    await streamApi([{ role: 'user', content: [{ type: 'text', text: L('Descreva o que aparece em cada quadro destas folhas, um por linha começando pelo tempo escrito no canto do quadro. Diga pessoas, textos na tela, ambiente, cortes de cena, telas pretas ou borradas. Seja objetivo.') }, ...imgs.map((url) => ({ type: 'image_url', image_url: { url } }))] }], [], m, tctx.signal, null, { _p: seer.id, _timeout: 120000 });
+    seen = await askVision(imgs.map((url) => ({ url })), L('Descreva o que aparece em cada quadro destas folhas, um por linha começando pelo tempo escrito no canto do quadro. Diga pessoas, textos na tela, ambiente, cortes de cena, telas pretas ou borradas. Seja objetivo.'), tctx.signal);
   } catch (e) { tmsg.phase = ''; return { content: text + '\n\n' + L('Não consegui a descrição dos quadros ({0}).', e.message), isError: false }; }
   tmsg.phase = '';
   tmsg._images = imgs;
-  return { content: text + '\n\n' + L('O que aparece (descrito por {0}):', `${apiLabel(seer)} · ${seer.model}`) + '\n' + splitThink(m.content).text.trim(), isError: false };
+  return { content: text + '\n\n' + L('O que aparece (descrito por {0}):', seen.by) + '\n' + seen.text, isError: false };
 }
 
 async function runVideoCaptions(args, tctx, tmsg) {

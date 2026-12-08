@@ -1916,6 +1916,24 @@ async function run() {
     await page.evaluate(() => { S.runs.delete(cur().id); renderMessages(); });
     console.log('Perguntas do modelo em Vue: marcar, redesenhar, outra resposta e Responder: ok.');
 
+    // ordem dos modelos de visão: a escolhida primeiro, depois a equipe de exploradores e as outras que enxergam
+    const visionOrder = await page.evaluate(() => {
+      const prev = { apis: S.info.apis, roles: S.settings.apiRoles };
+      S.info.apis = [
+        { id: 'a', ready: true, vision: true, model: 'm1' }, { id: 'b', ready: true, vision: true, model: 'm2' },
+        { id: 'c', ready: true, model: 'm3' }, { id: 'd', ready: true, vision: true, model: 'm4' },
+      ];
+      S.settings.apiRoles = { explorer: ['c', 'a'], vision: ['d', 'b'] };
+      const ordered = visionQueue().map((a) => a.id).join(',');
+      const except = visionQueue('d').map((a) => a.id).join(',');
+      S.settings.apiRoles = { explorer: ['c', 'a'] };
+      const none = visionQueue().map((a) => a.id).join(',');
+      S.info.apis = prev.apis; S.settings.apiRoles = prev.roles;
+      return { ordered, except, none };
+    });
+    assert.deepEqual(visionOrder, { ordered: 'd,b,a', except: 'b,a', none: 'a,b,d' });
+    console.log('Ordem de prioridade dos modelos de visão: ok.');
+
     // Painéis da resposta em Vue: comparação A/B, verificação, espera com progresso, prévia de página e artefato
     await page.evaluate(() => {
       const c = newConv();

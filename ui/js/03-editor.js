@@ -926,10 +926,10 @@ async function pasteImage(file) {
 }
 /* ---- imagens no modo API: uma API que enxerga descreve para a que não enxerga ---- */
 /** API que aceita imagens para descrever pela conversa: as da equipe primeiro, depois qualquer pronta. */
-/** Fila de quem enxerga: as APIs com "Aceita imagens" (a ordem da equipe de exploradores primeiro), sem as
- *  que estão esfriando depois de um erro. */
+/** Fila de quem enxerga: as APIs com "Aceita imagens" na ordem de Configurações › API externa › Modelos de
+ *  visão, depois a ordem da equipe de exploradores e o resto, sem as que estão esfriando depois de um erro. */
 function visionQueue(exceptId) {
-  const ids = [...new Set([...apiForAll('explorer'), ...(S.info.apis || []).filter((a) => a.ready).map((a) => a.id)])];
+  const ids = [...new Set([...apiForAll('vision'), ...apiForAll('explorer'), ...(S.info.apis || []).filter((a) => a.ready).map((a) => a.id)])];
   return ids.map(apiById).filter((a) => a?.ready && a.vision && a.id !== exceptId && !apiCooled(a.id));
 }
 function visionApi(exceptId) { return visionQueue(exceptId)[0] || null; }
