@@ -933,6 +933,24 @@ async function run() {
     await page.evaluate(() => { editor().innerHTML = ''; S.refs = []; updatePickers(); });
     console.log('Anexos em prévia: miniatura, cartão de PDF, remover visível e sincronia com o texto: ok.');
 
+    // Celular: com o cursor no texto, tocar numa ação da resposta não se perde (a caixa só encolhe depois do clique)
+    const viewportBefore = page.viewportSize();
+    await page.setViewportSize({ width: 390, height: 640 });
+    await page.evaluate(() => {
+      const c = newConv();
+      c.messages.push({ role: 'user', content: 'Oi', ts: Date.now() }, { role: 'assistant', content: 'Uma resposta curta.' });
+      renderChat();
+    });
+    await page.locator('#input').tap();
+    await page.keyboard.type('Rascunho com\nvárias\nlinhas');
+    const goodReply = page.locator('#messages > [data-kind="ai"]').last().getByRole('button', { name: 'Boa resposta', exact: true });
+    await goodReply.tap();
+    assert.equal(await goodReply.getAttribute('aria-pressed'), 'true', 'o toque chegou mesmo com a caixa encolhendo');
+    await page.waitForFunction(() => !document.querySelector('#input.hold-open'));
+    await page.evaluate(() => { editor().innerHTML = ''; });
+    await page.setViewportSize(viewportBefore);
+    console.log('Celular: tocar fora do texto não se perde quando a caixa encolhe: ok.');
+
     // Faixas acima da caixa (Vue): plano, fila, aviso de limite e faixa de ramo, sem desenhar DOM à mão
     await page.evaluate(() => {
       const c = cur();

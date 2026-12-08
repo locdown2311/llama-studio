@@ -5,6 +5,7 @@ import MentionMenu from './MentionMenu.vue';
 import { ref } from 'vue';
 import AttachmentTray from './AttachmentTray.vue';
 import { useAttachments } from './useAttachments.js';
+import { useHoldWhilePressing } from './useHoldWhilePressing.js';
 
 const props = defineProps({
   state: { type: Object, required: true },
@@ -16,6 +17,8 @@ const props = defineProps({
 });
 const editor = ref(null);
 const { items: attachmentItems } = useAttachments(editor, props.attachments);
+// toque fora do texto em andamento: a caixa só encolhe depois que o clique chegou ao destino
+const holdOpen = useHoldWhilePressing(editor);
 // um menu aberto por vez: state.menu = { id, blocks, ... } (montado pelo JS do studio)
 const menuFor = (state, id) => (state.menu?.id === id ? state.menu : null);
 // Um botão da barra ou dos anexos não tira o foco do texto: no celular a caixa encolhe ao perder o foco, e o
@@ -32,7 +35,9 @@ function keepEditorFocus(e) {
     tw:mobile:min-h-[38px] tw:mobile:max-h-[38px] tw:mobile:px-[12px] tw:mobile:py-[8px] tw:mobile:leading-[22px]
     tw:mobile:not-focus:overflow-y-hidden tw:mobile:focus:min-h-[76px] tw:mobile:focus:max-h-[max(76px,min(200px,30dvh))]
     tw:mobile:motion-safe:not-focus:transition-[min-height,max-height] tw:mobile:motion-safe:not-focus:duration-180
-    tw:mobile:motion-safe:not-focus:ease-(--motion-ease) tw:mobile:motion-reduce:transition-none"
+    tw:mobile:motion-safe:not-focus:ease-(--motion-ease) tw:mobile:motion-reduce:transition-none
+    tw:mobile:[&.hold-open]:min-h-[76px] tw:mobile:[&.hold-open]:max-h-[max(76px,min(200px,30dvh))]"
+    :class="{ 'hold-open': holdOpen }"
     contenteditable="true" tabindex="0" role="textbox" :aria-label="labels.editor" aria-multiline="true" spellcheck="true"
     :data-placeholder="labels.placeholder" v-on="editorEvents"></div>
   <div class="bar tw:relative tw:flex tw:min-w-0 tw:flex-wrap tw:items-center" @pointerdown="keepEditorFocus">
