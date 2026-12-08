@@ -21,6 +21,9 @@ struct Job {
     note: String,
     /// O que o agente está fazendo agora ("Pesquisando na web", "Escrevendo a resposta"), para quem pediu.
     progress: String,
+    /// O fim do texto que o modelo está escrevendo agora (mensagem n da conversa, a partir do caractere from),
+    /// para quem pediu ver a resposta sendo digitada sem esperar a conversa sincronizar.
+    live: Value,
     /// Última notícia do executor sobre esta tarefa.
     pat: u64,
     /// Quem pediu (id do aparelho): o aviso de erro aparece só nele.
@@ -74,7 +77,7 @@ fn now_ms() -> u64 {
 }
 
 fn pub_job(j: &Job) -> Value {
-    json!({ "id": j.id, "conv": j.conv, "title": j.title, "state": j.state, "created": j.created, "finished": j.finished, "note": j.note, "progress": j.progress, "pat": j.pat, "result": j.result, "origin": j.origin })
+    json!({ "id": j.id, "conv": j.conv, "title": j.title, "state": j.state, "created": j.created, "finished": j.finished, "note": j.note, "progress": j.progress, "live": if j.state == "running" { j.live.clone() } else { Value::Null }, "pat": j.pat, "result": j.result, "origin": j.origin })
 }
 
 /// Fecha um executor que sobrou de uma execução anterior do studio (atualização, reinício): ele segura a pasta
@@ -187,7 +190,7 @@ pub fn start(app: &App, conv: &str, title: &str, origin: &str) -> Result<Value, 
             return Err(L!("Essa conversa já está rodando em segundo plano.", "This chat is already running in the background.").into());
         }
         let id = format!("{:x}", now_ms());
-        s.jobs.push(Job { id: id.clone(), conv: conv.into(), title: title.chars().take(80).collect(), state: "queued", created: now_ms(), finished: 0, note: String::new(), progress: String::new(), pat: 0, result: String::new(), origin: origin.chars().take(40).collect(), given: 0 });
+        s.jobs.push(Job { id: id.clone(), conv: conv.into(), title: title.chars().take(80).collect(), state: "queued", created: now_ms(), finished: 0, note: String::new(), progress: String::new(), live: Value::Null, pat: 0, result: String::new(), origin: origin.chars().take(40).collect(), given: 0 });
         let keep = s.jobs.len().saturating_sub(30);
         s.jobs.drain(..keep);
         s.activity = Some(Instant::now());
@@ -213,9 +216,23 @@ pub fn progress(v: &Value) {
     if let Some(j) = s.jobs.iter_mut().find(|j| j.id == id && (j.state == "running" || j.state == "queued")) {
         j.progress = text;
         j.pat = now_ms();
+        if let Some(l) = v.get("live") {
+            j.live = live_of(l);
+        }
     }
     s.runner_seen = Some(Instant::now());
     s.activity = Some(Instant::now());
+}
+
+/// O texto ao vivo que o executor mandou, limpo e com tamanho limitado (só o fim da mensagem).
+fn live_of(l: &Value) -> Value {
+    let text = l["text"].as_str().unwrap_or("");
+    let Some(n) = l["n"].as_u64() else { return Value::Null };
+    // o executor já manda só o fim (até 8 mil caracteres); mais que isso, nem guarda
+    if text.is_empty() || text.len() > 64_000 {
+        return Value::Null;
+    }
+    json!({ "n": n, "from": l["from"].as_u64().unwrap_or(0), "text": text })
 }
 
 pub fn list() -> Value {
@@ -424,5 +441,18 @@ pub async fn watch(app: Arc<App>) {
         if lost.1 && st().lock().unwrap().jobs.iter().any(|j| j.state == "queued") {
             let _ = ensure_runner(&app);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests_live {
+    use super::*;
+
+    #[test]
+    fn texto_ao_vivo() {
+        assert_eq!(live_of(&json!({"n": 3, "from": 10, "text": "Olá"})), json!({"n": 3, "from": 10, "text": "Olá"}));
+        assert_eq!(live_of(&json!({"n": 3, "text": ""})), Value::Null);
+        assert_eq!(live_of(&Value::Null), Value::Null);
+        assert_eq!(live_of(&json!({"n": 1, "text": "x".repeat(70_000)})), Value::Null);
     }
 }
