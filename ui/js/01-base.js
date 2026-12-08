@@ -518,11 +518,34 @@ function md(text) {
   const hit = mdCache.get(text);
   if (hit) return hit;
   let html;
-  try { html = DOMPurify.sanitize(marked.parse(text), { ADD_ATTR: ['data-copy', 'data-expand', 'data-code', 'data-prevact', 'data-keep', 'data-lang'] }); }
-  catch { html = `<p>${esc(text)}</p>`; }
+  try { html = mdParse(text); } catch (e) {
+    // uma falha (de um bloco de código, de uma extensão) não pode virar a resposta inteira em texto cru: registra,
+    // tenta de novo sem o desenho próprio dos blocos de código e, em último caso, guarda parágrafos, negrito e
+    // itálico. O resultado da falha não entra no cache: na próxima vez tenta de novo.
+    console.error('md', e);
+    MD_FAIL.last = { at: Date.now(), error: String(e?.stack || e), size: text.length };
+    try { return mdParse(text, true); } catch { return mdPlain(text); }
+  }
   if (mdCache.size > 400) mdCache.clear();
   mdCache.set(text, html);
   return html;
+}
+const MD_FAIL = { last: null };
+const MD_ATTR = ['data-copy', 'data-expand', 'data-code', 'data-prevact', 'data-keep', 'data-lang'];
+function mdParse(text, plainCode = false) {
+  const out = plainCode
+    ? marked.parse(text, { renderer: Object.assign(new marked.Renderer(), { code: (tok) => `<pre><code>${esc(tok.text || '')}</code></pre>` }) })
+    : marked.parse(text);
+  if (typeof out !== 'string') throw new Error('marked.parse não devolveu texto');
+  return DOMPurify.sanitize(out, { ADD_ATTR: MD_ATTR });
+}
+/** Último recurso, sem o marked: parágrafos, quebras, negrito, itálico e código em linha. */
+function mdPlain(text) {
+  const inline = (s) => esc(s)
+    .replace(/`([^`\n]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/(^|[\s(])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+  return String(text).split(/\n{2,}/).filter((p) => p.trim()).map((p) => `<p>${inline(p).replace(/\n/g, '<br>')}</p>`).join('\n');
 }
 
 /**
