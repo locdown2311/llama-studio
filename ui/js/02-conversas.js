@@ -1837,7 +1837,8 @@ function runOnData(res) {
   return {
     api: true, text: `${r.api}${res.apiTokens ? " · " + fmtK(res.apiTokens) : ""}`,
     title: L("Rodou pela API {0} ({1}){2}", r.api, r.model, res.apiTokens ? L(", {0} tokens", res.apiTokens.toLocaleString(LOCALE)) : "")
-      + (r.moved ? " " + L("Assumiu a tarefa depois que {0} falhou ({1}).", r.moved, res.apiErr || "") : ""),
+      + (r.moved ? " " + (r.why === "limit" ? L("Assumiu a tarefa porque {0} estava esperando o limite de pedidos por minuto.", r.moved) : L("Assumiu a tarefa depois que {0} falhou ({1}).", r.moved, res.apiErr || "")) : ""),
+    moved: !!r.moved,
   };
 }
 
@@ -2163,7 +2164,7 @@ function aiItem(b, conv, isLast) {
       const t = toolItem(tc, res, live);
       const st = "s-" + (t.status || "ok");
       steps.push({
-        key: "t:" + (tc.id || b.start + ":" + ai + ":" + steps.length), cls: "k-tool " + st,
+        key: "t:" + (tc.id || b.start + ":" + ai + ":" + steps.length), cls: "k-tool " + st + (/^(explore|multi_explore|coord_run)$/.test(tc.function?.name || "") ? " k-sub" : ""),
         icon: svg(toolIcon(tc.function?.name || "", res?.source || ((tc.function?.name || "").includes("__") ? "mcp" : "builtin"))),
         meta: { kind: "tool", name: tc.function?.name || "", ms: res?.ms, status: st.slice(2), t: res?.t || 0 },
         tool: t,
@@ -2372,7 +2373,9 @@ const TOOL_ICON = {
   execute_code: "code",
   recall_history: "history",
   search_tools: "search",
-  explore: "compass",
+  explore: "robot",
+  multi_explore: "robots",
+  coord_run: "robots",
   update_todos: "list",
   ask_user: "chat",
   search_knowledge: "book",

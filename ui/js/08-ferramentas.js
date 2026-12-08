@@ -466,10 +466,21 @@ function cachedTokens(u) {
 /** Um pedido de um subagente. Se a API falhar (limite do plano, fora do ar), a próxima da equipe assume do
     ponto em que parou; o modelo local só entra quando nenhuma responde. think: o raciocínio deste passo. */
 async function teamStep(st, msgs, tools, m, tctx, tmsg, think = null) {
+  // a API está na fila do limite por minuto (ou o provedor mandou esperar) e outra da equipe está livre: vai para
+  // ela agora, em vez de esperar. Só quando a espera é grande: trocar perde o cache do provedor.
+  if (st.remote && (await apiBusySecs(st.remote)) >= API_BUSY_MOVE) {
+    const free = await explorerFree(st.tried, tctx.conv);
+    if (free) {
+      const from = apiLabel(apiById(st.remote) || {});
+      st.remote = free; st.tried.add(free);
+      tmsg.runOn = { ...teamRunOn(st), moved: from, why: 'limit' };
+      scheduleRender();
+    }
+  }
   while (st.remote) {
     const mode = think?.think === 'off' && SUB_NO_OFF.has(st.remote) ? 'eco' : think?.think;
     try {
-      await streamApi(msgs, tools, m, tctx.signal, null, { _p: st.remote, _timeout: 120000, ...(mode ? { _think: mode, ...(think.effort ? { _effort: think.effort } : {}) } : {}) });
+      await streamApi(msgs, tools, m, tctx.signal, null, { _p: st.remote, _timeout: 120000, _idle: 45000, ...(mode ? { _think: mode, ...(think.effort ? { _effort: think.effort } : {}) } : {}) });
       tmsg.via = m.via; tmsg.apiTokens = (tmsg.apiTokens || 0) + (m.usage?.total_tokens || 0); scheduleRender();
       m._think = mode || '';
       return;
@@ -507,6 +518,11 @@ async function teamRun(count, runOne, signal, limit = count, conv = null) {
     while (next < count && !signal.aborted) {
       if (apiId && apiCooled(apiId)) return;
       if (running >= limit) { await new Promise((r) => setTimeout(r, 150)); continue; }
+      // esta API está esperando o limite por minuto: deixa a próxima tarefa para uma livre da equipe (se houver)
+      if (apiId && team.length > 1 && (await apiBusySecs(apiId)) >= API_BUSY_MOVE && (await explorerFree(new Set([apiId]), conv))) {
+        await new Promise((r) => setTimeout(r, 1000));
+        continue;
+      }
       const i = next++;
       running++;
       try { await runOne(i, apiId); } finally { running--; }

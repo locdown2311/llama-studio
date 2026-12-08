@@ -4,5 +4,5 @@ defineProps({ chip: { type: Object, required: true }, icons: { type: Object, req
 </script>
 
 <template>
-  <span class="tag run-on" :class="{ api: chip.api }" :title="chip.title"><span class="tw:contents" v-html="icons[chip.api ? 'globe' : 'cpu']"></span>{{ chip.text }}</span>
+  <span class="tag run-on tw:whitespace-nowrap" :class="{ api: chip.api }" :title="chip.title" :aria-label="chip.title"><span class="tw:contents" v-html="icons[chip.api ? 'globe' : 'cpu']"></span>{{ chip.text }}<span v-if="chip.moved" class="tw:opacity-75" aria-hidden="true"> ↪</span></span>
 </template>

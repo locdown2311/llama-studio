@@ -307,6 +307,14 @@ svg { display: block; flex: none; width: 16px; height: 16px; }
 .ai-head { display: flex; align-items: center; gap: 9px; margin: 0 0 8px 2px; }
 .ai-avatar { width: 30px; height: 30px; border-radius: 50%; background: var(--accent-soft); border: 1px solid var(--accent-line); color: var(--accent); display: grid; place-items: center; font-weight: 700; font-size: 13px; }
 .ai-name { font-weight: 600; font-size: 14px; }
+/* subagentes: os robozinhos um pouco maiores que os outros ícones, para dar para ver; trabalhando, pulam um depois do outro */
+.clean .k-sub .tl-node { width: 20px; height: 20px; margin-top: 4px; }
+.clean .k-sub .tl-node svg { width: 18px; height: 18px; }
+.s-running svg .rb { animation: rb-hop 1.1s ease-in-out infinite; transform-box: fill-box; transform-origin: center bottom; }
+.s-running svg .rb:nth-of-type(2) { animation-delay: .18s; }
+.s-running svg .rb:nth-of-type(3) { animation-delay: .36s; }
+@keyframes rb-hop { 0%, 55%, 100% { transform: translateY(0); } 25% { transform: translateY(-1.6px); } }
+@media (prefers-reduced-motion: reduce) { .s-running svg .rb { animation: none; } }
 /* desempenho dos subagentes: o raciocínio de cada passo */
 .perf-think { background: var(--hover); color: var(--text-2); }
 .perf-think[data-think="on"] { background: var(--accent-soft); color: var(--accent); }
@@ -2826,6 +2834,8 @@ details.verify.v-clean .verify-acts { margin: 4px 0 0 22px; gap: 14px; font-size
   .clean .tool-head svg.chev, .clean .tool-chev { display: none; }
   .clean .tool-name, .clean .tool-sub { font-size: 12.5px; }
   .clean .tl-node { display: none; }
+  /* subagentes: os robozinhos continuam no celular */
+  .clean .k-sub .tl-node { display: grid; }
   .clean .turn-sum { font-size: 12px; padding: 3px 8px; }
   /* ações: só ícones, e só na última resposta; as da mensagem do usuário somem */
   .clean .msg-user .chips { display: none; }
