@@ -65,7 +65,9 @@ async function runPlan(conv) {
 }
 
 function thinkDefault() { return S.settings.thinkDefault || 'eco'; }
-function thinkOf(c) { return (c ? c.think || c.autoThink : S.draftThink) || thinkDefault(); }
+// o modo de pensar é o que você escolheu (na conversa ou o padrão); nada automático troca. O autoThink das
+// conversas antigas (gravado pelos recursos automáticos) é ignorado.
+function thinkOf(c) { return (c ? c.think : S.draftThink) || thinkDefault(); }
 /** Econômico: raciocínio no primeiro passo do pedido, depois de erro ou de mensagem nova; nos outros, direto.
    Só muda o fim do prompt (a abertura da resposta), então não estraga o cache. */
 function thinkNow(conv) {

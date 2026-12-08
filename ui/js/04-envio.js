@@ -104,11 +104,12 @@ async function submit(conv, item) {
 
 /* ============================================================ recursos automáticos */
 // Lê o pedido (sem o modelo: só padrões de texto, zero tokens) e liga para esta conversa o que
-// ele vai precisar: grupos de ferramentas, conectores, habilidades e o raciocínio. Só acrescenta,
+// ele vai precisar: grupos de ferramentas, conectores e habilidades. O modo de pensar não muda: só você
+// troca (antes "Conteúdo" passava para responder direto e "Engenharia reversa" para pensar). Só acrescenta,
 // nunca desliga o que você escolheu. O que foi ligado aparece na mensagem, com "desfazer".
 const ROUTES = [
   // strong: um sinal basta; weak: precisa de dois sinais diferentes (evita "serial killer", "patch na moda")
-  { id: 're', get label() { return L('Engenharia reversa'); }, think: 'on', groups: ['notebook', 'explore', 'read'], mcp: /dbg|debug|ida\b|ghidra|binja|binary.?ninja|radare|r2|cheat.?engine|^ce$|dnspy|ilspy|dotpeek|de4dot|\bjeb\b|^rea$|decompil|frida/i, skills: /dbg|debug|revers|engenharia/i,
+  { id: 're', get label() { return L('Engenharia reversa'); }, groups: ['notebook', 'explore', 'read'], mcp: /dbg|debug|ida\b|ghidra|binja|binary.?ninja|radare|r2|cheat.?engine|^ce$|dnspy|ilspy|dotpeek|de4dot|\bjeb\b|^rea$|decompil|frida/i, skills: /dbg|debug|revers|engenharia/i,
     strong: /x(32|64)dbg|\bdbg\b|\bdebugger\b|breakpoint|dnspy|ilspy|dotpeek|de4dot|descompil|decompil|\bassembl(y|ies) \.net|\.net assembl|\bil\b.{0,20}(patch|m[eé]todo)|\bbps?\b|\bdlls?\b|endere[cç]o\s+(0x)?[0-9a-f]{6,}|desassembl|disassembl|\bida\b|ghidra|radare|cheat.?engine|(?<!(erro|error|c[oó]digo|code)\s{0,3})\b0x[0-9a-f]{4,}\b|\.(exe|dll|sys)\b|anti.?debug|desempacot|unpack|\bupx\b|\bsub_[0-9a-f]{3,}|\bdump\b.{0,30}(m[oó]dulo|mem[oó]ria|processo)|\b[er](ax|bx|cx|dx|si|di)\b/i,
     weak: /debug|depura|engenharia reversa|reverse|assembly|registrador|\bpatch|offset|\bserial\b|licen[cç]a|execut[aá]vel|bin[aá]rio|mem[oó]ria|processo|\bstrings?\b|referen[cç]i|m[oó]dulo|\bdump\b|senha|compar[ae]|rotina|criptograf|\bimports?\b|\bexports?\b|endere[cç]o|ponteiro|\bhook|inje[cç]|\bjogo\b|registers?\b|license|executable|binary|memory|\bprocess|\bmodules?\b|password|routine|encrypt|address|pointer|inject|\bgame\b/gi },
   { id: 'code', get label() { return L('Programação'); }, groups: ['read', 'edit', 'write', 'shell', 'explore'],
@@ -124,7 +125,7 @@ const ROUTES = [
     need: /\b(arquivos?|pastas?|fotos?|planilhas?|pdfs?|zip|documentos?|imagens?|v[ií]deos?|prints?|files?|folders?|photos?|spreadsheets?|documents?|images?|screenshots?)\b/i,
     strong: /\.(pdf|zip|rar|7z|docx?|xlsx?|csv|txt|png|jpe?g|mp4|mp3)\b|\b(docx|xlsx|pptx)\b|\bdownloads\b|[aá]rea de trabalho|\bdesktop\b/i,
     weak: /renome|organiz|extra[ií]|compact|\bjunt[ae]|mescl|convert|planilha|\bpdfs?\b|\bfotos\b|\barquivos?\b|\bpastas?\b|espa[cç]o|duplicad|\bmov[ae]\b|\bapag[ae]|\bmaiores\b|renam|organi[sz]|extract|compress|\bmerge|spreadsheet|\bphotos\b|\bfiles?\b|\bfolders?\b|\bspace\b|duplicate|\bmove\b|\bdelete\b|\blargest\b|\bbiggest\b/gi },
-  { id: 'social', get label() { return L('Conteúdo'); }, think: 'off', skills: /instagram|social|post|legenda|conte[uú]do/i,
+  { id: 'social', get label() { return L('Conteúdo'); }, skills: /instagram|social|post|legenda|conte[uú]do/i,
     strong: /instagram|\breels?\b|\bstories\b|carrossel|carousel|tiktok|hashtags?|legenda|caption/i,
     weak: /\bposts?\b|engajamento|seguidores|\bfeed\b|engagement|followers/gi },
 ];
@@ -257,7 +258,6 @@ async function autoRoute(conv, msg) {
     for (const g of r.groups || []) add('groups', g);
     if (r.mcp) for (const n of pickConnectors(r, text, S.mcp)) add('mcp', n);
     if (r.skills) for (const sk of S.skills) if (r.skills.test(sk.name + ' ' + sk.id)) add('skills', sk.id);
-    if (r.think && !conv.think && !conv.autoThink) conv.autoThink = r.think;
   }
   // conectores e habilidades citados pelo nome ou pelo assunto
   const ex = routeExtras(text, S.skills, S.mcp, level);
