@@ -87,6 +87,7 @@ function keepEditorFocus(e) {
       </div>
       <button id="voice-mode-btn" class="mic-btn" type="button" :class="{ rec: state.voiceOn }" :aria-pressed="String(!!state.voiceOn)"
         :title="labels.voiceMode" :aria-label="labels.voiceMode" @click="actions.voiceMode" v-html="icons.volume"></button>
+      <!-- no celular a barra não cabe tudo: fica só a conversa por voz (o ditado continua no PC) -->
       <button id="mic" class="mic-btn" type="button" :disabled="state.mic.busy"
         :class="{ rec: state.mic.recording, busy: state.mic.busy }"
         :title="state.mic.title" :aria-label="state.mic.title" @click="actions.mic" v-html="icons.mic"></button>

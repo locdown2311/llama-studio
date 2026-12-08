@@ -650,7 +650,7 @@ async function run() {
     await page.waitForFunction(() => $('#input').offsetHeight === 38);
     const mobileToolbar = await page.evaluate(() => ({
       height: $('#composer').offsetHeight,
-      centers: ['#plus-btn', '#pick-model', '#more-btn', '#nim-meter', '#ctx-meter', '#mic', '#send'].map((id) => {
+      centers: ['#plus-btn', '#pick-model', '#more-btn', '#nim-meter', '#ctx-meter', '#voice-mode-btn', '#send'].map((id) => {
         const rect = $(id).getBoundingClientRect();
         return rect.top + rect.height / 2;
       }),
@@ -957,10 +957,20 @@ async function run() {
       speechSynthesis.cancel = () => { window.testCancel = (window.testCancel || 0) + 1; };
       newConv(); renderChat();
     });
+    const viewportVoice = page.viewportSize();
+    await page.setViewportSize({ width: 390, height: 760 });
+    assert.equal(await page.locator('#mic').isVisible(), false, 'no celular, só a conversa por voz fica na barra');
+    await page.screenshot({ path: '/tmp/voz-celular.png' });
+    await page.setViewportSize({ width: 1366, height: 800 });
     await page.locator('#voice-mode-btn').click();
     const voicePanel = page.getByRole('region', { name: 'Conversa por voz' });
     await voicePanel.waitFor();
     assert.equal(await page.locator('#voice-mode-btn').getAttribute('aria-pressed'), 'true');
+    // no PC o painel tem a largura da caixa de mensagem (não da coluna inteira)
+    const voiceWidths = await page.evaluate(() => [Math.round($('#voice-mode').getBoundingClientRect().width), Math.round($('#composer').getBoundingClientRect().width), innerWidth]);
+    assert(Math.abs(voiceWidths[0] - voiceWidths[1]) <= 2, 'largura do painel de voz: ' + voiceWidths.join(' / '));
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: '/tmp/voz-pc.png' });
     await voicePanel.getByRole('status').filter({ hasText: 'Ouvindo' }).waitFor();
     await page.waitForTimeout(600); // piso de ruído
     await page.evaluate(() => { window.testMic.gain.gain.value = 0.5; });
@@ -994,6 +1004,7 @@ async function run() {
     await voicePanel.getByRole('button', { name: 'Encerrar' }).click();
     await voicePanel.waitFor({ state: 'detached' });
     assert.equal(await page.locator('#voice-mode-btn').getAttribute('aria-pressed'), 'false');
+    await page.setViewportSize(viewportVoice);
     await page.evaluate(() => {
       window.testMic.ctx.close();
       const r = window.testVoiceRestore;
