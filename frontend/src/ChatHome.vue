@@ -66,14 +66,11 @@ function scroll(direction) {
       </div>
       <button type="button" class="home-arrow right" :aria-label="labels.more" @click="scroll(1)" v-html="icons.chev"></button>
     </div>
-    <Transition enter-active-class="tw:transition-opacity tw:duration-150 tw:motion-reduce:transition-none"
-      enter-from-class="tw:opacity-0">
-      <div v-if="selected?.examples" class="home-examples tw:flex tw:flex-col">
-        <button v-for="example in selected.examples" :key="example" type="button" class="home-example"
-          @pointerdown="holdEditor" @click="actions.use(example)">
-          <span class="tw:contents" aria-hidden="true" v-html="icons.chev"></span><span>{{ example }}</span>
-        </button>
-      </div>
-    </Transition>
+    <div v-if="selected?.examples" :key="selected.icon" class="home-examples tw:flex tw:flex-col">
+      <button v-for="example in selected.examples" :key="example" type="button" class="home-example"
+        @pointerdown="holdEditor" @click="actions.use(example)">
+        <span class="tw:contents" aria-hidden="true" v-html="icons.chev"></span><span>{{ example }}</span>
+      </button>
+    </div>
   </template>
 </template>

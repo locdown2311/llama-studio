@@ -382,6 +382,7 @@ async function run() {
     const example = home.getByRole('button', { name: 'Resuma este PDF em 10 tópicos:' });
     await example.waitFor();
     assert.equal(await documents.getAttribute('aria-pressed'), 'true');
+    assert.equal(await home.locator('.home-examples').evaluate((element) => getComputedStyle(element).animationName), 'studio-enter');
     await documents.focus();
     await page.evaluate(() => renderHomeExtras());
     assert.equal(await documents.getAttribute('aria-pressed'), 'true');
@@ -411,6 +412,12 @@ async function run() {
     await page.evaluate((simple) => { S.settings.simple = simple; applySimple(); }, originalSimple);
     await welcome.getByRole('heading', { name: 'O llama studio facilita o seu trabalho.' }).waitFor();
     await homeLength.waitFor();
+    const welcomeMark = welcome.locator('.empty-mark');
+    assert.equal(await welcomeMark.evaluate((element) => getComputedStyle(element).animationName), 'welcome-mark');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    assert.equal(await welcomeMark.evaluate((element) => getComputedStyle(element).animationName), 'none');
+    assert.equal(await page.locator('#send .send-icon').evaluate((element) => getComputedStyle(element).animationName), 'none');
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
     console.log('Tela inicial Vue: categorias, rascunho, foco no menu da pasta e alternância do modo simples: ok.');
 
     const localThinking = await page.evaluate(() => {
@@ -708,8 +715,21 @@ async function run() {
     let releaseChatReply;
     pendingReply = new Promise((resolve) => { releaseChatReply = resolve; });
     try {
+      await page.evaluate(() => {
+        window.sendControl = $('#send');
+        window.messageAnimated = false;
+        const messages = $('#messages');
+        const onStart = (event) => {
+          if (event.animationName !== 'studio-enter' || !event.target.matches('.message-entering .bubble')) return;
+          window.messageAnimated = true;
+          messages.removeEventListener('animationstart', onStart);
+        };
+        messages.addEventListener('animationstart', onStart);
+      });
       await page.locator('#send').tap();
       await page.getByRole('button', { name: 'Parar (Esc)', exact: true }).waitFor();
+      await page.waitForFunction(() => window.messageAnimated);
+      assert(await page.evaluate(() => window.sendControl === $('#send')));
       assert(await page.evaluate(() => cur().messages.some((m) => m.refs?.some((r) => r.name === 'rascunho.txt'))));
       await page.locator('[data-chat-bubble="user"] .pill-file').getByText('rascunho.txt').waitFor();
       await editor.fill('Esta mensagem fica na fila.');
