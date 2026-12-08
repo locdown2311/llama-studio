@@ -1366,6 +1366,21 @@ async function run() {
     await pane.locator('input[type=file]').setInputFiles({ name: 'celular.txt', mimeType: 'text/plain', buffer: Buffer.from('Arquivo no celular') });
     await page.waitForFunction(() => botConv(S.bots[0])?.messages.some((m) => m.refs?.some((r) => r.name === 'celular.txt')));
     await feedback.getByText('Pedido concluído. Veja o resultado abaixo.').waitFor();
+    // o aviso de concluído é de momento: um minuto depois some (antes ficava para sempre)
+    await page.evaluate(() => {
+      const ms = botConv(S.bots[0]).messages;
+      const old = Date.now() - 120000;
+      for (const m of ms) { if (m.ts) m.ts = old; if (m.t1) m.t1 = old; if (m.role === 'assistant') m.t1 = old; }
+      updateBotRequest();
+    });
+    await feedback.getByText('Pedido concluído. Veja o resultado abaixo.').waitFor({ state: 'detached' });
+    // e uma execução agendada depois do pedido também tira o aviso
+    await page.evaluate(() => {
+      const ms = botConv(S.bots[0]).messages;
+      ms.push({ role: 'user', content: 'Tarefa agendada', ts: Date.now() }, { role: 'assistant', content: 'Nada novo.', t1: Date.now() });
+      updateBotRequest();
+    });
+    assert.equal(await page.evaluate(() => botRequestState(S.bots[0]).kind), '');
     console.log('Robôs: arraste no navegador, entrega nativa ao cartão certo, seletor móvel e estados dos pedidos: ok.');
 
     const complete = [

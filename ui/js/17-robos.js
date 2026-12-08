@@ -844,6 +844,15 @@ const botDrafts = new Map();
 const botSendingFiles = new Set();
 const botRequestErrors = new Map();
 
+/** Quanto tempo o aviso de pedido concluído fica na tela. */
+const BOT_DONE_MS = 60000;
+let botFeedbackTimer = 0;
+/** Redesenha o aviso quando ele deve sumir. */
+function botFeedbackLater(ms) {
+  clearTimeout(botFeedbackTimer);
+  botFeedbackTimer = setTimeout(() => updateBotRequest(), Math.max(500, ms + 200));
+}
+
 function botRequestState(b) {
   const c = botConv(b);
   let kind = '', text = '';
@@ -853,16 +862,20 @@ function botRequestState(b) {
   else {
     const messages = c?.messages || [];
     const sent = messages.findLastIndex((m) => m.botManual);
-    if (sent !== -1) {
-      const next = messages.findIndex((m, i) => i > sent && m.role === 'user');
-      const last = messages.slice(sent + 1, next === -1 ? undefined : next).findLast((m) =>
+    // o aviso é sobre o último pedido feito aqui: depois de outra execução (a agendada), ele não vale mais
+    const next = sent === -1 ? -1 : messages.findIndex((m, i) => i > sent && m.role === 'user');
+    if (sent !== -1 && next === -1) {
+      const last = messages.slice(sent + 1).findLast((m) =>
         m.role === 'error' || (m.role === 'notice' && m.icon === 'alert') || (m.role === 'assistant' && !m.tool_calls?.length && String(m.content || '').trim()));
       const job = BG.jobs.get(c.id);
-      if (last?.role === 'assistant') { kind = 'done'; text = L('Pedido concluído. Veja o resultado abaixo.'); }
-      else if (last || (job?.state === 'error' && job.finished >= messages[sent].ts)) {
+      const age = Date.now() - (last?.t1 || last?.ts || messages[sent].ts || 0);
+      if (last?.role === 'assistant') {
+        // "concluído" é só um aviso de momento: some sozinho depois de um minuto
+        if (age < BOT_DONE_MS) { kind = 'done'; text = L('Pedido concluído. Veja o resultado abaixo.'); botFeedbackLater(BOT_DONE_MS - age); }
+      } else if (last || (job?.state === 'error' && job.finished >= messages[sent].ts)) {
         kind = 'error';
         text = last?.content || job?.note || L('O robô não conseguiu concluir o pedido.');
-      } else { kind = 'sent'; text = L('Pedido registrado na conversa.'); }
+      } else if (age < BOT_DONE_MS) { kind = 'sent'; text = L('Pedido registrado na conversa.'); botFeedbackLater(BOT_DONE_MS - age); }
     }
   }
   const icon = kind ? svg({ run: 'loader', error: 'alert', done: 'check', sent: 'check' }[kind], kind === 'run' ? 'spin' : '') : '';
