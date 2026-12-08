@@ -272,7 +272,7 @@ function initChatComposer() {
       editor: L('Mensagem'), placeholder: L('Pergunte algo ou peça uma tarefa'), insert: L('Inserir'),
       options: L('Opções da conversa'), dropTitle: L('Solte para referenciar'),
       dropHelp: L('O arquivo não é enviado. Entra na mensagem como uma etiqueta com o caminho completo.'),
-      voiceMode: L('Conversa por voz'),
+      voiceMode: L('Conversa por voz'), usage: L('Uso: pedidos por minuto e contexto'),
       completeTab: L('aceita a sugestão'), completeTap: L('Toque na sugestão para aceitar'),
       attachments: { tray: L('Anexos da mensagem'), remove: L('Remover anexo'), removeName: (name) => L('Remover {0}', name) },
     })),
@@ -312,8 +312,7 @@ function initChatComposer() {
       skills: () => togglePop('#pop-skills', skillsMenu),
       mcp: () => togglePop('#pop-mcp', mcpMenu),
       ws: () => togglePop('#pop-ws', wsMenu),
-      context: () => togglePop('#pop-ctx', ctxMenu),
-      requests: () => togglePop('#pop-limits', limitsMenu),
+      usage: () => togglePop('#pop-usage', usageMenu),
       approve: () => togglePop('#pop-approve', approveMenu),
       persona: () => togglePop('#pop-persona', personaMenu),
       auto: () => togglePop('#pop-auto', autoMenu),
@@ -374,7 +373,7 @@ function pasteIntoEditor(e) {
 const MENU_TRIGGER = {
   'pop-plus': 'plus-btn', 'pop-model': 'pick-model', 'pop-think': 'pick-model', 'pop-approve': 'approval-shortcut',
   'pop-persona': 'pick-persona', 'pop-auto': 'pick-auto', 'pop-skills': 'pick-skills', 'pop-mcp': 'pick-mcp',
-  'pop-ws': 'pick-ws', 'pop-limits': 'nim-meter', 'pop-ctx': 'ctx-meter', 'pop-ws-home': 'home-ws-btn',
+  'pop-ws': 'pick-ws', 'pop-usage': 'usage-btn', 'pop-ws-home': 'home-ws-btn',
 };
 let menuOpen = null; // { key, build, host }
 let MENU_ICONS = null;

@@ -4310,6 +4310,7 @@ const STUDIO_MESSAGES = {
   "Tab aceita a sugestão; Esc descarta": { "en": "Tab accepts the suggestion; Esc dismisses", "zh-CN": "Tab 接受建议；Esc 取消" },
   "aceita a sugestão": { "en": "accepts the suggestion", "zh-CN": "接受建议" },
   "Toque na sugestão para aceitar": { "en": "Tap the suggestion to accept", "zh-CN": "点按建议即可接受" },
+  "Uso: pedidos por minuto e contexto": { "en": "Usage: requests per minute and context", "zh-CN": "用量：每分钟请求数和上下文" },
   "{0} está desligado na versão cloud. Ligue em Editar › Mais opções, ou use pelo studio do PC.": { "en": "{0} is turned off in the cloud version. Turn it on in Edit › More options, or use it from the PC studio.", "zh-CN": "{0} 在云端版本中已关闭。可在 编辑 › 更多选项 中开启，或在电脑上的 studio 中使用。" },
   "{0} está desligado na versão cloud (só roda no studio do PC). Diga ao usuário.": { "en": "{0} is turned off in the cloud version (it only runs on the PC studio). Tell the user.", "zh-CN": "{0} 在云端版本中已关闭（只在电脑上的 studio 中运行）。请告诉用户。" },
   "desligado na versão cloud": { "en": "off in the cloud version", "zh-CN": "云端版本中已关闭" },

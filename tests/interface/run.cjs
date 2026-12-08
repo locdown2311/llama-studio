@@ -627,7 +627,7 @@ async function run() {
       const extra = requestExtras({ modelId: 'remoto', think: 'sand', _step: 1 });
       return [extra._think, extra.reasoning_budget_tokens];
     }), ['eco', undefined]);
-    await page.locator('#nim-meter').waitFor();
+    await page.locator('#usage-btn').waitFor();
     for (const width of [320, 390, 720, 1366]) {
       await page.setViewportSize({ width, height: 740 });
       await page.evaluate(() => { closeDrawers(); store.set('wsHidden', true); applyLayout(); });
@@ -637,13 +637,9 @@ async function run() {
           const e = $(selector), r = e.getBoundingClientRect();
           return r.width > 0 && r.right <= innerWidth && e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
         };
-        return { send: hit('#send'), requests: hit('#nim-meter'), context: hit('#ctx-meter'), editor: $('#input').scrollWidth <= $('#input').clientWidth };
+        return { send: hit('#send'), usage: hit('#usage-btn'), editor: $('#input').scrollWidth <= $('#input').clientWidth };
       });
       assert(Object.values(result).every(Boolean), `${width}px: ${JSON.stringify(result)}`);
-      const showLabels = await page.locator('#chat').evaluate((el) => el.clientWidth > 640);
-      for (const meter of ['#nim-meter', '#ctx-meter']) {
-        assert.equal(await page.locator(`${meter} .meter-label`).isVisible(), showLabels);
-      }
     }
     await page.setViewportSize({ width: 390, height: 740 });
     await page.evaluate(() => closeDrawers());
@@ -651,22 +647,22 @@ async function run() {
     await page.waitForFunction(() => $('#input').offsetHeight === 38);
     const mobileToolbar = await page.evaluate(() => ({
       height: $('#composer').offsetHeight,
-      centers: ['#plus-btn', '#pick-model', '#more-btn', '#nim-meter', '#ctx-meter', '#voice-mode-btn', '#send'].map((id) => {
+      centers: ['#plus-btn', '#pick-model', '#more-btn', '#usage-btn', '#voice-mode-btn', '#send'].map((id) => {
         const rect = $(id).getBoundingClientRect();
         return rect.top + rect.height / 2;
       }),
     }));
     assert(mobileToolbar.height <= 100, JSON.stringify(mobileToolbar));
     assert(Math.max(...mobileToolbar.centers) - Math.min(...mobileToolbar.centers) <= 1, JSON.stringify(mobileToolbar));
-    await page.locator('#nim-meter').tap();
-    await page.locator('#pop-limits.open').waitFor();
-    await page.locator('#nim-meter').tap();
-    await page.locator('#ctx-meter').tap();
-    await page.locator('#pop-ctx.open').waitFor();
-    console.log('Enviar, Pedidos, Contexto e texto longo de 320 a 1366 px: ok.');
+    // um ícone só: o painel tem os pedidos por minuto e o contexto
+    await page.locator('#usage-btn').tap();
+    await page.locator('#pop-usage.open').waitFor();
+    await page.locator('#pop-usage .lim-head').waitFor();
+    await page.locator('#pop-usage').getByText('Contexto da conversa').first().waitFor();
+    await page.locator('#usage-btn').tap();
+    console.log('Enviar, ícone de uso (pedidos e contexto) e texto longo de 320 a 1366 px: ok.');
 
-    const requestsMeter = page.locator('#nim-meter');
-    const contextMeter = page.locator('#ctx-meter');
+    const usageButton = page.locator('#usage-btn');
     const sendButton = page.locator('#send');
     await page.setViewportSize({ width: 320, height: 740 });
     const reactiveConversation = await page.evaluate(() => {
@@ -692,13 +688,31 @@ async function run() {
     await sendButton.and(page.getByRole('button', { name: /Parando/ })).waitFor();
     await page.evaluate(() => { S.curId = 'teste-medidores'; });
     await sendButton.and(page.getByRole('button', { name: 'Enviar (Enter)', exact: true })).waitFor();
-    await requestsMeter.waitFor({ state: 'hidden' });
+    // longe dos limites: só o ícone, sem números
     await page.evaluate(() => { S.nCtx = 32768; cur().ctx = { tokens: 8192, n: 0, cut: 0 }; });
-    await page.waitForFunction(() => $('#ctx-meter').innerText.trim() === '25%');
+    await page.waitForFunction(() => $('#usage-btn').classList.contains('calm') && !$('#usage-btn .usage-item'));
+    // passou do ponto de compactar: o contexto aparece ao lado do ícone, na cor do nível
     await page.evaluate(() => { S.settings.compactAt = 20; });
-    await page.waitForFunction(() => $('#ctx-meter').classList.contains('hi'));
+    await page.waitForFunction(() => $('#usage-btn').classList.contains('hi') && $('#usage-btn .usage-item')?.innerText.trim().endsWith('25%'));
     await page.evaluate(() => { cur().modelId = 'remoto-medidores'; });
-    await page.waitForFunction(() => $('#nim-meter').innerText.trim() === '3/20' && $('#ctx-meter').innerText.trim() === '50%');
+    // pedidos em 3/20 (longe): só o contexto aparece
+    await page.waitForFunction(() => [...document.querySelectorAll('#usage-btn .usage-item')].map((e) => e.innerText.trim().replace(/^.*·\s*/, '')).join('|') === '50%');
+    await page.evaluate(() => { $('#toasts').style.visibility = 'hidden'; });
+    {
+      const shotBox = async (file) => { const b = await page.locator('#composer').boundingBox(); await page.screenshot({ path: file, clip: { x: Math.max(0, b.x - 6), y: b.y - 6, width: Math.min(b.width + 12, page.viewportSize().width), height: b.height + 12 } }); };
+      await shotBox('/tmp/uso-perto-celular.png');
+      const vw = page.viewportSize();
+      await page.setViewportSize({ width: 1366, height: 900 });
+      await shotBox('/tmp/uso-perto-pc.png');
+      await usageButton.click();
+      await page.locator('#pop-usage.open').waitFor();
+      await page.waitForTimeout(250);
+      const pb = await page.locator('#pop-usage').boundingBox(), cb = await page.locator('#composer').boundingBox();
+      await page.screenshot({ path: '/tmp/uso-painel-pc.png', clip: { x: pb.x - 20, y: pb.y - 10, width: pb.width + 40, height: cb.y + cb.height - pb.y + 20 } });
+      await usageButton.click();
+      await page.setViewportSize(vw);
+    }
+    await page.evaluate(() => { $('#toasts').style.visibility = ''; });
     await page.evaluate(({ id, context, compactAt }) => {
       S.curId = id;
       S.runs.delete(id);
@@ -708,9 +722,8 @@ async function run() {
       S.nCtx = context;
       S.settings.compactAt = compactAt;
     }, reactiveConversation);
-    await page.waitForFunction(() => $('#nim-meter').innerText.trim() === '12/40');
-    assert.equal(await requestsMeter.locator('.meter-label').isVisible(), false);
-    assert.equal(await contextMeter.locator('.meter-label').isVisible(), false);
+    await page.waitForFunction(() => !$('#usage-btn .usage-item'));
+    assert.equal(await usageButton.isVisible(), true);
     await page.setViewportSize({ width: 390, height: 740 });
 
     await editor.fill('Confira meu rascunho com o anexo.');
@@ -829,8 +842,7 @@ async function run() {
     for (const [open, sel] of [
       [() => page.locator('#plus-btn').tap(), '#pop-plus'],
       [() => page.locator('#pick-model').tap(), '#pop-model'],
-      [() => page.locator('#nim-meter').tap(), '#pop-limits'],
-      [() => page.locator('#ctx-meter').tap(), '#pop-ctx'],
+      [() => page.locator('#usage-btn').tap(), '#pop-usage'],
       ...['Personalidade', 'Automático', 'Conectores', /Espaço de trabalho|teste/].map((name) => [async () => {
         await page.locator('#more-btn').tap();
         await page.locator('#bar-more').getByRole('button', { name }).first().tap();

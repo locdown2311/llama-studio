@@ -253,6 +253,8 @@ function contextMeter() {
   const pct = nCtx ? Math.min(100, used / nCtx * 100) : 0;
   const lvl = pct >= at ? 'hi' : pct >= at * 0.75 ? 'mid' : 'lo';
   return nCtx ? {
+    // perto do limite (70% ou o ponto de compactar, o que vier antes): o número aparece ao lado do ícone
+    near: pct >= Math.min(USAGE_NEAR, at),
     level: lvl, label: L('Contexto'), percent: pct,
     text: used ? (exact ? '' : '~') + Math.round(pct) + '%' : '0%',
     title: L('Contexto: {0} de {1} tokens ({2}%){3}. Clique para detalhes.', used.toLocaleString(LOCALE), nCtx.toLocaleString(LOCALE), pct.toFixed(0), exact ? '' : L(', estimado')),
