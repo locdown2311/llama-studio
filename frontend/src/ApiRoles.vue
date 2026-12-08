@@ -32,6 +32,12 @@ const id = 'api-role-' + useId();
         <option value="">{{ labels.local }}</option><option v-for="option in state.options" :key="option.id" :value="option.id">{{ option.label }}</option>
       </select>
     </div>
+    <div v-for="choice in state.choices || []" :key="choice.key" class="api-role" :data-setting="choice.searchKey">
+      <div class="api-role-main"><b :id="`${id}-${choice.key}`">{{ choice.title }}</b><small class="muted">{{ choice.description }}</small></div>
+      <select class="select" :aria-labelledby="`${id}-${choice.key}`" :value="choice.value" @change="choice.save($event.target.value)">
+        <option v-for="option in choice.options" :key="option.id" :value="option.id">{{ option.label }}</option>
+      </select>
+    </div>
     <label v-for="toggle in state.toggles" :key="toggle.key" class="tcard" :data-setting="toggle.searchKey">
       <span class="tc-main"><span class="tc-title">{{ toggle.title }}</span><span class="tc-desc">{{ toggle.description }}</span></span>
       <span class="switch"><input type="checkbox" :checked="toggle.value" @change="toggle.save($event.target.checked)"><span></span></span>

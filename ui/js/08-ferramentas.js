@@ -428,16 +428,59 @@ function teamRunOn(st) { return st.remote ? { api: apiLabel(apiById(st.remote) |
 /** Quem fez a parte, para o relatório: "Groq · modelo" ou "modelo local". */
 function teamBy(sm) { return sm.runOn?.local ? L('modelo local') : `${sm.runOn?.api || ''} · ${sm.via || sm.runOn?.model || ''}`; }
 
+/* ---- raciocínio dos subagentes ----
+   Antes cada API usava o padrão dela (em muitos modelos, pensar bastante em todo passo, até para ler um arquivo).
+   Econômico (padrão): pensa no primeiro passo (planejar a busca) e no relatório forçado, um pouco depois de um
+   erro, e vai direto no meio. Configurações › API externa › Raciocínio dos subagentes. */
+const SUB_THINK = ['eco', 'low', 'conv', 'high'];
+function subThinkMode() { return SUB_THINK.includes(S.settings.subThink) ? S.settings.subThink : 'eco'; }
+/** { think: 'on'|'eco'|'off'|null, effort } para um passo. first: primeiro passo; last: relatório forçado; err: o
+ *  passo anterior teve erro de ferramenta. */
+function subThinkFor({ first, last, err }, conv) {
+  let mode = subThinkMode();
+  if (mode === 'high') return { think: 'on', effort: 'high' };
+  if (mode === 'low') return { think: 'eco' };
+  if (mode === 'conv') {
+    const t = thinkOf(conv);
+    if (t === 'on') return { think: 'on', effort: THINK_EFFORT[thinkLen()] || 'medium' };
+    if (t === 'off') return { think: 'off' };
+    if (t === 'auto') return { think: null };
+  }
+  if (first || last) return { think: 'on', effort: 'medium' };
+  return { think: err ? 'eco' : 'off' };
+}
+/** APIs que recusaram desligar o raciocínio ("none"): nelas o "direto" vira esforço baixo. */
+const SUB_NO_OFF = new Set();
+/** Campos do pedido para o modelo local: liga/desliga o raciocínio e põe um teto. */
+function subLocalThink(t) {
+  if (!t?.think) return {};
+  if (t.think === 'off') return { chat_template_kwargs: { enable_thinking: false }, reasoning_budget_tokens: 0 };
+  const n = t.think === 'eco' ? THINK_LEN.short : t.effort === 'high' ? THINK_LEN.long : THINK_LEN.med;
+  return { chat_template_kwargs: { enable_thinking: true }, reasoning_budget_tokens: n, reasoning_budget_message: THINK_STOP_MSG };
+}
+/** Tokens do pedido que vieram do cache do provedor (cada um conta de um jeito). */
+function cachedTokens(u) {
+  return Number(u?.prompt_tokens_details?.cached_tokens ?? u?.prompt_cache_hit_tokens ?? u?.cache_read_input_tokens ?? u?.input_tokens_details?.cached_tokens ?? 0) || 0;
+}
+
 /** Um pedido de um subagente. Se a API falhar (limite do plano, fora do ar), a próxima da equipe assume do
-    ponto em que parou; o modelo local só entra quando nenhuma responde. */
-async function teamStep(st, msgs, tools, m, tctx, tmsg) {
+    ponto em que parou; o modelo local só entra quando nenhuma responde. think: o raciocínio deste passo. */
+async function teamStep(st, msgs, tools, m, tctx, tmsg, think = null) {
   while (st.remote) {
+    const mode = think?.think === 'off' && SUB_NO_OFF.has(st.remote) ? 'eco' : think?.think;
     try {
-      await streamApi(msgs, tools, m, tctx.signal, null, { _p: st.remote, _timeout: 120000 });
+      await streamApi(msgs, tools, m, tctx.signal, null, { _p: st.remote, _timeout: 120000, ...(mode ? { _think: mode, ...(think.effort ? { _effort: think.effort } : {}) } : {}) });
       tmsg.via = m.via; tmsg.apiTokens = (tmsg.apiTokens || 0) + (m.usage?.total_tokens || 0); scheduleRender();
+      m._think = mode || '';
       return;
     } catch (e) {
       if (tctx.signal.aborted) throw e;
+      // o provedor não aceita desligar o raciocínio: tenta de novo na mesma API com esforço baixo
+      if (mode === 'off' && !e.local && /reasoning|effort|thinking|\bnone\b/i.test(String(e.message || e)) && !SUB_NO_OFF.has(st.remote)) {
+        SUB_NO_OFF.add(st.remote);
+        m.content = ''; m.reasoning = ''; m.tool_calls = [];
+        continue;
+      }
       if (e.local) throw e; // o studio é que caiu: trocar de API não adianta (nem pôr esta de castigo)
       apiCool(st.remote);
       const from = apiLabel(apiById(st.remote) || {});
@@ -451,7 +494,8 @@ async function teamStep(st, msgs, tools, m, tctx, tmsg) {
   }
   // fora do slot da conversa (ela fica esperando e não pode perder o cache)
   if (!st.slotTried) { st.slotTried = true; const s = await sideSlot(tctx.conv); st.extra = s != null ? { id_slot: s } : undefined; }
-  await streamRaw(msgs, tools, m, tctx.signal, null, st.extra);
+  await streamRaw(msgs, tools, m, tctx.signal, null, { ...(st.extra || {}), ...subLocalThink(think) });
+  m._think = think?.think || '';
 }
 
 /** Roda `count` tarefas com a equipe: cada API é um trabalhador (com tantas vagas quantas ela aguenta) que
@@ -547,6 +591,35 @@ async function runExplorer(args, tctx, tmsg, apiId, root = tmsg, who = '') {
   return r;
 }
 
+/** Partes do contexto da conversa que o subagente não usa (diagramas, tela, navegador, perguntas ao usuário, lista
+ *  de tarefas, conectores, delegação). */
+const SUB_CTX_SKIP = /^(Diagramas:|Diagrams:|Computador:|Computer:|Navegador:|Browser:|Outras conversas do projeto:|Other chats in the project:|Perguntar ao usuário:|Asking the user:|Tarefas com vários passos:|Tasks with several steps:|Caderno de investigação:|Investigation notebook:|Para investigações longas|For long investigations|Conectores MCP|Available MCP connectors|MCP connectors are already|Quando o pedido indicar|When the request points|Artefatos:|Artifacts:|Base de conhecimento:|Knowledge base:)/;
+/** Resultados antigos de ferramentas: os dois últimos ficam inteiros; os de antes, quando já são três ou mais
+ *  grandes, viram o começo e um aviso. Encurta em lote (não a cada passo) para o cache do provedor valer. */
+const SUB_SHORT = new WeakSet();
+const SUB_KEEP = 2, SUB_BIG = 1500, SUB_HEAD = 700;
+function compactSubMsgs(msgs) {
+  const tools = msgs.filter((x) => x.role === 'tool');
+  const old = tools.slice(0, -SUB_KEEP).filter((x) => !SUB_SHORT.has(x) && String(x.content).length > SUB_BIG);
+  if (old.length < 3) return 0;
+  for (const x of old) {
+    const s = String(x.content);
+    x.content = s.slice(0, SUB_HEAD) + '\n' + L('[… resultado antigo encurtado pelo studio: tinha {0} caracteres. Se precisar dele de novo, chame a ferramenta outra vez.]', s.length);
+    SUB_SHORT.add(x);
+  }
+  return old.length;
+}
+/** Desempenho de um passo do subagente (aparece no cartão): raciocínio, tempos e tokens. */
+function subPerf(m, t0, remote) {
+  const u = m.usage || {};
+  return {
+    think: m._think || '', api: !!remote, ttft: m.ttft || 0, ms: Date.now() - t0,
+    in: remote ? u.prompt_tokens || u.input_tokens || 0 : (m.promptN || 0) + (m.cacheN || 0),
+    cached: remote ? cachedTokens(u) : m.cacheN || 0,
+    out: remote ? u.completion_tokens || u.output_tokens || 0 : m.tokens || 0,
+  };
+}
+
 async function runExplorerInner(args, tctx, tmsg, apiId, root = tmsg, who = '') {
   const only = ['list_directory', 'read_file', 'search_files'];
   // subagente pesquisa pelo servidor (web_search/web_fetch), sem abrir janela; o navegador só entra se a pesquisa
@@ -593,8 +666,9 @@ async function runExplorerInner(args, tctx, tmsg, apiId, root = tmsg, who = '') 
     : L('Você é um subagente explorador do llama studio. Investigue a tarefa usando só as ferramentas de leitura disponíveis. ')
       + L('Seja eficiente: procure antes de ler, leia só o necessário. Não faça perguntas. Quando terminar, responda com um relatório objetivo em português: ')
       + L('o que encontrou, com caminhos de arquivo, trechos curtos relevantes e URLs. Se algo não existir, diga.\n\n') + L('Use só as ferramentas que você recebeu (aqui não existem update_todos, search_tools nem nada que escreva).\n\n'))
-    // o contexto da conversa, sem as partes que falam de ferramentas que o explorador não tem
-    + tctx.ctxText.split('\n\n').filter((p) => !p.startsWith('The user turned on the sk') && !p.startsWith('O usuário ativou as skills')
+    // o contexto da conversa, sem as partes que falam de ferramentas que o explorador não tem e sem as instruções
+    // que só valem para a conversa principal (cada passo do subagente manda tudo de novo: texto a menos é mais rápido)
+    + tctx.ctxText.split('\n\n').filter((p) => !p.startsWith('The user turned on the sk') && !p.startsWith('O usuário ativou as skills') && !SUB_CTX_SKIP.test(p)
       && !(writer ? /\b(update_todos|search_tools|execute_code|run_command|notebook|explore)\b/ : /\b(update_todos|search_tools|execute_code|run_command|edit_file|write_file|notebook|explore)\b/).test(p)).join('\n\n');
   // pediu para escrever mas não dá: avisa o subagente (e o relatório vai dizer)
   const noWrite = asked.length && !writer
@@ -630,7 +704,8 @@ async function runExplorerInner(args, tctx, tmsg, apiId, root = tmsg, who = '') 
   };
   const max = args.maxSteps > 0 ? args.maxSteps : typeof autonomous === 'function' && autonomous(tctx.conv) ? AUTO_STEPS : Math.max(3, Number(S.settings.explorerSteps) || 20);
   const seen = new Map(); // mesma chamada com os mesmos argumentos repetida: hora de fechar o relatório
-  let loop = false;
+  let loop = false, prevErr = false;
+  tmsg.perf = [];
   for (let step = 0; step <= max; step++) {
     if (tctx.signal.aborted) return { content: 'Cancelado.', isError: true };
     const last = step === max || loop;
@@ -639,7 +714,12 @@ async function runExplorerInner(args, tctx, tmsg, apiId, root = tmsg, who = '') 
     if (team && !last) { const inbox = coordInbox(team.conv, team.id); if (inbox) msgs.push({ role: 'user', content: inbox }); }
     const m = { content: '', reasoning: '', tool_calls: [] };
     tmsg.steps = step + 1; tmsg.stepAt = Date.now(); tmsg.doing = '';
-    await teamStep(st, msgs, last ? [] : tools, m, tctx, tmsg);
+    compactSubMsgs(msgs);
+    const think = subThinkFor({ first: step === 0, last, err: prevErr }, tctx.conv);
+    const t0 = Date.now();
+    await teamStep(st, msgs, last ? [] : tools, m, tctx, tmsg, think);
+    (tmsg.perf ||= []).push(subPerf(m, t0, st.remote));
+    if (tmsg.perf.length > 60) tmsg.perf.splice(0, tmsg.perf.length - 60);
     const calls = m.tool_calls.filter((t) => t && t.function?.name);
     // o que este subagente está fazendo (aparece no andamento do segundo plano e em Processos)
     tmsg.doing = calls.map((t) => { const a = parseArgs(t.function.arguments) || {}; return toolSummary(t.function.name, a) || t.function.name; }).join(', ').slice(0, 80);
@@ -677,7 +757,8 @@ async function runExplorerInner(args, tctx, tmsg, apiId, root = tmsg, who = '') 
       else { await Promise.all(pend); pend.length = 0; await run(); }
     }
     await Promise.all(pend);
-    calls.forEach((t, i) => msgs.push({ role: 'tool', tool_call_id: t.id, content: String(results[i].content).slice(0, 24000) }));
+    calls.forEach((t, i) => msgs.push({ role: 'tool', tool_call_id: t.id, content: String(results[i].content).slice(0, 16000) }));
+    prevErr = results.some((r) => r?.isError);
   }
   return { content: L('O subagente não concluiu.'), isError: true };
 }

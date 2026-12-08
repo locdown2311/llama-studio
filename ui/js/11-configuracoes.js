@@ -457,7 +457,7 @@ let apiSettingsQueue = Promise.resolve();
 let drawApiSettings;
 
 function apiSettings(put, saved) {
-  const state = window.StudioChat.settingsItem({ cards: [], roles: [], toggles: [], options: [], count: '', allOpen: false });
+  const state = window.StudioChat.settingsItem({ cards: [], roles: [], choices: [], toggles: [], options: [], count: '', allOpen: false });
   const saveOpen = () => store.set('apiOpen', [...API_OPEN]);
 
   function save(patch, after) {
@@ -565,6 +565,16 @@ function apiSettings(put, saved) {
       cards: apis.map((entry) => describeApiProvider(entry, save, draw, put, saveOpen)),
       options, roles: API_ROLES.map(([id, title, description]) => role(id, title, description, ready, options)),
       count: L('{0} APIs · clique numa para editar', apis.length),
+      choices: [{
+        key: 'subThink', searchKey: 'apis-subThink', title: L('Raciocínio dos subagentes'),
+        description: L('Quanto os subagentes pensam a cada passo. Econômico pensa para planejar a busca (e um pouco depois de um erro) e vai direto ao ler, procurar e relatar: bem mais rápido e barato.'),
+        value: subThinkMode(),
+        options: [
+          { id: 'eco', label: L('Econômico (recomendado)') }, { id: 'low', label: L('Baixo em todos os passos') },
+          { id: 'conv', label: L('Igual ao da conversa') }, { id: 'high', label: L('Alto em todos os passos') },
+        ],
+        save: (value) => { put({ subThink: value }); draw(); },
+      }],
       allOpen: apis.length > 0 && apis.every((a) => API_OPEN.has(a.id) || !a.ready),
       toggles: [
         apiFor('explorer') && toggle('exploreMore', L('Delegar mais aos exploradores'), L('Com os exploradores numa API, o modelo é orientado a mandar a investigação para eles (vários em paralelo) em vez de ler tudo sozinho.'), S.settings.exploreMore !== false),

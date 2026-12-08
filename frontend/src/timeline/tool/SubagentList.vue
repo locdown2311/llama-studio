@@ -1,6 +1,7 @@
 <script setup>
 import { reactive } from 'vue';
 import RunOnChip from './RunOnChip.vue';
+import StepPerf from './StepPerf.vue';
 
 // Subagentes de uma pesquisa em paralelo (ou da coordenação): uma linha por agente, que abre os passos dele.
 // Abrir é estado do componente (guardado no próprio agente), sem redesenhar a conversa.
@@ -27,6 +28,7 @@ function toggle(a) {
         <RunOnChip v-if="a.runOn" :chip="a.runOn" :icons="icons" />
       </div>
       <div v-if="a.steps.length && open.has(a.key)" class="substeps-nested">
+        <StepPerf v-if="a.perf" :perf="a.perf" class="tw:mb-[4px]" />
         <div v-for="(st, i) in a.steps" :key="i" class="substep" :class="'s-' + st.status">
           <span v-html="st.icon"></span><span class="ss-name">{{ st.name }}</span><span class="ss-sub">{{ st.summary }}</span>
         </div>
