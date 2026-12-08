@@ -799,6 +799,8 @@ async function run() {
     await page.locator('#pop-think').waitFor({ state: 'detached' });
     assert.equal(await page.evaluate(() => thinkOf(cur())), 'off');
     assert.equal(await page.evaluate(() => document.activeElement.id), 'pick-model');
+    // conversa antiga em que os recursos automáticos gravaram "responder direto": vale o padrão, não o automático
+    assert.equal(await page.evaluate(() => thinkOf({ autoThink: 'off' }) === thinkDefault() && thinkDefault() !== 'off'), true);
 
     // caixas de marcar alcançáveis pelo teclado; marcar não fecha o menu
     await page.evaluate(() => { S.skills = [{ id: 'revisor', name: 'Revisor', description: 'Confere o texto' }]; S.sel.skills = []; updatePickers(); });

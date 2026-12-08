@@ -8,7 +8,11 @@ const js = path.join(dir, '../../ui/js');
 const src = fs.readdirSync(js).filter((f) => f.endsWith('.js')).sort().map((f) => fs.readFileSync(path.join(js, f), 'utf8')).join('\n');
 const a = src.indexOf('const ROUTES = ['); const b = src.indexOf('async function autoRoute', a);
 // L(): textos de tela (idioma); aqui basta o português
-const { routeProfiles, routeExtras } = new Function('const localizeData = (update) => update();\nconst L = (s, ...a) => s.replace(/\\{(\\d+)\\}/g, (m, i) => a[i] ?? "");\n' + src.slice(a, b) + '; return { routeProfiles, routeExtras };')();
+const { routeProfiles, routeExtras, ROUTES } = new Function('const localizeData = (update) => update();\nconst L = (s, ...a) => s.replace(/\\{(\\d+)\\}/g, (m, i) => a[i] ?? "");\n' + src.slice(a, b) + '; return { routeProfiles, routeExtras, ROUTES };')();
+// o modo de pensar é do usuário: nenhum recurso automático troca
+const thinking = ROUTES.filter((r) => 'think' in r).map((r) => r.id);
+if (thinking.length) { console.error('Recursos automáticos que trocam o modo de pensar: ' + thinking.join(', ')); process.exit(1); }
+if (/autoThink\s*=/.test(src)) { console.error('Algo ainda grava autoThink na conversa.'); process.exit(1); }
 const diff = (got, exp) => [got.filter((x) => !exp.includes(x)), exp.filter((x) => !got.includes(x))];
 let total = 0, ok = 0, extra = 0, miss = 0;
 for (const f of ['treino', 'validacao1', 'validacao2', 'validacao4', 'extras', 'ingles', 'falsos', 'prompts-ruins']) {
