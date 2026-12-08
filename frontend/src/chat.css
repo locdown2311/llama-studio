@@ -116,3 +116,5 @@
 @source './ForkReviewDialog.vue';
 @source './PreviewDialog.vue';
 @source './ProcessOutputDialog.vue';
+
+@source "./overlays";

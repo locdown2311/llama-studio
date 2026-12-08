@@ -149,6 +149,24 @@ function ic(name, cls) { const t = document.createElement('template'); t.innerHT
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
+/** Camada de sobreposições em Vue (avisos dos robôs, galeria de imagens, menu flutuante, sombra de arrastar). */
+let overlayState = null;
+function overlays() {
+  if (overlayState) return overlayState;
+  const host = document.createElement('div');
+  host.id = 'overlays';
+  host.className = 'tw:contents';
+  document.body.append(host);
+  overlayState = window.StudioChat.mountOverlays(host, {
+    icons: menuIcons(),
+    labels: liveLabels(() => ({
+      close: L('Fechar'),
+      gallery: { title: L('Imagens da resposta'), close: L('Fechar'), openPage: L('Abrir a página'), showFolder: L('Mostrar na pasta'), image: (i, n) => L('Imagem {0} de {1}', i, n) },
+    })),
+  });
+  return overlayState;
+}
+
 function uid() { return Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4); }
 function basename(p) { return String(p || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p; }
 function extOf(p) { const b = basename(p); const i = b.lastIndexOf('.'); return i > 0 ? b.slice(i + 1).toLowerCase() : ''; }

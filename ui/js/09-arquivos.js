@@ -279,17 +279,16 @@ function startTreeDrag(e, it) {
     if (!ghost) {
       if (Math.hypot(ev.clientX - sx, ev.clientY - sy) < 6) return;
       const ft = ftype(it.name, it.dir);
-      ghost = h('div.drag-ghost', null, h('span', { html: svg(ft.icon), style: { color: ft.color, display: 'grid' } }), it.name);
-      document.body.append(ghost);
+      ghost = { name: it.name, icon: ft.icon, color: ft.color };
       document.body.classList.add('tree-dragging');
     }
-    ghost.style.transform = `translate(${ev.clientX + 14}px, ${ev.clientY + 10}px)`;
+    overlays().ghost = { ...ghost, x: ev.clientX, y: ev.clientY };
     $('#composer').classList.toggle('dragging', !!overChat(ev.clientX, ev.clientY));
   };
   const up = (ev) => {
     window.removeEventListener('pointermove', move);
     if (!ghost) return;
-    ghost.remove();
+    overlays().ghost = null;
     document.body.classList.remove('tree-dragging');
     $('#composer').classList.remove('dragging');
     treeDragJustEnded = true; setTimeout(() => { treeDragJustEnded = false; }, 50);

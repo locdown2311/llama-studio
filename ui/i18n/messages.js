@@ -4241,4 +4241,6 @@ const STUDIO_MESSAGES = {
   "Localizando...": { "en": "Locating...", "zh-CN": "正在查找..." },
   "Não encontrado": { "en": "Not found", "zh-CN": "未找到" },
   "Escolha o arquivo": { "en": "Choose the file", "zh-CN": "选择文件" },
+  "Imagens da resposta": { "en": "Images in the reply", "zh-CN": "回复中的图片" },
+  "Imagem {0} de {1}": { "en": "Image {0} of {1}", "zh-CN": "第 {0} 张，共 {1} 张" },
 };

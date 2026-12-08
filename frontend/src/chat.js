@@ -9,6 +9,7 @@ import ChatHome from './ChatHome.vue';
 import ComposerNotices from './ComposerNotices.vue';
 import MessageList from './messages/MessageList.vue';
 import ToEndButton from './messages/ToEndButton.vue';
+import Overlays from './overlays/Overlays.vue';
 import InternalBrowser from './InternalBrowser.vue';
 import StudioDialog from './StudioDialog.vue';
 import ToastList from './ToastList.vue';
@@ -256,6 +257,13 @@ export const afterChatUpdate = nextTick;
  *  então o código que mede a rolagem logo depois encontra o DOM atualizado. */
 export function renderMessageList(element, props) {
   render(h(MessageList, props), element);
+}
+
+/** Camada de sobreposições (avisos dos robôs, galeria, menu flutuante, sombra de arrastar); devolve o estado. */
+export function mountOverlays(element, props) {
+  const state = shallowReactive({ notes: [], gallery: null, menu: null, ghost: null });
+  createApp(Overlays, { ...props, state }).mount(element);
+  return state;
 }
 
 /** Botão "Ir para o fim"; devolve o estado { show, live }. */
