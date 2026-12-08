@@ -4276,4 +4276,6 @@ const STUDIO_MESSAGES = {
   "Nenhuma API marcada com \"Aceita imagens\".": { "en": "No API marked \"Accepts images\".", "zh-CN": "没有标记为“接受图像”的 API。" },
   "Na ordem: se uma falhar ou estiver no limite, a próxima olha. As outras com \"Aceita imagens\" ficam de reserva no fim.": { "en": "In order: if one fails or hits its limit, the next one looks. The others with \"Accepts images\" are kept as a fallback at the end.", "zh-CN": "按顺序：如果一个失败或达到限制，由下一个查看。其他勾选了“接受图像”的作为末尾的备用。" },
   "digitando": { "en": "typing", "zh-CN": "正在输入" },
+  "Navegador interno: aberto nesta conversa (feche pela aba para desligar)": { "en": "Internal browser: open in this conversation (close it from its tab to turn it off)", "zh-CN": "内置浏览器：已在此对话中打开（在其标签页中关闭即可关闭）" },
+  "Navegador interno: o agente está usando agora": { "en": "Internal browser: the agent is using it now", "zh-CN": "内置浏览器：代理正在使用" },
 };

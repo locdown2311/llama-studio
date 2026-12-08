@@ -214,7 +214,12 @@ async function execTool(name, args, info, tctx, tmsg) {
     // Ao vivo: o cursor da IA vai até o elemento antes de clicar ou digitar
     const navRevision = name.startsWith('browser_') && typeof NAV !== 'undefined' ? NAV.revision : null;
     if (/^browser_(click|type)$/.test(name) && typeof navBeforeTool === 'function') await navBeforeTool(name, args || {}, tctx.conv?.id || '');
-    let r = await api('/api/tools/call', body, { signal: tctx.signal });
+    // o ícone do navegador anima enquanto o agente usa
+    const navConvId = name.startsWith('browser_') && typeof navBusy === 'function' ? tctx.conv?.id || '' : '';
+    if (navConvId) navBusy(navConvId, true);
+    let r;
+    try { r = await api('/api/tools/call', body, { signal: tctx.signal }); }
+    finally { if (navConvId) navBusy(navConvId, false); }
     // caminho fora da pasta de trabalho: pergunta se libera e repete (até 3 caminhos na mesma chamada)
     for (let i = 0; i < 3 && r?.isError; i++) {
       const m = OUTSIDE_RE.exec(r.content || '');

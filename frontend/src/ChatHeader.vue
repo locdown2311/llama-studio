@@ -43,9 +43,12 @@ defineProps({
       :menu="state.openMenu === 'pop-conv' ? state.menu : null" @toggle="openConversationMenu" @close="closeMenus" />
     <button id="chat-history-btn" class="square-btn" type="button" aria-haspopup="dialog" :hidden="!state.hasHistory"
       :title="labels.history" :aria-label="labels.history" @click="showHistory" v-html="icons.history"></button>
-    <button id="browser-btn" class="square-btn" type="button" :class="{ on: state.browserOpen }"
-      :title="labels.browser" :aria-label="labels.browser" :aria-pressed="state.browserOpen"
-      @click="toggleBrowser" v-html="icons.browser"></button>
+    <button id="browser-btn" class="square-btn" type="button"
+      :class="{ on: state.browserOpen || !!state.browserTab, 'browser-live': !!state.browserTab, 'browser-busy': state.browserTab === 'busy' }"
+      :data-browser="state.browserTab || 'off'"
+      :title="state.browserTab === 'busy' ? labels.browserBusy : state.browserTab ? labels.browserOpen : labels.browser"
+      :aria-label="labels.browser" :aria-pressed="state.browserOpen"
+      @click="toggleBrowser"><span class="browser-ico" v-html="icons.browser"></span><span v-if="state.browserTab" class="browser-dot" aria-hidden="true"></span></button>
     <HeaderMenu id="pop-export" trigger-id="export-btn" :label="labels.export" :icon="icons.export"
       :menu="state.openMenu === 'pop-export' ? state.menu : null" @toggle="openExportMenu" @close="closeMenus" />
     <button id="toggle-ws" class="square-btn" type="button" :class="{ on: state.workspaceOpen }"
