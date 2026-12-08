@@ -81,6 +81,12 @@ const REC_MAX_SECS: u64 = 120;
 pub struct Browser {
     profile: PathBuf,
     port: u16,
+    /// Aba desta conversa ("" = a primeira página do navegador, como no web_fetch).
+    key: String,
+    /// Id da aba (alvo do protocolo de depuração) desta conversa, quando ela já tem uma.
+    target: std::sync::Arc<std::sync::Mutex<Option<String>>>,
+    /// Último uso (contador crescente), para fechar a aba mais esquecida quando passa do limite.
+    used: AtomicU64,
     headless: bool,
     pub cast: Cast,
     rec: Mutex<Option<Rec>>,
@@ -166,7 +172,7 @@ impl Browser {
     /// browser_* controlam — o usuário vê no painel da conversa e pode assumir
     /// o mouse (takeover). O web_fetch continua com a instância dele.
     pub fn internal(root: &Path) -> Self {
-        Self::new(root.join("navegador-interno"), 9335)
+        Self::new(root.join("navegador-interno"), 9335, String::new())
     }
 
     /// Instância sem janela para o web_fetch: porta própria (9334) e perfil
@@ -174,11 +180,11 @@ impl Browser {
     /// disputar o perfil do navegador visível. Os cookies ficam no perfil:
     /// depois que um site libera uma vez, as próximas visitas passam direto.
     pub fn fetch_headless(root: &Path) -> Self {
-        Self::new(root.join("navegador-fetch"), 9334)
+        Self::new(root.join("navegador-fetch"), 9334, String::new())
     }
 
-    fn new(profile: PathBuf, port: u16) -> Self {
-        Self { profile, port, headless: true, cast: Cast::new(), rec: Mutex::new(None), session: Mutex::new(None), lifecycle: Mutex::new(()), generation: AtomicU64::new(0), op: Mutex::new(()), takeover: std::sync::Mutex::new(false) }
+    fn new(profile: PathBuf, port: u16, key: String) -> Self {
+        Self { profile, port, key, target: Default::default(), used: AtomicU64::new(use_tick()), headless: true, cast: Cast::new(), rec: Mutex::new(None), session: Mutex::new(None), lifecycle: Mutex::new(()), generation: AtomicU64::new(0), op: Mutex::new(()), takeover: std::sync::Mutex::new(false) }
     }
 
     fn current_generation(&self, generation: u64) -> bool {
@@ -187,6 +193,27 @@ impl Browser {
 
     fn takeover_on(&self) -> bool {
         self.takeover.lock().map(|g| *g).unwrap_or(false)
+    }
+
+    /// Endereço de controle da aba: a desta conversa (criada na primeira vez) ou, sem conversa, a primeira página.
+    async fn tab_ws_url(http: &reqwest::Client, port: u16, key: &str, target: &std::sync::Arc<std::sync::Mutex<Option<String>>>) -> Result<String, String> {
+        if key.is_empty() {
+            return Self::page_ws_url(http, port).await;
+        }
+        let base = format!("http://127.0.0.1:{port}");
+        let known = target.lock().ok().and_then(|g| g.clone());
+        if let Some(id) = known {
+            let list: Value = http.get(format!("{base}/json/list")).timeout(Duration::from_secs(3)).send().await.map_err(|e| e.to_string())?.bytes().await.map_err(|e| e.to_string()).and_then(|b| serde_json::from_slice(&b).map_err(|e| e.to_string()))?;
+            if let Some(p) = list.as_array().and_then(|a| a.iter().find(|t| t["id"].as_str() == Some(id.as_str()))) {
+                return Ok(p["webSocketDebuggerUrl"].as_str().unwrap_or("").to_string());
+            }
+        }
+        // primeira vez (ou o navegador reiniciou): uma aba nova só desta conversa
+        let t: Value = http.put(format!("{base}/json/new?about:blank")).send().await.map_err(|e| e.to_string())?.bytes().await.map_err(|e| e.to_string()).and_then(|b| serde_json::from_slice(&b).map_err(|e| e.to_string()))?;
+        if let Ok(mut g) = target.lock() {
+            *g = t["id"].as_str().map(str::to_string);
+        }
+        Ok(t["webSocketDebuggerUrl"].as_str().unwrap_or("").to_string())
     }
 
     async fn page_ws_url(http: &reqwest::Client, port: u16) -> Result<String, String> {
@@ -211,6 +238,9 @@ impl Browser {
         if !self.current_generation(generation) {
             return Err(L!("O navegador está fechando.", "The browser is closing.").into());
         }
+        // várias conversas (uma aba cada) dividem o mesmo processo: só uma abre o navegador
+        static LAUNCH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _launch = LAUNCH.lock().await;
         let alive = http.get(format!("http://127.0.0.1:{}/json/version", self.port)).timeout(Duration::from_secs(2)).send().await.is_ok();
         if !alive {
             if !start {
@@ -251,7 +281,7 @@ impl Browser {
                 return Err(L!("O navegador abriu, mas não respondeu ao controle remoto. Feche outras janelas do Edge abertas com o perfil do studio e tente de novo.", "The browser opened but did not answer remote control. Close other Edge windows open with the studio profile and try again.").into());
             }
         }
-        let url = Self::page_ws_url(http, self.port).await?;
+        let url = Self::tab_ws_url(http, self.port, &self.key, &self.target).await?;
         let (ws, _) = tokio_tungstenite::connect_async(url.as_str()).await.map_err(|e| LF!("Falha ao conectar ao navegador: {e}", "Failed to connect to the browser: {e}"))?;
         *s = Some(Session { ws, next: 1 });
         Ok(())
@@ -392,6 +422,10 @@ impl Browser {
         if self.generation.load(Ordering::SeqCst) % 2 != 0 {
             return false;
         }
+        // conversa que ainda não abriu nada no navegador: não tem aba (e o painel dela fica vazio)
+        if !self.key.is_empty() && self.target.lock().map(|g| g.is_none()).unwrap_or(true) {
+            return false;
+        }
         if self.session.lock().await.is_some() {
             return true;
         }
@@ -445,6 +479,20 @@ impl Browser {
         }
         self.cast.frame.send_replace(None);
         Ok(())
+    }
+
+    /// Fecha só a aba desta conversa (o navegador continua aberto para as outras).
+    async fn close_tab(&self, http: &reqwest::Client) {
+        if let Some(rec) = self.rec.lock().await.take() {
+            rec.stop.store(true, Ordering::SeqCst);
+        }
+        *self.session.lock().await = None;
+        if let Ok(mut takeover) = self.takeover.lock() { *takeover = false; }
+        self.cast.frame.send_replace(None);
+        let id = self.target.lock().ok().and_then(|mut g| g.take());
+        if let Some(id) = id {
+            let _ = http.get(format!("http://127.0.0.1:{}/json/close/{id}", self.port)).timeout(Duration::from_secs(3)).send().await;
+        }
     }
 
     /// Estado para o painel da conversa: URL, título, tamanho da janela e se
@@ -625,12 +673,12 @@ impl Browser {
         self.cast.viewers.fetch_add(1, Ordering::SeqCst);
         let viewer = Viewer(self.cast.viewers.clone());
         if !self.cast.running.swap(true, Ordering::SeqCst) {
-            let (port, http, cast) = (self.port, http.clone(), self.cast.clone());
+            let (port, http, cast, key, target) = (self.port, http.clone(), self.cast.clone(), self.key.clone(), self.target.clone());
             tokio::spawn(async move {
                 // a aba pode mudar (o agente abriu outra) ou o navegador reiniciar: religa enquanto alguém assiste
                 let mut fails = 0;
                 while cast.viewers.load(Ordering::SeqCst) > 0 && fails < 30 {
-                    match screencast(port, &http, &cast).await {
+                    match screencast(port, &key, &target, &http, &cast).await {
                         Ok(()) => fails = 0,
                         Err(_) => fails += 1,
                     }
@@ -845,10 +893,10 @@ pub fn save_capture(ws_dir: &Path, prefix: &str, bytes: &[u8]) -> Result<PathBuf
 
 /// Laço do screencast: conexão própria com a aba, quadros JPEG até ninguém mais assistir (ou a aba fechar).
 /// Se a aba mudar (o agente abriu outra), o laço termina e o próximo a assistir liga de novo.
-async fn screencast(port: u16, http: &reqwest::Client, cast: &Cast) -> Result<(), String> {
+async fn screencast(port: u16, key: &str, target: &std::sync::Arc<std::sync::Mutex<Option<String>>>, http: &reqwest::Client, cast: &Cast) -> Result<(), String> {
     use base64::Engine;
     use std::sync::atomic::Ordering;
-    let url = Browser::page_ws_url(http, port).await?;
+    let url = Browser::tab_ws_url(http, port, key, target).await?;
     let (mut ws, _) = tokio_tungstenite::connect_async(url.as_str()).await.map_err(|e| e.to_string())?;
     let start = json!({"id": 1, "method": "Page.startScreencast", "params": {"format": "jpeg", "quality": 70, "maxWidth": 1280, "maxHeight": 900, "everyNthFrame": 1}});
     ws.send(Message::Text(start.to_string().into())).await.map_err(|e| e.to_string())?;
@@ -1024,5 +1072,109 @@ mod tests {
         assert!(!rec.exists(), "a pasta vazia vai junto");
         assert!(avulsa.exists() && fora.exists(), "o resto fica");
         let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// Navegador interno com uma aba por conversa, todas no mesmo Chromium (mesmo perfil: um login vale em todas).
+/// Cada conversa só vê e controla a própria aba: trocar de conversa troca o que aparece no painel.
+pub struct Tabs {
+    profile: PathBuf,
+    port: u16,
+    /// Para fechar o processo inteiro quando a última aba fecha.
+    root: Browser,
+    map: std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<Browser>>>,
+}
+
+/// Abas abertas ao mesmo tempo; passando disso, a menos usada fecha.
+const MAX_TABS: usize = 6;
+
+fn use_tick() -> u64 {
+    static N: AtomicU64 = AtomicU64::new(0);
+    N.fetch_add(1, Ordering::SeqCst) + 1
+}
+
+pub fn tab_key(conv: &str) -> String {
+    let k: String = conv.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(64).collect();
+    if k.is_empty() { "geral".into() } else { k }
+}
+
+impl Tabs {
+    pub fn internal(root: &Path) -> Self {
+        let profile = root.join("navegador-interno");
+        Tabs { root: Browser::new(profile.clone(), 9335, String::new()), profile, port: 9335, map: Default::default() }
+    }
+
+    /// A aba da conversa, se ela já tem uma (o painel não cria aba só por olhar).
+    pub fn get(&self, conv: &str) -> Option<std::sync::Arc<Browser>> {
+        let t = self.map.lock().ok()?.get(&tab_key(conv)).cloned();
+        if let Some(t) = &t {
+            t.used.store(use_tick(), Ordering::SeqCst);
+        }
+        t
+    }
+
+    /// A aba da conversa, criando se for a primeira vez; fecha a mais esquecida se passou do limite.
+    pub async fn open(&self, http: &reqwest::Client, conv: &str) -> std::sync::Arc<Browser> {
+        let key = tab_key(conv);
+        let (tab, evict) = {
+            let mut map = self.map.lock().unwrap();
+            let tab = map.entry(key.clone()).or_insert_with(|| std::sync::Arc::new(Browser::new(self.profile.clone(), self.port, key.clone()))).clone();
+            tab.used.store(use_tick(), Ordering::SeqCst);
+            let mut evict = vec![];
+            while map.len() > MAX_TABS {
+                let Some(old) = map.iter().filter(|(k, _)| **k != key).min_by_key(|(_, t)| t.used.load(Ordering::SeqCst)).map(|(k, _)| k.clone()) else { break };
+                if let Some(t) = map.remove(&old) {
+                    evict.push(t);
+                }
+            }
+            (tab, evict)
+        };
+        for t in evict {
+            t.close_tab(http).await;
+        }
+        tab
+    }
+
+    /// Fecha a aba da conversa; sem nenhuma outra aberta, fecha o navegador.
+    pub async fn close(&self, http: &reqwest::Client, conv: &str) -> Result<(), String> {
+        let tab = self.map.lock().ok().and_then(|mut m| m.remove(&tab_key(conv)));
+        if let Some(t) = tab {
+            t.close_tab(http).await;
+        }
+        if self.map.lock().map(|m| m.is_empty()).unwrap_or(false) {
+            self.root.close(http).await?;
+        }
+        Ok(())
+    }
+
+    /// Estado vazio para a conversa sem aba.
+    pub fn empty_state() -> Value {
+        json!({"url": "", "title": "", "w": 0, "h": 0, "has_page": false, "takeover": false})
+    }
+}
+
+#[cfg(test)]
+mod tests_tabs {
+    use super::*;
+
+    #[test]
+    fn uma_aba_por_conversa() {
+        let dir = std::env::temp_dir().join("studio-abas-teste");
+        let tabs = Tabs::internal(&dir);
+        assert!(tabs.get("c1").is_none());
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let http = reqwest::Client::new();
+        let a = rt.block_on(tabs.open(&http, "c1"));
+        let b = rt.block_on(tabs.open(&http, "c2"));
+        assert!(!std::sync::Arc::ptr_eq(&a, &b));
+        assert!(std::sync::Arc::ptr_eq(&a, &tabs.get("c1").unwrap()));
+        assert_eq!(tab_key("a/b c"), "abc");
+        assert_eq!(tab_key(""), "geral");
+        // passando do limite, a menos usada sai (sem aba de verdade aberta, fechar não faz nada)
+        for i in 0..MAX_TABS {
+            rt.block_on(tabs.open(&http, &format!("x{i}")));
+        }
+        assert_eq!(tabs.map.lock().unwrap().len(), MAX_TABS);
+        assert!(tabs.get("c1").is_none());
     }
 }

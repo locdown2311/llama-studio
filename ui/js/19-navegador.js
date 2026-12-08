@@ -6,7 +6,12 @@
    teclado do usuário vão direto para a página e o agente fica bloqueado até
    devolver. */
 
-const NAV = { open: false, mode: store.get('navMode', 'live') === 'page' ? 'page' : 'live', takeover: false, url: '', vw: 0, vh: 0, shotAt: 0, stream: '', streaming: false, streamFail: 0, revision: 0 };
+/** Cada conversa tem a sua aba no navegador interno: o painel mostra só a da conversa aberta (NAV.conv). */
+const NAV_CONVS = new Set(); // conversas com o painel do navegador aberto
+function navConv() { return S.curId || ''; }
+const navQ = () => '?conv=' + encodeURIComponent(NAV.conv || navConv());
+
+const NAV = { conv: '', open: false, mode: store.get('navMode', 'live') === 'page' ? 'page' : 'live', takeover: false, url: '', vw: 0, vh: 0, shotAt: 0, stream: '', streaming: false, streamFail: 0, revision: 0 };
 
 /** Ao vivo de verdade: o <img> recebe a transmissão MJPEG do navegador do agente (um quadro a cada mudança
  *  da página). Só fica ligada com a aba visível; se falhar, volta para a captura a cada 2,5 s por 1 minuto. */
@@ -120,32 +125,55 @@ async function navToggle(open) {
   workspacePanel.browserOpen = NAV.open;
   chatHeader?.setBrowserOpen(NAV.open);
   if (NAV.open) {
+    NAV.conv = navConv();
+    NAV_CONVS.add(NAV.conv);
     navPlace();
     if (S.wsTab !== 'browser') navPrevTab = S.wsTab || 'files';
     navRevealWs();
     setWsTab('browser');
   } else {
     navClosing = true;
-    NAV.revision++;
-    clearInterval(navTimer);
-    clearTimeout(navCursorHide);
-    navStreamSync();
-    navUi?.unmount();
-    navUi = null;
-    navEl = null;
-    Object.assign(NAV, { url: '', typed: '', title: '', takeover: false, vw: 0, vh: 0, stream: '', streaming: false, shotAt: 0, streamFail: 0 });
-    workspacePanel.browserLabel = ''; workspacePanel.browserTitle = '';
-    if (S.wsTab === 'browser') setWsTab(navPrevTab === 'browser' ? 'files' : navPrevTab);
-    try { await api('/api/browser/close', {}); }
+    const conv = NAV.conv || navConv();
+    NAV_CONVS.delete(conv);
+    navHide();
+    // fecha só a aba desta conversa (o navegador continua para as outras)
+    try { await api('/api/browser/close', { conv }); }
     catch (error) { toast(L('Não foi possível fechar o navegador: {0}', error.message), 'err'); }
     finally { navClosing = false; }
   }
+}
+
+/** Tira o painel da tela sem fechar a aba (ela continua aberta para a conversa dela). */
+function navHide() {
+  NAV.revision++;
+  clearInterval(navTimer);
+  clearTimeout(navCursorHide);
+  if (NAV.streaming) { NAV.streaming = false; navEl?._shot?.removeAttribute('src'); }
+  navUi?.unmount();
+  navUi = null;
+  navEl = null;
+  Object.assign(NAV, { open: false, url: '', typed: '', title: '', takeover: false, vw: 0, vh: 0, stream: '', streaming: false, shotAt: 0, streamFail: 0 });
+  workspacePanel.browserOpen = false;
+  chatHeader?.setBrowserOpen(false);
+  workspacePanel.browserLabel = ''; workspacePanel.browserTitle = '';
+  if (S.wsTab === 'browser') setWsTab(navPrevTab === 'browser' ? 'files' : navPrevTab);
+}
+
+/** Trocou de conversa: o painel passa a mostrar a aba dela, ou some se ela não usa o navegador. */
+function navConvChanged() {
+  const conv = navConv();
+  if (NAV.conv === conv) return;
+  if (navEl || NAV.open) navHide();
+  NAV.conv = conv;
+  if (NAV_CONVS.has(conv)) navToggle(true);
 }
 
 /** A aba ficou visível: atualiza e liga a atualização do modo Ao vivo. */
 let navTimer = 0;
 function navOnShow() {
   if (navClosing) return;
+  if (NAV.conv !== navConv()) { NAV.conv = navConv(); NAV.url = ''; NAV.stream = ''; }
+  NAV_CONVS.add(NAV.conv);
   navPlace();
   if (!NAV.open) { NAV.open = true; workspacePanel.browserOpen = true; chatHeader?.setBrowserOpen(true); }
   navShow();
@@ -168,7 +196,7 @@ function navMode(mode) {
 function navTakeover(on) {
   const dock = navEl;
   if (on && NAV.mode !== 'live') navMode('live');
-  api('/api/browser/input', { op: 'takeover', on }).then((r) => {
+  api('/api/browser/input', { op: 'takeover', on, conv: NAV.conv }).then((r) => {
     if (dock !== navEl || !NAV.open) return;
     NAV.takeover = !!r.takeover;
     navShow();
@@ -181,7 +209,7 @@ function navTakeover(on) {
 async function navRefresh(forceShot) {
   const dock = navEl; if (!dock || !NAV.open) return;
   try {
-    const st = await api('/api/browser/state');
+    const st = await api('/api/browser/state' + navQ());
     if (dock !== navEl || !NAV.open) return;
     const changed = (st.url || '') !== NAV.url;
     NAV.url = st.url || ''; NAV.title = st.title || ''; NAV.vw = st.w || 0; NAV.vh = st.h || 0;
@@ -196,7 +224,7 @@ async function navRefreshShot() {
   navStreamSync();
   if (NAV.streaming) return;
   try {
-    const r = await api('/api/browser/shot');
+    const r = await api('/api/browser/shot' + navQ());
     if (dock !== navEl || !NAV.open || NAV.mode !== 'live') return;
     if (r.shot) { dock._shot.src = r.shot; NAV.shotAt = Date.now(); }
   } catch (e) { /* sem página aberta */ }
@@ -225,7 +253,7 @@ function navShow() {
 /** Voltar, avançar e recarregar: no navegador do agente; o modo Página acompanha pela URL. */
 async function navHist(op) {
   try {
-    await api('/api/browser/input', { op });
+    await api('/api/browser/input', { op, conv: NAV.conv });
     if (op === 'reload' && navEl) navEl._frame.dataset.url = '';
     setTimeout(() => navRefresh(true), 350);
   } catch (e) {
@@ -238,7 +266,7 @@ async function navHist(op) {
 let navInputAt = 0;
 async function navInput(body) {
   try {
-    await api('/api/browser/input', body);
+    await api('/api/browser/input', { ...body, conv: NAV.conv });
     const now = Date.now();
     if (now - navInputAt > 250) { navInputAt = now; setTimeout(() => navRefreshShot(), 150); }
   } catch (e) { toast(e.message, 'err'); }
@@ -253,7 +281,7 @@ async function navGo(raw) {
   NAV.typed = url;
   if (navIsOwnOrigin(url)) { toast(L('Essa é a origem do próprio studio — não dá para abrir o app dentro dele mesmo.'), 'err'); return; }
   try {
-    await api('/api/tools/call', { name: 'browser_navigate', arguments: JSON.stringify({ url }), ws: (typeof wsOf === 'function' && typeof cur === 'function') ? wsOf(cur()) : '' });
+    await api('/api/tools/call', { name: 'browser_navigate', arguments: JSON.stringify({ url }), run: NAV.conv || navConv(), ws: (typeof wsOf === 'function' && typeof cur === 'function') ? wsOf(cur()) : '' });
     navRefresh(true);
   } catch (e) { toast(e.message, 'err'); }
 }
@@ -292,11 +320,12 @@ function navCursorClick() {
   setTimeout(() => { const now = navUi?.state.cursor; if (now) navUi.state.cursor = { ...now, rings: now.rings.filter((r) => r !== id) }; }, 700);
 }
 /** Antes de browser_click/browser_type: só com o painel em Ao vivo e visível; atrasa o agente menos de 1 s. */
-async function navBeforeTool(name, args) {
+async function navBeforeTool(name, args, conv) {
+  if (conv && conv !== NAV.conv) return;
   if (!NAV.open || NAV.mode !== 'live' || S.wsTab !== 'browser' || !$('#ws').offsetWidth || NAV.takeover) return;
   const id = Number(args.id); if (!id) return;
   try {
-    const r = await api('/api/browser/input', { op: 'locate', id });
+    const r = await api('/api/browser/input', { op: 'locate', id, conv: NAV.conv });
     if (!r.ok || !r.at) return;
     await navRefreshShot(); // a página pode ter rolado até o elemento
     navCursorTo(r.at.x, r.at.y, r.at.label, name === 'browser_type' ? 'type' : 'click');
@@ -307,7 +336,9 @@ async function navBeforeTool(name, args) {
 }
 
 /** Chamado depois de uma ferramenta browser_* do agente: abre o painel na primeira navegação e acompanha. */
-function navAfterTool(name, revision = NAV.revision) {
+function navAfterTool(name, revision = NAV.revision, conv = '') {
+  // outra conversa mexeu na aba dela: o painel desta não muda; quando você abrir aquela, o navegador aparece lá
+  if (conv && conv !== navConv()) { if (name === 'browser_navigate') NAV_CONVS.add(conv); return; }
   if (navClosing || revision !== NAV.revision) return;
   // o modelo clicou, digitou ou rodou script: só o Ao vivo mostra o estado da página dele (a Página é outra sessão)
   if (NAV.mode === 'page' && /^browser_(click|type|press|eval)$/.test(name)) { NAV.mode = 'live'; navShow(); }

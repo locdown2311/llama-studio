@@ -225,7 +225,7 @@ function testBackend() {
         case '/api/fork/diff': return { files: [{ path: 'notas.txt', add: 1, del: 1 }], patch: '-antes\n+depois' };
         case '/api/fork/apply': this.forkApplied = request; return { base: 'base-nova' };
         case '/api/shell/output': return { out: this.shellOutput || 'Primeira linha' };
-        case '/api/browser/state': return this.browserState;
+        case '/api/browser/state': return this.browserByConv?.[query.get('conv')] ?? this.browserState;
         case '/api/browser/close': {
           this.browserCloses++;
           this.browserState = { url: '', has_page: false, takeover: false };
@@ -1509,6 +1509,31 @@ async function run() {
     await browserFrame.waitFor({ state: 'detached' });
     await page.waitForFunction(() => !navClosing);
     console.log('Navegador interno: endereço reativo, modos, menu a 320 px e encerramento da sessão com áudio: ok.');
+
+    // uma aba por conversa: trocar de conversa troca (ou esconde) o navegador do painel
+    await page.setViewportSize({ width: 1366, height: 900 });
+    const convA = await page.evaluate(() => { setView('chat'); const c = newConv(); c.messages.push({ role: 'user', content: 'abra o site', ts: Date.now() }); renderChat(); return c.id; });
+    backend.browserByConv = { [convA]: { url: 'http://studio.test/browser-fixture.html', title: 'Da conversa A', has_page: true, takeover: false, w: 1280, h: 900 } };
+    await page.evaluate(() => navToggle(true));
+    await page.waitForFunction(() => NAV.open && NAV.url.endsWith('/browser-fixture.html'));
+    const stateConv = await page.evaluate(() => NAV.conv);
+    assert.equal(stateConv, convA);
+    const convB = await page.evaluate(() => { const c = newConv(); c.messages.push({ role: 'user', content: 'outra coisa', ts: Date.now() }); renderChat(); return c.id; });
+    await page.waitForFunction((b) => NAV.conv === b && !NAV.open && !workspacePanel.browserOpen && NAV.url === '', convB);
+    assert.equal(await page.locator('#ws-browser iframe').count(), 0);
+    // a conversa B usa o navegador em segundo plano enquanto você olha a A: o painel da A não muda
+    await page.evaluate((a) => { selectConv(a); }, convA);
+    await page.waitForFunction(() => NAV.open && NAV.url.endsWith('/browser-fixture.html'));
+    await page.evaluate((b) => navAfterTool('browser_navigate', NAV.revision, b), convB);
+    assert.deepEqual(await page.evaluate((a) => [NAV.conv === a, NAV.open, NAV_CONVS.size >= 2], convA), [true, true, true]);
+    // fechar fecha só a aba desta conversa
+    const closedTab = page.waitForResponse((response) => response.url().endsWith('/api/browser/close'));
+    await page.evaluate(() => navToggle(false));
+    assert.equal(JSON.parse((await closedTab).request().postData()).conv, convA);
+    await page.waitForFunction(() => !navClosing && !NAV.open);
+    backend.browserByConv = null;
+    await page.evaluate((b) => NAV_CONVS.delete(b), convB);
+    console.log('Navegador interno com uma aba por conversa: ok.');
 
     await page.setViewportSize({ width: 390, height: 640 });
     await page.emulateMedia({ reducedMotion: 'reduce' });
