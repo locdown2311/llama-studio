@@ -870,6 +870,11 @@ async function run() {
     await tray.locator('img').waitFor();
     await tray.locator('li', { hasText: 'relatorio.pdf' }).waitFor();
     assert.match(await tray.locator('li', { hasText: 'relatorio.pdf' }).textContent(), /PDF · 240/);
+    // o studio muda o anexo fora do texto (não achou o arquivo): a prévia acompanha
+    await page.evaluate(() => { const r = S.refs.find((x) => x.name === 'relatorio.pdf'); r.status = 'missing'; updateRefPill(r); });
+    await tray.locator('li', { hasText: 'Não encontrado' }).waitFor();
+    await page.evaluate(() => { const r = S.refs.find((x) => x.name === 'relatorio.pdf'); r.status = 'ok'; updateRefPill(r); });
+    await tray.locator('li', { hasText: 'PDF · 240' }).waitFor();
     const removePdf = tray.getByRole('button', { name: 'Remover relatorio.pdf' });
     assert(await removePdf.isVisible(), 'remover fica visível sem passar o mouse');
     await removePdf.click();

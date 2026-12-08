@@ -265,7 +265,6 @@ function initComposerNotices() {
 function initChatComposer() {
   initComposerNotices();
   initBackgroundNotices();
-  setTimeout(watchAttachments);
   chatComposer = window.StudioChat.mountChatComposer($('#composer'), {
     controls: { send: composerSend, requests: requestMeter, context: contextMeter },
     labels: liveLabels(() => ({
@@ -292,11 +291,17 @@ function initChatComposer() {
       paste: pasteIntoEditor,
       drop: (e) => e.preventDefault(),
     },
+    // anexos em prévia (AttachmentTray, useAttachments): o Vue lê as etiquetas do texto; daqui vêm os dados e as ações
+    attachments: {
+      refs: () => S.refs,
+      image: (path) => loadImg(path),
+      type: (name, dir) => ftype(name, dir),
+      ext: extOf, basename, size: fmtSize,
+      labels: liveLabels(() => ({ locating: L('Localizando...'), missing: L('Não encontrado'), choose: L('Escolha o arquivo'), folder: L('Pasta'), file: L('Arquivo') })),
+      open: (id) => { const r = S.refs.find((x) => x.id === id); if (r) refAction(r); },
+      remove: (id) => removeRef(id),
+    },
     actions: {
-      attachments: {
-        open: (id) => { const r = S.refs.find((x) => x.id === id); if (r) refAction(r); },
-        remove: (id) => removeRef(id),
-      },
       insert: () => togglePop('#pop-plus', plusMenu),
       model: () => togglePop('#pop-model', modelMenu),
       skills: () => togglePop('#pop-skills', skillsMenu),
@@ -775,53 +780,7 @@ function removeRef(id) {
   if (!r) return;
   refPillEls(r).forEach((el) => el.remove());
   S.refs = S.refs.filter((x) => x !== r);
-  if (r._thumbUrl) URL.revokeObjectURL(r._thumbUrl);
   updatePickers();
-  drawAttachTray();
-}
-
-/** Prévia dos anexos acima do texto (AttachmentTray): um item por arquivo que ainda está na mensagem, na ordem do texto. */
-function drawAttachTray() {
-  if (!chatComposer) return;
-  const seen = new Set();
-  const list = [];
-  for (const el of $$('.pill[data-ref]', editor())) {
-    const r = S.refs.find((x) => x.id === el.dataset.ref);
-    if (!r || seen.has(r.id)) continue;
-    seen.add(r.id);
-    const name = r.name || basename(r.path || '') || L('Arquivo');
-    const ext = r.dir ? '' : extOf(name);
-    const t = ftype(name, r.dir);
-    let thumb = '';
-    if (!r.dir && IMG_RE.test(name)) {
-      if (r.file && /^image\//.test(r.file.type || '')) thumb = r._thumbUrl ||= URL.createObjectURL(r.file);
-      else if (r.path && r.status === 'ok') {
-        const data = S.imgData.get(r.path);
-        if (data === undefined) loadImg(r.path).then(drawAttachTray);
-        thumb = data || '';
-      }
-    }
-    const sub = r.status === 'loading' ? L('Localizando...')
-      : r.status === 'missing' ? L('Não encontrado')
-      : r.status === 'choose' ? L('Escolha o arquivo')
-      : r.dir ? L('Pasta') : [ext ? ext.toUpperCase() : '', r.size != null ? fmtSize(r.size) : ''].filter(Boolean).join(' · ') || L('Arquivo');
-    list.push({ id: r.id, name, ext, icon: t.icon, color: t.color, thumb, status: r.status, sub,
-      title: r.status === 'ok' ? r.path || name : sub, label: name + (r.status === 'ok' ? '' : ' · ' + sub) });
-  }
-  chatComposer.attachments = list;
-}
-
-/** Qualquer mudança no texto (apagar uma etiqueta, colar, enviar) redesenha a prévia, uma vez por quadro. */
-function watchAttachments() {
-  const ed = editor();
-  if (!ed || ed._attachObs) return;
-  let queued = false;
-  ed._attachObs = new MutationObserver(() => {
-    if (queued) return;
-    queued = true;
-    requestAnimationFrame(() => { queued = false; drawAttachTray(); });
-  });
-  ed._attachObs.observe(ed, { childList: true, subtree: true });
 }
 
 function updateRefPill(r) {
@@ -832,7 +791,7 @@ function updateRefPill(r) {
     importDialog(r.path);
     return;
   }
-  queueMicrotask(drawAttachTray);
+  if (chatComposer) chatComposer.attachRev++;
   for (const el of refPillEls(r)) {
     el.classList.remove('loading', 'missing', 'choose');
     if (r.status !== 'ok') el.classList.add(r.status);
