@@ -1976,6 +1976,74 @@ async function run() {
     assert(idle.ms < 2000, 'cortou pelo silêncio');
     console.log('Subagentes: robozinhos no cartão, desvio do limite por minuto e corte por silêncio: ok.');
 
+    // sugestão ao digitar pela API: cinza depois do cursor, encolhe enquanto você digita o mesmo, Tab aceita
+    await page.evaluate(() => {
+      window.__completeKeep = { streamApi, apis: S.info.apis, roles: S.settings.apiRoles };
+      S.info.apis = [{ id: 'fa', ready: true, model: 'rapido', name: 'API rápida' }];
+      S.settings.apiRoles = { complete: 'fa' };
+      window.__completeCalls = [];
+      streamApi = async (msgs, tools, m, signal, onDelta, extra) => {
+        const typed = msgs.at(-1).content.split('\n').slice(1).join('\n');
+        window.__completeCalls.push({ typed, think: extra._think, p: extra._p });
+        m.content = typed + (typed.endsWith('agora') ? ' mesmo, por favor' : ' leia um arquivo CSV e gere um gráfico');
+      };
+      const c = newConv(); renderChat();
+      setEditorText('');
+    });
+    const input = page.locator('#input');
+    const ghost = page.locator('#input [data-ghost]');
+    await input.click();
+    await page.keyboard.type('Quero criar um script que');
+    await ghost.waitFor();
+    assert.equal(await ghost.textContent(), ' leia um arquivo CSV e gere um gráfico');
+    assert.deepEqual(await page.evaluate(() => [window.__completeCalls.length, window.__completeCalls[0].think, window.__completeCalls[0].p]), [1, 'off', 'fa']);
+    assert.equal(await page.locator('.complete-hint kbd').textContent(), 'Tab');
+    // digitar o começo da sugestão só encolhe (sem pedir de novo)
+    await page.keyboard.type(' le');
+    assert.equal(await ghost.textContent(), 'ia um arquivo CSV e gere um gráfico');
+    assert.equal(await page.evaluate(() => window.__completeCalls.length), 1);
+    // a sugestão não entra na mensagem até ser aceita
+    assert.equal(await page.evaluate(() => partsToContent(readEditor())), 'Quero criar um script que le');
+    await page.evaluate(() => { $('#toasts').style.visibility = 'hidden'; });
+    const wideC = page.viewportSize();
+    await page.setViewportSize({ width: 1366, height: 900 });
+    const cbox = await page.locator('#composer').boundingBox();
+    await page.screenshot({ path: '/tmp/sugestao-pc.png', clip: { x: cbox.x - 10, y: cbox.y - 44, width: cbox.width + 20, height: cbox.height + 54 } });
+    await page.keyboard.press('Tab');
+    await ghost.waitFor({ state: 'detached' });
+    assert.equal(await page.evaluate(() => partsToContent(readEditor())), 'Quero criar um script que leia um arquivo CSV e gere um gráfico');
+    // Esc descarta
+    await page.keyboard.type(' agora');
+    await ghost.waitFor();
+    await page.keyboard.press('Escape');
+    await ghost.waitFor({ state: 'detached' });
+    assert.equal(await page.evaluate(() => partsToContent(readEditor())), 'Quero criar um script que leia um arquivo CSV e gere um gráfico agora');
+    // celular: toque na sugestão aceita
+    await page.setViewportSize({ width: 390, height: 780 });
+    await input.click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' sim');
+    await page.keyboard.press('Backspace'); await page.keyboard.type('m agora');
+    await ghost.waitFor();
+    await page.screenshot({ path: '/tmp/sugestao-celular.png' });
+    await ghost.tap();
+    await ghost.waitFor({ state: 'detached' });
+    assert.match(await page.evaluate(() => partsToContent(readEditor())), /sim agora mesmo, por favor$/);
+    // sem API escolhida: não pede nada
+    const callsBefore = await page.evaluate(() => window.__completeCalls.length);
+    await page.evaluate(() => { S.settings.apiRoles = {}; });
+    await page.keyboard.type(' e mais uma coisa');
+    await page.waitForTimeout(1800);
+    assert.equal(await page.evaluate(() => window.__completeCalls.length), callsBefore);
+    await page.setViewportSize(wideC);
+    await page.evaluate(() => {
+      const k = window.__completeKeep;
+      streamApi = k.streamApi; S.info.apis = k.apis; S.settings.apiRoles = k.roles;
+      delete window.__completeKeep; delete window.__completeCalls;
+      setEditorText(''); $('#toasts').style.visibility = '';
+    });
+    console.log('Sugestão ao digitar: cinza, encolhe, Tab, Esc, toque no celular e desligada sem API: ok.');
+
     // Corpo do cartão em Vue: diff de edição, resultado e pedido de permissão que responde pelo botão
     await page.evaluate(() => {
       const c = newConv();

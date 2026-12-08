@@ -74,6 +74,7 @@ function readEditor() {
     for (const n of node.childNodes) {
       if (n.nodeType === 3) push(n.textContent.replace(/ /g, ' '));
       else if (n.nodeName === 'BR') push('\n');
+      else if (n.dataset?.ghost) continue; // sugestão em cinza: não é texto da mensagem
       else if (n.classList?.contains('pill')) {
         const kind = n.dataset.kind;
         if (kind === 'file') {
@@ -272,6 +273,7 @@ function initChatComposer() {
       options: L('Opções da conversa'), dropTitle: L('Solte para referenciar'),
       dropHelp: L('O arquivo não é enviado. Entra na mensagem como uma etiqueta com o caminho completo.'),
       voiceMode: L('Conversa por voz'),
+      completeTab: L('aceita a sugestão'), completeTap: L('Toque na sugestão para aceitar'),
       attachments: { tray: L('Anexos da mensagem'), remove: L('Remover anexo'), removeName: (name) => L('Remover {0}', name) },
     })),
     icons: { ...menuIcons(), insert: svg('plus'), options: svg('sliders'), mic: svg('mic'), caret: svg('chev', 'caret'), drop: svg('pin') },
@@ -280,12 +282,13 @@ function initChatComposer() {
       input: (e) => {
         const ed = e.currentTarget;
         if (!ed.textContent.trim() && !ed.querySelector('.pill')) ed.innerHTML = '';
-        saveRange(); checkMention(); updatePickers();
+        saveRange(); checkMention(); updatePickers(); completeSchedule();
       },
       keyup: saveRange,
       mouseup: saveRange,
       blur: () => {
         saveRange();
+        completeClear();
         const openMention = mention;
         setTimeout(() => { if (mention === openMention) closeMention(); }, 150);
       },
@@ -303,6 +306,7 @@ function initChatComposer() {
       remove: (id) => removeRef(id),
     },
     actions: {
+      acceptCompletion: () => completeAccept(),
       insert: () => togglePop('#pop-plus', plusMenu),
       model: () => togglePop('#pop-model', modelMenu),
       skills: () => togglePop('#pop-skills', skillsMenu),
@@ -338,6 +342,12 @@ function initChatComposer() {
 
 function editorKeyDown(e) {
   if (e.isComposing) return;
+  // sugestão em cinza: Tab aceita, Esc descarta, qualquer outra tecla segue normal (e a sugestão some no input)
+  if (COMPLETE.text && !mention && completeGhost()) {
+    if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) { e.preventDefault(); completeAccept(); return; }
+    if (e.key === 'Escape') { e.preventDefault(); completeClear(); return; }
+    if (e.key === 'Enter' || /^Arrow|^Home$|^End$|^Page/.test(e.key)) completeClear();
+  }
   if (mention && chatComposer?.mention && mention.items.length) {
     if (e.key === 'ArrowDown') { e.preventDefault(); mention.index = (mention.index + 1) % mention.items.length; drawMention(); return; }
     if (e.key === 'ArrowUp') { e.preventDefault(); mention.index = (mention.index - 1 + mention.items.length) % mention.items.length; drawMention(); return; }
@@ -1400,4 +1410,110 @@ async function runAnalyzeImage(args, tctx, tmsg) {
   } catch (e) {
     return { content: String(e.message || e), isError: true };
   } finally { if (tmsg) tmsg.phase = ''; }
+}
+
+/* ---- sugestão ao digitar (Configurações › API externa › Sugestões ao digitar) ----
+   Parou de digitar com o cursor no fim do texto: a API escolhida completa a frase e o resto aparece em cinza
+   depois do cursor (aqui só o estado chatComposer.completion; quem desenha é o composer, useCompletionGhost). Tab aceita (no celular, um toque na sugestão), Esc ou continuar digitando descarta. A API
+   devolve a mensagem inteira já completada e a sugestão é o que vem depois do que você digitou: assim espaço e
+   meio de palavra saem certos. Um pedido por vez, no máximo um a cada 1,5 s. */
+const COMPLETE = { timer: 0, ac: null, at: 0, text: '', typed: '' };
+const COMPLETE_WAIT = 700, COMPLETE_GAP = 1500, COMPLETE_MIN = 6;
+function completeApi() { const id = apiForAll('complete')[0]; return id && !apiCooled(id) ? id : ''; }
+function completeGhost() { return editor()?.querySelector('[data-ghost]'); }
+/** Tira a sugestão da tela (e o pedido em andamento). */
+function completeClear() {
+  clearTimeout(COMPLETE.timer);
+  COMPLETE.ac?.abort(); COMPLETE.ac = null;
+  COMPLETE.text = '';
+  if (chatComposer) chatComposer.completion = '';
+}
+/** O texto do editor, se ele é só texto e o cursor está no fim; senão null (sem sugestão). */
+function completeTyped() {
+  const ed = editor();
+  if (!ed || document.activeElement !== ed || ed.querySelector('.pill')) return null;
+  const sel = getSelection();
+  if (!sel.rangeCount || !sel.isCollapsed || !ed.contains(sel.anchorNode)) return null;
+  const caret = sel.getRangeAt(0);
+  const tail = document.createRange();
+  tail.selectNodeContents(ed);
+  tail.setStart(caret.endContainer, caret.endOffset);
+  const ghostLen = completeGhost()?.textContent.length || 0;
+  const after = tail.toString();
+  if (after.slice(0, after.length - ghostLen).trim()) return null; // tem texto depois do cursor
+  const head = document.createRange();
+  head.selectNodeContents(ed);
+  head.setEnd(caret.endContainer, caret.endOffset);
+  return head.toString().replace(/\u00a0/g, ' ');
+}
+/** O usuário digitou: se foi o começo da sugestão, ela só encolhe; senão some e outra é agendada. */
+function completeSchedule() {
+  const typedNow = completeTyped();
+  if (COMPLETE.text && typedNow != null && typedNow.startsWith(COMPLETE.typed) && typedNow.length > COMPLETE.typed.length) {
+    const extra = typedNow.slice(COMPLETE.typed.length);
+    if (COMPLETE.text.startsWith(extra) && COMPLETE.text.length > extra.length) {
+      COMPLETE.text = COMPLETE.text.slice(extra.length);
+      COMPLETE.typed = typedNow;
+      if (chatComposer) { chatComposer.completion = COMPLETE.text; return; }
+    }
+  }
+  completeClear();
+  if (!completeApi() || mention) return;
+  const typed = completeTyped();
+  // sem sugestão: pouco texto, frase terminada, linha nova, código
+  if (typed == null || typed.trim().length < COMPLETE_MIN || /[.!?…]\s*$|\n\s*$|```/.test(typed)) return;
+  COMPLETE.timer = setTimeout(() => completeFetch(typed), Math.max(COMPLETE_WAIT, COMPLETE_GAP - (Date.now() - COMPLETE.at)));
+}
+/** As últimas falas da conversa, curtas, para a sugestão combinar com o assunto. */
+function completeContext() {
+  const c = cur();
+  return (c?.messages || []).filter((m) => (m.role === 'user' || m.role === 'assistant') && !m.hidden && typeof m.content === 'string' && m.content.trim())
+    .slice(-6).map((m) => ({ role: m.role, content: splitThink(m.content).text.slice(-700) }));
+}
+async function completeFetch(typed) {
+  const id = completeApi();
+  if (!id) return;
+  COMPLETE.at = Date.now();
+  const ac = new AbortController();
+  COMPLETE.ac = ac;
+  const m = { content: '', reasoning: '', tool_calls: [] };
+  const sys = L('Você completa a mensagem que o usuário está digitando para um assistente, como o autocompletar de um celular. Responda só com a mensagem inteira já completada: o que ele já escreveu, sem mudar nada, e mais no máximo 12 palavras que terminem a frase do jeito mais provável, no mesmo idioma e tom. Sem aspas, sem explicações. Se não houver continuação natural, repita só o que ele já escreveu.');
+  const history = completeContext();
+  const msgs = [{ role: 'system', content: sys }, ...history.map((h) => ({ role: 'user', content: (h.role === 'user' ? L('[mensagem anterior do usuário]') : L('[resposta anterior do assistente]')) + '\n' + h.content })), { role: 'user', content: L('Mensagem sendo digitada:') + '\n' + typed }];
+  try {
+    await streamApi(msgs, [], m, ac.signal, null, { _p: id, _timeout: 8000, _think: 'off', _fixed: true, max_tokens: 120, temperature: 0.2 });
+  } catch { return; } finally { if (COMPLETE.ac === ac) COMPLETE.ac = null; }
+  if (ac.signal.aborted) return;
+  completeShow(typed, splitThink(m.content).text);
+}
+/** Mostra a sugestão se o texto ainda é o mesmo e a resposta começa por ele. */
+function completeShow(typed, full) {
+  const now = completeTyped();
+  if (now !== typed) return;
+  full = String(full || '').replace(/^["“'«]+|["”'»]+$/g, '').replace(/\s+$/, '');
+  const norm = (s) => s.replace(/\s+/g, ' ');
+  if (!norm(full).toLowerCase().startsWith(norm(typed).toLowerCase())) return;
+  let rest = norm(full).slice(norm(typed).length);
+  if (/\s$/.test(typed)) rest = rest.replace(/^\s+/, '');
+  rest = rest.split('\n')[0].replace(/\s+$/, '');
+  if (!rest.trim()) return;
+  // o composer (Vue) desenha o texto em cinza a partir do estado; um toque nele aceita
+  COMPLETE.text = rest; COMPLETE.typed = typed;
+  if (chatComposer) { chatComposer.completionTitle = L('Tab aceita a sugestão; Esc descarta'); chatComposer.completion = rest; }
+}
+/** Aceita: vira texto de verdade (entra no desfazer do editor). */
+function completeAccept() {
+  const rest = COMPLETE.text;
+  if (!rest || !completeGhost()) { completeClear(); return false; }
+  COMPLETE.text = '';
+  if (chatComposer) chatComposer.completion = '';
+  const ed = editor();
+  ed.focus();
+  const sel = getSelection();
+  const end = document.createRange();
+  end.selectNodeContents(ed); end.collapse(false);
+  sel.removeAllRanges(); sel.addRange(end);
+  document.execCommand('insertText', false, rest);
+  saveRange();
+  return true;
 }

@@ -29,7 +29,7 @@ const id = 'api-role-' + useId();
         <small v-if="role.team.entries.length" class="muted">{{ role.team.capacity }}</small>
       </div>
       <select v-else class="select" :aria-labelledby="`${id}-${role.id}`" :value="role.value" @change="role.save($event.target.value)">
-        <option value="">{{ labels.local }}</option><option v-for="option in state.options" :key="option.id" :value="option.id">{{ option.label }}</option>
+        <option value="">{{ role.emptyLabel || labels.local }}</option><option v-for="option in state.options" :key="option.id" :value="option.id">{{ option.label }}</option>
       </select>
     </div>
     <div v-for="choice in state.choices || []" :key="choice.key" class="api-role" :data-setting="choice.searchKey">

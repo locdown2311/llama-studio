@@ -4301,4 +4301,13 @@ const STUDIO_MESSAGES = {
   "{0}% do cache": { "en": "{0}% cached", "zh-CN": "{0}% 缓存" },
   "Assumiu a tarefa porque {0} estava esperando o limite de pedidos por minuto.": { "en": "Took over the task because {0} was waiting for its requests-per-minute limit.", "zh-CN": "接手了任务，因为 {0} 正在等待每分钟请求限制。" },
   "a API {0} parou de responder no meio da resposta ({1} s sem nada chegar)": { "en": "the API {0} stopped responding mid-answer ({1} s with nothing arriving)", "zh-CN": "API {0} 在回答中途停止响应（{1} 秒没有任何数据）" },
+  "Sugestões ao digitar": { "en": "Suggestions while typing", "zh-CN": "输入时建议" },
+  "Completa a frase que você está digitando: aparece em cinza depois do cursor; Tab aceita (no celular, toque na sugestão) e Esc descarta. Manda o fim da conversa e o que você já digitou. Use um modelo rápido e barato.": { "en": "Completes the sentence you are typing: it appears in gray after the cursor; Tab accepts (on a phone, tap the suggestion) and Esc dismisses. Sends the end of the conversation and what you have typed. Use a fast, cheap model.", "zh-CN": "补全你正在输入的句子：以灰色显示在光标后；Tab 接受（手机上点按建议），Esc 取消。会发送对话末尾和你已输入的内容。请使用快速、便宜的模型。" },
+  "Você completa a mensagem que o usuário está digitando para um assistente, como o autocompletar de um celular. Responda só com a mensagem inteira já completada: o que ele já escreveu, sem mudar nada, e mais no máximo 12 palavras que terminem a frase do jeito mais provável, no mesmo idioma e tom. Sem aspas, sem explicações. Se não houver continuação natural, repita só o que ele já escreveu.": { "en": "You complete the message the user is typing to an assistant, like a phone's autocomplete. Reply only with the whole message already completed: what they wrote, unchanged, plus at most 12 words that finish the sentence in the most likely way, in the same language and tone. No quotes, no explanations. If there is no natural continuation, repeat only what they wrote.", "zh-CN": "你负责补全用户正在给助手输入的消息，就像手机的自动补全。只回复补全后的完整消息：用户已写的内容保持不变，再加上最多 12 个词，以最可能的方式结束句子，语言和语气保持一致。不要引号，不要解释。如果没有自然的延续，只重复用户已写的内容。" },
+  "[mensagem anterior do usuário]": { "en": "[earlier user message]", "zh-CN": "[用户之前的消息]" },
+  "[resposta anterior do assistente]": { "en": "[earlier assistant reply]", "zh-CN": "[助手之前的回复]" },
+  "Mensagem sendo digitada:": { "en": "Message being typed:", "zh-CN": "正在输入的消息：" },
+  "Tab aceita a sugestão; Esc descarta": { "en": "Tab accepts the suggestion; Esc dismisses", "zh-CN": "Tab 接受建议；Esc 取消" },
+  "aceita a sugestão": { "en": "accepts the suggestion", "zh-CN": "接受建议" },
+  "Toque na sugestão para aceitar": { "en": "Tap the suggestion to accept", "zh-CN": "点按建议即可接受" },
 };

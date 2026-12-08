@@ -6,6 +6,7 @@ import { ref } from 'vue';
 import AttachmentTray from './AttachmentTray.vue';
 import { useAttachments } from './useAttachments.js';
 import { useHoldWhilePressing } from './useHoldWhilePressing.js';
+import { useCompletionGhost } from './useCompletionGhost.js';
 
 const props = defineProps({
   state: { type: Object, required: true },
@@ -19,6 +20,8 @@ const editor = ref(null);
 const { items: attachmentItems } = useAttachments(editor, props.attachments);
 // toque fora do texto em andamento: a caixa só encolhe depois que o clique chegou ao destino
 const holdOpen = useHoldWhilePressing(editor);
+// sugestão ao digitar: texto em cinza no fim do editor, desenhado a partir de state.completion
+useCompletionGhost(editor, props.state, () => props.actions.acceptCompletion?.());
 // um menu aberto por vez: state.menu = { id, blocks, ... } (montado pelo JS do studio)
 const menuFor = (state, id) => (state.menu?.id === id ? state.menu : null);
 // Um botão da barra ou dos anexos não tira o foco do texto: no celular a caixa encolhe ao perder o foco, e o
@@ -40,6 +43,14 @@ function keepEditorFocus(e) {
     :class="{ 'hold-open': holdOpen }"
     contenteditable="true" tabindex="0" role="textbox" :aria-label="labels.editor" aria-multiline="true" spellcheck="true"
     :data-placeholder="labels.placeholder" v-on="editorEvents"></div>
+  <!-- sugestão ao digitar: o texto em cinza fica no editor; aqui só o lembrete de como aceitar -->
+  <!-- fica acima da caixa (dentro dela cobriria o texto) -->
+  <div v-if="state.completion" class="complete-hint tw:pointer-events-none tw:absolute tw:right-[12px] tw:top-[-30px] tw:z-1 tw:flex tw:items-center tw:gap-[5px]
+    tw:rounded-[99px] tw:border tw:border-(--line) tw:bg-(--card) tw:px-[9px] tw:py-[3px] tw:text-[11.5px] tw:text-(--muted) tw:shadow-(--sh-1)" role="status">
+    <kbd class="tw:mobile:hidden tw:rounded-[5px] tw:border tw:border-(--line-2) tw:bg-(--card) tw:px-[5px] tw:font-mono tw:text-[10.5px] tw:leading-[16px]">Tab</kbd>
+    <span class="tw:mobile:hidden">{{ labels.completeTab }}</span>
+    <span class="tw:hidden tw:mobile:inline">{{ labels.completeTap }}</span>
+  </div>
   <div class="bar tw:relative tw:flex tw:min-w-0 tw:flex-wrap tw:items-center" @pointerdown="keepEditorFocus">
     <div class="bar-inputs pick-wrap tw:flex tw:items-center tw:gap-[inherit]">
       <button id="plus-btn" class="bar-btn round" type="button" :title="labels.insert" :aria-label="labels.insert"
