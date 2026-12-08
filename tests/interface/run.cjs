@@ -874,6 +874,27 @@ async function run() {
     await page.locator('#pop-mention').waitFor({ state: 'detached' });
     await editor.fill('');
     console.log('Menus Vue da caixa: teclado, foco, submenu, caixas de marcar, toque fora e 320 px: ok.');
+    // Markdown: uma falha no desenho de um bloco de código não deixa a resposta inteira em texto cru (com ** à mostra)
+    const mdFail = await page.evaluate(() => {
+      const t = 'Lorem ipsum\n\n**1.** Etiam *sapien*\n\n```js\nlet a = 1\n```\n\n**2.** Curabitur';
+      const real = window.codeHTML;
+      window.codeHTML = () => { throw new Error('falha de teste'); };
+      const err = console.error; console.error = () => {};
+      mdCache.clear();
+      const fb = md(t); const cached = mdCache.has(t);
+      window.codeHTML = real; console.error = err;
+      const back = md(t);
+      return { fb, cached, back, plain: mdPlain(t), fail: MD_FAIL.last?.error || '' };
+    });
+    assert.match(mdFail.fb, /<strong>1\.<\/strong>/);
+    assert.match(mdFail.fb, /<pre><code>let a = 1<\/code><\/pre>/);
+    assert.doesNotMatch(mdFail.fb, /\*\*/);
+    assert.equal(mdFail.cached, false);
+    assert.match(mdFail.back, /class="code/);
+    assert.match(mdFail.fail, /falha de teste/);
+    assert.equal((mdFail.plain.match(/<p>/g) || []).length, 4);
+    assert.match(mdFail.plain, /<strong>2\.<\/strong> Curabitur/);
+    console.log('Markdown: falha num bloco de código ainda formata a resposta e não fica no cache: ok.');
     // Sobreposições em Vue: avisos dos robôs, menu flutuante, galeria de imagens e sombra de arrastar
     await page.evaluate(() => {
       window.testNoteAct = 0;
