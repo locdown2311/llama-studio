@@ -265,12 +265,14 @@ function initComposerNotices() {
 function initChatComposer() {
   initComposerNotices();
   initBackgroundNotices();
+  setTimeout(watchAttachments);
   chatComposer = window.StudioChat.mountChatComposer($('#composer'), {
     controls: { send: composerSend, requests: requestMeter, context: contextMeter },
     labels: liveLabels(() => ({
       editor: L('Mensagem'), placeholder: L('Pergunte algo ou peça uma tarefa'), insert: L('Inserir'),
       options: L('Opções da conversa'), dropTitle: L('Solte para referenciar'),
       dropHelp: L('O arquivo não é enviado. Entra na mensagem como uma etiqueta com o caminho completo.'),
+      attachments: { tray: L('Anexos da mensagem'), remove: L('Remover anexo'), removeName: (name) => L('Remover {0}', name) },
     })),
     icons: { ...menuIcons(), insert: svg('plus'), options: svg('sliders'), mic: svg('mic'), caret: svg('chev', 'caret'), drop: svg('pin') },
     editorEvents: {
@@ -291,6 +293,10 @@ function initChatComposer() {
       drop: (e) => e.preventDefault(),
     },
     actions: {
+      attachments: {
+        open: (id) => { const r = S.refs.find((x) => x.id === id); if (r) refAction(r); },
+        remove: (id) => removeRef(id),
+      },
       insert: () => togglePop('#pop-plus', plusMenu),
       model: () => togglePop('#pop-model', modelMenu),
       skills: () => togglePop('#pop-skills', skillsMenu),
@@ -763,6 +769,61 @@ function locKey(r) { return `${r.name}|${r.size}|${r.lastModified}`; }
 
 function refPillEls(r) { return $$(`.pill[data-ref="${r.id}"]`, editor()); }
 
+/** Tira um anexo da mensagem: a etiqueta no texto e a referência. */
+function removeRef(id) {
+  const r = S.refs.find((x) => x.id === id);
+  if (!r) return;
+  refPillEls(r).forEach((el) => el.remove());
+  S.refs = S.refs.filter((x) => x !== r);
+  if (r._thumbUrl) URL.revokeObjectURL(r._thumbUrl);
+  updatePickers();
+  drawAttachTray();
+}
+
+/** Prévia dos anexos acima do texto (AttachmentTray): um item por arquivo que ainda está na mensagem, na ordem do texto. */
+function drawAttachTray() {
+  if (!chatComposer) return;
+  const seen = new Set();
+  const list = [];
+  for (const el of $$('.pill[data-ref]', editor())) {
+    const r = S.refs.find((x) => x.id === el.dataset.ref);
+    if (!r || seen.has(r.id)) continue;
+    seen.add(r.id);
+    const name = r.name || basename(r.path || '') || L('Arquivo');
+    const ext = r.dir ? '' : extOf(name);
+    const t = ftype(name, r.dir);
+    let thumb = '';
+    if (!r.dir && IMG_RE.test(name)) {
+      if (r.file && /^image\//.test(r.file.type || '')) thumb = r._thumbUrl ||= URL.createObjectURL(r.file);
+      else if (r.path && r.status === 'ok') {
+        const data = S.imgData.get(r.path);
+        if (data === undefined) loadImg(r.path).then(drawAttachTray);
+        thumb = data || '';
+      }
+    }
+    const sub = r.status === 'loading' ? L('Localizando...')
+      : r.status === 'missing' ? L('Não encontrado')
+      : r.status === 'choose' ? L('Escolha o arquivo')
+      : r.dir ? L('Pasta') : [ext ? ext.toUpperCase() : '', r.size != null ? fmtSize(r.size) : ''].filter(Boolean).join(' · ') || L('Arquivo');
+    list.push({ id: r.id, name, ext, icon: t.icon, color: t.color, thumb, status: r.status, sub,
+      title: r.status === 'ok' ? r.path || name : sub, label: name + (r.status === 'ok' ? '' : ' · ' + sub) });
+  }
+  chatComposer.attachments = list;
+}
+
+/** Qualquer mudança no texto (apagar uma etiqueta, colar, enviar) redesenha a prévia, uma vez por quadro. */
+function watchAttachments() {
+  const ed = editor();
+  if (!ed || ed._attachObs) return;
+  let queued = false;
+  ed._attachObs = new MutationObserver(() => {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(() => { queued = false; drawAttachTray(); });
+  });
+  ed._attachObs.observe(ed, { childList: true, subtree: true });
+}
+
 function updateRefPill(r) {
   // pacote de configurações arrastado para a janela: abre a importação em vez de virar etiqueta
   if (r.status === 'ok' && /\.studio\.json$/i.test(r.path || '') && !r.offered) {
@@ -771,6 +832,7 @@ function updateRefPill(r) {
     importDialog(r.path);
     return;
   }
+  queueMicrotask(drawAttachTray);
   for (const el of refPillEls(r)) {
     el.classList.remove('loading', 'missing', 'choose');
     if (r.status !== 'ok') el.classList.add(r.status);
@@ -832,12 +894,7 @@ function refAction(ref) {
       run: () => attach(item.path),
     })),
     actions: [
-      { label: L('Remover da mensagem'), class: 'danger tw:mr-auto', run() {
-        refPillEls(ref).forEach((element) => element.remove());
-        S.refs = S.refs.filter((entry) => entry !== ref);
-        updatePickers();
-        return true;
-      } },
+      { label: L('Remover da mensagem'), class: 'danger tw:mr-auto', run() { removeRef(ref.id); return true; } },
       { label: L('Informar caminho'), async run() {
         const path = await promptBox(L('Caminho do arquivo'), L('Cole o caminho completo de "{0}"', ref.name), ref.path || '', L('Usar'));
         if (!path) return false;

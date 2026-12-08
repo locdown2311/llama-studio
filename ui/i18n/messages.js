@@ -4236,4 +4236,9 @@ const STUDIO_MESSAGES = {
   "1 recado": { "en": "1 message", "zh-CN": "1 条消息" },
   "{0} recados": { "en": "{0} messages", "zh-CN": "{0} 条消息" },
   "A tela recarrega quando você muda o idioma.": { "en": "The interface reloads when you change the language.", "zh-CN": "更改语言后，界面会重新加载。" },
+  "Anexos da mensagem": { "en": "Message attachments", "zh-CN": "消息附件" },
+  "Remover anexo": { "en": "Remove attachment", "zh-CN": "移除附件" },
+  "Localizando...": { "en": "Locating...", "zh-CN": "正在查找..." },
+  "Não encontrado": { "en": "Not found", "zh-CN": "未找到" },
+  "Escolha o arquivo": { "en": "Choose the file", "zh-CN": "选择文件" },
 };

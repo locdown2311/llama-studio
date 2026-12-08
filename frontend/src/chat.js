@@ -84,7 +84,7 @@ export function mountChatComposer(element, { controls, ...props }) {
     get requests() { return requests(); },
     get context() { return context(); },
     mic: {}, ring: {}, progress: '0%',
-    menu: null, mention: null,
+    menu: null, mention: null, attachments: [],
   });
   createApp(ChatComposer, { ...props, state }).mount(element);
   return state;

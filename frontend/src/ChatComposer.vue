@@ -2,6 +2,7 @@
 import ComposerMeter from './ComposerMeter.vue';
 import ComposerMenu from './ComposerMenu.vue';
 import MentionMenu from './MentionMenu.vue';
+import AttachmentTray from './AttachmentTray.vue';
 
 defineProps({
   state: { type: Object, required: true },
@@ -12,9 +13,15 @@ defineProps({
 });
 // um menu aberto por vez: state.menu = { id, blocks, ... } (montado pelo JS do studio)
 const menuFor = (state, id) => (state.menu?.id === id ? state.menu : null);
+// Um botão da barra ou dos anexos não tira o foco do texto: no celular a caixa encolhe ao perder o foco, e o
+// botão sairia de baixo do dedo entre apertar e soltar (o clique se perdia).
+function keepEditorFocus(e) {
+  if (e.target.closest('button') && document.activeElement?.id === 'input') e.preventDefault();
+}
 </script>
 
 <template>
+  <AttachmentTray @pointerdown="keepEditorFocus" :items="state.attachments" :icons="icons" :labels="labels.attachments" :actions="actions.attachments" />
   <!-- O navegador mantém o DOM editável. As funções de edição usam Range e etiquetas inline. -->
   <div id="input" class="editor tw:min-h-[76px] tw:max-h-[300px] tw:overflow-y-auto tw:px-[20px] tw:pt-[16px] tw:pb-[8px] tw:leading-[1.9]
     tw:mobile:min-h-[38px] tw:mobile:max-h-[38px] tw:mobile:px-[12px] tw:mobile:py-[8px] tw:mobile:leading-[22px]
@@ -23,7 +30,7 @@ const menuFor = (state, id) => (state.menu?.id === id ? state.menu : null);
     tw:mobile:motion-safe:not-focus:ease-(--motion-ease) tw:mobile:motion-reduce:transition-none"
     contenteditable="true" tabindex="0" role="textbox" :aria-label="labels.editor" aria-multiline="true" spellcheck="true"
     :data-placeholder="labels.placeholder" v-on="editorEvents"></div>
-  <div class="bar tw:relative tw:flex tw:min-w-0 tw:flex-wrap tw:items-center">
+  <div class="bar tw:relative tw:flex tw:min-w-0 tw:flex-wrap tw:items-center" @pointerdown="keepEditorFocus">
     <div class="bar-inputs pick-wrap tw:flex tw:items-center tw:gap-[inherit]">
       <button id="plus-btn" class="bar-btn round" type="button" :title="labels.insert" :aria-label="labels.insert"
         aria-controls="pop-plus" :aria-expanded="state.menu?.id === 'pop-plus'" @click="actions.insert" v-html="icons.insert"></button>
