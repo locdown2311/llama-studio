@@ -474,7 +474,9 @@ svg { display: block; flex: none; width: 16px; height: 16px; }
 
 /* ------------------------------------------------------------ editor / composer */
 .composer-wrap { padding: 8px 28px 22px; flex: none; }
-#composer-notices, .composer { max-width: var(--chat-w); margin: 0 auto; }
+#composer-notices, #voice-mode-host, .composer { max-width: var(--chat-w); margin: 0 auto; }
+/* no celular a barra da caixa não cabe tudo: fica só a conversa por voz (o ditado continua no PC) */
+@media (max-width: 640px) { #mic { display: none; } }
 .composer {
   position: relative; background: var(--card);
   border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--sh-2);
