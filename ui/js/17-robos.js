@@ -331,27 +331,10 @@ async function runBotAsk(tctx, args) {
 /** Notificações que somem sozinhas: o que os robôs aprenderam (8 s, com Desfazer) e as perguntas deles (20 s, com Sim/Não).
  *  Cada uma aparece uma vez. Pergunta sem resposta continua na página dos robôs e no Telegram. */
 const NOTE_SHOWN = new Set();
-function botNotesBox() {
-  let box = $('#bot-notes');
-  if (!box) { box = h('div#bot-notes', { 'aria-live': 'polite' }); document.body.append(box); }
-  return box;
-}
+/** Um aviso que some sozinho (BotNote, na camada de sobreposições): no máximo três ao mesmo tempo. */
 function botNote1({ icon, title, text, acts, ms }) {
-  const close = () => { card.classList.add('out'); setTimeout(() => card.remove(), 250); };
-  let timer = setTimeout(close, ms);
-  const bar = h('span.bn-bar', { style: { animationDuration: ms + 'ms' } });
-  const card = h('div.bot-note', { role: 'status' },
-    h('span.bn-ico', { html: svg(icon) }),
-    h('div.bn-main', null, h('b', null, title), h('div.bn-text', null, text),
-      acts?.length ? h('div.bn-acts', null, ...acts.map(([label, fn, primary]) => h('button.btn.sm' + (primary ? '.primary' : ''), { type: 'button', onclick: () => { fn(); close(); } }, label))) : null),
-    h('button.icon-btn.sm.bn-x', { type: 'button', 'aria-label': L('Fechar'), html: svg('x'), onclick: close }),
-    bar);
-  // com o mouse em cima, não some
-  card.addEventListener('mouseenter', () => { clearTimeout(timer); card.classList.add('hold'); });
-  card.addEventListener('mouseleave', () => { card.classList.remove('hold'); timer = setTimeout(close, 3000); });
-  const box = botNotesBox();
-  box.append(card);
-  while (box.children.length > 3) box.firstElementChild.remove();
+  const o = overlays();
+  o.notes = [...o.notes, { id: uid(), icon, title, text, ms, acts: (acts || []).map(([label, run, primary]) => ({ label, run, primary: !!primary })) }].slice(-3);
 }
 function drawLearnStrip() {
   if (EXECUTOR || S.settings.learnStrip === false || !S.bots?.length) return;
@@ -748,15 +731,13 @@ function botsPause(ms) {
 function botsPauseMenu(anchor) {
   const r = anchor.getBoundingClientRect();
   const tomorrow = () => { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(7, 0, 0, 0); return d - Date.now(); };
-  const item = (t, fn) => h('button.menu-item', { type: 'button', onclick: () => { menu.remove(); fn(); } }, h('span.mi-main', null, t));
-  const menu = h('div.ctx-menu.nav-menu', { style: { right: Math.max(8, innerWidth - r.right) + 'px', top: r.bottom + 4 + 'px' } },
-    botsPaused() ? item(L('Retomar agora'), () => botsPause(0)) : null,
-    item(L('Pausar por 1 hora'), () => botsPause(3600e3)),
-    item(L('Pausar por 2 horas'), () => botsPause(7200e3)),
-    item(L('Pausar por 4 horas'), () => botsPause(4 * 3600e3)),
-    item(L('Pausar até amanhã às 7h'), () => botsPause(tomorrow())));
-  document.body.append(menu);
-  setTimeout(() => document.addEventListener('mousedown', function off(e) { if (!menu.contains(e.target)) { menu.remove(); document.removeEventListener('mousedown', off); } }), 0);
+  floatMenu(r.right, r.bottom + 4, [
+    botsPaused() ? { label: L('Retomar agora'), icon: 'play', onclick: () => botsPause(0) } : null,
+    { label: L('Pausar por 1 hora'), icon: 'clock', onclick: () => botsPause(3600e3) },
+    { label: L('Pausar por 2 horas'), icon: 'clock', onclick: () => botsPause(7200e3) },
+    { label: L('Pausar por 4 horas'), icon: 'clock', onclick: () => botsPause(4 * 3600e3) },
+    { label: L('Pausar até amanhã às 7h'), icon: 'clock', onclick: () => botsPause(tomorrow()) },
+  ], { align: 'right' });
 }
 
 function botMemoryBadge(conv, text) {

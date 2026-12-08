@@ -325,71 +325,14 @@ function toggleTag(c, id) {
   renderConvList();
 }
 
-/** Menu flutuante simples: itens {label, icon, color, check, onclick} ou 'sep'. */
-
-function floatMenu(x, y, items) {
-  $$(".fmenu").forEach((m) => m.remove());
-
-  const m = h("div.fmenu", { role: "menu" });
-
-  for (const it of items) {
-    if (it === "sep") {
-      m.append(h("div.fm-sep"));
-      continue;
-    }
-
-    m.append(
-      h(
-        "button.fm-item",
-        {
-          onclick: (e) => {
-            e.stopPropagation();
-            if (!it.keep) close();
-            it.onclick?.(e);
-          },
-        },
-
-        it.color
-          ? h("i.fm-dot", { style: { background: it.color } })
-          : it.icon
-          ? ic(it.icon)
-          : h("i.fm-dot.none"),
-
-        h("span", null, it.label),
-
-        it.check ? ic("check") : null
-      )
-    );
-  }
-
-  document.body.append(m);
-
-  const r = m.getBoundingClientRect();
-
-  m.style.left = Math.max(6, Math.min(x, innerWidth - r.width - 6)) + "px";
-
-  m.style.top = Math.max(6, Math.min(y, innerHeight - r.height - 6)) + "px";
-
-  const close = () => {
-    m.remove();
-    document.removeEventListener("pointerdown", out, true);
-    document.removeEventListener("keydown", key);
-  };
-
-  const out = (e) => {
-    if (!m.contains(e.target)) close();
-  };
-
-  const key = (e) => {
-    if (e.key === "Escape") close();
-  };
-
-  setTimeout(() => {
-    document.addEventListener("pointerdown", out, true);
-    document.addEventListener("keydown", key);
-  });
-
-  return { close, el: m };
+/** Menu flutuante (FloatingMenu, na camada de sobreposições): itens {label, icon, color, check, keep, onclick} ou 'sep'.
+ *  align: 'right' alinha a borda direita do menu em x. */
+function floatMenu(x, y, items, { align } = {}) {
+  const o = overlays();
+  const id = uid();
+  o.menu = { id, x, y, align, restore: document.activeElement,
+    items: items.filter(Boolean).map((it) => (it === 'sep' ? 'sep' : { label: it.label, icon: it.icon, color: it.color, check: it.check, keep: it.keep, run: it.onclick })) };
+  return { close: () => { if (o.menu?.id === id) o.menu = null; } };
 }
 
 function tagMenu(c, x, y) {
@@ -2919,25 +2862,5 @@ function turnImages(assistants, results, conv) {
 
 /** Visualizador das imagens da resposta: a grande em cima, as outras embaixo; Esc ou clique fora fecha. */
 function imgGallery(imgs, i0) {
-  let i = i0;
-  const big = h('img.gal-big', { alt: '', referrerPolicy: 'no-referrer' });
-  const cap = h('div.gal-cap');
-  const strip = h('div.gal-strip');
-  const back = h('div.modal-back.gal-back', { onclick: (e) => { if (e.target === back) close(); } });
-  const show = (k) => {
-    i = (k + imgs.length) % imgs.length;
-    const it = imgs[i];
-    big.src = it.src;
-    cap.replaceChildren(...[h('span', null, it.title || ''),
-      it.href ? h('a', { href: it.href, target: '_blank', rel: 'noopener' }, ic('external' in ICONS ? 'external' : 'link'), L('Abrir a página')) : null,
-      it.path ? h('button.link', { type: 'button', onclick: () => api('/api/reveal', { path: it.path, ws: S.ws.path }).catch(() => {}) }, ic('folder'), L('Mostrar na pasta')) : null].filter(Boolean));
-    strip.querySelectorAll('img').forEach((x, j) => x.classList.toggle('on', j === i));
-  };
-  imgs.forEach((it, j) => strip.append(h('img', { src: it.src, alt: '', referrerPolicy: 'no-referrer', onclick: () => show(j) })));
-  const key = (e) => { if (e.key === 'Escape') close(); else if (e.key === 'ArrowRight') show(i + 1); else if (e.key === 'ArrowLeft') show(i - 1); };
-  function close() { back.remove(); document.removeEventListener('keydown', key); }
-  document.addEventListener('keydown', key);
-  back.append(h('div.gal', null, h('button.gal-x', { type: 'button', onclick: close, html: svg('x') }), big, cap, imgs.length > 1 ? strip : null));
-  document.body.append(back);
-  show(i);
+  overlays().gallery = { items: imgs, index: i0 || 0, reveal: (path) => api('/api/reveal', { path, ws: S.ws.path }).catch(() => {}) };
 }

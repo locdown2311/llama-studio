@@ -858,6 +858,54 @@ async function run() {
     await page.locator('#pop-mention').waitFor({ state: 'detached' });
     await editor.fill('');
     console.log('Menus Vue da caixa: teclado, foco, submenu, caixas de marcar, toque fora e 320 px: ok.');
+    // Sobreposições em Vue: avisos dos robôs, menu flutuante, galeria de imagens e sombra de arrastar
+    await page.evaluate(() => {
+      window.testNoteAct = 0;
+      for (let i = 0; i < 4; i++) botNote1({ icon: 'check', title: 'Robô ' + i, text: 'Anotou ' + i, ms: 60000, acts: [['Desfazer', () => { window.testNoteAct++; }]] });
+    });
+    const botNotes = page.locator('#bot-notes .bot-note');
+    await page.waitForFunction(() => document.querySelectorAll('#bot-notes .bot-note').length === 3);
+    assert.equal(await botNotes.first().locator('b').textContent(), 'Robô 1', 'só os três mais novos ficam');
+    await botNotes.last().getByRole('button', { name: 'Desfazer' }).click();
+    assert.equal(await page.evaluate(() => window.testNoteAct), 1);
+    await page.waitForFunction(() => document.querySelectorAll('#bot-notes .bot-note').length === 2);
+    await botNotes.first().getByRole('button', { name: 'Fechar' }).click();
+    await page.waitForFunction(() => document.querySelectorAll('#bot-notes .bot-note').length === 1);
+    await page.evaluate(() => { overlays().notes = []; });
+
+    await page.evaluate(() => {
+      window.testMenu = null;
+      floatMenu(20, 40, [{ label: 'Azul', color: '#36f', check: true, onclick: () => { window.testMenu = 'azul'; } }, 'sep', { label: 'Nova etiqueta...', icon: 'plus', onclick: () => { window.testMenu = 'nova'; } }]);
+    });
+    const floatMenuEl = page.getByRole('menu');
+    await floatMenuEl.getByRole('menuitemcheckbox', { name: 'Azul' }).waitFor();
+    assert.equal(await floatMenuEl.getByRole('menuitemcheckbox', { name: 'Azul' }).getAttribute('aria-checked'), 'true');
+    await page.waitForFunction(() => document.activeElement?.classList.contains('fm-item'));
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    assert.equal(await page.evaluate(() => window.testMenu), 'nova');
+    await floatMenuEl.waitFor({ state: 'detached' });
+    await page.evaluate(() => floatMenu(20, 40, [{ label: 'Item', onclick() {} }]));
+    await floatMenuEl.waitFor();
+    await page.keyboard.press('Escape');
+    await floatMenuEl.waitFor({ state: 'detached' });
+
+    const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    await page.evaluate((src) => imgGallery([{ src, title: 'Primeira' }, { src: src + '#2', title: 'Segunda', href: 'https://example.com' }], 0), pixel);
+    const galleryDialog = page.getByRole('dialog', { name: 'Imagens da resposta' });
+    await galleryDialog.locator('.gal-cap', { hasText: 'Primeira' }).waitFor();
+    await page.keyboard.press('ArrowRight');
+    await galleryDialog.locator('.gal-cap', { hasText: 'Segunda' }).waitFor();
+    await galleryDialog.getByRole('link', { name: 'Abrir a página' }).waitFor();
+    assert.equal(await galleryDialog.getByRole('tab', { name: 'Imagem 2 de 2' }).getAttribute('aria-selected'), 'true');
+    await page.keyboard.press('Escape');
+    await galleryDialog.waitFor({ state: 'detached' });
+
+    await page.evaluate(() => { overlays().ghost = { name: 'nota.md', icon: 'file', color: '#888', x: 30, y: 30 }; });
+    await page.locator('.drag-ghost', { hasText: 'nota.md' }).waitFor();
+    await page.evaluate(() => { overlays().ghost = null; });
+    await page.locator('.drag-ghost').waitFor({ state: 'detached' });
+    console.log('Sobreposições em Vue: avisos dos robôs, menu flutuante, galeria e sombra de arrastar: ok.');
 
     // Anexos em prévia acima do texto: miniatura para imagem, cartão para PDF, remover sempre visível
     await page.evaluate(async () => {
