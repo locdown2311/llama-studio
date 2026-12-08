@@ -1988,6 +1988,36 @@ async function run() {
     assert(idle.ms < 2000, 'cortou pelo silêncio');
     console.log('Subagentes: robozinhos no cartão, desvio do limite por minuto e corte por silêncio: ok.');
 
+    // trocar o modelo no meio da resposta: o próximo passo já vai para o novo (antes um modelo local só valia na
+    // mensagem seguinte, e saindo de uma API ativa o resto da resposta seguia nela)
+    const swap = await page.evaluate(async () => {
+      const keep = { streamRaw, apis: S.info.apis, models: S.models.models.slice(), active: S.models.active };
+      S.info.apis = [{ id: 'A', ready: true, model: 'modelo-a', name: 'API A' }, { id: 'B', ready: true, model: 'modelo-b', name: 'API B' }];
+      S.models.models.push({ id: 'api_A', model: 'remote:A', name: 'API A' }, { id: 'api_B', model: 'remote:B', name: 'API B' }, { id: 'local2', model: 'outro.gguf', name: 'Outro local' });
+      const out = [];
+      let to = '', step = 0, log = [];
+      streamRaw = async (msgs, tools, m, signal, onDelta, extra) => {
+        log.push(extra._remote ? 'api:' + extra._p : 'local:' + S.models.active);
+        if (step++ === 0) { m.tool_calls = [{ id: 'c' + Date.now(), type: 'function', function: { name: 'list_dir', arguments: '{"path":"."}' } }]; chooseModel(to); }
+        else m.content = 'ok';
+        return {};
+      };
+      for (const [from, target, active] of [['api_A', 'api_B', keep.active], ['local', 'local2', 'local'], ['api_A', 'local', 'api_A']]) {
+        if (S.models.active !== active) await activateModel(active, true);
+        const c = newConv(); c.modelId = from; renderChat();
+        c.messages.push({ role: 'user', content: 'oi', ts: Date.now() });
+        to = target; step = 0; log = [];
+        await runAgent(c);
+        out.push({ log, notice: c.messages.some((m) => m.role === 'notice' && /Modelo trocado/.test(m.content)) });
+      }
+      streamRaw = keep.streamRaw; S.info.apis = keep.apis; S.models.models = keep.models;
+      if (S.models.active !== keep.active) await activateModel(keep.active, true);
+      return out;
+    });
+    assert.deepEqual(swap.map((x) => x.log), [['api:A', 'api:B'], ['local:local', 'local:local2'], ['api:A', 'local:local']]);
+    assert(swap.every((x) => x.notice), JSON.stringify(swap));
+    console.log('Trocar o modelo no meio da resposta: o próximo passo já usa o novo: ok.');
+
     // sugestão ao digitar pela API: cinza depois do cursor, encolhe enquanto você digita o mesmo, Tab aceita
     await page.evaluate(() => {
       window.__completeKeep = { streamApi, apis: S.info.apis, roles: S.settings.apiRoles };

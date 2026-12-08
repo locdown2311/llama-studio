@@ -652,6 +652,16 @@ async function runAgent(conv) {
         if (!mainApiForChat(conv)) { await waitModel(conv, ac.signal); await assignSlot(conv); }
         await preloadImgs(conv);
         await describeImgs(conv, ac.signal);
+        g.modelAt = conv.modelId;
+      } else if (conv.modelId !== g.modelAt) {
+        // você trocou o modelo no meio da resposta: o próximo passo já vai para o novo. Antes só a API mudava na
+        // hora; um modelo local (ou sair de uma API para o local) só valia na mensagem seguinte, e os passos
+        // que faltavam seguiam no modelo antigo
+        g.modelAt = conv.modelId;
+        const to = modelById(conv.modelId);
+        conv.messages.splice(conv.messages.length - 1, 0, { role: 'notice', content: L('Modelo trocado para {0} a partir daqui.', to?.name || conv.modelId) });
+        await ensureModel(conv, ac.signal);
+        if (!mainApiForChat(conv)) { await waitModel(conv, ac.signal); await assignSlot(conv); }
       }
       if (ac.signal.aborted) throw new DOMException('abort', 'AbortError');
       // ganchos assíncronos (asyncRewake) que terminaram: o retorno entra antes do próximo passo
