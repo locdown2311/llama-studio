@@ -10,6 +10,8 @@ import ComposerNotices from './ComposerNotices.vue';
 import MessageList from './messages/MessageList.vue';
 import ToEndButton from './messages/ToEndButton.vue';
 import Overlays from './overlays/Overlays.vue';
+import VoiceMode from './voice/VoiceMode.vue';
+export { encodeWav16k } from './voice/wav.js';
 import InternalBrowser from './InternalBrowser.vue';
 import WindowControls from './WindowControls.vue';
 import SideButton from './SideButton.vue';
@@ -87,7 +89,7 @@ export function mountChatComposer(element, { controls, ...props }) {
     get requests() { return requests(); },
     get context() { return context(); },
     mic: {}, ring: {}, progress: '0%',
-    menu: null, mention: null, attachRev: 0,
+    menu: null, mention: null, attachRev: 0, voiceOn: false,
   });
   // o studio avisa que um anexo mudou fora do texto (achou o arquivo, por exemplo) aumentando state.attachRev
   const attachments = { ...props.attachments, revision: () => state.attachRev };
@@ -259,6 +261,16 @@ export const afterChatUpdate = nextTick;
  *  então o código que mede a rolagem logo depois encontra o DOM atualizado. */
 export function renderMessageList(element, props) {
   render(h(MessageList, props), element);
+}
+
+/** Modo conversa por voz; devolve o estado { on, reply }. `settings.cfg` é reativo (as escolhas de voz). */
+export function mountVoiceMode(element, { settings, onToggle, ...props }) {
+  const state = shallowReactive({ on: false, reply: null });
+  const cfg = reactive(settings.cfg);
+  // ligou ou desligou (inclusive sozinho, se o microfone for recusado): o studio acompanha
+  watch(() => state.on, (on) => onToggle?.(on));
+  createApp(VoiceMode, { ...props, state, settings: { ...settings, cfg } }).mount(element);
+  return { state, cfg };
 }
 
 /** Camada de sobreposições (avisos dos robôs, galeria, menu flutuante, sombra de arrastar); devolve o estado. */

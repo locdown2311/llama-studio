@@ -933,6 +933,74 @@ async function run() {
     await page.evaluate(() => { editor().innerHTML = ''; S.refs = []; updatePickers(); });
     console.log('Anexos em prévia: miniatura, cartão de PDF, remover visível e sincronia com o texto: ok.');
 
+    // Conversa por voz: microfone falso (oscilador), transcrição e envio falsos, voz do sistema gravada
+    await page.evaluate(() => {
+      const ctx = new AudioContext();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      const dest = ctx.createMediaStreamDestination();
+      osc.frequency.value = 220; osc.connect(gain); gain.connect(dest); osc.start();
+      window.testMic = { ctx, gain };
+      // a página de teste não é origem segura (sem navigator.mediaDevices): o microfone falso entra aqui
+      Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: async () => dest.stream } });
+      const realFetch = window.fetch;
+      window.testVoiceRestore = { fetch: realFetch, send: window.send, speak: speechSynthesis.speak, cancel: speechSynthesis.cancel };
+      window.fetch = (url, opts) => (String(url).startsWith('/api/dictate?')
+        ? Promise.resolve(new Response(JSON.stringify({ text: 'Qual é a capital da França?' }), { headers: { 'content-type': 'application/json' } }))
+        : realFetch(url, opts));
+      window.testSent = [];
+      window.send = () => { window.testSent.push(editor().textContent); editor().innerHTML = ''; };
+      window.testSpoken = [];
+      window.testHold = false;
+      speechSynthesis.speak = (u) => { window.testSpoken.push(u.text); window.testUtter = u; if (!window.testHold) setTimeout(() => u.onend?.(), 30); };
+      speechSynthesis.cancel = () => { window.testCancel = (window.testCancel || 0) + 1; };
+      newConv(); renderChat();
+    });
+    await page.locator('#voice-mode-btn').click();
+    const voicePanel = page.getByRole('region', { name: 'Conversa por voz' });
+    await voicePanel.waitFor();
+    assert.equal(await page.locator('#voice-mode-btn').getAttribute('aria-pressed'), 'true');
+    await voicePanel.getByRole('status').filter({ hasText: 'Ouvindo' }).waitFor();
+    await page.waitForTimeout(600); // piso de ruído
+    await page.evaluate(() => { window.testMic.gain.gain.value = 0.5; });
+    await page.waitForFunction(() => document.querySelector('#voice-mode')?.dataset.status === 'hearing');
+    await page.waitForTimeout(700);
+    await page.evaluate(() => { window.testMic.gain.gain.value = 0; });
+    await page.waitForFunction(() => window.testSent.length === 1, null, { timeout: 8000 });
+    assert.equal(await page.evaluate(() => window.testSent[0]), 'Qual é a capital da França?');
+    await voicePanel.getByText('Você: Qual é a capital da França?').waitFor();
+    // a resposta chega em pedaços e é falada frase por frase
+    await page.evaluate(() => { voiceMode.state.reply = { key: 'r1', text: 'Paris é a capital da França. Ela fica', done: false }; });
+    await page.waitForFunction(() => window.testSpoken.length === 1);
+    await page.evaluate(() => { voiceMode.state.reply = { key: 'r1', text: 'Paris é a capital da França. Ela fica às margens do rio **Sena**.', done: true }; });
+    await page.waitForFunction(() => window.testSpoken.length === 2);
+    assert.deepEqual(await page.evaluate(() => window.testSpoken), ['Paris é a capital da França.', 'Ela fica às margens do rio Sena.']);
+    // falar por cima interrompe a voz
+    await page.evaluate(() => { window.testHold = true; window.testCancel = 0; voiceMode.state.reply = { key: 'r2', text: 'Uma resposta bem longa que ainda está sendo falada agora.', done: true }; });
+    await page.waitForFunction(() => document.querySelector('#voice-mode')?.dataset.status === 'speaking');
+    await page.evaluate(() => { window.testMic.gain.gain.value = 0.8; });
+    await page.waitForFunction(() => window.testCancel > 0 && document.querySelector('#voice-mode')?.dataset.status === 'hearing');
+    await page.evaluate(() => { window.testMic.gain.gain.value = 0; });
+    await page.waitForFunction(() => window.testSent.length === 2, null, { timeout: 8000 });
+    // configurações: escolher a voz da NVIDIA mostra a chave
+    await voicePanel.getByRole('button', { name: 'Configurar a voz' }).click();
+    const voiceSettings = page.getByRole('dialog', { name: 'Configurar a voz' });
+    await voiceSettings.getByLabel('Falar com').selectOption('nvidia');
+    await voiceSettings.getByLabel('Chave da NVIDIA').waitFor();
+    assert.equal(await page.evaluate(() => S.settings.voice.speak), 'nvidia');
+    await voiceSettings.getByLabel('Falar com').selectOption('system');
+    await voiceSettings.getByRole('button', { name: 'Pronto' }).click();
+    await voicePanel.getByRole('button', { name: 'Encerrar' }).click();
+    await voicePanel.waitFor({ state: 'detached' });
+    assert.equal(await page.locator('#voice-mode-btn').getAttribute('aria-pressed'), 'false');
+    await page.evaluate(() => {
+      window.testMic.ctx.close();
+      const r = window.testVoiceRestore;
+      window.fetch = r.fetch; window.send = r.send; speechSynthesis.speak = r.speak; speechSynthesis.cancel = r.cancel;
+    });
+    console.log('Conversa por voz: detecção de fala, envio, fala frase por frase, interrupção e configurações: ok.');
+
     // Celular: com o cursor no texto, tocar num botão da resposta não se perde (a caixa só encolhe depois do clique).
     // O botão Copiar do bloco de código fica sempre visível (as ações da mensagem podem ficar no menu no celular).
     const viewportBefore = page.viewportSize();

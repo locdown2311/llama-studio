@@ -25,6 +25,7 @@ mod shell;
 #[cfg(feature = "desktop")]
 mod desktop;
 mod dictate;
+mod voz;
 mod backup;
 mod limits;
 mod sandbox;

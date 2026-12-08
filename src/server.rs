@@ -249,6 +249,9 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/videos/upload", post(videos_upload).layer(DefaultBodyLimit::disable()))
         .route("/api/dictate", post(dictate).layer(DefaultBodyLimit::max(64 * 1024 * 1024)))
         .route("/api/dictate/status", get(dictate_status))
+        .route("/api/voice/tts", post(voice_tts))
+        .route("/api/voice/voices", post(voice_voices))
+        .route("/api/voice/stt", post(voice_stt).layer(DefaultBodyLimit::max(16 * 1024 * 1024)))
         .route("/api/backup", get(backup_status))
         .route("/api/sandbox", get(sandbox_status))
         .route("/api/sandbox/settings", post(sandbox_settings))
@@ -574,6 +577,21 @@ async fn videos_captions_save(State(app): S, b: Bytes) -> Res {
     let v = body(&b);
     let edits: Vec<(f64, f64, String)> = v["edits"].as_array().map(|a| a.iter().filter_map(|e| Some((e["from"].as_f64()?, e["to"].as_f64()?, e["text"].as_str()?.to_string()))).collect()).unwrap_or_default();
     app.videos.captions_save(&app, st(&v, "id"), st(&v, "file"), &edits).map(ok).map_err(bad)?
+}
+/// Fala um trecho com a voz da NVIDIA; devolve o WAV como data URL.
+async fn voice_tts(State(app): S, b: Bytes) -> Res {
+    let v = body(&b);
+    let wav = crate::voz::synthesize(&app, st(&v, "api"), st(&v, "text"), st(&v, "lang"), st(&v, "voice")).await.map_err(bad)?;
+    ok(json!({ "audio": crate::voz::data_url(&wav) }))
+}
+async fn voice_voices(State(app): S, b: Bytes) -> Res {
+    let v = body(&b);
+    crate::voz::voices(&app, st(&v, "api")).await.map(ok).map_err(bad)?
+}
+/// Transcreve uma fala pela NVIDIA (corpo: WAV); a escuta local usa /api/dictate.
+async fn voice_stt(State(app): S, Query(q): Query<HashMap<String, String>>, b: Bytes) -> Res {
+    let g = |k: &str| q.get(k).map(String::as_str).unwrap_or("");
+    crate::voz::transcribe(&app, g("api"), &b, g("lang"), g("model")).await.map(ok).map_err(bad)?
 }
 async fn dictate(State(app): S, Query(q): Query<HashMap<String, String>>, b: Bytes) -> Res {
     let g = |k: &str| q.get(k).map(String::as_str).unwrap_or("");
