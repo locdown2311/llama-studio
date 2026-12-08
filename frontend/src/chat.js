@@ -91,7 +91,7 @@ export function mountChatComposer(element, { controls, ...props }) {
     get requests() { return requests(); },
     get context() { return context(); },
     mic: {}, ring: {}, progress: '0%',
-    menu: null, mention: null, attachRev: 0, voiceOn: false,
+    menu: null, mention: null, attachRev: 0, voiceOn: false, completion: '', completionTitle: '',
   });
   // o studio avisa que um anexo mudou fora do texto (achou o arquivo, por exemplo) aumentando state.attachRev
   const attachments = { ...props.attachments, revision: () => state.attachRev };
