@@ -1806,6 +1806,64 @@ async function run() {
     await page.evaluate(() => { S.runs.delete(cur().id); S.approvals.delete('c1'); renderMessages(); });
     console.log('Corpo do cartão Vue: diff, resultado e permissão: ok.');
 
+    // "digitando" e "pensando" ao lado do nome, com cursor no texto que chega; e o mesmo numa conversa que roda
+    // em outro lugar (celular vendo a tarefa do PC), com o texto ao vivo que vem da lista de tarefas
+    await page.evaluate(() => {
+      const c = newConv();
+      c.messages.push({ role: 'user', content: 'Oi', ts: Date.now() }, { role: 'assistant', content: '' });
+      S.runs.set(c.id, { abort() {} });
+      renderChat();
+    });
+    const activity = page.locator('#messages .msg-ai .ai-head .ai-activity');
+    await activity.and(page.locator('[data-kind="thinking"]')).waitFor();
+    assert.equal((await activity.textContent()).trim(), 'pensando');
+    await page.evaluate(() => { cur().messages.at(-1).content = 'Olá! Estou escrevendo'; renderMessages(); });
+    await activity.and(page.locator('[data-kind="typing"]')).waitFor();
+    assert.equal(await page.locator('#messages .msg-ai .md-live').count(), 1);
+    await page.evaluate(() => { S.runs.delete(cur().id); renderMessages(); });
+    await activity.waitFor({ state: 'detached' });
+    assert.equal(await page.locator('#messages .msg-ai .md-live').count(), 0);
+    await page.locator('#messages .msg-ai .ai-head .stamp').waitFor({ state: 'attached' });
+
+    await page.evaluate(() => {
+      window.__realJobs = refreshBackgroundJobs;
+      refreshBackgroundJobs = async () => BG.snapshot.list;
+      const c = newConv();
+      c.messages.push({ role: 'user', content: 'Conte uma história', ts: Date.now() });
+      c.bg = { state: 'running', at: Date.now() };
+      const job = { id: 'j1', conv: c.id, state: 'running', created: Date.now(), progress: 'Pensando', live: null };
+      BG.snapshot = { executor: true, list: [job], jobs: new Map([[c.id, job]]) };
+      renderChat();
+    });
+    await activity.and(page.locator('[data-kind="thinking"]')).waitFor();
+    await page.evaluate(() => {
+      const job = BG.jobs.get(cur().id);
+      job.live = { n: 1, from: 0, text: 'Era uma vez um lhama' };
+      BG.snapshot = { ...BG.snapshot };
+    });
+    await page.locator('#messages .msg-ai .md-live', { hasText: 'Era uma vez um lhama' }).waitFor();
+    await activity.and(page.locator('[data-kind="typing"]')).waitFor();
+    // a conversa sincronizou só o começo: o texto ao vivo continua de onde ela parou
+    await page.evaluate(() => {
+      cur().messages.push({ role: 'assistant', content: 'Era uma vez' });
+      const job = BG.jobs.get(cur().id);
+      job.live = { n: 1, from: 8, text: 'vez um lhama que falava' };
+      BG.snapshot = { ...BG.snapshot };
+    });
+    await page.locator('#messages .msg-ai .md-live', { hasText: 'Era uma vez um lhama que falava' }).waitFor();
+    // terminou: fica só o que sincronizou, sem "digitando"
+    await page.evaluate(() => {
+      const c = cur();
+      c.messages.at(-1).content = 'Era uma vez um lhama que falava.';
+      c.bg = null;
+      BG.snapshot = { executor: true, list: [], jobs: new Map() };
+      renderMessages();
+    });
+    await activity.waitFor({ state: 'detached' });
+    assert.equal(await page.locator('#messages .msg-ai .md-live').count(), 0);
+    await page.evaluate(() => { refreshBackgroundJobs = window.__realJobs; delete window.__realJobs; });
+    console.log('Digitando e pensando, aqui e numa tarefa rodando em outro lugar: ok.');
+
     // Perguntas do modelo (ask_user) em Vue: marcar, redesenhar sem perder, outra resposta e Responder
     await page.evaluate(() => {
       const c = newConv();

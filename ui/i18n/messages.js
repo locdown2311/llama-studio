@@ -4270,4 +4270,5 @@ const STUDIO_MESSAGES = {
   "Voz": { "en": "Voice", "zh-CN": "语音" },
   "Voz do sistema (grátis)": { "en": "System voice (free)", "zh-CN": "系统语音（免费）" },
   "Whisper no seu PC (grátis, não sai do computador)": { "en": "Whisper on your PC (free, stays on your computer)", "zh-CN": "电脑上的 Whisper（免费，不离开电脑）" },
+  "digitando": { "en": "typing", "zh-CN": "正在输入" },
 };

@@ -18,7 +18,10 @@ defineProps({
     <div class="ai-head">
       <div class="ai-avatar" :style="turn.head.color ? { background: turn.head.color, color: '#fff', borderColor: turn.head.color } : null">{{ turn.head.initial }}</div>
       <span class="ai-name">{{ turn.head.name }}</span>
-      <span class="stamp">{{ turn.head.stamp }}</span>
+      <span v-if="turn.head.activity" class="ai-activity" :data-kind="turn.head.activity.kind" role="status">
+        {{ turn.head.activity.label }}<span class="ai-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+      </span>
+      <span v-else class="stamp">{{ turn.head.stamp }}</span>
     </div>
     <div v-if="turn.rateLimit" class="rate-limit-bar">{{ turn.rateLimit }}</div>
     <div class="ai-card">

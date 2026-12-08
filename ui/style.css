@@ -294,6 +294,21 @@ svg { display: block; flex: none; width: 16px; height: 16px; }
 .ai-head { display: flex; align-items: center; gap: 9px; margin: 0 0 8px 2px; }
 .ai-avatar { width: 30px; height: 30px; border-radius: 50%; background: var(--accent-soft); border: 1px solid var(--accent-line); color: var(--accent); display: grid; place-items: center; font-weight: 700; font-size: 13px; }
 .ai-name { font-weight: 600; font-size: 14px; }
+/* "digitando" / "pensando" ao lado do nome, com três pontinhos pulando (como num app de mensagens) */
+.ai-activity { display: inline-flex; align-items: baseline; gap: 4px; font-size: 12px; color: var(--accent); font-weight: 500; }
+.ai-activity[data-kind="thinking"] { color: var(--muted); }
+.ai-dots { display: inline-flex; gap: 3px; align-self: center; }
+.ai-dots i { width: 4px; height: 4px; border-radius: 50%; background: currentColor; animation: ai-dot 1.2s ease-in-out infinite; }
+.ai-dots i:nth-child(2) { animation-delay: .15s; }
+.ai-dots i:nth-child(3) { animation-delay: .3s; }
+@keyframes ai-dot { 0%, 60%, 100% { transform: translateY(0); opacity: .35; } 30% { transform: translateY(-3px); opacity: 1; } }
+/* cursor piscando no fim do texto que está chegando */
+.md-live > :last-child:not(pre):not(div):not(table)::after {
+  content: ''; display: inline-block; width: .5em; height: 1.05em; margin-left: 2px; vertical-align: -.17em;
+  background: var(--accent); border-radius: 1px; animation: ai-caret 1s steps(1) infinite;
+}
+@keyframes ai-caret { 50% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .ai-dots i, .md-live > :last-child::after { animation: none; opacity: .7; } }
 .ai-card {
   background: var(--card); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--sh-2);
   padding: 16px 20px;
