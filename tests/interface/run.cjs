@@ -1806,6 +1806,27 @@ async function run() {
     await page.evaluate(() => { S.runs.delete(cur().id); S.approvals.delete('c1'); renderMessages(); });
     console.log('Corpo do cartão Vue: diff, resultado e permissão: ok.');
 
+    // navegador interno: rodar JavaScript nele não pede permissão nem chama o auditor
+    const browserAsk = await page.evaluate(() => {
+      const prev = { approval: S.settings.approval, auditor: S.settings.auditor };
+      const c = newConv();
+      const evalInfo = { source: 'builtin', group: 'browser', mutating: true };
+      const cmdInfo = { source: 'builtin', group: 'shell', mutating: true };
+      const out = {};
+      for (const mode of ['all', 'writes', 'never']) {
+        S.settings.approval = mode; S.settings.auditor = true;
+        out[mode] = [needsApproval(evalInfo, c), shouldAudit(evalInfo, c), needsApproval(cmdInfo, c) || shouldAudit(cmdInfo, c)];
+      }
+      Object.assign(S.settings, prev);
+      return out;
+    });
+    for (const [mode, [ask, audit, cmd]] of Object.entries(browserAsk)) {
+      assert.equal(ask, false, `navegador interno pediu permissão no modo ${mode}`);
+      assert.equal(audit, false, `navegador interno passou pelo auditor no modo ${mode}`);
+      assert.equal(cmd, true, `run_command deixou de ser conferido no modo ${mode}`);
+    }
+    console.log('Navegador interno sem pedido de permissão: ok.');
+
     // Perguntas do modelo (ask_user) em Vue: marcar, redesenhar sem perder, outra resposta e Responder
     await page.evaluate(() => {
       const c = newConv();
