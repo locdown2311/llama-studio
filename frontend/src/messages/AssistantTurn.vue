@@ -37,9 +37,11 @@ defineProps({
         :title="turn.summary.title" :aria-expanded="turn.summary.open" @click="turn.summary.toggle()">
         <span class="turn-sum-ico" v-html="icons[turn.summary.open ? 'list' : 'check']"></span>
         <span>{{ turn.summary.text }}</span>
-        <span class="turn-sum-chev" v-html="icons[turn.summary.open ? 'up' : 'down']"></span>
+        <span class="turn-sum-chev" aria-hidden="true" v-html="icons.down"></span>
       </button>
-      <div v-if="turn.timeline" class="tl-host"><Timeline :timeline="turn.timeline" :icons="icons" /></div>
+      <Transition name="activity-reveal">
+        <div v-if="turn.timeline" class="tl-host"><Timeline :timeline="turn.timeline" :icons="icons" /></div>
+      </Transition>
       <div v-if="turn.final" class="tw:contents" data-chat-bubble="assistant"><AssistantBubble :content="turn.final" /></div>
       <div v-if="turn.interrupted" class="muted">{{ turn.interrupted }}</div>
       <div v-if="turn.foot" class="ai-foot"><span v-for="t in turn.foot" :key="t">{{ t }}</span></div>

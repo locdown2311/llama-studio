@@ -60,8 +60,8 @@ function run(block) {
 </script>
 
 <template>
-  <Transition leave-active-class="tw:transition-opacity tw:duration-100 tw:motion-reduce:transition-none" leave-to-class="tw:opacity-0">
-    <div v-if="menu" :id="id" ref="root" class="popover open tw:overflow-y-auto tw:overscroll-contain" :class="[menu.cls, { down }]"
+  <Transition name="composer-menu" type="transition">
+    <div v-if="menu" :id="id" ref="root" class="popover open composer-menu tw:overflow-y-auto tw:overscroll-contain" :class="[menu.cls, { down }]"
       :style="{ maxHeight }" role="group" :aria-label="menu.label" @keydown="onKeydown" @focusout="onFocusout">
       <component :is="BLOCKS[b.type]" v-for="(b, i) in menu.blocks" :key="b.key || `${b.type}-${i}`" :block="b" :icons="icons" @run="run" />
     </div>
