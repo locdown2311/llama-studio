@@ -69,48 +69,24 @@ function prevDoc(src, lang) {
   return at >= 0 ? html.slice(0, at) + size + pick + html.slice(at) : html + size + pick;
 }
 
-function inlinePreviewFrame(doc) {
-  const f = document.createElement('iframe');
-  f.className = 'prev-frame';
-  f.setAttribute('sandbox', PREV_SANDBOX);
-  f.setAttribute('referrerpolicy', 'no-referrer');
-  f.setAttribute('allow', 'fullscreen; clipboard-write; autoplay');
-  f.title = L('Prévia');
-  f.dataset.inline = '1';
-  f.srcdoc = doc;
-  return f;
-}
-
-// a página avisa a altura dela: o iframe na conversa acompanha (com limite)
-addEventListener('message', (e) => {
-  if (!e.data || e.data.studioPrev !== 1) return;
-  for (const f of document.querySelectorAll('iframe.prev-frame[data-inline]')) {
-    if (f.contentWindow !== e.source) continue;
-    const h0 = Math.ceil(Number(e.data.h) || 0);
-    f.style.height = Math.max(60, Math.min(h0 || 320, Math.round(innerHeight * 0.7), 720)) + 'px';
-  }
-});
-
 /* ------------------------------------------------------------ comentar um elemento da prévia
    Liga o modo comentar: passar o mouse destaca, um clique escolhe o elemento e abre uma caixa para escrever o pedido.
    O pedido vai para a mensagem com o seletor e o trecho do elemento, para o modelo saber exatamente o que mudar.
    O que vem da página (seletor, texto, HTML) entra só como texto na mensagem. */
-function prevPickBtn(box) {
-  const code = box.closest('.code');
-  return code ? code.querySelector('[data-prevact="pick"]') : box.closest('.prev-card')?.querySelector('.prev-pick');
+/** A página (HtmlPreview) para o Vue: documento, sandbox, textos e o pedido sobre um elemento escolhido. */
+function prevPage({ key, lang, path, doc, wait }) {
+  return {
+    key, lang, path, wait, doc, sandbox: PREV_SANDBOX,
+    notify: (msg) => toast(msg),
+    comment: (pick, note, now) => { prevPickAdd(prevPickText(path, pick, note)); if (now) send(); },
+    labels: {
+      title: L('Prévia'), mounting: L('Montando a prévia...'), pickHint: L('Toque ou clique num elemento da prévia para comentar. Esc sai.'),
+      added: L('Comentário adicionado à mensagem. Escolha outro elemento ou envie.'), comment: L('Comentar um elemento'),
+      placeholder: L('O que mudar neste elemento?'), exit: L('Sair'), add: L('Adicionar'), send: L('Enviar'),
+    },
+  };
 }
-function prevPick(box, on) {
-  const f = box?.querySelector('iframe.prev-frame');
-  if (!f) { toast(L('A prévia ainda está montando.')); return; }
-  on = on ?? !box.classList.contains('picking');
-  box.classList.toggle('picking', on);
-  prevPickBtn(box)?.classList.toggle('on', on);
-  box.querySelector('.prev-pop')?.remove();
-  try { f.contentWindow.postMessage({ studioPick: 1, on }, '*'); } catch { /* a prévia foi trocada */ }
-  if (on) toast(L('Toque ou clique num elemento da prévia para comentar. Esc sai.'));
-}
-function prevPickText(box, d, note) {
-  const path = box.dataset.path;
+function prevPickText(path, d, note) {
   const where = path ? L('Na página {0}', path) : L('Na prévia do HTML acima');
   const what = d.text ? `<${d.tag}> "${d.text.slice(0, 80)}"` : `<${d.tag}>`;
   const html = String(d.html || '').replace(/`/g, "'");
@@ -122,51 +98,6 @@ function prevPickAdd(text) {
   ed.append(document.createTextNode(text));
   focusEditor(true);
 }
-function prevPickPop(box, d) {
-  box.querySelector('.prev-pop')?.remove();
-  const ta = h('textarea.textarea', { rows: 2, placeholder: L('O que mudar neste elemento?') });
-  const go = (now) => {
-    const t = ta.value.trim();
-    if (!t) { ta.focus(); return; }
-    prevPickAdd(prevPickText(box, d, t));
-    if (now) { prevPick(box, false); send(); return; }
-    pop.remove();
-    try { box.querySelector('iframe.prev-frame').contentWindow.postMessage({ studioPick: 1, on: true }, '*'); } catch { /* trocada */ }
-    toast(L('Comentário adicionado à mensagem. Escolha outro elemento ou envie.'));
-  };
-  ta.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); go(e.ctrlKey || e.metaKey); }
-    if (e.key === 'Escape') { e.preventDefault(); prevPick(box, false); }
-  });
-  const pop = h('div.prev-pop', null,
-    h('div.prev-pop-el', { title: d.sel }, h('code', null, '<' + d.tag + '>'), d.text ? h('span', null, d.text.slice(0, 60)) : null),
-    ta,
-    h('div.prev-pop-foot', null,
-      h('button.btn.sm', { type: 'button', onclick: () => prevPick(box, false) }, L('Sair')),
-      h('button.btn.sm', { type: 'button', onclick: () => go(false) }, L('Adicionar')),
-      h('button.btn.sm.primary', { type: 'button', onclick: () => go(true) }, L('Enviar'))));
-  const f = box.querySelector('iframe.prev-frame');
-  const fh = f.getBoundingClientRect().height;
-  const r = d.r || { x: 0, y: 0, w: 0, h: 0 };
-  box.append(pop);
-  const ph = pop.offsetHeight || 130, pw = pop.offsetWidth || 280, bw = box.clientWidth;
-  let top = r.y + r.h + 6;
-  if (top + ph > fh) top = Math.max(4, r.y - ph - 6);
-  pop.style.top = Math.max(4, Math.min(top, fh - ph - 4)) + 'px';
-  pop.style.left = Math.max(4, Math.min(r.x, bw - pw - 4)) + 'px';
-  ta.focus();
-}
-addEventListener('message', (e) => {
-  if (!e.data || e.data.studioPick !== 1) return;
-  const f = [...document.querySelectorAll('iframe.prev-frame[data-inline]')].find((x) => x.contentWindow === e.source);
-  const box = f?.closest('.html-prev');
-  if (!box || !box.classList.contains('picking')) return;
-  if (e.data.off) { prevPick(box, false); return; }
-  const s = (v, n) => String(v ?? '').slice(0, n);
-  const r = e.data.r || {};
-  prevPickPop(box, { sel: s(e.data.sel, 300), tag: s(e.data.tag, 20).replace(/[^a-z0-9-]/gi, ''), text: s(e.data.text, 120), html: s(e.data.html, 260), r: { x: +r.x || 0, y: +r.y || 0, w: +r.w || 0, h: +r.h || 0 } });
-});
-
 /** Tela cheia (janela do studio). */
 function prevFull(doc, title) {
   // diagrama ampliado: liga o zoom e o arrastar dentro dele
@@ -290,65 +221,10 @@ function prevCardData(tc, path, conv) {
       tab: L('Abrir numa aba'), hide: L('Esconder a prévia'), show: L('Visualizar aqui'), preview: L('Prévia'),
     },
     openFiles: () => { if (!$('#ws').offsetWidth) toggleWs(); setWsTab('files'); openOutput({ path }, conv); },
-    pick: (box) => box && prevPick(box),
-    mount: () => mountPreviews(),
+    page: prevPage({ key, lang: 'html', path, doc: () => prevFromWorkspace(path, ws) }),
     full: async () => { try { prevFull(await prevFromWorkspace(path, ws), basename(path)); } catch (x) { fail(x); } },
     tab: async () => { try { prevTab(await prevFromWorkspace(path, ws), basename(path)); } catch (x) { fail(x); } },
     setView: (on) => { if (on) PREV.view.add(key); else PREV.view.delete(key); },
   };
 }
 
-/** Monta os iframes das prévias visíveis que ainda não têm (depois de cada redesenho). */
-function mountPreviews() {
-  for (const box of document.querySelectorAll('.html-prev:not([data-mounted])')) {
-    const code = box.closest('.code');
-    if (code && !code.classList.contains('show-prev')) continue;
-    // diagrama ainda chegando (resposta em andamento, último bloco): desenha quando terminar, sem piscar a cada pedaço
-    if (box.dataset.lang === 'mermaid' && S.runs.has(S.curId) && box.closest('#messages > [data-start]') === $('#messages')?.lastElementChild) {
-      if (!box.firstChild) box.append(h('div.prev-wait.muted.small', null, L('O diagrama aparece quando a resposta terminar.')));
-      continue;
-    }
-    box.innerHTML = '';
-    box.dataset.mounted = '1';
-    if (box.dataset.path) {
-      box.append(h('div.prev-wait.muted.small', null, L('Montando a prévia...')));
-      prevFromWorkspace(box.dataset.path, box.dataset.ws)
-        .then((doc) => { box.innerHTML = ''; box.append(inlinePreviewFrame(doc)); })
-        .catch((e) => { box.innerHTML = ''; box.append(h('div.prev-wait.small', null, e.message)); });
-      continue;
-    }
-    const src = code?.querySelector('pre code')?.textContent || '';
-    box.append(inlinePreviewFrame(prevDoc(src, box.dataset.lang)));
-  }
-}
-let prevQueued = false;
-new MutationObserver(() => {
-  if (prevQueued) return;
-  prevQueued = true;
-  requestAnimationFrame(() => { prevQueued = false; mountPreviews(); });
-}).observe(document.documentElement, { childList: true, subtree: true });
-
-// Visualizar / Código / tela cheia / aba nos blocos de código
-document.addEventListener('click', (e) => {
-  const b = e.target.closest('[data-prevact]');
-  if (!b) return;
-  const code = b.closest('.code');
-  if (!code) return;
-  e.preventDefault();
-  const key = code.dataset.code;
-  const box = code.querySelector('.html-prev');
-  const src = code.querySelector('pre code')?.textContent || '';
-  const lang = box?.dataset.lang || 'html';
-  const act = b.dataset.prevact;
-  if (act === 'view' || act === 'code') {
-    const view = act === 'view';
-    (view ? PREV.view : PREV.code).add(key);
-    (view ? PREV.code : PREV.view).delete(key);
-    mdCache.clear(); // o HTML dos blocos sai do cache já com o modo escolhido
-    code.classList.toggle('show-prev', view);
-    code.querySelectorAll('.prev-tabs button').forEach((x) => x.classList.toggle('on', x.dataset.prevact === act));
-    mountPreviews();
-  } else if (act === 'pick') { if (!code.classList.contains('show-prev')) code.querySelector('[data-prevact="view"]')?.click(); prevPick(box); }
-  else if (act === 'full') prevFull(prevDoc(src, lang));
-  else if (act === 'tab') prevTab(prevDoc(src, lang));
-});

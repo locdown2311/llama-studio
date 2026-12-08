@@ -75,5 +75,5 @@ const visibleTabs = computed(() => props.tabs.filter(({ id }) => {
   <div id="ws-artifact" class="ws-activity ws-artifact" :hidden="state.tab !== 'artifact'">
     <WorkspaceArtifact :model="state.artifact" />
   </div>
-  <div id="ws-browser" class="ws-browser" :hidden="state.tab !== 'browser'"></div>
+  <div id="ws-browser" class="ws-browser" :hidden="state.tab !== 'browser'"><div class="browser-dock"></div></div>
 </template>

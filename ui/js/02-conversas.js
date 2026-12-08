@@ -1981,9 +1981,19 @@ function describeAssistantCode(block) {
   const id = block.dataset.code;
   const text = content.textContent;
   const expandable = block.classList.contains('collapsed') || block.classList.contains('expanded');
+  const lang = previewBox?.dataset.lang;
+  const live = block.classList.contains('live');
   const preview = previewBox ? {
-    lang: previewBox.dataset.lang,
-    shown: prevShows(id, text, previewBox.dataset.lang),
+    lang,
+    shown: prevShows(id, text, lang),
+    // diagrama ainda chegando: desenha quando o bloco terminar, sem piscar a cada pedaço
+    page: prevPage({ key: id, lang, doc: () => prevDoc(text, lang), wait: live && lang === 'mermaid' ? L('O diagrama aparece quando a resposta terminar.') : '' }),
+    setView: (on) => {
+      (on ? PREV.view : PREV.code).add(id);
+      (on ? PREV.code : PREV.view).delete(id);
+      mdCache.clear(); // o HTML dos blocos sai do cache já com o modo escolhido
+    },
+    run: (act) => (act === 'full' ? prevFull(prevDoc(text, lang)) : prevTab(prevDoc(text, lang))),
     view: L('Visualizar'), code: L('Código'),
     tools: [
       { id: 'pick', icon: svg('chat'), label: L('Comentar um elemento') },
@@ -1991,7 +2001,6 @@ function describeAssistantCode(block) {
       { id: 'tab', icon: svg('external'), label: L('Abrir numa aba') },
     ],
   } : null;
-  const live = block.classList.contains('live');
   return {
     id, text, live, preview, expandable, collapsed: expandable && !CODE_OPEN.has(id),
     highlighted: live ? '' : content.innerHTML,
