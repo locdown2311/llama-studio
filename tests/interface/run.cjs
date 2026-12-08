@@ -382,6 +382,7 @@ async function run() {
     const example = home.getByRole('button', { name: 'Resuma este PDF em 10 tópicos:' });
     await example.waitFor();
     assert.equal(await documents.getAttribute('aria-pressed'), 'true');
+    assert.equal(await home.locator('.home-examples').evaluate((element) => getComputedStyle(element).animationName), 'studio-enter');
     await documents.focus();
     await page.evaluate(() => renderHomeExtras());
     assert.equal(await documents.getAttribute('aria-pressed'), 'true');
@@ -411,6 +412,12 @@ async function run() {
     await page.evaluate((simple) => { S.settings.simple = simple; applySimple(); }, originalSimple);
     await welcome.getByRole('heading', { name: 'O llama studio facilita o seu trabalho.' }).waitFor();
     await homeLength.waitFor();
+    const welcomeMark = welcome.locator('.empty-mark');
+    assert.equal(await welcomeMark.evaluate((element) => getComputedStyle(element).animationName), 'welcome-mark');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    assert.equal(await welcomeMark.evaluate((element) => getComputedStyle(element).animationName), 'none');
+    assert.equal(await page.locator('#send .send-icon').evaluate((element) => getComputedStyle(element).animationName), 'none');
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
     console.log('Tela inicial Vue: categorias, rascunho, foco no menu da pasta e alternância do modo simples: ok.');
 
     const localThinking = await page.evaluate(() => {
@@ -708,8 +715,21 @@ async function run() {
     let releaseChatReply;
     pendingReply = new Promise((resolve) => { releaseChatReply = resolve; });
     try {
+      await page.evaluate(() => {
+        window.sendControl = $('#send');
+        window.messageAnimated = false;
+        const messages = $('#messages');
+        const onStart = (event) => {
+          if (event.animationName !== 'studio-enter' || !event.target.matches('.message-entering .bubble')) return;
+          window.messageAnimated = true;
+          messages.removeEventListener('animationstart', onStart);
+        };
+        messages.addEventListener('animationstart', onStart);
+      });
       await page.locator('#send').tap();
       await page.getByRole('button', { name: 'Parar (Esc)', exact: true }).waitFor();
+      await page.waitForFunction(() => window.messageAnimated);
+      assert(await page.evaluate(() => window.sendControl === $('#send')));
       assert(await page.evaluate(() => cur().messages.some((m) => m.refs?.some((r) => r.name === 'rascunho.txt'))));
       await page.locator('[data-chat-bubble="user"] .pill-file').getByText('rascunho.txt').waitFor();
       await editor.fill('Esta mensagem fica na fila.');
@@ -830,8 +850,8 @@ async function run() {
       c.todos = [{ text: 'Ler o código', status: 'done' }, { text: 'Escrever o teste', status: 'in_progress' }, { text: 'Abrir o PR', status: 'pending' }];
       c.queue = [{ id: 'qa', content: 'primeira', parts: [] }, { id: 'qb', content: 'segunda', parts: [] }];
       c.forkWs = { dir: '/tmp/ramo', kind: 'worktree' };
-      store.set('todosShut', {});
-      drawTodos(); drawQueue(); drawForkBar();
+      planPreferences.collapsed = {};
+      drawForkBar();
     });
     const plan = page.locator('#todos');
     await plan.locator('.td-count', { hasText: '1/3' }).waitFor();
@@ -869,7 +889,46 @@ async function run() {
     assert.deepEqual(await page.evaluate(() => cur().queue.map((q) => q.id)), ['qb', 'qa']);
     await page.locator('#queue .q-item').first().getByRole('button', { name: 'Tirar da fila' }).click();
     await page.waitForFunction(() => document.querySelectorAll('#queue .q-item').length === 1);
-    await page.evaluate(() => { const c = cur(); c.todos = []; c.queue = []; delete c.forkWs; drawTodos(); drawQueue(); drawForkBar(); composerNotices.limit = null; });
+    await page.evaluate(() => nextInQueue(cur(), true));
+    await page.locator('#queue').getByText('Fila pausada (1)', { exact: true }).waitFor();
+    await page.locator('#queue').getByRole('button', { name: 'Retomar', exact: true }).waitFor();
+
+    const queuedConv = await page.evaluate(() => {
+      const original = S.curId;
+      const other = observeConversation({
+        id: 'fila-em-outra-conversa', messages: [],
+        queue: [{ content: 'Rascunho da outra conversa' }],
+        todos: [{ text: 'Outro plano', status: 'done' }],
+      });
+      S.convs.push(other);
+      S.curId = other.id;
+      return original;
+    });
+    await page.locator('#queue').getByText('Rascunho da outra conversa', { exact: true }).waitFor();
+    await plan.locator('.td-count', { hasText: '1/1' }).waitFor();
+    assert(await page.evaluate(() => !!cur().queue[0].id));
+
+    await page.evaluate((id) => {
+      S.curId = id;
+      S.convs.splice(S.convs.findIndex((c) => c.id === 'fila-em-outra-conversa'), 1);
+      const c = cur();
+      c.todos = [];
+      window.testPlanApproval = updateTodos(c, { todos: [
+        { text: 'Conferir o plano', status: 'in_progress' },
+        { text: 'Finalizar', status: 'pending' },
+      ] }, new AbortController().signal);
+    }, queuedConv);
+    await page.locator('#queue').getByText('Fila pausada (1)', { exact: true }).waitFor();
+    await plan.getByText('Seguir com este plano?', { exact: true }).waitFor();
+    await plan.getByRole('button', { name: 'Continuar', exact: true }).tap();
+    assert.match((await page.evaluate(() => window.testPlanApproval)).content, /aprovou o plano/);
+    await plan.getByText('Seguir com este plano?', { exact: true }).waitFor({ state: 'hidden' });
+    await page.evaluate(() => {
+      const c = cur();
+      c.todos = c.todos.map((task) => ({ ...task, status: 'done' }));
+    });
+    await plan.locator('.td-count', { hasText: '2/2' }).waitFor();
+    await page.evaluate(() => { const c = cur(); c.todos = []; c.queue = []; c.queuePaused = false; delete c.forkWs; drawForkBar(); composerNotices.limit = null; });
     await page.waitForFunction(() => !document.querySelector('#todos, #queue, #forkbar, #lim-warn'));
     console.log('Faixas Vue acima da caixa: plano, fila reordenável, limite e ramo: ok.');
 

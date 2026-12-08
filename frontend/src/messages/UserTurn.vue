@@ -1,14 +1,18 @@
 <script setup>
+import { onMounted, ref } from 'vue';
 import UserBubble from '../UserBubble.vue';
 import MessageActions from '../MessageActions.vue';
 
 // Uma pergunta da conversa: hora, origem (outra conversa), imagens anexadas, aviso de imagem descrita,
 // o balão, o que foi ligado automaticamente e as ações (copiar, editar, salvar, voltar até aqui).
-defineProps({ turn: { type: Object, required: true }, icons: { type: Object, required: true } });
+const props = defineProps({ turn: { type: Object, required: true }, icons: { type: Object, required: true } });
+const entering = ref(false);
+onMounted(() => { entering.value = props.turn.enter(); });
 </script>
 
 <template>
-  <div class="msg msg-user" :data-start="turn.start" data-kind="user">
+  <div class="msg msg-user" :class="{ 'message-entering': entering }" :data-start="turn.start" data-kind="user"
+    @animationend="entering = false">
     <div class="stamp">{{ turn.stamp }}</div>
     <button v-if="turn.peer" type="button" class="u-peer" :title="turn.peer.title" @click="turn.peer.open()">
       <span class="tw:contents" aria-hidden="true" v-html="icons.chat"></span>{{ turn.peer.label }}

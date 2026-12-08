@@ -63,7 +63,7 @@ function takeUrgent(conv) {
   const out = q.filter((it) => it.now);
   if (!out.length) return [];
   conv.queue = q.filter((it) => !it.now);
-  saveConvs(); drawQueue();
+  saveConvs();
   return out;
 }
 
@@ -86,7 +86,9 @@ function editorEmpty() { return !readEditor().length; }
 
 async function submit(conv, item) {
   const { content, parts, refs, convRefs, specNote } = item;
-  conv.messages.push({ role: 'user', content, parts, refs, ...(convRefs ? { convRefs } : {}), ...(specNote ? { specNote } : {}), ts: Date.now(), ...(conv.plan ? { plan: true } : {}), ...(item.peer ? { peer: item.peer } : {}), ...(item.goal ? { goal: true } : {}), ...(item.verifyFix ? { verifyFix: true } : {}) });
+  const message = { role: 'user', content, parts, refs, ...(convRefs ? { convRefs } : {}), ...(specNote ? { specNote } : {}), ts: Date.now(), ...(conv.plan ? { plan: true } : {}), ...(item.peer ? { peer: item.peer } : {}), ...(item.goal ? { goal: true } : {}), ...(item.verifyFix ? { verifyFix: true } : {}) };
+  if (conv.id === S.curId && S.view === 'chat' && !prefersReducedMotion()) pendingMessageMotion.add(message);
+  conv.messages.push(message);
   if (['Nova conversa', 'Nova tarefa', L('Nova conversa'), L('Nova tarefa')].includes(conv.title)) {
     const plain = parts.filter((p) => p.t === 'text').map((p) => p.v).join(' ').replace(/\s+/g, ' ').trim();
     conv.title = (plain || parts.map((p) => p.name).filter(Boolean).join(', ')).slice(0, 60);
@@ -365,44 +367,48 @@ async function updateTodos(conv, args, signal) {
   conv.todos = list.filter((t) => t && String(t.text || t.content || '').trim()).slice(0, 40).map((t) => ({ text: String(t.text || t.content).trim(), status: norm(String(t.status || '')) }));
   conv.todosAt = Date.now();
   saveConvs();
-  if (conv.id === S.curId) drawTodos();
   const done = conv.todos.filter((t) => t.status === 'done').length;
   const now = conv.todos.find((t) => t.status === 'in_progress');
   // plano novo: pergunta se pode seguir antes de começar a executar
   // sem ninguém olhando (meta, segundo plano) não há quem aprove: segue direto em vez de travar esperando
   const unattended = EXECUTOR || conv.goal?.status === 'active';
-  if (isNew && conv.todos.length > 1 && S.settings.confirmPlan !== false && !unattended) {
-    conv._planWait = true; conv.todosOpen = true;
-    if (conv.id === S.curId) drawTodos();
+  if (isNew && conv.todos.length > 1 && S.settings.confirmPlan !== false && !unattended && !S.planWaits.has(conv.id)) {
+    conv.todosOpen = true;
     if (conv.id !== S.curId) toast(L('"{0}" montou um plano e espera você aprovar', conv.title));
     const ans = await new Promise((resolve) => {
-      S.planWaits.set(conv.id, resolve);
-      signal?.addEventListener('abort', () => resolve('stop'), { once: true });
+      const finish = (answer) => {
+        S.planWaits.delete(conv.id);
+        signal?.removeEventListener('abort', abort);
+        resolve(answer);
+      };
+      const abort = () => finish('stop');
+      S.planWaits.set(conv.id, finish);
+      if (signal?.aborted) abort();
+      else signal?.addEventListener('abort', abort, { once: true });
     });
-    S.planWaits.delete(conv.id); conv._planWait = false;
-    if (conv.id === S.curId) drawTodos();
     if (ans === 'stop') return { content: L('O usuário não aprovou o plano e interrompeu. Não execute nada; espere a próxima mensagem dele.'), isError: false };
     return { content: L('O usuário aprovou o plano ({0} passos). Pode executar, atualizando a lista a cada passo.', conv.todos.length), isError: false };
   }
   return { content: L('Lista atualizada: {0} de {1} feitas.{2}', done, conv.todos.length, now ? L(' Em andamento: ') + now.text : ''), isError: false };
 }
-S.planWaits = new Map();
+S.planWaits = observeState(new Map());
 S.closedThink = new Set();
 
-function drawTodos() {
-  if (!composerNotices) return;
+function activePlan() {
   const c = cur(); const list = c?.todos || [];
-  if (!list.length) { composerNotices.plan = null; return; }
+  if (!list.length) return null;
   const done = list.filter((t) => t.status === 'done').length;
   const all = done === list.length;
   // aberta/fechada fica guardada nesta tela, não na conversa: numa meta em segundo plano o executor regrava a
   // conversa a cada poucos segundos e a escolha voltava ao padrão (a lista reabria sozinha)
-  const shut = store.get('todosShut', {});
-  const open = c._planWait ? true : shut[c.id] !== undefined ? !shut[c.id] : (c.todosOpen ?? !all);
+  const shut = planPreferences.collapsed;
+  const ask = S.planWaits.has(c.id);
+  const open = ask || (shut[c.id] !== undefined ? !shut[c.id] : (c.todosOpen ?? !all));
   const nowItem = list.find((t) => t.status === 'in_progress');
-  composerNotices.plan = {
+  return {
+    conversationId: c.id,
     items: list.map((t, i) => ({ key: i + ':' + t.text, text: t.text, status: t.status })),
-    done, total: list.length, open, ask: !!c._planWait,
+    done, total: list.length, open, ask,
     now: all ? L('concluído') : nowItem ? nowItem.text : '',
     canClear: all || !running(c),
   };
@@ -410,37 +416,36 @@ function drawTodos() {
 
 /* ============================================================ fila de mensagens */
 function enqueue(conv, item) {
-  (conv.queue ||= []).push({ ...item, id: uid(), ts: Date.now() });
+  conv.queue = [...(conv.queue || []), { ...item, id: uid(), ts: Date.now() }];
   conv.queuePaused = false;
-  saveConvs(); drawQueue(); renderComposer();
+  saveConvs();
 }
 
 /** Chamado quando uma resposta termina: manda a próxima da fila. */
 function nextInQueue(conv, aborted) {
   if (!conv.queue?.length) return;
-  if (aborted) { conv.queuePaused = true; saveConvs(); drawQueue(); return; }
-  const ui = conv.queue.findIndex((it) => it.now);
-  const item = conv.queue.splice(ui >= 0 ? ui : 0, 1)[0];
-  delete item.now;
+  if (aborted) { conv.queuePaused = true; saveConvs(); return; }
+  const next = Math.max(0, conv.queue.findIndex((it) => it.now));
+  const { now, ...item } = conv.queue[next];
+  conv.queue = conv.queue.filter((_, i) => i !== next);
   conv.queuePaused = false;
-  saveConvs(); drawQueue();
+  saveConvs();
   setTimeout(() => submit(conv, item), 0);
 }
 
-function drawQueue() {
-  if (!composerNotices) return;
+function activeMessageQueue() {
   const c = cur();
   const q = c?.queue || [];
-  if (!q.length) { composerNotices.queue = null; return; }
+  if (!q.length) return null;
   const busy = running(c);
   const paused = c.queuePaused && !busy;
-  composerNotices.queue = {
-    paused,
+  return {
+    conversationId: c.id, paused,
     title: paused ? L('Fila pausada ({0})', q.length) : L('Na fila ({0})', q.length),
     note: paused ? L(' · a resposta foi interrompida') : busy ? L(' · enviadas quando a resposta atual terminar (⚡ ou Ctrl+Enter: logo depois do passo atual)') : '',
     items: q.map((it, i) => ({
       id: it.id || 'i' + i, now: !!it.now, full: it.content,
-      text: (it.content || '').replace(/\s+/g, ' ').trim() || it.parts.map((p) => p.name).filter(Boolean).join(', '),
+      text: (it.content || '').replace(/\s+/g, ' ').trim() || (it.parts || []).map((p) => p.name).filter(Boolean).join(', '),
     })),
   };
 }

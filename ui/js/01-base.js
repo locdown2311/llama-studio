@@ -243,6 +243,7 @@ async function uiPoll(force) {
         if (id === S.curId) open = true;
       } else if (k !== 'convOrder' && k !== 'cur') {
         UI.srv[k] = it;
+        if (k === 'todosShut') planPreferences.collapsed = store.get(k, {});
       }
     }
     for (const [k, t] of Object.entries(j.tombs || {})) {
@@ -561,10 +562,14 @@ const TOOL_GROUPS = ['read', 'write', 'edit', 'shell', 'code', 'web', 'browser',
 const CONV_SAVED = new Map(); // id -> JSON da última versão gravada
 const DEFAULT_SETTINGS = { systemPrompt: '', temperature: '', topP: '', maxTokens: '', maxSteps: 40, approval: 'writes', auditor: false, auditMax: 'baixo', auditMcp: false, auditPolicy: '', theme: 'light', showThinking: true, vision: 'auto', explorerSteps: 20, maxConcurrentExplorers: 0, autoCompact: true, compactAt: 75, compactMode: 'meio', lazyLoad: true, autoRoute: true, autoLevel: 'equilibrado', autoSkill: 'ask', projMap: false, projSummary: false, tools: Object.fromEntries(TOOL_GROUPS.map((g) => [g, g !== 'interface' && g !== 'email' && g !== 'monitor' && g !== 'image' && g !== 'image_ai'])) };
 const observeState = window.StudioChat.observeState;
+const planPreferences = observeState({ collapsed: store.get('todosShut', {}) });
 function observeConversation(conversation) {
   conversation.messages = observeState(conversation.messages);
   if (conversation.bg) conversation.bg = observeState(conversation.bg);
   if (conversation.goal) conversation.goal = observeState(conversation.goal);
+  if (Array.isArray(conversation.queue) && conversation.queue.some((item) => !item.id)) {
+    conversation.queue = conversation.queue.map((item) => item.id ? item : { ...item, id: uid() });
+  }
   return observeState(conversation);
 }
 

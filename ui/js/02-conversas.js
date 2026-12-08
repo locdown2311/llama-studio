@@ -1891,6 +1891,8 @@ function userBubblePart(p) {
   };
 }
 
+// Cada envio novo anima uma vez, mesmo que a mensagem volte a montar ao abrir o histórico.
+const pendingMessageMotion = new WeakSet();
 /** Uma pergunta da conversa como dados para o componente UserTurn. */
 function userItem(m, idx, conv) {
   // meta: mostra só o objetivo (ou o que falta, nas rodadas seguintes); as instruções ao modelo ficam a um clique
@@ -1906,6 +1908,7 @@ function userItem(m, idx, conv) {
   const descs = m.imgDesc ? Object.values(m.imgDesc) : [];
   return {
     kind: "user", key: "b" + idx, start: idx, stamp: fmtStamp(m.ts),
+    enter: () => pendingMessageMotion.delete(m),
     peer: m.peer ? { title: L("Abrir a conversa que mandou"), label: L("Mensagem da conversa «{0}»", m.peer.title), open: () => selectConv(m.peer.id) } : null,
     images,
     desc: descs.length ? {

@@ -3666,3 +3666,52 @@ body.frameless .ws-head { padding-right: 124px; }
 .ws-tabs button[data-tab] .wt-x svg { width: 12px; height: 12px; }
 .ws-tabs button[data-tab]:hover .wt-x, .ws-tabs button[data-tab].on .wt-x, .ws-tabs button[data-tab] .wt-x:focus-visible { display: grid; }
 .ws-tabs button[data-tab] .wt-x:hover { background: var(--hover); color: var(--text); }
+
+/* Movimento de entrada e resposta aos controles, sem animar o tamanho da interface. */
+.send-icon { display: grid; place-items: center; }
+.home-hero .empty-mark {
+  background: linear-gradient(145deg, color-mix(in srgb, var(--accent-btn) 82%, #168d9a), var(--accent-btn));
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 26%, transparent);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root { --motion-fast: 140ms; --motion-enter: 220ms; --motion-ease: cubic-bezier(.2, .75, .3, 1); }
+
+  .home-hero .empty-mark { animation: welcome-mark 420ms var(--motion-ease); }
+  .home-hero h2, .view.active > .page > .page-head { animation: studio-enter var(--motion-enter) var(--motion-ease); }
+  .home-examples { animation: studio-enter var(--motion-enter) var(--motion-ease); }
+  .message-entering .bubble { animation: studio-enter var(--motion-enter) var(--motion-ease); }
+  .send-icon { animation: studio-icon 180ms var(--motion-ease); }
+  #side .nav-item.active .nav-glyph svg, .ws-tabs [aria-selected="true"] .wt-i svg {
+    animation: studio-icon 180ms var(--motion-ease);
+  }
+
+  .send { transition: background-color var(--motion-fast), transform var(--motion-fast) var(--motion-ease); }
+  #side .nav-item, #side .conv, .home-cat, .home-example, .bar-btn, .ws-tabs button, .ws-made button[data-explorer] {
+    transition: background-color var(--motion-fast), border-color var(--motion-fast), color var(--motion-fast);
+  }
+  .lim-chip circle.lr-fg, .ctx-meter circle.val {
+    transition: stroke-dasharray var(--motion-enter) var(--motion-ease), stroke var(--motion-fast);
+  }
+  #scrim:not([hidden]) { animation: fade 180ms ease-out; }
+
+  @media (max-width: 1100px) {
+    body.ws-drawer #ws:not(.hidden) { animation: fade var(--motion-enter) var(--motion-ease); }
+    body.ws-drawer #ws .ws-head { animation: studio-enter var(--motion-enter) var(--motion-ease); }
+  }
+  @media (max-width: 860px) {
+    #side { transition-timing-function: var(--motion-ease); }
+  }
+}
+
+@keyframes studio-enter {
+  from { opacity: .65; transform: translateY(4px); }
+}
+@keyframes studio-icon {
+  from { opacity: .65; transform: scale(.78); }
+}
+@keyframes welcome-mark {
+  from { opacity: .75; transform: translateY(6px) rotate(-9deg) scale(.9); }
+  65% { opacity: 1; transform: translateY(-2px) rotate(3deg) scale(1.05); }
+  to { opacity: 1; transform: none; }
+}
