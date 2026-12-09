@@ -1006,7 +1006,7 @@ async function runAgent(conv) {
       const urgent = takeUrgent(conv);
       if (urgent.length) conv._thinkNext = true;
       for (const it of urgent) {
-        const um = { role: 'user', content: it.content, parts: it.parts, refs: it.refs, ts: Date.now(), steer: true, ...(conv.plan ? { plan: true } : {}) };
+        const um = { role: 'user', content: it.content, parts: it.parts, refs: it.refs, ts: Date.now(), steer: true, ...(it.qid ? { qid: it.qid } : {}), ...(conv.plan ? { plan: true } : {}) };
         conv.messages.push(um);
         const before = JSON.stringify(conv.auto || {});
         if (autoLevelOf(conv) !== 'desligado') await autoRoute(conv, um);
@@ -1553,7 +1553,8 @@ function backgroundNotices() {
   else if (c.bg.state === 'queued' && j?.state !== 'running') text = L('Na fila {0}...', where);
   else if (quiet) text = L('Rodando {0}, mas sem notícias há {1} min.', where, Math.round((now - j.pat) / 60000));
   else text = (j?.progress || L('Rodando {0}', where)) + ' · ' + took;
-  if (c._bgQueue?.length) text += ' · ' + L('{0} mensagem(ns) na fila', c._bgQueue.length);
+  const waiting = bgPending(c).length;
+  if (waiting) text += ' · ' + L('{0} mensagem(ns) na fila', waiting);
   const title = L('Rodando {0}. Pode fechar o app: você recebe um aviso quando terminar.', where);
   // visual limpo com meta ativa: uma faixa só ("Meta · rodada 1 · na fila no seu PC"); o Parar a meta para tudo
   if (cleanUI() && goal && !stuck) return { bg: null, goal: { ...goal, extra: { text, title }, warn: !!quiet } };
@@ -1653,6 +1654,7 @@ async function reconcileBg() {
       // mensagens escritas enquanto rodava: vai a próxima
       for (const id of ended) {
         const c = S.convs.find((x) => x.id === id);
+        if (c) c._bgQueue = bgPending(c);
         const item = c?._bgQueue?.shift();
         if (item && !c.bg && !running(c)) setTimeout(() => submit(c, item), 300);
       }
@@ -1830,11 +1832,25 @@ function execTick() {
         const run = EXEC.running.get(x.stop);
         const c = S.convs.find((y) => y.id === x.stop);
         if (run && c) { run.stopped = true; stop(c); }
-      } else if (x.mail) coordMailIn(x.mail);
+      } else if (x.say) execSay(x.say, x.item);
+      else if (x.mail) coordMailIn(x.mail);
       else if (x.coordAct) coordActIn(x.coordAct);
       else if (x.id) { const fn = S.approvals.get(x.id); if (fn) { S.approvals.delete(x.id); fn(x.a); } }
     }
   }, 1500);
+}
+
+/** Mensagem escrita na tela enquanto a tarefa roda aqui: entra no próximo passo (fila ⚡ da conversa).
+ *  Conversa que não está rodando agora: ignora (a tela manda quando a tarefa terminar). */
+function execSay(cid, item) {
+  const c = S.convs.find((y) => y.id === cid);
+  if (!c || !EXEC.running.has(cid) || !item || (c.queue || []).some((it) => it.qid && it.qid === item.qid)) return;
+  c.queue = [...(c.queue || []), { ...item, id: uid(), ts: Date.now(), now: true }];
+}
+/** Mensagens escritas na tela durante a tarefa em segundo plano que ainda não entraram na conversa. */
+function bgPending(c) {
+  const got = new Set((c?.messages || []).map((m) => m.qid).filter(Boolean));
+  return (c?._bgQueue || []).filter((it) => !it.qid || !got.has(it.qid));
 }
 
 async function executorRun(job) {
@@ -1865,8 +1881,17 @@ async function executorRun(job) {
       await runAgent(conv);
     }
     if (run.stopped && conv.goal?.status === 'active') goalEnd(conv, 'stopped', L('Parada por você.'));
+    // mensagens da tela que chegaram depois do último passo: uma rodada a mais com elas
+    while (!run.stopped && conv.queue?.length) {
+      const items = conv.queue.splice(0);
+      for (const it of items) conv.messages.push({ role: 'user', content: it.content, parts: it.parts, refs: it.refs || [], ts: Date.now(), ...(it.qid ? { qid: it.qid } : {}) });
+      saveConvsNow(true);
+      await runAgent(conv);
+    }
   } catch (e) { ok = false; note = String(e?.message || e); }
   EXEC.running.delete(conv.id);
+  // o que chegou depois do fim fica para a tela mandar (ela ainda guarda; o executor não deixa fila na conversa)
+  conv.queue = [];
   const last = [...conv.messages].reverse().find((m) => m.role === 'assistant');
   if (last?.error) { ok = false; note = note || String(last.error); }
   if (run.stopped) { ok = false; note = L('Você parou a tarefa.'); }
