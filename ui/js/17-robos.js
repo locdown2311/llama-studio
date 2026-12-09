@@ -350,7 +350,7 @@ function drawLearnStrip() {
     if (NOTE_SHOWN.has(f.x.id)) continue;
     NOTE_SHOWN.add(f.x.id);
     if (f.kind === 'ask') {
-      botNote1({ icon: 'help' in ICONS ? 'help' : 'chat', title: L('{0} pergunta', f.b.name), text: f.x.q, ms: 20000,
+      botNote1({ icon: 'help' in ICONS ? 'help' : 'chat', title: f.x.kind === 'task' ? L('{0} propõe', f.b.name) : L('{0} pergunta', f.b.name), text: f.x.kind === 'task' ? f.x.why + '\n\n' + f.x.task : f.x.q, ms: 20000,
         acts: [[L('Sim'), () => botAskAnswer(f.c, f.x, true), true], [L('Não'), () => botAskAnswer(f.c, f.x, false)]] });
     } else {
       seen = Math.max(seen, f.x.ts);
