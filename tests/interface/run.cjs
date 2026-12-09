@@ -691,7 +691,7 @@ async function run() {
     });
     await sendButton.and(page.getByRole('button', { name: 'Parar (Esc)', exact: true })).waitFor();
     await page.evaluate(() => setEditorText('Rascunho programático'));
-    await sendButton.and(page.getByRole('button', { name: /Pôr na fila/ })).waitFor();
+    await sendButton.and(page.getByRole('button', { name: /Mandar no próximo passo \(Enter\)/ })).waitFor();
     await page.evaluate(() => {
       setEditorText('');
       S.stoppingRuns.add(S.runs.get(cur().id));
@@ -773,14 +773,56 @@ async function run() {
       assert(await page.evaluate(() => cur().messages.some((m) => m.refs?.some((r) => r.name === 'rascunho.txt'))));
       await page.locator('[data-chat-bubble="user"] .pill-file').getByText('rascunho.txt').waitFor();
       await editor.fill('Esta mensagem fica na fila.');
-      await page.getByRole('button', { name: /Pôr na fila/ }).tap();
-      assert(await page.evaluate(() => cur().queue.some((item) => item.content === 'Esta mensagem fica na fila.' && !item.now)));
+      await page.getByRole('button', { name: /Mandar no próximo passo/ }).tap();
+      // padrão: entra no próximo passo (⚡); Ctrl+Enter (ou a configuração) espera a resposta terminar
+      assert(await page.evaluate(() => cur().queue.some((item) => item.content === 'Esta mensagem fica na fila.' && item.now)));
+      await editor.fill('Esta espera o fim.');
+      await editor.press('Control+Enter');
+      assert(await page.evaluate(() => cur().queue.some((item) => item.content === 'Esta espera o fim.' && !item.now)));
+      const flipped = await page.evaluate(() => { S.settings.followUp = 'end'; const r = [followUpNow(false), followUpNow(true)]; delete S.settings.followUp; return r; });
+      assert.deepEqual(flipped, [false, true]);
     } finally {
       releaseChatReply();
       pendingReply = null;
     }
     await page.waitForFunction(() => !running(cur()) && !cur().queue?.length);
     console.log('Caixa Vue com anexo, conectores e estados de parar e enfileirar: ok.');
+
+    // Segundo plano: a mensagem escrita na tela vai pelo servidor para o executor e entra no próximo passo
+    const bgSteer = await page.evaluate(async () => {
+      const prevConv = S.curId;
+      const c = newConv();
+      c.messages.push({ role: 'user', content: 'Tarefa longa', ts: Date.now() });
+      c.bg = observeState({ state: 'running', at: Date.now() });
+      const sent = [];
+      const realApi = window.api;
+      window.api = async (path, body) => { if (path === '/api/jobs/answer') { sent.push(body); return {}; } return realApi(path, body); };
+      setEditorText('Use a pasta docs também.');
+      await send();
+      window.api = realApi;
+      const qid = c._bgQueue?.[0]?.qid;
+      const pendingBefore = bgPending(c).length;
+      // no executor: a conversa está rodando, a mensagem entra na fila ⚡ e o próximo passo a usa
+      EXEC.running.set(c.id, { job: { id: 'j' }, stopped: false });
+      execSay(c.id, sent[0]?.item);
+      execSay(c.id, sent[0]?.item); // repetida: não duplica
+      const queued = c.queue.filter((it) => it.now).length;
+      const urgent = takeUrgent(c);
+      for (const it of urgent) c.messages.push({ role: 'user', content: it.content, ts: Date.now(), steer: true, qid: it.qid });
+      EXEC.running.delete(c.id);
+      // conversa que não está rodando aqui: ignora (a tela manda quando terminar)
+      execSay(c.id, { content: 'tarde', qid: 'x' });
+      const after = { pending: bgPending(c).length, ignored: !(c.queue || []).some((it) => it.qid === 'x') };
+      c.bg = null; c._bgQueue = [];
+      S.convs = S.convs.filter((x) => x !== c); S.curId = prevConv; renderChat();
+      return { sent: sent.map((b) => ({ say: b.say === c.id, text: b.item?.content, qid: b.item?.qid === qid })), pendingBefore, queued, after, steer: c.messages.at(-1) };
+    });
+    assert.deepEqual(bgSteer.sent, [{ say: true, text: 'Use a pasta docs também.', qid: true }]);
+    assert.equal(bgSteer.pendingBefore, 1);
+    assert.equal(bgSteer.queued, 1);
+    assert.equal(bgSteer.steer.content, 'Use a pasta docs também.');
+    assert.deepEqual(bgSteer.after, { pending: 0, ignored: true });
+    console.log('Segundo plano: mensagem da tela entra no próximo passo do executor, sem repetir: ok.');
 
     // Menus da caixa de mensagem em Vue: teclado, foco, toque, fechamento e tamanho a partir de 320 px
     await page.setViewportSize({ width: 320, height: 740 });

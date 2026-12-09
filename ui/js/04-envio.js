@@ -16,7 +16,14 @@ function takeEditor() {
   return { content, parts, refs, ...(convRefs.length ? { convRefs } : {}) };
 }
 
-async function send(now) {
+/** Mensagem escrita enquanto a resposta roda: entra no próximo passo (padrão) ou espera a resposta terminar
+ *  (Configurações › Respostas). Ctrl+Enter faz o contrário do escolhido. */
+function followUpNow(alt) {
+  const later = S.settings.followUp === 'end';
+  return alt ? later : !later;
+}
+async function send(alt) {
+  const now = followUpNow(alt);
   const busy = running(cur());
   if (busy && editorEmpty()) { stop(); return; }
   if (!busy && !cur()?.bg && !editorEmpty() && chatReadiness()) {
@@ -53,7 +60,18 @@ async function send(now) {
   if (coordOn(conv) && (busy || conv.bg) && !co && !g && !sp) { coordUserMail(conv, item.content); return; }
   if (busy) { enqueue(conv, { ...item, ...(now ? { now: true } : {}) }); return; }
   // rodando em segundo plano: guarda aqui e manda quando a tarefa terminar (não abre outra tarefa na mesma conversa)
-  if (conv.bg) { conv._bgQueue = [...(conv._bgQueue || []), item]; toast(L('Vai em seguida, quando a tarefa em segundo plano terminar.')); return; }
+  // em segundo plano: no próximo passo, a mensagem vai para o executor (ele lê a cada 1,5 s e põe na fila ⚡
+  // da conversa); fica aqui também, e o que ele não chegar a usar vai quando a tarefa terminar
+  if (conv.bg) {
+    const qitem = { ...item, qid: uid() };
+    conv._bgQueue = [...(conv._bgQueue || []), qitem];
+    if (now) {
+      api('/api/jobs/answer', { say: conv.id, item: qitem }).catch(() => {});
+      toast(L('Vai no próximo passo da tarefa em segundo plano.'));
+    } else toast(L('Vai em seguida, quando a tarefa em segundo plano terminar.'));
+    drawBgBar();
+    return;
+  }
   await submit(conv, item);
 }
 
@@ -423,7 +441,8 @@ function enqueue(conv, item) {
 
 /** Chamado quando uma resposta termina: manda a próxima da fila. */
 function nextInQueue(conv, aborted) {
-  if (!conv.queue?.length) return;
+  // no executor quem manda a fila é a própria tarefa (executorRun), para não abrir uma resposta solta
+  if (EXECUTOR || !conv.queue?.length) return;
   if (aborted) { conv.queuePaused = true; saveConvs(); return; }
   const next = Math.max(0, conv.queue.findIndex((it) => it.now));
   const { now, ...item } = conv.queue[next];
@@ -442,7 +461,7 @@ function activeMessageQueue() {
   return {
     conversationId: c.id, paused,
     title: paused ? L('Fila pausada ({0})', q.length) : L('Na fila ({0})', q.length),
-    note: paused ? L(' · a resposta foi interrompida') : busy ? L(' · enviadas quando a resposta atual terminar (⚡ ou Ctrl+Enter: logo depois do passo atual)') : '',
+    note: paused ? L(' · a resposta foi interrompida') : busy ? L(' · ⚡ entra logo depois do passo atual; sem ⚡, quando a resposta terminar') : '',
     items: q.map((it, i) => ({
       id: it.id || 'i' + i, now: !!it.now, full: it.content,
       text: (it.content || '').replace(/\s+/g, ' ').trim() || (it.parts || []).map((p) => p.name).filter(Boolean).join(', '),

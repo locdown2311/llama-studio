@@ -440,7 +440,7 @@ function composerSend() {
   const stopping = stopMode && S.stoppingRuns.has(run);
   return {
     icon: svg(queueMode ? 'list' : busy ? 'stop' : 'send'), stop: stopMode, queue: queueMode, stopping,
-    title: queueMode ? L('Pôr na fila (Enter) · Esc para parar a resposta') : stopping ? L('Parando... clique de novo para forçar a parada') : busy ? L('Parar (Esc)') : L('Enviar (Enter)'),
+    title: queueMode ? (S.settings.followUp === 'end' ? L('Mandar quando a resposta terminar (Enter) · Ctrl+Enter: no próximo passo · Esc para parar') : L('Mandar no próximo passo (Enter) · Ctrl+Enter: quando a resposta terminar · Esc para parar')) : stopping ? L('Parando... clique de novo para forçar a parada') : busy ? L('Parar (Esc)') : L('Enviar (Enter)'),
   };
 }
 

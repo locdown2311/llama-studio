@@ -4415,4 +4415,12 @@ const STUDIO_MESSAGES = {
   "Uma linha do que fazer diferente na próxima vez. Aparece um aviso com Desfazer, como as outras regras.": { "en": "One line on what to do differently next time. A notice with Undo appears, like the other rules.", "zh-CN": "一行说明下次要怎么改。会像其他规则一样出现带“撤销”的提示。" },
   "Marcou um retorno": { "en": "Set a wake-up", "zh-CN": "设定了回访" },
   "Propôs uma tarefa": { "en": "Proposed a task", "zh-CN": "提议了任务" },
+  "Mandar quando a resposta terminar (Enter) · Ctrl+Enter: no próximo passo · Esc para parar": { "en": "Send when the answer finishes (Enter) · Ctrl+Enter: at the next step · Esc to stop", "zh-CN": "回答结束后发送（Enter）· Ctrl+Enter：在下一步发送 · Esc 停止" },
+  "Mandar no próximo passo (Enter) · Ctrl+Enter: quando a resposta terminar · Esc para parar": { "en": "Send at the next step (Enter) · Ctrl+Enter: when the answer finishes · Esc to stop", "zh-CN": "在下一步发送（Enter）· Ctrl+Enter：回答结束后发送 · Esc 停止" },
+  "Vai no próximo passo da tarefa em segundo plano.": { "en": "It goes in at the next step of the background task.", "zh-CN": "将在后台任务的下一步加入。" },
+  " · ⚡ entra logo depois do passo atual; sem ⚡, quando a resposta terminar": { "en": " · ⚡ goes in right after the current step; without ⚡, when the answer finishes", "zh-CN": " · ⚡ 在当前步骤之后立即加入；没有 ⚡ 则在回答结束后发送" },
+  "Mensagem enviada durante a resposta": { "en": "Message sent during the answer", "zh-CN": "回答过程中发送的消息" },
+  "Entra no próximo passo": { "en": "Goes in at the next step", "zh-CN": "在下一步加入" },
+  "Espera a resposta terminar": { "en": "Waits for the answer to finish", "zh-CN": "等待回答结束" },
+  "No próximo passo: o modelo lê a mensagem logo depois da ferramenta que está rodando, sem parar nem recomeçar (vale também para tarefas em segundo plano). Ctrl+Enter faz o contrário do escolhido.": { "en": "At the next step: the model reads the message right after the tool that is running, without stopping or restarting (also for background tasks). Ctrl+Enter does the opposite of the choice.", "zh-CN": "在下一步：模型会在当前运行的工具结束后立即读取消息，无需停止或重新开始（后台任务同样适用）。Ctrl+Enter 执行与所选相反的方式。" },
 };

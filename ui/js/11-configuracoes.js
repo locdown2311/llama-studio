@@ -51,6 +51,8 @@ function renderSettings() {
   section('replies', L('Respostas'), 'chat', L('Como as respostas chegam e o que vem junto com elas.'),
     group(L('Como responde'),
       sw(L('Respostas enxutas'), L('Pede ao modelo para ir direto ao ponto, sem repetir o pedido nem resumir no fim o que já está na conversa.'), st.concise !== false, (v) => put({ concise: v })),
+      field(L('Mensagem enviada durante a resposta'), seg([['next', L('Entra no próximo passo')], ['end', L('Espera a resposta terminar')]], st.followUp === 'end' ? 'end' : 'next', (v) => { put({ followUp: v }); renderComposer(); }),
+        L('No próximo passo: o modelo lê a mensagem logo depois da ferramenta que está rodando, sem parar nem recomeçar (vale também para tarefas em segundo plano). Ctrl+Enter faz o contrário do escolhido.')),
       sw(L('Mostrar o raciocínio do modelo'), L('Os blocos de "pensando" aparecem na conversa, recolhidos.'), st.showThinking, (v) => { put({ showThinking: v }); renderMessages(); }),
       sw(L('Visual limpo'), L('Passos de trabalho agrupados em blocos ("6 passos · 4 comandos · pensou 3 vezes") que abrem ao clicar, cada passo dito em português (o comando bruto fica a um clique), coluna da conversa mais estreita, barra lateral com os projetos recentes e menos ícones na caixa de texto.'), st.cleanUI !== false, (v) => { put({ cleanUI: v }); applyTheme(); renderConvList(); renderMessages(false); drawBgBar(); }),
       sw(L('Miniatura de imagem nas respostas'), L('Quando a resposta usou imagens (capa das páginas lidas, miniaturas da pesquisa, imagens analisadas), uma miniatura aparece no canto da resposta; clicar abre todas.'), st.answerThumbs !== false, (v) => { put({ answerThumbs: v }); renderMessages(false); }),
