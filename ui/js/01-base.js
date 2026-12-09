@@ -164,7 +164,7 @@ function overlays() {
   overlayState = window.StudioChat.mountOverlays(host, {
     icons: menuIcons(),
     labels: liveLabels(() => ({
-      close: L('Fechar'),
+      close: L('Fechar'), more: L('Ver mais'), less: L('Ver menos'),
       gallery: { title: L('Imagens da resposta'), close: L('Fechar'), openPage: L('Abrir a página'), showFolder: L('Mostrar na pasta'), image: (i, n) => L('Imagem {0} de {1}', i, n) },
     })),
   });

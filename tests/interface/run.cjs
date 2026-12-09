@@ -2490,6 +2490,34 @@ async function run() {
     await page.evaluate(() => { S.bots = S.bots.filter((b) => b.id !== 'ba1'); saveBots(); setView('chat'); });
     console.log('Robôs autônomos: retorno marcado, nova tentativa com outra API, desistência com lição, 👎 vira lição e proposta com Sim: ok.');
 
+    // Aviso de robô com texto longo: "Ver mais" abre com rolagem e o aviso não some sozinho enquanto aberto
+    for (const vp of [{ width: 1280, height: 800, name: 'desk' }, { width: 390, height: 800, name: 'cel' }]) {
+      const vpNote = page.viewportSize();
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      await page.evaluate(() => {
+        overlays().notes = [];
+        const long = 'A meta de inventário estilo Tarkov está travada numa revisão que o juiz não conseguiu avaliar duas vezes seguidas — ninguém pediu nada e ela está parada desde ontem.\n\n' + 'Rodar de novo a revisão da meta com o juiz de outra API, conferir os arquivos de src/game/area.js e dizer o que falta para fechar. '.repeat(6);
+        botNote1({ icon: 'chat', title: 'Planejador propõe', text: long, ms: 600, acts: [['Sim', () => {}, true], ['Não', () => {}]] });
+      });
+      const note = page.locator('#bot-notes .bot-note').last();
+      await note.locator('.bn-more').click();
+      const st = await note.evaluate((el) => { const t = el.querySelector('.bn-text'); return { scroll: t.scrollHeight > t.clientHeight, oy: getComputedStyle(t).overflowY, h: t.clientHeight, expanded: el.querySelector('.bn-more').getAttribute('aria-expanded') }; });
+      assert.equal(st.oy, 'auto');
+      assert.equal(st.scroll, true);
+      assert.equal(st.expanded, 'true');
+      assert.ok(st.h <= 320);
+      await page.mouse.move(2, vp.height - 2);
+      await page.waitForTimeout(900);
+      assert.equal(await note.isVisible(), true, 'aberto, não some sozinho');
+      await note.locator('.bn-text').evaluate((t) => { t.scrollTop = t.scrollHeight; });
+      await page.screenshot({ path: '/tmp/aviso-longo-' + vp.name + '.png' });
+      await note.locator('.bn-more').click();
+      assert.equal(await note.locator('.bn-more').getAttribute('aria-expanded'), 'false');
+      await page.evaluate(() => { overlays().notes = []; });
+      await page.setViewportSize(vpNote);
+    }
+    console.log('Aviso de robô com texto longo: Ver mais com rolagem, sem sumir enquanto aberto: ok.');
+
     // Corpo do cartão em Vue: diff de edição, resultado e pedido de permissão que responde pelo botão
     await page.evaluate(() => {
       const c = newConv();

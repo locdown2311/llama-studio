@@ -4420,4 +4420,7 @@ const STUDIO_MESSAGES = {
   "Pesando as opções...": { "en": "Weighing the options...", "zh-CN": "正在权衡选项..." },
   "Quase lá...": { "en": "Almost there...", "zh-CN": "快好了..." },
   "Só mais um pouco...": { "en": "Just a little more...", "zh-CN": "再稍等一下..." },
+  "Ver mais": { "en": "Show more", "zh-CN": "展开" },
+  "Ver menos": { "en": "Show less", "zh-CN": "收起" },
+  "{0} propõe": { "en": "{0} proposes", "zh-CN": "{0} 提议" },
 };

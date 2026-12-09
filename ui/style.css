@@ -3690,6 +3690,9 @@ body.frameless .ws-head { padding-right: 124px; }
 .bn-main { flex: 1; min-width: 0; }
 .bn-main b { display: block; font-weight: 600; margin-bottom: 2px; }
 .bn-text { line-height: 1.4; color: var(--text-2); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.bot-note.open .bn-text { display: block; -webkit-line-clamp: unset; max-height: min(40vh, 320px); overflow-y: auto; overscroll-behavior: contain; padding-right: 4px; white-space: pre-line; }
+.bn-more { margin-top: 4px; padding: 0; border: 0; background: none; color: var(--accent-ink, var(--accent)); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+.bn-more:hover { text-decoration: underline; }
 .bn-acts { display: flex; gap: 6px; margin-top: 8px; }
 .bn-x { flex: none; margin: -4px -4px 0 0; }
 .bn-bar { position: absolute; left: 0; bottom: 0; height: 2px; width: 100%; background: var(--accent); opacity: .55; transform-origin: left; animation: bn-time linear forwards; }
