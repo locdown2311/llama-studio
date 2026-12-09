@@ -1911,6 +1911,7 @@ async function run() {
     assert(await page.evaluate(() => document.querySelector('#messages > [data-kind="ai"]:last-child details.think').open), 'raciocínio continua aberto depois de redesenhar');
     console.log('Linha do tempo Vue: passos concluídos estáveis no streaming, grupo e raciocínio que lembram aberto: ok.');
 
+
     const toolHead = streamed.locator('[data-k="t:s1"] .tool-head');
     await toolHead.click();
     assert.equal(await toolHead.getAttribute('aria-expanded'), 'true');
@@ -1923,6 +1924,34 @@ async function run() {
     assert.equal(await toolHead.getAttribute('aria-expanded'), 'false');
     assert.equal((await streamed.locator('[data-k="t:s1"] .tool-state').textContent()).trim(), 'ok');
     console.log('Cartão de ferramenta Vue: abrir, fechar e estado com o tempo: ok.');
+
+    // Pensando ao vivo: fechado, com frases de progresso que trocam e a contagem de palavras; abre no clique
+    for (const vp of [{ width: 1280, height: 800, name: 'desk' }, { width: 390, height: 800, name: 'cel' }]) {
+      const vpThink = page.viewportSize();
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      await page.evaluate(() => {
+        const c = newConv();
+        c.messages.push({ role: 'user', content: 'Planeje a cena da ilha.', ts: Date.now() },
+          { role: 'assistant', content: '', reasoning: 'Seis sobreviventes no máximo. O cético conserta a jangada. '.repeat(12), t0: Date.now() - 9000 });
+        S.runs.set(c.id, { abort() {} });
+        renderChat();
+      });
+      const liveThink = page.locator('#messages > [data-kind="ai"]').last().locator('details.think');
+      await liveThink.waitFor();
+      assert.equal(await liveThink.evaluate((d) => d.open), false, 'pensando, o raciocínio começa fechado');
+      assert.match(await liveThink.getAttribute('class'), /\blive\b/);
+      // t0 há 9 s: terceira frase
+      assert.equal((await liveThink.locator('summary .lbl').textContent()).trim(), 'Organizando as ideias...');
+      assert.match(await liveThink.locator('.think-n').textContent(), /\d+ palavras/);
+      await page.waitForFunction(() => document.querySelector('#messages > [data-kind="ai"]:last-child details.think summary .lbl')?.textContent.trim() === 'Pesando as opções...', null, { timeout: 6000 });
+      await page.screenshot({ path: '/tmp/pensando-' + vp.name + '.png' });
+      await liveThink.locator('summary').click();
+      await page.evaluate(() => { cur().messages.at(-1).reasoning += ' Mais uma ideia.'; renderMessages(); });
+      assert.equal(await liveThink.evaluate((d) => d.open), true, 'aberto pela pessoa, continua aberto pensando');
+      await page.evaluate(() => { S.runs.delete(cur().id); renderMessages(); });
+      await page.setViewportSize(vpThink);
+    }
+    console.log('Pensando ao vivo: fechado, frases de progresso, contagem e abrir no clique: ok.');
 
     // Subagente pela API: raciocínio por passo, resultados antigos encurtados, contexto enxuto e desempenho no cartão
     const subRun = await page.evaluate(async () => {
@@ -2502,6 +2531,34 @@ async function run() {
     await page.setViewportSize(vpAuto);
     await page.evaluate(() => { S.bots = S.bots.filter((b) => b.id !== 'ba1'); saveBots(); setView('chat'); });
     console.log('Robôs autônomos: retorno marcado, nova tentativa com outra API, desistência com lição, 👎 vira lição e proposta com Sim: ok.');
+
+    // Aviso de robô com texto longo: "Ver mais" abre com rolagem e o aviso não some sozinho enquanto aberto
+    for (const vp of [{ width: 1280, height: 800, name: 'desk' }, { width: 390, height: 800, name: 'cel' }]) {
+      const vpNote = page.viewportSize();
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      await page.evaluate(() => {
+        overlays().notes = [];
+        const long = 'A meta de inventário estilo Tarkov está travada numa revisão que o juiz não conseguiu avaliar duas vezes seguidas — ninguém pediu nada e ela está parada desde ontem.\n\n' + 'Rodar de novo a revisão da meta com o juiz de outra API, conferir os arquivos de src/game/area.js e dizer o que falta para fechar. '.repeat(6);
+        botNote1({ icon: 'chat', title: 'Planejador propõe', text: long, ms: 600, acts: [['Sim', () => {}, true], ['Não', () => {}]] });
+      });
+      const note = page.locator('#bot-notes .bot-note').last();
+      await note.locator('.bn-more').click();
+      const st = await note.evaluate((el) => { const t = el.querySelector('.bn-text'); return { scroll: t.scrollHeight > t.clientHeight, oy: getComputedStyle(t).overflowY, h: t.clientHeight, expanded: el.querySelector('.bn-more').getAttribute('aria-expanded') }; });
+      assert.equal(st.oy, 'auto');
+      assert.equal(st.scroll, true);
+      assert.equal(st.expanded, 'true');
+      assert.ok(st.h <= 320);
+      await page.mouse.move(2, vp.height - 2);
+      await page.waitForTimeout(900);
+      assert.equal(await note.isVisible(), true, 'aberto, não some sozinho');
+      await note.locator('.bn-text').evaluate((t) => { t.scrollTop = t.scrollHeight; });
+      await page.screenshot({ path: '/tmp/aviso-longo-' + vp.name + '.png' });
+      await note.locator('.bn-more').click();
+      assert.equal(await note.locator('.bn-more').getAttribute('aria-expanded'), 'false');
+      await page.evaluate(() => { overlays().notes = []; });
+      await page.setViewportSize(vpNote);
+    }
+    console.log('Aviso de robô com texto longo: Ver mais com rolagem, sem sumir enquanto aberto: ok.');
 
     // Corpo do cartão em Vue: diff de edição, resultado e pedido de permissão que responde pelo botão
     await page.evaluate(() => {

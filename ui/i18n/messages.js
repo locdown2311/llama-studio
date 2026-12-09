@@ -4423,4 +4423,12 @@ const STUDIO_MESSAGES = {
   "Entra no próximo passo": { "en": "Goes in at the next step", "zh-CN": "在下一步加入" },
   "Espera a resposta terminar": { "en": "Waits for the answer to finish", "zh-CN": "等待回答结束" },
   "No próximo passo: o modelo lê a mensagem logo depois da ferramenta que está rodando, sem parar nem recomeçar (vale também para tarefas em segundo plano). Ctrl+Enter faz o contrário do escolhido.": { "en": "At the next step: the model reads the message right after the tool that is running, without stopping or restarting (also for background tasks). Ctrl+Enter does the opposite of the choice.", "zh-CN": "在下一步：模型会在当前运行的工具结束后立即读取消息，无需停止或重新开始（后台任务同样适用）。Ctrl+Enter 执行与所选相反的方式。" },
+  "Entendendo o pedido...": { "en": "Understanding the request...", "zh-CN": "正在理解请求..." },
+  "Organizando as ideias...": { "en": "Organizing ideas...", "zh-CN": "正在整理思路..." },
+  "Pesando as opções...": { "en": "Weighing the options...", "zh-CN": "正在权衡选项..." },
+  "Quase lá...": { "en": "Almost there...", "zh-CN": "快好了..." },
+  "Só mais um pouco...": { "en": "Just a little more...", "zh-CN": "再稍等一下..." },
+  "Ver mais": { "en": "Show more", "zh-CN": "展开" },
+  "Ver menos": { "en": "Show less", "zh-CN": "收起" },
+  "{0} propõe": { "en": "{0} proposes", "zh-CN": "{0} 提议" },
 };
