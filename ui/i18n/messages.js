@@ -4415,4 +4415,9 @@ const STUDIO_MESSAGES = {
   "Uma linha do que fazer diferente na próxima vez. Aparece um aviso com Desfazer, como as outras regras.": { "en": "One line on what to do differently next time. A notice with Undo appears, like the other rules.", "zh-CN": "一行说明下次要怎么改。会像其他规则一样出现带“撤销”的提示。" },
   "Marcou um retorno": { "en": "Set a wake-up", "zh-CN": "设定了回访" },
   "Propôs uma tarefa": { "en": "Proposed a task", "zh-CN": "提议了任务" },
+  "Entendendo o pedido...": { "en": "Understanding the request...", "zh-CN": "正在理解请求..." },
+  "Organizando as ideias...": { "en": "Organizing ideas...", "zh-CN": "正在整理思路..." },
+  "Pesando as opções...": { "en": "Weighing the options...", "zh-CN": "正在权衡选项..." },
+  "Quase lá...": { "en": "Almost there...", "zh-CN": "快好了..." },
+  "Só mais um pouco...": { "en": "Just a little more...", "zh-CN": "再稍等一下..." },
 };

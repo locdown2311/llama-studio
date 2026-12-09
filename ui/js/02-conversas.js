@@ -1703,6 +1703,9 @@ function renderHomeExtras() {
   };
 }
 
+/** Frases enquanto o modelo pensa (ThinkStep troca a cada 4 s; depois de 40 s alterna as duas últimas). */
+const THINK_PHRASES = () => [L('Pensando...'), L('Entendendo o pedido...'), L('Organizando as ideias...'), L('Pesando as opções...'), L('Quase lá...'), L('Só mais um pouco...')];
+
 function fmtStamp(t) {
   if (!t) return "";
 
@@ -2140,16 +2143,18 @@ function aiItem(b, conv, isLast) {
       (m.reasoning || sp.thinking);
 
     if (think.trim() && S.settings.showThinking) {
-      const key = L("think-{0}-{1}", b.start, ai);
+      // a conversa entra na chave: aberto numa conversa não abre o raciocínio na mesma posição de outra
+      const key = 'think-' + conv.id + '-' + b.start + '-' + ai;
       steps.push({
         key: "h:" + b.start + ":" + ai, cls: "k-think" + (thinkingNow ? " now" : ""), icon: svg("brain"),
         meta: { kind: "think", now: !!thinkingNow },
         think: {
           key, live: !!thinkingNow, text: think.trim(),
-          // enquanto pensa fica aberto, a não ser que a pessoa feche (aí respeita)
-          open: thinkingNow ? !S.closedThink.has(key) : S.openTools.has(key),
+          // fechado (enquanto pensa também): no lugar do texto correndo, frases de progresso; abre só no clique
+          open: S.openTools.has(key),
           label: thinkingNow ? L("Pensando...") : L("Raciocínio"),
-          count: thinkingNow ? "" : L("{0} palavras", think.trim().split(/\s+/).length),
+          phrases: thinkingNow ? THINK_PHRASES() : null, since: m.t0 || 0,
+          count: L("{0} palavras", think.trim().split(/\s+/).length),
           toggle: (willOpen) => {
             if (willOpen) {
               S.openTools.add(key); S.closedThink.delete(key);
