@@ -184,6 +184,8 @@ async function execTool(name, args, info, tctx, tmsg) {
     if (name === 'bot_ask') return await runBotAsk(tctx, args || {});
     if (name === 'bot_send') return runBotSend(tctx, args || {});
     if (name === 'bots_report') return runBotsReport(tctx, args || {});
+    if (name === 'bot_wake') return await runBotWake(tctx, args || {});
+    if (name === 'bot_propose') return runBotPropose(tctx, args || {});
     if (name === 'search_knowledge') return await runSearchKnowledge(tctx, args || {});
     if (name === 'list_chats') return runListChats(tctx);
     if (name === 'send_to_chat') return await runSendToChat(tctx, tmsg, args || {});

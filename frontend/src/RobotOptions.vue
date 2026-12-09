@@ -68,6 +68,13 @@ function addNext() {
       <label class="inline"><input v-model="draft.perDay" class="input tw:max-w-[100px]" type="number" min="0" max="1000">{{ model.labels.runs }}</label>
       <label class="inline"><input v-model="draft.tokDay" class="input tw:max-w-[130px]" type="number" min="0">{{ model.labels.tokens }}</label>
     </div><small>{{ model.labels.limitsHint }}</small></div>
+    <div class="field" data-setting="bot-autonomy">
+      <label>{{ model.labels.autonomy }}</label>
+      <label class="kb-on"><input v-model="draft.retry" type="checkbox"><span>{{ model.labels.retry }}</span></label>
+      <small>{{ model.labels.retryHint }}</small>
+      <label class="kb-on"><input v-model="draft.lessons" type="checkbox"><span>{{ model.labels.lessons }}</span></label>
+      <small>{{ model.labels.lessonsHint }}</small>
+    </div>
     <div class="field"><label>{{ model.labels.next }}</label><div class="bot-nexts">
       <div v-for="entry in draft.nexts" :key="entry.id" class="bot-next-row tw:flex tw:flex-wrap tw:items-center tw:gap-2">
         <select v-model="entry.bot" class="input tw:max-w-[240px]" :aria-label="model.labels.next"><option v-for="bot in model.others" :key="bot.id" :value="bot.id">{{ bot.name }}</option></select>
