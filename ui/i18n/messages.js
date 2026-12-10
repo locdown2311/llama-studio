@@ -4436,4 +4436,10 @@ const STUDIO_MESSAGES = {
   "Parando a resposta e os subagentes.": { "en": "Stopping the answer and the subagents.", "zh-CN": "正在停止回答和子代理。" },
   "Parando a resposta; sua mensagem vai em seguida.": { "en": "Stopping the answer; your message goes right after.", "zh-CN": "正在停止回答；你的消息将随后发送。" },
   "(Nota do studio: sua lista ainda tem {0} passo(s) aberto(s); o atual é \"{1}\". Continue agora, chamando a ferramenta do próximo passo. Se estiver bloqueado ou precisar do usuário, diga o bloqueio com clareza e atualize a lista com update_todos.)": { "en": "(Studio note: your list still has {0} open step(s); the current one is \"{1}\". Continue now by calling the tool for the next step. If you are blocked or need the user, state the blocker clearly and update the list with update_todos.)", "zh-CN": "（studio 提示：你的列表还有 {0} 个未完成的步骤；当前是“{1}”。请立即调用下一步所需的工具继续。如果受阻或需要用户，请清楚说明阻碍，并用 update_todos 更新列表。）" },
+  "Juiz das metas": { "en": "Goal judge", "zh-CN": "目标评审" },
+  "Confere a cada rodada se a meta (/meta e /coordenar) foi cumprida. Um modelo diferente do que fez o trabalho costuma ser mais exigente. Se ele falhar, a conferência volta para a API da conversa. Vazio: a API da conversa (no /coordenar, a de tarefas de fundo). Manda o objetivo, o plano e o fim da conversa.": { "en": "Checks each round whether the goal (/meta and /coordenar) is done. A model different from the one that did the work tends to be stricter. If it fails, the check falls back to the chat's API. Empty: the chat's API (in /coordenar, the background tasks one). Sends the objective, the plan and the end of the chat.", "zh-CN": "每一轮检查目标（/meta 和 /coordenar）是否完成。与执行工作的模型不同的模型通常更严格。如果它失败，检查会回到对话所用的 API。留空：使用对话的 API（在 /coordenar 中为后台任务的 API）。发送目标、计划和对话结尾。" },
+  "Juiz": { "en": "Judge", "zh-CN": "评审" },
+  "resposta fora do formato": { "en": "answer not in the format", "zh-CN": "回答格式不符" },
+  "resposta vazia": { "en": "empty answer", "zh-CN": "空回答" },
+  "não respondeu em 90 s": { "en": "didn't answer in 90 s", "zh-CN": "90 秒内未回答" },
 };
