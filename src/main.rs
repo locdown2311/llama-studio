@@ -10,6 +10,7 @@ mod web;
 mod app;
 mod arrumar;
 mod bench;
+mod canal;
 mod bins;
 mod checkpoint;
 mod cloud;

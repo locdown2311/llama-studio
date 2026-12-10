@@ -434,6 +434,8 @@ function apiUse(add, pid) {
 async function streamApi(messages, tools, msg, signal, onDelta, extra = {}) {
   // prazo: uma API lenta não pode segurar o agente; estourou, o chamador volta para o modelo local
   const { _timeout = 60000, _idle = 0, ...ex } = extra;
+  // a vaga de conexão vem antes do prazo: esperar a vez no navegador não é culpa da API (pelo canal, não há fila)
+  const release = (await canalOpen()) ? () => {} : await streamSlot(true, signal);
   const ac = new AbortController();
   const onAbort = () => ac.abort();
   signal?.addEventListener('abort', onAbort, { once: true });
@@ -443,7 +445,7 @@ async function streamApi(messages, tools, msg, signal, onDelta, extra = {}) {
   const hardCap = _idle ? setTimeout(() => { late = true; ac.abort(); }, Math.max(_timeout, 600000)) : 0;
   const tick = _idle ? () => { clearTimeout(timer); timer = setTimeout(() => { quiet = true; ac.abort(); }, _idle); onDelta?.(); } : onDelta;
   try {
-    await streamRaw(messages, tools, msg, ac.signal, tick, { ...ex, _remote: true, _bg: true });
+    await streamRaw(messages, tools, msg, ac.signal, tick, { ...ex, _remote: true, _bg: true, _slotted: true });
     apiUse({ calls: 1, tokens: msg.usage?.total_tokens || 0 }, extra._p);
     msg.via = msg._fallbackModel || apiById(extra._p)?.model || '';
   } catch (e) {
@@ -455,6 +457,108 @@ async function streamApi(messages, tools, msg, signal, onDelta, extra = {}) {
   } finally {
     clearTimeout(timer); clearTimeout(hardCap);
     signal?.removeEventListener('abort', onAbort);
+    release();
+  }
+}
+
+/* Vagas de conexão: o navegador (WebView2/Chrome) abre no máximo 6 conexões ao mesmo tempo com o studio. Cada
+   resposta em andamento segura uma até acabar; com 6 abertas (coordenador com vários trabalhadores, exploradores,
+   outras conversas), todo o resto (salvar, ferramentas, as outras conversas, até o Parar) fica na fila do
+   navegador e parece que todos os modelos travaram. Aqui as respostas usam no máximo 4 vagas (as de fundo, 3),
+   e sempre sobram 2 para a interface. Quem espera é a próxima resposta, não a tela. */
+/* Canal único (WebSocket /canal): todas as respostas de modelo por uma conexão só, sem o limite de 6 do
+   navegador. O servidor faz o pedido a si mesmo e devolve os pedaços em lotes (~40 ms), então dezenas de
+   trabalhadores ao mesmo tempo viram poucas mensagens por segundo. Para quem lê, é uma Response comum.
+   Sem canal (celular pelo túnel, servidor antigo), volta ao HTTP com as vagas abaixo. */
+const CANAL = { ws: null, ready: null, down: 0, next: 1, reqs: new Map() };
+const CANAL_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
+function canalWanted() {
+  if (typeof WebSocket !== 'function' || S.settings.canal === false) return false;
+  return CANAL_HOSTS.has(location.hostname) || S.settings.canal === true;
+}
+function canalOn() { return CANAL.ws?.readyState === 1; }
+function canalOpen() {
+  if (canalOn()) return Promise.resolve(true);
+  if (!canalWanted() || Date.now() < CANAL.down) return Promise.resolve(false);
+  if (CANAL.ready) return CANAL.ready;
+  CANAL.ready = new Promise((ok) => {
+    let ws, opened = false;
+    const failOpen = () => { CANAL.down = Date.now() + 30000; CANAL.ready = null; ok(false); };
+    try { ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/canal'); } catch { return failOpen(); }
+    const t = setTimeout(() => { try { ws.close(); } catch { /* já fechou */ } }, 3000);
+    ws.onopen = () => { clearTimeout(t); opened = true; CANAL.ws = ws; CANAL.ready = null; ok(true); };
+    ws.onmessage = (e) => canalMessage(e.data);
+    ws.onclose = () => {
+      clearTimeout(t);
+      if (CANAL.ws === ws) CANAL.ws = null;
+      // caiu no meio: quem estava recebendo vê "conexão caiu" e tenta de novo (pelo canal novo ou pelo HTTP)
+      for (const r of [...CANAL.reqs.values()]) r.fail(new TypeError(L('o canal com o studio fechou')));
+      CANAL.reqs.clear();
+      if (!opened) failOpen();
+    };
+  });
+  return CANAL.ready;
+}
+function canalMessage(data) {
+  let j;
+  try { j = JSON.parse(data); } catch { return; }
+  const r = CANAL.reqs.get(j.id);
+  if (!r) return;
+  if (j.s != null) r.head(j);
+  if (j.d) r.push(j.d);
+  if (j.err) r.fail(new TypeError(String(j.err)));
+  else if (j.end) r.close();
+}
+/** Como fetch(path, POST json), mas pelo canal. */
+function canalFetch(path, body, signal) {
+  return new Promise((ok, no) => {
+    if (signal?.aborted) return no(new DOMException('Aborted', 'AbortError'));
+    const id = CANAL.next++, enc = new TextEncoder();
+    let ctrl, headed = false;
+    const cancel = () => { try { CANAL.ws?.send(JSON.stringify({ id, cancel: true })); } catch { /* canal fechado */ } };
+    const stream = new ReadableStream({ start(c) { ctrl = c; }, cancel() { cancel(); done(); } });
+    const done = () => { CANAL.reqs.delete(id); signal?.removeEventListener('abort', onAbort); };
+    const r = {
+      head: (j) => { headed = true; ok(new Response(stream, { status: j.s, headers: { 'Content-Type': j.ct || 'text/event-stream', ...(j.ra ? { 'Retry-After': j.ra } : {}) } })); },
+      push: (d) => { try { ctrl.enqueue(enc.encode(d)); } catch { /* leitor já saiu */ } },
+      close: () => { done(); try { ctrl.close(); } catch { /* já fechado */ } },
+      fail: (e) => { done(); if (!headed) no(e); else try { ctrl.error(e); } catch { /* já fechado */ } },
+    };
+    const onAbort = () => { cancel(); r.fail(new DOMException('Aborted', 'AbortError')); };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    CANAL.reqs.set(id, r);
+    try { CANAL.ws.send(JSON.stringify({ id, path, body })); } catch { r.fail(new TypeError(L('o canal com o studio fechou'))); }
+  });
+}
+
+const STREAM_GATE = { max: 4, bgMax: 3, used: 0, bg: 0, wait: [] };
+function streamSlot(bg, signal) {
+  const g = STREAM_GATE;
+  return new Promise((ok, no) => {
+    if (signal?.aborted) return no(new DOMException('Aborted', 'AbortError'));
+    const w = {
+      bg,
+      fits: () => g.used < g.max && (!bg || g.bg < g.bgMax),
+      take: () => {
+        signal?.removeEventListener('abort', w.drop);
+        g.used++; if (bg) g.bg++;
+        let done = false;
+        ok(() => { if (done) return; done = true; g.used--; if (bg) g.bg--; streamGateNext(); });
+      },
+      drop: () => { const i = g.wait.indexOf(w); if (i >= 0) g.wait.splice(i, 1); no(new DOMException('Aborted', 'AbortError')); },
+    };
+    // quem está esperando passa na frente; as da conversa (primeiro plano) antes das de fundo
+    if (w.fits() && !g.wait.some((o) => !o.bg || bg)) return w.take();
+    signal?.addEventListener('abort', w.drop, { once: true });
+    g.wait.push(w);
+  });
+}
+function streamGateNext() {
+  const g = STREAM_GATE;
+  for (const w of [...g.wait.filter((x) => !x.bg), ...g.wait.filter((x) => x.bg)]) {
+    if (!w.fits()) continue;
+    g.wait.splice(g.wait.indexOf(w), 1);
+    w.take();
   }
 }
 
@@ -487,6 +591,12 @@ async function waitStudio(signal, maxMs = 90000) {
 }
 
 async function streamRaw(messages, tools, msg, signal, onDelta, extra = {}) {
+  const { _slotted, ...ex } = extra;
+  if (_slotted || (await canalOpen())) return streamRawGo(messages, tools, msg, signal, onDelta, ex);
+  const release = await streamSlot(!!ex._bg, signal);
+  try { return await streamRawGo(messages, tools, msg, signal, onDelta, ex); } finally { release(); }
+}
+async function streamRawGo(messages, tools, msg, signal, onDelta, extra = {}) {
   const { _fixed, _remote, _p, _think, _bg, _effort, _thinkCap, _session, ...rest } = extra;
   // return_progress: o llama-server conta quanto do prompt já leu (barra de progresso antes da 1ª palavra)
   const body = { messages, stream: true, ...(_remote ? {} : { cache_prompt: true }), ...rest };
@@ -503,7 +613,8 @@ async function streamRaw(messages, tools, msg, signal, onDelta, extra = {}) {
     if (st.maxTokens !== '' && st.maxTokens != null && body.max_tokens == null) body.max_tokens = Number(st.maxTokens);
   }
 
-  const post1 = () => fetch(_remote ? '/remote/v1/chat/completions?p=' + encodeURIComponent(_p || '') + (_bg ? '&bg=1' : '') : '/v1/chat/completions', {
+  const url = _remote ? '/remote/v1/chat/completions?p=' + encodeURIComponent(_p || '') + (_bg ? '&bg=1' : '') : '/v1/chat/completions';
+  const post1 = () => canalOn() ? canalFetch(url, body, signal) : fetch(url, {
     method: 'POST', signal,
     headers: { 'Content-Type': 'application/json', 'X-Studio': '1' },
     body: JSON.stringify(body),

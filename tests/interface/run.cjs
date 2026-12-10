@@ -424,6 +424,112 @@ async function run() {
     assert.deepEqual(perConv.firstAgain, ['long', 'long'], 'voltar à conversa preserva o dela');
     assert.deepEqual(perConv.effort, ['high', 'xhigh']);
     console.log('Raciocínio por conversa e por modelo: troca de modelo e de conversa preservam o de cada um: ok.');
+    // Vagas de conexão: respostas usam no máximo 4 (fundo, 3); sobra conexão para a interface e o Parar
+    const gate = await page.evaluate(async () => {
+      const g = STREAM_GATE, out = {};
+      const tick = () => new Promise((r) => setTimeout(r, 0));
+      const bg = await Promise.all([streamSlot(true), streamSlot(true), streamSlot(true)]);
+      let bg4 = null; streamSlot(true).then((r) => { bg4 = r; });
+      const fg1 = await streamSlot(false);
+      let fg2 = null; streamSlot(false).then((r) => { fg2 = r; });
+      const ac = new AbortController(); let aborted = false;
+      streamSlot(false, ac.signal).catch((e) => { aborted = e.name === 'AbortError'; });
+      await tick();
+      out.full = [g.used, g.bg, g.wait.length, !!bg4, !!fg2];
+      ac.abort(); await tick();
+      out.aborted = [aborted, g.wait.length];
+      bg[0](); await tick();
+      out.fgFirst = [!!fg2, !!bg4];
+      bg[0](); await tick(); out.twice = g.used; // soltar duas vezes não abre vaga a mais
+      fg2(); await tick(); out.bgNext = !!bg4;
+      // várias respostas de verdade ao mesmo tempo: a interface continua respondendo
+      const t0 = performance.now();
+      const r = await fetch('/api/ui?since=0', { headers: { 'X-Studio': '1' }, cache: 'no-store' });
+      out.uiOk = r.ok && performance.now() - t0 < 3000;
+      [bg[1], bg[2], bg4, fg1].forEach((f) => f());
+      out.end = [g.used, g.bg, g.wait.length];
+      return out;
+    });
+    assert.deepEqual(gate.full, [4, 3, 3, false, false]);
+    assert.deepEqual(gate.aborted, [true, 2]);
+    assert.deepEqual(gate.fgFirst, [true, false], 'a da conversa passa na frente da de fundo');
+    assert.equal(gate.twice, 4);
+    assert.equal(gate.bgNext, true);
+    assert.ok(gate.uiOk);
+    assert.deepEqual(gate.end, [0, 0, 0]);
+    // e as respostas comuns passam pela vaga e devolvem
+    assert.deepEqual(await page.evaluate(async () => {
+      const m = { role: 'assistant', content: '', reasoning: '' };
+      await streamRaw([{ role: 'user', content: 'oi' }], [], m, null, null, {});
+      return [STREAM_GATE.used, STREAM_GATE.wait.length, !!m.content];
+    }), [0, 0, true]);
+    backend.requests = 0; // o pedido de cima não conta para os testes seguintes
+    console.log('Vagas de conexão: no máximo 4 respostas (3 de fundo), conversa antes do fundo, cancelar sai da fila: ok.');
+
+    // Canal único (WebSocket): dezenas de respostas ao mesmo tempo, sem vagas; cancelar avisa o servidor; se o
+    // canal cair no meio, a resposta termina pelo HTTP
+    const canalLog = { open: 0, live: 0, peak: 0, cancels: [], reqs: 0 };
+    let canalSock = null;
+    await page.routeWebSocket('ws://studio.test/canal', (ws) => {
+      canalLog.open++; canalSock = ws;
+      ws.onMessage(async (raw) => {
+        const j = JSON.parse(String(raw));
+        if (j.cancel) { canalLog.cancels.push(j.id); return; }
+        canalLog.reqs++; canalLog.live++; canalLog.peak = Math.max(canalLog.peak, canalLog.live);
+        const chunk = (t) => `data: ${JSON.stringify({ choices: [{ delta: { content: t } }] })}\n\n`;
+        ws.send(JSON.stringify({ id: j.id, s: 200, ct: 'text/event-stream' }));
+        for (const part of ['Olá ', 'pelo ', 'canal']) {
+          await new Promise((r) => setTimeout(r, 120));
+          if (canalLog.cancels.includes(j.id) || canalSock !== ws) { canalLog.live--; return; }
+          // pedaço cortado no meio de um evento: quem lê junta
+          const c = chunk(part); ws.send(JSON.stringify({ id: j.id, d: c.slice(0, 9) })); ws.send(JSON.stringify({ id: j.id, d: c.slice(9) }));
+        }
+        ws.send(JSON.stringify({ id: j.id, d: 'data: [DONE]\n\n' }));
+        ws.send(JSON.stringify({ id: j.id, end: true }));
+        canalLog.live--;
+      });
+    });
+    const canalRun = await page.evaluate(async () => {
+      S.settings.canal = true; CANAL.down = 0;
+      const one = (bg, signal) => { const m = { role: 'assistant', content: '', reasoning: '' }; return streamRaw([{ role: 'user', content: 'oi' }], [], m, signal, null, bg ? { _remote: true, _p: 'x', _bg: true } : {}).then(() => m.content); };
+      let gateMax = 0; const watch = setInterval(() => { gateMax = Math.max(gateMax, STREAM_GATE.used); }, 10);
+      const texts = await Promise.all(Array.from({ length: 16 }, (_, i) => one(i % 3 !== 0)));
+      const ac = new AbortController();
+      const cut = one(false, ac.signal).catch((e) => e.name);
+      await new Promise((r) => setTimeout(r, 150)); ac.abort();
+      const cutRes = await cut;
+      clearInterval(watch);
+      return { texts, gateMax, cutRes, on: canalOn(), left: CANAL.reqs.size };
+    });
+    assert.equal(canalLog.open, 1, 'um canal só');
+    assert.ok(canalLog.peak >= 16, 'as 16 ao mesmo tempo: ' + canalLog.peak);
+    assert.ok(canalRun.texts.every((t) => t === 'Olá pelo canal'), JSON.stringify(canalRun.texts));
+    assert.equal(canalRun.gateMax, 0, 'pelo canal não há vagas');
+    assert.equal(canalRun.cutRes, 'AbortError');
+    assert.equal(canalLog.cancels.length, 1, 'cancelar avisa o servidor');
+    assert.deepEqual([canalRun.on, canalRun.left], [true, 0]);
+    // o canal cai no meio da resposta: ela recomeça pelo HTTP (servidor falso) e termina
+    backend.requests = 0;
+    const dropped = await page.evaluate(async () => {
+      CANAL.down = Date.now() + 60000; // não reabre logo
+      const m = { role: 'assistant', content: '', reasoning: '' };
+      const p = streamRaw([{ role: 'user', content: 'oi' }], [], m, null, null, {}); p.catch(() => {});
+      return { p: await Promise.race([p.then(() => 'ok', (e) => 'erro: ' + e.message), new Promise((r) => setTimeout(() => r('esperando'), 50))]), m };
+    });
+    assert.equal(dropped.p, 'esperando');
+    await canalSock.close();
+    await page.waitForFunction(() => !canalOn());
+    // a resposta que estava pelo canal não fica pendurada: quem estiver esperando recebe "conexão caiu"
+    assert.equal(await page.evaluate(() => CANAL.reqs.size), 0);
+    assert.equal(await page.evaluate(async () => {
+      const m = { role: 'assistant', content: '', reasoning: '' };
+      await streamRaw([{ role: 'user', content: 'oi' }], [], m, null, null, {});
+      return m.content;
+    }), 'Resposta de teste.', 'sem canal, volta ao HTTP');
+    assert.ok(backend.requests >= 1);
+    backend.requests = 0;
+    await page.evaluate(() => { delete S.settings.canal; CANAL.down = Date.now() + 3600000; });
+    console.log('Canal único: 16 respostas ao mesmo tempo sem vagas, cancelar avisa o servidor e a queda volta ao HTTP: ok.');
 
     const home = page.locator('#home-extras');
     const documents = home.getByRole('button', { name: 'Documentos', exact: true });
