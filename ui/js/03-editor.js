@@ -484,6 +484,7 @@ function activeSel(conv) {
 
 function updatePickers() {
   const c = cur();
+  syncThinkLengthControls();
   const act = activeSel(c);
   const pills = editorPills();
   const nSk = new Set([...act.skills, ...pills.filter((p) => p.kind === 'skill').map((p) => p.id)]).size;
@@ -679,6 +680,7 @@ async function ensureModel(conv, signal) {
 
 function chooseModel(id) {
   const c = cur();
+  thinkSwap(c, convModel(c)?.id, id);
   const prev = kitModelId();
   if (prev && prev !== id) saveKit(prev);
   if (c) { c.modelId = id; saveConvs(); } else S.draftModel = id;

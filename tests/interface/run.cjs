@@ -387,6 +387,44 @@ async function run() {
     assert.deepEqual(await page.evaluate(() => [store.get('settings', {}).thinkLen, requestExtras({ think: 'on' }).reasoning_budget_tokens, requestExtras({ think: 'on' })._effort]), ['short', 1024, 'low']);
     console.log('Tamanho do raciocínio sincronizado entre tela inicial, seletor de modelo e Configurações: ok.');
 
+    // Raciocínio por conversa e por modelo: trocar de modelo ou de conversa preserva o de cada um
+    const perConv = await page.evaluate(() => {
+      const keep = { models: S.models.models.slice(), activate: activateModel, settings: JSON.stringify(S.settings), prevConv: S.curId };
+      S.models.models.push({ id: 'mA', model: 'a.gguf', name: 'Modelo A' }, { id: 'mB', model: 'b.gguf', name: 'Modelo B' });
+      activateModel = async () => {};
+      const idx = () => THINK_LEN_OPTIONS[chatHome.thinkIndex][0];
+      const out = {};
+      try {
+        const c = newConv(); c.modelId = 'mA'; c.messages.push({ role: 'user', content: 'oi' }); S.curId = c.id; renderChat();
+        setThinkLen('long');
+        chooseModel('mB'); out.newModelKeeps = thinkLen();
+        setThinkLen('short');
+        chooseModel('mA'); out.backA = [thinkLen(), idx()];
+        chooseModel('mB'); out.backB = thinkLen();
+        chooseModel('mA');
+        const d = newConv(); d.modelId = 'mB'; S.curId = d.id; renderChat();
+        out.otherConvB = [thinkLen(), idx()];
+        setThinkLen('xhigh');
+        S.curId = c.id; renderChat(); out.firstAgain = [thinkLen(), idx()];
+        c.think = 'on'; d.think = 'on';
+        out.effort = [requestExtras(c)._effort, requestExtras(d)._effort];
+        S.convs = S.convs.filter((x) => x !== c && x !== d);
+      } finally {
+        S.models.models = keep.models; activateModel = keep.activate;
+        Object.assign(S.settings, JSON.parse(keep.settings)); delete S.settings.thinkByModel;
+        if (JSON.parse(keep.settings).thinkByModel) S.settings.thinkByModel = JSON.parse(keep.settings).thinkByModel;
+        store.set('settings', S.settings); S.curId = keep.prevConv; renderChat();
+      }
+      return out;
+    });
+    assert.equal(perConv.newModelKeeps, 'long', 'modelo sem escolha: segue o atual');
+    assert.deepEqual(perConv.backA, ['long', 'long']);
+    assert.equal(perConv.backB, 'short');
+    assert.deepEqual(perConv.otherConvB, ['short', 'short'], 'conversa nova começa com o último do modelo');
+    assert.deepEqual(perConv.firstAgain, ['long', 'long'], 'voltar à conversa preserva o dela');
+    assert.deepEqual(perConv.effort, ['high', 'xhigh']);
+    console.log('Raciocínio por conversa e por modelo: troca de modelo e de conversa preservam o de cada um: ok.');
+
     const home = page.locator('#home-extras');
     const documents = home.getByRole('button', { name: 'Documentos', exact: true });
     await page.locator('#input').focus();

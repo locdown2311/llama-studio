@@ -171,6 +171,7 @@ function newConv(projectId) {
     personaId,
     modelId: modelId || null,
     think: S.draftThink || undefined,
+    thinkLen: S.draftThinkLen || undefined,
     plan: S.draftPlan || undefined,
     autoLevel: S.draftAuto || undefined,
   });

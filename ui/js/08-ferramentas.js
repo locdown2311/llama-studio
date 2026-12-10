@@ -465,7 +465,7 @@ function subThinkFor({ first, last, err }, conv) {
   if (mode === 'low') return { think: 'eco' };
   if (mode === 'conv') {
     const t = thinkOf(conv);
-    if (t === 'on') return { think: 'on', effort: THINK_EFFORT[thinkLen()] || 'medium' };
+    if (t === 'on') return { think: 'on', effort: THINK_EFFORT[thinkLen(conv)] || 'medium' };
     if (t === 'off') return { think: 'off' };
     if (t === 'auto') return { think: null };
   }

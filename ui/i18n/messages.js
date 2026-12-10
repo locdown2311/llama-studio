@@ -4502,4 +4502,5 @@ const STUDIO_MESSAGES = {
   "Revisor do /coordenar": { "en": "/coordenar reviewer", "zh-CN": "/coordenar 审查者" },
   "Revisor": { "en": "Reviewer", "zh-CN": "审查者" },
   "Confere cada implementação do /coordenar: lê os arquivos alterados e roda os testes. Nunca é a API de quem fez o trabalho: se for a mesma, ou se falhar, passa para a próxima dos exploradores. Vazio: o primeiro explorador diferente de quem fez. Manda a tarefa, o relatório do trabalhador e o que ele lê.": { "en": "Checks each /coordenar implementation: reads the changed files and runs the tests. Never the API of whoever did the work: if it is the same, or if it fails, the next explorer takes over. Empty: the first explorer different from whoever did it. Sends the task, the worker's report and what it reads.", "zh-CN": "检查 /coordenar 的每项实现：读取改动的文件并运行测试。绝不使用完成该工作的 API：如果相同或失败，则交给下一个探索者。留空：使用第一个与执行者不同的探索者。发送任务、工作者的报告以及它读取的内容。" },
+  "Vale para esta conversa, com este modelo.": { "en": "Applies to this chat, with this model.", "zh-CN": "适用于此对话中的此模型。" },
 };
