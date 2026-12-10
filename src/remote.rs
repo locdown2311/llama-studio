@@ -408,9 +408,88 @@ pub async fn chat(app: &App, id: &str, body: Bytes, side: bool) -> Response {
     }
 }
 
+/* ---- esforço de raciocínio que o modelo não aceita ----
+   Para desligar o raciocínio o studio manda reasoning_effort "none"; alguns modelos só aceitam de "minimal" para
+   cima e recusam o pedido inteiro com 400 ("reasoning_effort 'none' is not supported ... Supported values:
+   [minimal, low, ...]"). Aí o pedido vai de novo com o valor aceito mais próximo, e o studio lembra (por API e
+   modelo) para não errar de novo. */
+static EFFORT_FIX: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, String>>> = std::sync::LazyLock::new(Default::default);
+const EFFORT_SCALE: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+fn effort_key(c: &ApiProvider, model: &str, value: &str) -> String {
+    format!("{}|{}|{}", c.base.trim(), model.trim(), value)
+}
+/// O reasoning_effort do corpo (se houver).
+fn body_effort(body: &str) -> Option<String> {
+    serde_json::from_str::<Value>(body).ok()?.get("reasoning_effort")?.as_str().map(str::to_string)
+}
+fn set_effort(body: &str, value: &str) -> String {
+    match serde_json::from_str::<Value>(body) {
+        Ok(mut v) => {
+            v["reasoning_effort"] = json!(value);
+            v.to_string()
+        }
+        Err(_) => body.to_string(),
+    }
+}
+/// A recusa é por causa do reasoning_effort? Devolve o valor aceito mais próximo do recusado (empate: o menor).
+fn effort_rejected(text: &str, sent: &str) -> Option<String> {
+    let low = text.to_lowercase();
+    if !low.contains("reasoning_effort") || !(low.contains("not supported") || low.contains("unsupported") || low.contains("invalid")) {
+        return None;
+    }
+    let list: Vec<String> = low
+        .find("supported values")
+        .and_then(|i| {
+            let rest = &low[i..];
+            let a = rest.find('[')?;
+            let b = rest[a..].find(']')? + a;
+            Some(rest[a + 1..b].split(',').map(|x| x.trim().trim_matches(|c| c == '\'' || c == '"').to_string()).filter(|x| !x.is_empty()).collect())
+        })
+        .unwrap_or_default();
+    let pos = |v: &str| EFFORT_SCALE.iter().position(|x| *x == v);
+    let at = pos(sent)?;
+    let cands: Vec<&str> = if list.is_empty() { EFFORT_SCALE.to_vec() } else { list.iter().map(String::as_str).filter(|v| pos(v).is_some()).collect() };
+    cands.into_iter().filter(|v| *v != sent).min_by_key(|v| {
+        let p = pos(v).unwrap_or(0);
+        (p.abs_diff(at), p)
+    }).map(str::to_string)
+}
+
+/// Envia com o esforço já corrigido (se este modelo recusou antes) e, numa recusa nova por causa do esforço,
+/// tenta de novo uma vez com o valor aceito.
+async fn send_effort(app: &App, c: &ApiProvider, model: &str, body: String, max_retries: u32, side: bool, rotating: bool) -> Result<reqwest::Response, SendErr> {
+    let mut body = body;
+    if let Some(sent) = body_effort(&body) {
+        let fix = EFFORT_FIX.lock().unwrap_or_else(|e| e.into_inner()).get(&effort_key(c, model, &sent)).cloned();
+        if let Some(fix) = fix {
+            body = set_effort(&body, &fix);
+        }
+    }
+    let res = send_with_retries(app, c, model, &body, max_retries, side, rotating).await?;
+    // qualquer recusa (400, 422 ou um 500 de um intermediário que repassa o erro do provedor) pode ser o esforço
+    if res.status().is_success() || res.status().as_u16() == 429 {
+        return Ok(res);
+    }
+    let Some(sent) = body_effort(&body) else { return Ok(res) };
+    let status = res.status();
+    let headers = res.headers().clone();
+    let text = res.text().await.unwrap_or_default();
+    if let Some(fix) = effort_rejected(&text, &sent) {
+        EFFORT_FIX.lock().unwrap_or_else(|e| e.into_inner()).insert(effort_key(c, model, &sent), fix.clone());
+        return send_with_retries(app, c, model, &set_effort(&body, &fix), max_retries, side, rotating).await;
+    }
+    // outra recusa: devolve a mesma resposta (o corpo já foi lido)
+    let mut b = axum::http::Response::builder().status(status);
+    for (k, v) in headers.iter() {
+        b = b.header(k, v);
+    }
+    Ok(reqwest::Response::from(b.body(text).unwrap_or_default()))
+}
+
 /// Um envio completo numa chave: o modelo principal e, se ele falhar, o reserva.
 async fn attempt(app: &App, c: &ApiProvider, prep_body: &(dyn Fn(&str) -> String + Sync), max_retries: u32, side: bool, rotating: bool) -> (Result<reqwest::Response, SendErr>, bool) {
-    let mut sent = send_with_retries(app, c, c.model.trim(), &prep_body(&c.model), max_retries, side, rotating).await;
+    let mut sent = send_effort(app, c, c.model.trim(), prep_body(&c.model), max_retries, side, rotating).await;
     let mut used_fallback = false;
 
     let has_fallback = !c.fallback_model.trim().is_empty() && c.fallback_model.trim() != c.model.trim();
@@ -423,7 +502,7 @@ async fn attempt(app: &App, c: &ApiProvider, prep_body: &(dyn Fn(&str) -> String
             Ok(r) => !r.status().is_success(),
         };
         if needs_fallback {
-            let fb_res = send_with_retries(app, c, c.fallback_model.trim(), &prep_body(&c.fallback_model), max_retries, side, rotating).await;
+            let fb_res = send_effort(app, c, c.fallback_model.trim(), prep_body(&c.fallback_model), max_retries, side, rotating).await;
             match fb_res {
                 // Usa 'ref r2' para apenas referenciar a resposta ao checar o status, sem movê-la
                 Ok(ref r2) if r2.status().is_success() => {
@@ -710,6 +789,18 @@ pub async fn models(app: &App, id: &str) -> Result<Vec<String>, String> {
 #[cfg(test)]
 mod t {
     use super::*;
+    #[test]
+    fn esforco_recusado() {
+        let ember = "[invalid_request_error] reasoning_effort 'none' is not supported for model 'muse-ember-1.1-free'. Supported values: [minimal, low, medium, high, xhigh, max]";
+        assert_eq!(effort_rejected(ember, "none").as_deref(), Some("minimal"));
+        assert_eq!(effort_rejected("reasoning_effort 'none' is not supported. Supported values: ['low', 'high']", "none").as_deref(), Some("low"));
+        assert_eq!(effort_rejected("Unsupported value for reasoning_effort: 'xhigh'. Supported values: [low, medium, high]", "xhigh").as_deref(), Some("high"));
+        assert_eq!(effort_rejected("reasoning_effort none is not supported", "none").as_deref(), Some("minimal"));
+        assert_eq!(effort_rejected("model not found", "none"), None);
+        let b = set_effort(r#"{"model":"m","reasoning_effort":"none"}"#, "minimal");
+        assert_eq!(body_effort(&b).as_deref(), Some("minimal"));
+    }
+
     #[test]
     fn sessao_opencode() {
         let oc = ApiProvider { base: "https://opencode.ai/inference/go/openai/v1".into(), ..Default::default() };
