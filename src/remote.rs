@@ -187,13 +187,17 @@ async fn send_with_retries(app: &App, c: &ApiProvider, model: &str, body_str: &s
             .post(endpoint(&c.base, "chat/completions"))
             .timeout(Duration::from_secs(45 * 60))
             .header("Content-Type", "application/json")
-            .header("User-Agent", "Llama-Studio");
+            .header("User-Agent", concat!("llama-studio/", env!("CARGO_PKG_VERSION")));
         if !c.key.trim().is_empty() {
             rb = rb.bearer_auth(c.key.trim());
         }
 
         if c.base.contains("openrouter.ai") {
             rb = rb.header("X-Title", "Llama Studio");
+        }
+        // OpenCode Go: sem uma sessão estável por conversa a API recusa (400 "missing x-opencode-session")
+        if needs_session(c) && !c.session.is_empty() {
+            rb = rb.header("x-opencode-session", c.session.as_str());
         }
 
         let res = rb.body(body_str.to_string()).send().await;
@@ -283,6 +287,23 @@ fn chain(e: reqwest::Error) -> String {
     out
 }
 
+/// APIs que pedem o cabeçalho de sessão (OpenCode Go e Zen). Para as outras a conversa não sai daqui.
+fn needs_session(c: &ApiProvider) -> bool {
+    c.base.contains("opencode.ai")
+}
+
+/// Pedido sem a conversa (explorador, tarefa de fundo): a sessão sai das primeiras mensagens, que não mudam entre
+/// os passos do mesmo subagente, então ele mantém a mesma sessão do começo ao fim.
+fn session_of(o: &serde_json::Map<String, Value>) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for m in o.get("messages").and_then(Value::as_array).map(|a| &a[..a.len().min(2)]).unwrap_or(&[]) {
+        m["role"].as_str().unwrap_or("").hash(&mut h);
+        m["content"].to_string().hash(&mut h);
+    }
+    format!("ls-{:016x}", h.finish())
+}
+
 fn endpoint(base: &str, path: &str) -> String {
     format!("{}/{}", base.trim().trim_end_matches('/'), path)
 }
@@ -309,7 +330,7 @@ fn apply_think(o: &mut serde_json::Map<String, Value>, c: &ApiProvider, mode: Op
 
 pub async fn chat(app: &App, id: &str, body: Bytes, side: bool) -> Response {
 
-    let Some(c) = provider(app, id).filter(ready) else {
+    let Some(mut c) = provider(app, id).filter(ready) else {
         return err(StatusCode::BAD_REQUEST, L!("Essa API externa não está configurada.", "That external API is not configured.").into());
     };
 
@@ -319,6 +340,10 @@ pub async fn chat(app: &App, id: &str, body: Bytes, side: bool) -> Response {
 
     if let Some(o) = v.as_object_mut() {
         let think = o.remove("_think").and_then(|v| v.as_str().map(str::to_string));
+        c.session = o.remove("_session").and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+        if c.session.is_empty() && needs_session(&c) {
+            c.session = session_of(o);
+        }
         let effort = o.remove("_effort").and_then(|v| v.as_str().map(str::to_string));
         for k in LLAMA_ONLY {
             o.remove(*k);
@@ -685,6 +710,20 @@ pub async fn models(app: &App, id: &str) -> Result<Vec<String>, String> {
 #[cfg(test)]
 mod t {
     use super::*;
+    #[test]
+    fn sessao_opencode() {
+        let oc = ApiProvider { base: "https://opencode.ai/inference/go/openai/v1".into(), ..Default::default() };
+        assert!(needs_session(&oc));
+        assert!(!needs_session(&ApiProvider { base: "https://api.groq.com/openai/v1".into(), ..Default::default() }));
+        let a = json!({ "messages": [{ "role": "system", "content": "s" }, { "role": "user", "content": "tarefa" }, { "role": "assistant", "content": "x" }] });
+        let b = json!({ "messages": [{ "role": "system", "content": "s" }, { "role": "user", "content": "tarefa" }, { "role": "tool", "content": "y" }] });
+        let c = json!({ "messages": [{ "role": "system", "content": "s" }, { "role": "user", "content": "outra" }] });
+        let s = |v: &Value| session_of(v.as_object().unwrap());
+        assert_eq!(s(&a), s(&b), "mesmo subagente, mesma sessão");
+        assert_ne!(s(&a), s(&c));
+        assert!(s(&a).starts_with("ls-"));
+    }
+
     #[test]
     fn so_nvidia_e_limitado() {
         assert!(is_nim(&ApiProvider { id: "nvidia".into(), ..Default::default() }));

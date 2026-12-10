@@ -91,6 +91,9 @@ pub struct WebSearchCfg {
 #[derive(Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ApiProvider {
+    /// Sessão do pedido (a conversa), só em memória: o OpenCode Go exige x-opencode-session estável por conversa.
+    #[serde(skip)]
+    pub session: String,
     pub id: String,
     pub name: String,
     pub base: String,

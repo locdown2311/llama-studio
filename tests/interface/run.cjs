@@ -824,6 +824,21 @@ async function run() {
     assert.deepEqual(bgSteer.after, { pending: 0, ignored: true });
     console.log('Segundo plano: mensagem da tela entra no próximo passo do executor, sem repetir: ok.');
 
+    // OpenCode Go: cada conversa manda a própria sessão (o servidor só repassa para opencode.ai)
+    const sess = await page.evaluate(async () => {
+      const c = cur();
+      const bodies = [];
+      const realFetch = window.fetch;
+      window.fetch = async (url, init) => { if (String(url).includes('chat/completions')) { bodies.push({ url: String(url), body: JSON.parse(init.body) }); throw new DOMException('fim', 'AbortError'); } return realFetch(url, init); };
+      for (const remote of [true, false]) { try { await streamRaw([{ role: 'user', content: 'oi' }], [], {}, null, null, { ...requestExtras(c), ...(remote ? { _remote: true, _p: 'p9' } : {}) }); } catch { /* fim */ } }
+      window.fetch = realFetch;
+      return { id: c.id, remote: bodies[0]?.body._session, local: 'session' in (bodies[1]?.body || {}) || '_session' in (bodies[1]?.body || {}), preset: API_PRESETS.find((p) => p[0] === 'opencode')?.[2] };
+    });
+    assert.equal(sess.remote, sess.id);
+    assert.equal(sess.local, false);
+    assert.equal(sess.preset, 'https://opencode.ai/inference/go/openai/v1');
+    console.log('OpenCode Go: sessão da conversa só no pedido para API externa, e predefinição na lista: ok.');
+
     // Menus da caixa de mensagem em Vue: teclado, foco, toque, fechamento e tamanho a partir de 320 px
     await page.setViewportSize({ width: 320, height: 740 });
     await page.evaluate(() => { closePops(); closeDrawers(); });

@@ -399,6 +399,7 @@ localizeData(() => {
   ['cerebras', 'Cerebras', 'https://api.cerebras.ai/v1', 'https://cloud.cerebras.ai'],
   ['openrouter', 'OpenRouter', 'https://openrouter.ai/api/v1', 'https://openrouter.ai/keys'],
   ['nvidia', 'NVIDIA NIM', 'https://integrate.api.nvidia.com/v1', 'https://build.nvidia.com/settings/api-keys'],
+  ['opencode', 'OpenCode Go', 'https://opencode.ai/inference/go/openai/v1', 'https://opencode.ai/auth'],
   ['cloudflare', 'Cloudflare Workers AI', 'https://api.cloudflare.com/client/v4/accounts/ID_DA_CONTA/ai/v1', 'https://dash.cloudflare.com/profile/api-tokens'],
   ['custom', L('Outro (compatível com OpenAI)'), '', ''],
   ['rotation', L('Outro (rotação de chaves)'), '', ''],
