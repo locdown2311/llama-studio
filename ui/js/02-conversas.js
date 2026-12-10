@@ -1706,6 +1706,32 @@ function renderHomeExtras() {
 /** Frases enquanto o modelo pensa (ThinkStep troca a cada 4 s; depois de 40 s alterna as duas últimas). */
 const THINK_PHRASES = () => [L('Pensando...'), L('Entendendo o pedido...'), L('Organizando as ideias...'), L('Pesando as opções...'), L('Quase lá...'), L('Só mais um pouco...')];
 
+/** Linha do cartão de um agente (agent_spawn): estado, o que está fazendo, passos e Abrir. */
+function agentCardRow(id) {
+  const c = agentConv(id);
+  const st = agentState(c);
+  const status = st === "running" ? "running" : st === "queued" ? "queued" : st === "done" ? "ok" : "error";
+  const icon = svg(status === "running" ? "loader" : status === "queued" ? "clock" : status === "error" ? "alert" : "check", status === "running" ? "spin" : "");
+  const name = c?.agentOf?.name || id;
+  if (!c) return { key: id, status: "error", icon, task: name, sub: L("a conversa do agente foi apagada"), stepText: "", steps: [], open: false, toggle() {} };
+  const calls = new Map();
+  for (const m of c.messages) if (m.role === "assistant") for (const tc of m.tool_calls || []) calls.set(tc.id, tc);
+  const tools = c.messages.filter((m) => m.role === "tool");
+  const steps = tools.slice(-12).map((m) => {
+    const tc = calls.get(m.tool_call_id);
+    const s = m.status === "approval" ? "queued" : m.status === "running" ? "running" : m.status === "error" || m.isError ? "error" : "ok";
+    return { status: s, icon: svg(s === "running" ? "loader" : s === "queued" ? "clock" : s === "error" ? "alert" : "check", s === "running" ? "spin" : ""), name: m.name, summary: tc ? toolSummary(m.name, parseArgs(tc.function.arguments) || {}) : "" };
+  });
+  const asking = tools.some((m) => m.status === "approval");
+  const lastStep = steps.at(-1);
+  const sub = asking ? L("esperando sua aprovação") : st === "queued" ? L("na fila") : st === "running" ? (lastStep ? lastStep.name + (lastStep.summary ? " · " + lastStep.summary : "") : L("começando")) : st === "done" ? L("concluído") : st === "stopped" ? L("parado") : L("deu erro");
+  return {
+    key: id, status, icon, task: name, sub, stepText: tools.length ? L("{0} passos", tools.length) : "",
+    steps, open: !!c.agentOf?._open, toggle: (on) => { c.agentOf._open = on; },
+    openLabel: L("Abrir"), openTitle: L("Abrir a conversa do agente"), openConv: () => selectConv(id), asking,
+  };
+}
+
 function fmtStamp(t) {
   if (!t) return "";
 
@@ -2475,7 +2501,7 @@ function toolItem(tc, res, live) {
   const open = S.openTools.has(key);
 
   const cls = "s-" + status + " src-" + source +
-    ((name === "multi_explore" || name === "video_scenes" || name === "coord_run") && res?.subs?.length ? " multi" : "") +
+    ((name === "multi_explore" || name === "video_scenes" || name === "coord_run") && res?.subs?.length ? " multi" : "") + (res?.agents?.length ? " multi" : "") +
     (res?.asks?.length || status === "question" ? " asking" : "");
 
   let displayName = name;
@@ -2603,6 +2629,12 @@ function toolItem(tc, res, live) {
         sec({ label: s.task, md: md(s.content), report: true });
   }
 
+  // agentes reais (agent_spawn e companhia): uma linha por agente, ao vivo, com Abrir a conversa dele
+  if (res?.agents?.length) {
+    const rows = res.agents.map((id) => agentCardRow(id)).filter(Boolean);
+    if (rows.length) sec({ cls: "sec-subs", label: L("Agentes ({0}/{1} concluídos)", rows.filter((r) => r.status === "ok").length, rows.length), agents: rows });
+  }
+
   if (res?._images?.length) sec({ label: L("Imagem"), images: res._images, imageAlt: L("Captura"), openImage: (src) => window.open(src) });
 
   if (res && res.content && status !== "approval" && !(name === "ask_user" && res.askA)) {
@@ -2615,7 +2647,7 @@ function toolItem(tc, res, live) {
     if (parsed && !res.isError) out.code = codeHTML(JSON.stringify(parsed, null, 2), "json", { collapse: true });
     else if (name === "read_file" && !res.isError && args?.path && ftype(args.path).lang)
       out.code = codeHTML(content, ftype(args.path).lang, { title: basename(args.path), collapse: true });
-    else if ((name === "explore" || name === "multi_explore" || name === "video_scenes" || name === "coord_run" || name === "coord_plan") && !res.isError) {
+    else if ((name === "explore" || name === "multi_explore" || name === "video_scenes" || name === "coord_run" || name === "coord_plan" || name === "agent_wait" || name === "agent_spawn") && !res.isError) {
       out.md = md(content); out.report = true;
     } else { out.pre = content; out.term = name === "run_command"; }
     sec(out);
@@ -2775,7 +2807,7 @@ const TOOL_VERBS = {
   update_todos: 'Plano', forget: 'Esqueceu', memory: 'Memória', recall_history: 'Lembrou', artifact: 'Artefato', coord_plan: 'Quadro',
   coord_run: 'Equipe', ask_user: 'Pergunta', computer_screenshot: 'Olhou a tela', computer_click: 'Clicou',
   computer_type: 'Digitou', computer_key: 'Tecla', computer_open: 'Abriu', computer_mouse: 'Mouse', computer_zoom: 'Aproximou',
-  email_list: 'Olhou os emails', email_read: 'Leu o email', email_draft: 'Rascunho', email_mark: 'Marcou', system_status: 'Olhou o PC', image_edit: 'Editou a imagem', image_generate: 'Gerou a imagem', image_ai_edit: 'Editou com IA', video_generate: 'Gerou o vídeo', bot_send: 'Passou para outro robô', bots_report: 'Viu os outros robôs', bot_wake: 'Marcou um retorno', bot_propose: 'Propôs uma tarefa',
+  email_list: 'Olhou os emails', email_read: 'Leu o email', email_draft: 'Rascunho', email_mark: 'Marcou', system_status: 'Olhou o PC', image_edit: 'Editou a imagem', image_generate: 'Gerou a imagem', image_ai_edit: 'Editou com IA', video_generate: 'Gerou o vídeo', bot_send: 'Passou para outro robô', bots_report: 'Viu os outros robôs', bot_wake: 'Marcou um retorno', bot_propose: 'Propôs uma tarefa', agent_spawn: 'Criou um agente', agent_wait: 'Esperou os agentes', agent_send: 'Mandou uma mensagem a um agente', agent_stop: 'Parou agentes',
 };
 function toolVerb(name) { const v = TOOL_VERBS[name]; return v ? L(v) : ''; }
 

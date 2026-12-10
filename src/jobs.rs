@@ -361,6 +361,10 @@ pub async fn done(app: Arc<App>, v: &Value) {
     if !ok && v["retrying"].as_bool() == Some(true) {
         return;
     }
+    // agente criado por outra conversa (agent_spawn): o relatório vai para ela, não para a notificação
+    if v["agent"].as_bool() == Some(true) {
+        return;
+    }
     crate::cloud::notify(&app, &head, &text, &format!("/?c={conv}")).await;
 }
 

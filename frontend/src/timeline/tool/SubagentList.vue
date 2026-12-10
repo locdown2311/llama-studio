@@ -4,6 +4,7 @@ import RunOnChip from './RunOnChip.vue';
 import StepPerf from './StepPerf.vue';
 
 // Subagentes de uma pesquisa em paralelo (ou da coordenação): uma linha por agente, que abre os passos dele.
+// Agentes reais (agent_spawn) têm também Abrir, que leva à conversa do agente.
 // Abrir é estado do componente (guardado no próprio agente), sem redesenhar a conversa.
 const props = defineProps({ agents: { type: Array, required: true }, icons: { type: Object, required: true } });
 const open = reactive(new Set(props.agents.filter((a) => a.open).map((a) => a.key)));
@@ -26,6 +27,7 @@ function toggle(a) {
         <span class="ss-sub">{{ a.sub }}</span>
         <span v-if="a.stepText" class="ss-steps">{{ a.stepText }}</span>
         <RunOnChip v-if="a.runOn" :chip="a.runOn" :icons="icons" />
+        <button v-if="a.openConv" type="button" class="btn ghost sm ss-open" :class="{ 'tw:text-[var(--warn,#d97706)]': a.asking }" :title="a.openTitle" @click.stop="a.openConv()">{{ a.openLabel }}</button>
       </div>
       <div v-if="a.steps.length && open.has(a.key)" class="substeps-nested">
         <StepPerf v-if="a.perf" :perf="a.perf" class="tw:mb-[4px]" />

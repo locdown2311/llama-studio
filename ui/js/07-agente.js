@@ -454,6 +454,7 @@ async function runAgent(conv) {
   // não muda para onde esta resposta vai
   if (!conv.modelId) { const m0 = convModel(conv); if (m0) conv.modelId = m0.id; }
   S.runs.set(conv.id, ac);
+  if (conv.agentOf) conv.agentOf = { ...conv.agentOf, state: 'running' };
   renderComposer(); renderConvList();
   const t0 = Date.now();
   try {
@@ -1043,6 +1044,7 @@ async function runAgent(conv) {
     try { if (!ac.signal.aborted) manualAfterTurn(conv); } catch { /* aprender é extra */ }
     try { specAfterTurn(conv); } catch { /* idem */ }
     try { if (conv.botId && !ac.signal.aborted) botAfterRun(conv); } catch { /* aviso é extra */ }
+    try { if (conv.agentOf) agentAfterRun(conv, ac.signal.aborted); } catch { /* relatório é extra */ }
     try { if (!ac.signal.aborted) botsAfterTask(conv); } catch { /* gatilho é extra */ }
     // parada forçada: a conversa já foi liberada (e talvez já tenha outra resposta rodando)
     if (!ac.dead) finishRun(conv, ac);
@@ -1137,7 +1139,8 @@ async function autoTitle(conv) {
 
 function finishRun(conv, ac, forced) {
   // terminou fora da sua vista: a lista mostra "pronta"
-  if (conv.id !== S.curId && !EXECUTOR) conv.unseen = true;
+  // agente (agent_spawn): quem acompanha é a conversa-mãe, pelo cartão; não vira "terminou enquanto você estava fora"
+  if (conv.id !== S.curId && !EXECUTOR && !conv.agentOf) conv.unseen = true;
   if (!ac.signal.aborted) setTimeout(() => autoTitle(conv), 300);
   {
     // só diz "cancelado pelo usuário" se foi o usuário; erro interno não é cancelamento
@@ -1171,7 +1174,7 @@ function finishRun(conv, ac, forced) {
     }
     saveConvs(); renderConvList();
     if (conv.id === S.curId) { renderMessages(false); renderComposer(); renderChatTitle(); }
-    else if (!conv.queue?.length && !conv.messages.some((m) => m.role === 'error' && m === conv.messages[conv.messages.length - 1])) toast(L('"{0}" terminou de responder', conv.title));
+    else if (!conv.agentOf && !conv.queue?.length && !conv.messages.some((m) => m.role === 'error' && m === conv.messages[conv.messages.length - 1])) toast(L('"{0}" terminou de responder', conv.title));
     const last2 = conv.messages[conv.messages.length - 1];
     nextInQueue(conv, ac.signal.aborted || last2?.role === 'error');
     if (!ac.signal.aborted && last2?.role === 'assistant' && !conv.queue?.length) maybeAskAB(conv);
@@ -1537,6 +1540,8 @@ function drawBgBar() {
 }
 
 function initBackgroundNotices() {
+  // agentes (agent_spawn) que terminaram com a tela fechada: o relatório volta para a mãe assim que ela abre
+  setTimeout(() => { if (S.convs.some((c) => (c.agents || []).some((a) => !a.delivered))) agentWatch(); }, 3000);
   const { deriveLocalized, watchState } = window.StudioChat;
   watchState(deriveLocalized(backgroundNotices), ({ bg, goal }) => {
     composerNotices.bg = bg;
@@ -1641,7 +1646,7 @@ async function reconcileBg() {
         const j = BG.jobs.get(id);
         if (j?.state === 'error' && j.note && id === S.curId && (!j.origin || j.origin === DEV_ID)) toast(j.note, 'err');
         else if (j?.state === 'done' && id !== S.curId && (!j.origin || j.origin === DEV_ID)) toast(L('Terminou: {0}', c.title));
-        if (j?.state === 'done' || j?.state === 'error') { if (id !== S.curId) c.unseen = true; setTimeout(() => autoTitle(c), 1500); }
+        if (j?.state === 'done' || j?.state === 'error') { if (id !== S.curId && !c.agentOf) c.unseen = true; setTimeout(() => autoTitle(c), 1500); }
         // a conversa não chegou com a resposta (sincronização falhou): usa o texto que o executor entregou
         const lastU = c.messages.map((m) => m.role).lastIndexOf('user');
         const answered = c.messages.slice(lastU + 1).some((m) => m.role === 'assistant' && (String(m.content || '').trim() || m.tool_calls?.length));
@@ -1916,7 +1921,7 @@ async function executorRun(job) {
   if (conv.goal && gEnd) text = gEnd.content + (text ? '\n\n' + text : '');
   // falha com nova tentativa marcada (robôs): o aviso fica para quando ele desistir
   const retrying = !ok && typeof BOT_RETRYING !== 'undefined' && BOT_RETRYING.delete(conv.id);
-  await api('/api/jobs/done', { job: job.id, ok, title: conv.goal ? L('Meta: {0}', conv.goal.text.slice(0, 60)) : conv.title, text, note, retrying }).catch(() => {});
+  await api('/api/jobs/done', { job: job.id, ok, title: conv.goal ? L('Meta: {0}', conv.goal.text.slice(0, 60)) : conv.title, text, note, retrying, agent: !!conv.agentOf }).catch(() => {});
 }
 
 async function executorLoop() {
