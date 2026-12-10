@@ -928,6 +928,38 @@ async function run() {
     assert.match(stopped.second, /Criar esqueleto Rust/);
     console.log('Modelo que anuncia e para: gerúndio e lista de passos aberta recebem lembrete: ok.');
 
+    // Juiz das metas: a API escolhida julga primeiro; falhou, a da conversa assume; o aviso diz quem falhou e por quê
+    const judge = await page.evaluate(async () => {
+      const keep = { streamApi, apis: S.info.apis, models: S.models.models.slice(), roles: S.settings.apiRoles };
+      S.info.apis = [{ id: 'E', ready: true, model: 'ember', name: 'Ember' }, { id: 'J', ready: true, model: 'juiz', name: 'Juiz forte' }, { id: 'F', ready: true, model: 'step5', name: 'Step5' }];
+      S.models.models.push({ id: 'api_E', model: 'remote:E', name: 'Ember' });
+      S.settings.apiRoles = { ...(keep.roles || {}), judge: ['J'], background: 'F' };
+      const asked = []; let reply = {};
+      streamApi = async (msgs, tools, m, signal, onDelta, extra) => { asked.push(extra._p); m.content = reply[extra._p] ?? ''; return {}; };
+      const prevConv = S.curId;
+      const c = newConv(); c.modelId = 'api_E';
+      const g = { text: 'Port funcionando', round: 0, log: [], status: 'active' }; c.goal = g;
+      const out = {};
+      try {
+        reply = { J: '{"done": false, "reason": "falta o loader", "next": "escrever o loader"}' };
+        out.first = { v: await goalJudge(c, g, null), asked: asked.splice(0) };
+        reply = { J: '', E: '{"done": true, "reason": "pronto"}' };
+        out.fallback = { v: await goalJudge(c, g, null), asked: asked.splice(0) };
+        reply = { J: '', E: 'não sei' };
+        out.fail = { v: await goalJudge(c, g, null), asked: asked.splice(0) };
+        S.settings.apiRoles = { ...(keep.roles || {}) };
+        reply = { E: '' };
+        out.noRole = { v: await goalJudge(c, g, null), asked: asked.splice(0) };
+      } finally { streamApi = keep.streamApi; S.info.apis = keep.apis; S.models.models = keep.models; S.settings.apiRoles = keep.roles; S.convs = S.convs.filter((x) => x !== c); S.curId = prevConv; renderChat(); }
+      return out;
+    });
+    assert.equal(judge.first.v.done, false); assert.deepEqual(judge.first.asked, ['J']);
+    assert.equal(judge.fallback.v.done, true); assert.deepEqual(judge.fallback.asked, ['J', 'J', 'E']);
+    assert.equal(judge.fail.v.unclear, true); assert.equal(judge.fail.v.why, 'Juiz forte: resposta vazia; Ember: resposta fora do formato');
+    assert.deepEqual(judge.fail.asked, ['J', 'J', 'E', 'E']);
+    assert.equal(judge.noRole.v.why, 'Ember: resposta vazia', 'sem juiz escolhido: a API da conversa, e não a de fundo (Step5)');
+    console.log('Juiz das metas: escolhido primeiro, a conversa assume se ele falhar, e o aviso diz quem falhou: ok.');
+
     // OpenCode Go: cada conversa manda a própria sessão (o servidor só repassa para opencode.ai)
     const sess = await page.evaluate(async () => {
       const c = cur();

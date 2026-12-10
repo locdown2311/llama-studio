@@ -160,13 +160,13 @@ async function goalAfterTurn(conv, aborted) {
     }
     const verdict = await goalJudge(conv, g, checkOut);
     const sig = goalProgressSig(conv);
-    g.log.push({ round: g.round + 1, done: verdict.done, reason: verdict.reason, unclear: !!verdict.unclear, sig, check: checkOut ? checkOut.ok : null, t: Date.now() });
+    g.log.push({ round: g.round + 1, done: verdict.done, reason: verdict.reason, unclear: !!verdict.unclear, ...(verdict.why ? { why: verdict.why } : {}), sig, check: checkOut ? checkOut.ok : null, t: Date.now() });
     if (verdict.done && (!checkOut || checkOut.ok)) { goalEnd(conv, 'done', verdict.reason); return null; }
     const prev = g.log.at(-2);
     const prev2 = g.log.at(-3);
     // o juiz não conseguiu avaliar duas vezes seguidas (resposta vazia ou fora do formato): para para você conferir,
     // sem chamar isso de "sem avanço"
-    if (verdict.unclear && prev?.unclear) { goalEnd(conv, 'review', L('o juiz não conseguiu avaliar duas vezes seguidas ({0}). Confira o resultado.', apiLabel(apiById(apiFor('background') || mainApiForChat(conv)?.id)) || L('modelo do juiz'))); return null; }
+    if (verdict.unclear && prev?.unclear) { goalEnd(conv, 'review', L('o juiz não conseguiu avaliar duas vezes seguidas ({0}). Confira o resultado.', verdict.why || L('modelo do juiz'))); return null; }
     // sem progresso de verdade: três rodadas com o mesmo motivo E nada mudou (etapas concluídas, arquivos alterados)
     if (prev && prev2 && !verdict.unclear && [prev, prev2].every((x) => !x.done && !x.unclear && x.reason === verdict.reason && x.sig === sig)) { goalEnd(conv, 'stuck', L('Três rodadas seguidas sem avanço: {0}', verdict.reason)); return null; }
     g.round++;
@@ -202,10 +202,12 @@ async function goalJudge(conv, g, checkOut) {
   const plan = (conv.todos || []).map((t) => `[${t.status === 'done' ? 'x' : t.status === 'doing' ? '~' : ' '}] ${t.text}`).join('\n');
   const user = L('OBJETIVO:\n{0}\n\nRODADA: {1}\n\n{2}O QUE ACONTECEU (fim da conversa):\n{3}', g.text, goalRound(g),
     (checkOut ? L('CONFERÊNCIA (`{0}`): {1}\n{2}\n\n', g.check, checkOut.ok ? L('passou') : L('falhou'), checkOut.text) : '') + (plan ? L('PLANO DO AGENTE:\n{0}\n\n', plan) : ''), recent);
-  // quem julga: a API de fundo e, se ela demorar ou falhar, a própria API da conversa (que acabou de responder).
-  // Cada tentativa tem prazo próprio e um prazo "duro" por fora: a meta nunca fica parada em "Conferindo".
-  // na /meta tudo fica na API da conversa (o juiz também); só o /coordenar usa várias APIs
-  const apis = sameApiMode(conv) ? [mainApiForChat(conv)?.id].filter(Boolean) : [...new Set([apiFor('background'), mainApiForChat(conv)?.id].filter(Boolean))];
+  // quem julga: o "Juiz das metas" (Configurações › API externa), se houver; depois, na /meta, a própria API da
+  // conversa e, no /coordenar, a de fundo e a da conversa. Cada tentativa tem prazo próprio e um prazo "duro" por
+  // fora: a meta nunca fica parada em "Conferindo".
+  const main = mainApiForChat(conv)?.id;
+  const apis = [...new Set([...apiForAll('judge'), ...(sameApiMode(conv) ? [main] : [apiFor('background'), main])].filter(Boolean))];
+  const fails = []; // "Ember: resposta vazia" — vai para o aviso se o juiz não conseguir
   const ask = async (p, extra) => {
     const ac = new AbortController();
     g.checking = { api: apiLabel(apiById(p) || {}) || p, at: Date.now() };
@@ -236,9 +238,13 @@ async function goalJudge(conv, g, checkOut) {
       const out = await ask(p, kind ? '\n\n' + L('Sua resposta anterior não veio no formato. Responda APENAS com o objeto JSON, sem texto antes ou depois.') : '');
       j = parse(out);
       lastFmt = !j;
-    } catch { lastFmt = false; }
+      if (!j) fails.push((apiLabel(apiById(p) || {}) || L('modelo local')) + ': ' + (String(out || '').trim() ? L('resposta fora do formato') : L('resposta vazia')));
+    } catch (e) {
+      lastFmt = false;
+      fails.push((apiLabel(apiById(p) || {}) || L('modelo local')) + ': ' + (e?.message === 'prazo' ? L('não respondeu em 90 s') : clipText(String(e?.message || e), 120)));
+    }
   }
-  if (!j) return { done: false, unclear: true, reason: checkOut && !checkOut.ok ? L('a conferência falhou') : L('o juiz não respondeu no formato esperado'), next: '' };
+  if (!j) return { done: false, unclear: true, why: [...new Set(fails)].join('; '), reason: checkOut && !checkOut.ok ? L('a conferência falhou') : L('o juiz não respondeu no formato esperado'), next: '' };
   return { done: j.done === true, reason: String(j.reason || '').slice(0, 300) || L('sem motivo informado'), next: String(j.next || '').slice(0, 300) };
 }
 
