@@ -1155,6 +1155,45 @@ async function run() {
     assert.deepEqual({ report: ag2end.report, isError: ag2end.isError, strip: ag2end.strip }, { report: 'Relatório: feito.', isError: false, strip: null });
     console.log('Agentes etapa 2: persona como agente, /coordenar com agente real, faixa de agentes, filhas aninhadas e selo: ok.');
 
+    // Agente que narra e para ("reparseando e rodando…"): continua ou relata; no fim, relatório sem ferramentas
+    backend.toolsReply = () => ({ tools: [{ type: 'function', function: { name: 'read_file', parameters: { type: 'object', properties: {} } } }], meta: { read_file: { source: 'builtin', mutating: false } } });
+    const ag3 = await page.evaluate(async () => {
+      const keep = { streamRaw, api, apis: S.info.apis, models: S.models.models.slice(), approval: S.settings.approval };
+      const real = [
+        'Log está em UTF-16 (redirecionamento do PowerShell) — reparseando e rodando 900 de novo para capturar o fault deslocado.',
+        '`repro2` é byte-idêntico ao `fix900` (sem fault, crash host depois) — o `%04d` já serve o arquivo certo. Testando com saída UTF-8 via `cmd`/pwsh para capturar o crash limpo e fechar o diagnóstico.',
+        '`Update` + flush por frame) para separar guest fault de host AV, e corrigir o servidor de `.ica` se o `pack_lookup` estiver errando na ordem de packs.',
+      ];
+      const finals = ['## Relatório\n\n- O que fiz: corrigi o slot do GOT em `pc-port/src/main.rs`.\n- Como conferi: rodei 900 frames sem fault.\n- O que falta: o crash do host no frame 241.'];
+      const looks = [...real.map(agentLooksFinal), ...finals.map(agentLooksFinal)];
+      S.info.apis = [{ id: 'A', ready: true, model: 'modelo-a', name: 'API A', context: 128000 }];
+      S.models.models.push({ id: 'api_A', model: 'remote:A', name: 'API A' });
+      S.settings.approval = 'never';
+      api = async (path, body) => { if (path === '/api/jobs/start') throw new Error('sem executor'); return keep.api(path, body); };
+      const calls = [];
+      streamRaw = async (msgs, tools, m) => {
+        const first = String(msgs.find((x) => x.role === 'user')?.content || '');
+        if (!/Você é um agente criado/.test(first)) { m.content = 'ok'; return {}; }
+        calls.push(tools?.length || 0);
+        m.content = tools?.length ? real[Math.min(calls.length - 1, real.length - 1)] : finals[0];
+        return {};
+      };
+      const prevConv = S.curId;
+      const P = newConv(); P.modelId = 'api_A'; P.title = 'Port';
+      const c = agentCreate(P, { task: 'Separe fault do guest de crash do host', name: 'fault' });
+      try { await runAgent(c); } finally { streamRaw = keep.streamRaw; api = keep.api; S.info.apis = keep.apis; S.models.models = keep.models; S.settings.approval = keep.approval; }
+      const out = { looks, calls, state: c.agentOf.state, report: c.agentOf.report, notes: c.messages.filter((m) => m.hidden && /você é um agente e ninguém está olhando/.test(m.content)).length };
+      S.convs = S.convs.filter((x) => x !== P && x !== c); S.curId = prevConv; renderChat();
+      return out;
+    });
+    backend.toolsReply = null;
+    assert.deepEqual(ag3.looks, [false, false, false, true]);
+    assert.ok(ag3.notes >= 1, 'pediu para continuar ou relatar');
+    assert.equal(ag3.calls.at(-1), 0, 'a última chamada foi sem ferramentas: o relatório');
+    assert.equal(ag3.state, 'done');
+    assert.match(ag3.report, /^## Relatório/);
+    console.log('Agente que narra e para: lembrete, relatório final sem ferramentas e nada de narração como relatório: ok.');
+
     // OpenCode Go: cada conversa manda a própria sessão (o servidor só repassa para opencode.ai)
     const sess = await page.evaluate(async () => {
       const c = cur();

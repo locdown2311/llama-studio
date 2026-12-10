@@ -1327,7 +1327,10 @@ async function runAgentStop(tctx, args, tmsg) {
 function agentAfterRun(conv, aborted) {
   const last = conv.messages.at(-1);
   const state = aborted ? 'stopped' : last?.role === 'error' ? 'error' : 'done';
-  conv.agentOf = { ...conv.agentOf, state, report: clipText(agentReport({ ...conv, agentOf: null }) || (last?.role === 'error' ? String(last.content || '') : ''), 20000), finished: Date.now() };
+  let report = agentReport({ ...conv, agentOf: null }) || (last?.role === 'error' ? String(last.content || '') : '');
+  // sem relatório de verdade (só narração do próximo passo): avisa quem lê, em vez de passar por relatório
+  if (state === 'done' && !agentLooksFinal(report)) report = L('(O agente terminou sem relatório final. Última mensagem dele:)') + '\n\n' + report;
+  conv.agentOf = { ...conv.agentOf, state, report: clipText(report, 20000), finished: Date.now() };
 }
 
 /** Mãe parada e todos os agentes dela terminaram: os relatórios voltam numa mensagem nova e ela continua. */
