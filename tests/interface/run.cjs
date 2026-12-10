@@ -387,6 +387,48 @@ async function run() {
     assert.deepEqual(await page.evaluate(() => [store.get('settings', {}).thinkLen, requestExtras({ think: 'on' }).reasoning_budget_tokens, requestExtras({ think: 'on' })._effort]), ['short', 1024, 'low']);
     console.log('Tamanho do raciocínio sincronizado entre tela inicial, seletor de modelo e Configurações: ok.');
 
+    // Vagas de conexão: respostas usam no máximo 4 (fundo, 3); sobra conexão para a interface e o Parar
+    const gate = await page.evaluate(async () => {
+      const g = STREAM_GATE, out = {};
+      const tick = () => new Promise((r) => setTimeout(r, 0));
+      const bg = await Promise.all([streamSlot(true), streamSlot(true), streamSlot(true)]);
+      let bg4 = null; streamSlot(true).then((r) => { bg4 = r; });
+      const fg1 = await streamSlot(false);
+      let fg2 = null; streamSlot(false).then((r) => { fg2 = r; });
+      const ac = new AbortController(); let aborted = false;
+      streamSlot(false, ac.signal).catch((e) => { aborted = e.name === 'AbortError'; });
+      await tick();
+      out.full = [g.used, g.bg, g.wait.length, !!bg4, !!fg2];
+      ac.abort(); await tick();
+      out.aborted = [aborted, g.wait.length];
+      bg[0](); await tick();
+      out.fgFirst = [!!fg2, !!bg4];
+      bg[0](); await tick(); out.twice = g.used; // soltar duas vezes não abre vaga a mais
+      fg2(); await tick(); out.bgNext = !!bg4;
+      // várias respostas de verdade ao mesmo tempo: a interface continua respondendo
+      const t0 = performance.now();
+      const r = await fetch('/api/ui?since=0', { headers: { 'X-Studio': '1' }, cache: 'no-store' });
+      out.uiOk = r.ok && performance.now() - t0 < 3000;
+      [bg[1], bg[2], bg4, fg1].forEach((f) => f());
+      out.end = [g.used, g.bg, g.wait.length];
+      return out;
+    });
+    assert.deepEqual(gate.full, [4, 3, 3, false, false]);
+    assert.deepEqual(gate.aborted, [true, 2]);
+    assert.deepEqual(gate.fgFirst, [true, false], 'a da conversa passa na frente da de fundo');
+    assert.equal(gate.twice, 4);
+    assert.equal(gate.bgNext, true);
+    assert.ok(gate.uiOk);
+    assert.deepEqual(gate.end, [0, 0, 0]);
+    // e as respostas comuns passam pela vaga e devolvem
+    assert.deepEqual(await page.evaluate(async () => {
+      const m = { role: 'assistant', content: '', reasoning: '' };
+      await streamRaw([{ role: 'user', content: 'oi' }], [], m, null, null, {});
+      return [STREAM_GATE.used, STREAM_GATE.wait.length, !!m.content];
+    }), [0, 0, true]);
+    backend.requests = 0; // o pedido de cima não conta para os testes seguintes
+    console.log('Vagas de conexão: no máximo 4 respostas (3 de fundo), conversa antes do fundo, cancelar sai da fila: ok.');
+
     const home = page.locator('#home-extras');
     const documents = home.getByRole('button', { name: 'Documentos', exact: true });
     await page.locator('#input').focus();
