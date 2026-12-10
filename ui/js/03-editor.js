@@ -207,6 +207,7 @@ function initComposerNotices() {
       nowTitle: L('Entra logo depois do passo atual'), nextStep: L('próximo passo'), waitAgain: L('Voltar a esperar a resposta terminar'),
       runNext: L('Executar logo depois do passo atual (sem esperar a resposta inteira)'), runNextShort: L('Executar no próximo passo'),
       up: L('Subir'), editTitle: L('Editar (volta para a caixa de texto)'), edit: L('Editar'), remove: L('Tirar da fila'),
+      stopSend: L('Parar e mandar agora'), stopSendTitle: L('Para a resposta (e os subagentes) e manda a fila em seguida, sem esperar o passo atual'),
       configureModel: L('Configurar modelo'),
     })),
     actions: {
@@ -228,6 +229,7 @@ function initComposerNotices() {
       planClear: (id) => { const c = active(id); if (c) { c.todos = []; saveConvs(); } },
       queueResume: (id) => { const c = active(id); if (c?.queuePaused && !running(c)) nextInQueue(c, false); },
       queueClear: (id) => { const c = active(id); if (c) { c.queue = []; saveConvs(); } },
+      queueStopSend: (id) => { const c = active(id); if (c && running(c)) stopThenSend(c); },
       queueNow: (id, item) => {
         const [c, list, i] = queued(id, item); if (i < 0) return;
         const now = !list[i].now;

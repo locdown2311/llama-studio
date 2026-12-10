@@ -58,6 +58,16 @@ async function send(alt) {
   }
   // coordenação rodando: a mensagem vira recado para a equipe na hora
   if (coordOn(conv) && (busy || conv.bg) && !co && !g && !sp) { coordUserMail(conv, item.content); return; }
+  // "pare", "cancele os subagentes"...: para agora (o próximo passo pode demorar minutos com subagentes rodando)
+  const halt = (busy || conv.bg) && !co && !g && !sp ? stopIntent(item.content) : '';
+  if (halt && busy) {
+    if (halt === 'only') { stop(conv); toast(L('Parando a resposta e os subagentes.')); return; }
+    enqueue(conv, { ...item, now: true });
+    stopThenSend(conv);
+    toast(L('Parando a resposta; sua mensagem vai em seguida.'));
+    return;
+  }
+  if (halt === 'only' && conv.bg) { bgStop(conv); return; }
   if (busy) { enqueue(conv, { ...item, ...(now ? { now: true } : {}) }); return; }
   // rodando em segundo plano: guarda aqui e manda quando a tarefa terminar (não abre outra tarefa na mesma conversa)
   // em segundo plano: no próximo passo, a mensagem vai para o executor (ele lê a cada 1,5 s e põe na fila ⚡
@@ -443,9 +453,11 @@ function enqueue(conv, item) {
 function nextInQueue(conv, aborted) {
   // no executor quem manda a fila é a própria tarefa (executorRun), para não abrir uma resposta solta
   if (EXECUTOR || !conv.queue?.length) return;
-  if (aborted) { conv.queuePaused = true; saveConvs(); return; }
-  const next = Math.max(0, conv.queue.findIndex((it) => it.now));
-  const { now, ...item } = conv.queue[next];
+  // parou para mandar (Parar e mandar agora, ou "pare..." escrito durante a resposta): segue com a mensagem
+  const go = conv.queue.findIndex((it) => it.go);
+  if (aborted && go < 0) { conv.queuePaused = true; saveConvs(); return; }
+  const next = go >= 0 ? go : Math.max(0, conv.queue.findIndex((it) => it.now));
+  const { now, go: _go, ...item } = conv.queue[next];
   conv.queue = conv.queue.filter((_, i) => i !== next);
   conv.queuePaused = false;
   saveConvs();
@@ -461,6 +473,8 @@ function activeMessageQueue() {
   return {
     conversationId: c.id, paused,
     title: paused ? L('Fila pausada ({0})', q.length) : L('Na fila ({0})', q.length),
+    // um passo longo (subagentes, comando) segura a mensagem ⚡: dá para parar e mandar já
+    stopSend: busy && q.some((it) => it.now),
     note: paused ? L(' · a resposta foi interrompida') : busy ? L(' · ⚡ entra logo depois do passo atual; sem ⚡, quando a resposta terminar') : '',
     items: q.map((it, i) => ({
       id: it.id || 'i' + i, now: !!it.now, full: it.content,
@@ -473,6 +487,24 @@ function activeMessageQueue() {
    ainda segurar a resposta (um conector que não responde, um passo travado), o segundo clique, ou 6 s depois,
    força: a conversa é liberada na hora e o que chegar depois é ignorado. */
 const STOP_FORCE_MS = 6000;
+/** "pare", "cancela os subagentes", "chega"... escrito enquanto a resposta roda: é para parar agora, não para
+ *  esperar o próximo passo (que pode demorar minutos com subagentes). Curto: só para. Com mais pedido depois
+ *  ("cancele os subagentes e faça só o arquivo X"): para e manda a mensagem em seguida. */
+const STOP_RE = /^\s*(?:por favor,?\s*)?(?:pare|para|parar|cancel[ae]|cancelar|interromp[ae]|interromper|chega|stop|abort[ae]?|abortar)\b/i;
+function stopIntent(text) {
+  const t = String(text || '').trim();
+  if (!STOP_RE.test(t)) return '';
+  const words = t.split(/\s+/).length;
+  return words <= 5 && !/[,;:]|\b(e|and|depois|then|mas|but)\b/i.test(t.replace(STOP_RE, '')) ? 'only' : 'send';
+}
+/** Para a resposta e, quando ela terminar de parar, manda a primeira mensagem ⚡ da fila (marcada com go). */
+function stopThenSend(c) {
+  const q = c.queue || [];
+  const i = Math.max(0, q.findIndex((it) => it.now));
+  if (q[i]) c.queue = q.map((it, k) => k === i ? { ...it, go: true } : it);
+  saveConvs();
+  stop(c);
+}
 function stop(c = cur()) {
   const ac = c && S.runs.get(c.id);
   if (!ac) return;
