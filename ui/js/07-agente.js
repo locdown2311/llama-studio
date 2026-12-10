@@ -774,6 +774,15 @@ async function runAgent(conv) {
           saveConvs(); scheduleRender();
           continue;
         }
+        // parou com a lista de passos aberta (e sem perguntar nada ao usuário): lembra do que falta (até 2 vezes)
+        const open = (conv.todos || []).filter((t) => t.status === 'in_progress' || t.status === 'pending');
+        if (tools?.length && open.length && !conv.plan && !/\?\s*$/.test(said.trim()) && (g.todoNudges || 0) < 2) {
+          g.todoNudges = (g.todoNudges || 0) + 1;
+          const now = open.find((t) => t.status === 'in_progress') || open[0];
+          conv.messages.push({ role: 'user', hidden: true, note: true, content: L('(Nota do studio: sua lista ainda tem {0} passo(s) aberto(s); o atual é "{1}". Continue agora, chamando a ferramenta do próximo passo. Se estiver bloqueado ou precisar do usuário, diga o bloqueio com clareza e atualize a lista com update_todos.)', open.length, now.text) });
+          saveConvs(); scheduleRender();
+          continue;
+        }
       }
       if (!msg.tool_calls?.length) {
         // verificador determinístico (uma vez por resposta): fatos checados em código antes de concluir

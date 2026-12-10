@@ -893,6 +893,41 @@ async function run() {
     assert.deepEqual(subSpec.stats, { tried: 2, hit: 1 });
     console.log('Subagentes: ⚡ leitura durante a escrita e 🔮 leitura prevista, sem rodar duas vezes: ok.');
 
+    // Modelo que anuncia e para: gerúndio no fim ("Escrevendo `x`.") e lista de passos aberta recebem um lembrete
+    backend.toolsReply = () => ({ tools: [{ type: 'function', function: { name: 'read_file', parameters: { type: 'object', properties: {} } } }], meta: { read_file: { source: 'builtin', mutating: false } } });
+    const stopped = await page.evaluate(async () => {
+      const intents = [
+        'Loader via Unicorn: aplicar relocs REL (238k `R_ARM_RELATIVE`/`ABS32`), resolver imports e stub para o resto. Escrevendo `pc-port/src/main.rs`.',
+        'Rodando os testes agora…', 'Pronto: o arquivo foi criado e os testes passaram.', 'Testei tudo e funcionou.',
+      ].map(healIntentWithoutAction);
+      const prevConv = S.curId;
+      const keep = { streamRaw, apis: S.info.apis, models: S.models.models.slice(), approval: S.settings.approval, tools: { ...S.settings.tools } };
+      S.info.apis = [{ id: 'A', ready: true, model: 'modelo-a', name: 'API A', context: 128000 }];
+      S.models.models.push({ id: 'api_A', model: 'remote:A', name: 'API A' });
+      S.settings.approval = 'never'; S.settings.tools.read = true;
+      const replies = ['Plano feito. Agora o esqueleto', 'Feito: esqueleto criado e testado.'];
+      let n = 0; const notes = [];
+      streamRaw = async (msgs, tools, m) => {
+        if (!tools?.length) { m.content = 'ok'; return {}; }
+        notes.push(msgs.filter((x) => x.role === 'user').at(-1)?.content || '');
+        m.content = replies[Math.min(n++, replies.length - 1)]; m.finish = 'stop';
+        return {};
+      };
+      const c = newConv(); c.modelId = 'api_A'; renderChat();
+      c.todos = [{ text: 'Plano', status: 'done' }, { text: 'Criar esqueleto Rust', status: 'in_progress' }, { text: 'Build e resumo', status: 'pending' }];
+      c.messages.push({ role: 'user', content: 'Faça o port', ts: Date.now() });
+      try { await runAgent(c); } finally { streamRaw = keep.streamRaw; S.info.apis = keep.apis; S.models.models = keep.models; S.settings.approval = keep.approval; S.settings.tools = keep.tools; }
+      const hidden = c.messages.filter((m) => m.hidden && /lista ainda tem 2 passo/.test(m.content)).length;
+      S.convs = S.convs.filter((x) => x !== c); S.curId = prevConv; renderChat();
+      return { intents, calls: n, hidden, second: notes[1] || '', msgs: c.messages.map((m) => m.role + ':' + String(m.content || '').slice(0, 40)) };
+    });
+    backend.toolsReply = null;
+    assert.deepEqual(stopped.intents, [true, true, false, false]);
+    assert.ok(stopped.calls >= 2, 'o modelo foi chamado de novo depois de parar com a lista aberta: ' + JSON.stringify(stopped));
+    assert.ok(stopped.hidden >= 1);
+    assert.match(stopped.second, /Criar esqueleto Rust/);
+    console.log('Modelo que anuncia e para: gerúndio e lista de passos aberta recebem lembrete: ok.');
+
     // OpenCode Go: cada conversa manda a própria sessão (o servidor só repassa para opencode.ai)
     const sess = await page.evaluate(async () => {
       const c = cur();
