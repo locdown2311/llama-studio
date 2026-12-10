@@ -399,6 +399,8 @@ function apiUse(add, pid) {
 async function streamApi(messages, tools, msg, signal, onDelta, extra = {}) {
   // prazo: uma API lenta não pode segurar o agente; estourou, o chamador volta para o modelo local
   const { _timeout = 60000, _idle = 0, ...ex } = extra;
+  // a vaga de conexão vem antes do prazo: esperar a vez no navegador não é culpa da API
+  const release = await streamSlot(true, signal);
   const ac = new AbortController();
   const onAbort = () => ac.abort();
   signal?.addEventListener('abort', onAbort, { once: true });
@@ -408,7 +410,7 @@ async function streamApi(messages, tools, msg, signal, onDelta, extra = {}) {
   const hardCap = _idle ? setTimeout(() => { late = true; ac.abort(); }, Math.max(_timeout, 600000)) : 0;
   const tick = _idle ? () => { clearTimeout(timer); timer = setTimeout(() => { quiet = true; ac.abort(); }, _idle); onDelta?.(); } : onDelta;
   try {
-    await streamRaw(messages, tools, msg, ac.signal, tick, { ...ex, _remote: true, _bg: true });
+    await streamRaw(messages, tools, msg, ac.signal, tick, { ...ex, _remote: true, _bg: true, _slotted: true });
     apiUse({ calls: 1, tokens: msg.usage?.total_tokens || 0 }, extra._p);
     msg.via = msg._fallbackModel || apiById(extra._p)?.model || '';
   } catch (e) {
@@ -420,6 +422,43 @@ async function streamApi(messages, tools, msg, signal, onDelta, extra = {}) {
   } finally {
     clearTimeout(timer); clearTimeout(hardCap);
     signal?.removeEventListener('abort', onAbort);
+    release();
+  }
+}
+
+/* Vagas de conexão: o navegador (WebView2/Chrome) abre no máximo 6 conexões ao mesmo tempo com o studio. Cada
+   resposta em andamento segura uma até acabar; com 6 abertas (coordenador com vários trabalhadores, exploradores,
+   outras conversas), todo o resto (salvar, ferramentas, as outras conversas, até o Parar) fica na fila do
+   navegador e parece que todos os modelos travaram. Aqui as respostas usam no máximo 4 vagas (as de fundo, 3),
+   e sempre sobram 2 para a interface. Quem espera é a próxima resposta, não a tela. */
+const STREAM_GATE = { max: 4, bgMax: 3, used: 0, bg: 0, wait: [] };
+function streamSlot(bg, signal) {
+  const g = STREAM_GATE;
+  return new Promise((ok, no) => {
+    if (signal?.aborted) return no(new DOMException('Aborted', 'AbortError'));
+    const w = {
+      bg,
+      fits: () => g.used < g.max && (!bg || g.bg < g.bgMax),
+      take: () => {
+        signal?.removeEventListener('abort', w.drop);
+        g.used++; if (bg) g.bg++;
+        let done = false;
+        ok(() => { if (done) return; done = true; g.used--; if (bg) g.bg--; streamGateNext(); });
+      },
+      drop: () => { const i = g.wait.indexOf(w); if (i >= 0) g.wait.splice(i, 1); no(new DOMException('Aborted', 'AbortError')); },
+    };
+    // quem está esperando passa na frente; as da conversa (primeiro plano) antes das de fundo
+    if (w.fits() && !g.wait.some((o) => !o.bg || bg)) return w.take();
+    signal?.addEventListener('abort', w.drop, { once: true });
+    g.wait.push(w);
+  });
+}
+function streamGateNext() {
+  const g = STREAM_GATE;
+  for (const w of [...g.wait.filter((x) => !x.bg), ...g.wait.filter((x) => x.bg)]) {
+    if (!w.fits()) continue;
+    g.wait.splice(g.wait.indexOf(w), 1);
+    w.take();
   }
 }
 
@@ -452,6 +491,12 @@ async function waitStudio(signal, maxMs = 90000) {
 }
 
 async function streamRaw(messages, tools, msg, signal, onDelta, extra = {}) {
+  const { _slotted, ...ex } = extra;
+  if (_slotted) return streamRawGo(messages, tools, msg, signal, onDelta, ex);
+  const release = await streamSlot(!!ex._bg, signal);
+  try { return await streamRawGo(messages, tools, msg, signal, onDelta, ex); } finally { release(); }
+}
+async function streamRawGo(messages, tools, msg, signal, onDelta, extra = {}) {
   const { _fixed, _remote, _p, _think, _bg, _effort, _thinkCap, _session, ...rest } = extra;
   // return_progress: o llama-server conta quanto do prompt já leu (barra de progresso antes da 1ª palavra)
   const body = { messages, stream: true, ...(_remote ? {} : { cache_prompt: true }), ...rest };
