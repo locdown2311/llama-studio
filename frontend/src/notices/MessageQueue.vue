@@ -19,6 +19,9 @@ defineProps({
       <button v-if="queue.paused" type="button" class="btn sm primary" @click="actions.queueResume(queue.conversationId)">
         <span class="tw:contents" aria-hidden="true" v-html="icons.send"></span>{{ labels.resume }}
       </button>
+      <button v-if="queue.stopSend" type="button" class="btn sm" :title="labels.stopSendTitle" @click="actions.queueStopSend(queue.conversationId)">
+        <span class="tw:contents" aria-hidden="true" v-html="icons.send"></span>{{ labels.stopSend }}
+      </button>
       <button v-if="queue.items.length > 1" type="button" class="btn ghost sm" @click="actions.queueClear(queue.conversationId)">{{ labels.clear }}</button>
     </div>
     <TransitionGroup tag="div" class="tw:relative" move-class="tw:transition-transform tw:duration-200 tw:motion-reduce:transition-none"

@@ -4431,4 +4431,8 @@ const STUDIO_MESSAGES = {
   "Ver mais": { "en": "Show more", "zh-CN": "展开" },
   "Ver menos": { "en": "Show less", "zh-CN": "收起" },
   "{0} propõe": { "en": "{0} proposes", "zh-CN": "{0} 提议" },
+  "Parar e mandar agora": { "en": "Stop and send now", "zh-CN": "停止并立即发送" },
+  "Para a resposta (e os subagentes) e manda a fila em seguida, sem esperar o passo atual": { "en": "Stops the answer (and the subagents) and sends the queue right after, without waiting for the current step", "zh-CN": "停止回答（及子代理），随后立即发送队列，不等待当前步骤" },
+  "Parando a resposta e os subagentes.": { "en": "Stopping the answer and the subagents.", "zh-CN": "正在停止回答和子代理。" },
+  "Parando a resposta; sua mensagem vai em seguida.": { "en": "Stopping the answer; your message goes right after.", "zh-CN": "正在停止回答；你的消息将随后发送。" },
 };

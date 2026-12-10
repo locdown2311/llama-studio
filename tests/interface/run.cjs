@@ -824,6 +824,42 @@ async function run() {
     assert.deepEqual(bgSteer.after, { pending: 0, ignored: true });
     console.log('Segundo plano: mensagem da tela entra no próximo passo do executor, sem repetir: ok.');
 
+    // "pare" durante a resposta (subagentes rodando): para agora; com mais pedido, para e manda em seguida
+    const halt = await page.evaluate(async () => {
+      const prevConv = S.curId;
+      const c = newConv();
+      c.messages.push({ role: 'user', content: 'Explore', ts: Date.now() });
+      const intents = ['pare', 'Cancele os subagentes', 'para tudo', 'cancele os subagentes e leia só o PLANO.md', 'parabéns pelo trabalho', 'O parâmetro está errado'].map(stopIntent);
+      const stops = [];
+      const realStop = window.stop; window.stop = (cc) => stops.push(cc.id);
+      const sent = [];
+      const realSubmit = window.submit; window.submit = (cc, item) => sent.push(item.content);
+      const ac = new AbortController(); S.runs.set(c.id, ac);
+      setEditorText('pare'); await send();
+      const onlyQueued = (c.queue || []).length;
+      setEditorText('cancele os subagentes e leia só o PLANO.md'); await send();
+      const go = c.queue.filter((it) => it.go).map((it) => it.content);
+      // a fila mostra Parar e mandar agora enquanto roda
+      setEditorText('mais uma'); await send();
+      const strip = activeMessageQueue();
+      S.runs.delete(c.id);
+      nextInQueue(c, true);
+      await new Promise((ok) => setTimeout(ok, 10));
+      window.stop = realStop; window.submit = realSubmit;
+      const left = c.queue.map((it) => it.content);
+      S.convs = S.convs.filter((x) => x !== c); S.curId = prevConv; renderChat();
+      return { intents, stops: stops.length, onlyQueued, go, stopSend: strip?.stopSend, sent, left, paused: !!c.queuePaused };
+    });
+    assert.deepEqual(halt.intents, ['only', 'only', 'only', 'send', '', '']);
+    assert.equal(halt.stops, 2);
+    assert.equal(halt.onlyQueued, 0);
+    assert.deepEqual(halt.go, ['cancele os subagentes e leia só o PLANO.md']);
+    assert.equal(halt.stopSend, true);
+    assert.deepEqual(halt.sent, ['cancele os subagentes e leia só o PLANO.md']);
+    assert.deepEqual(halt.left, ['mais uma']);
+    assert.equal(halt.paused, false);
+    console.log('"Pare" durante a resposta: para na hora, ou para e manda a mensagem em seguida: ok.');
+
     // OpenCode Go: cada conversa manda a própria sessão (o servidor só repassa para opencode.ai)
     const sess = await page.evaluate(async () => {
       const c = cur();
