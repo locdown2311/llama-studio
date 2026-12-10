@@ -23,7 +23,7 @@ function finish(save) {
 </script>
 
 <template>
-  <div class="conv" :class="{ active: item.active, nested: item.nested }" :title="item.title"
+  <div class="conv" :class="[{ active: item.active, nested: item.nested }, item.classes]" :title="item.title"
     tabindex="0" :aria-current="item.active ? 'page' : undefined" @click="item.open" @keydown.enter.self="item.open"
     @dblclick="edit" @contextmenu.prevent="item.context">
     <span v-if="item.colors.length" class="conv-tags"><i v-for="(color, index) in item.colors" :key="index" :style="{ background: color }"></i></span>

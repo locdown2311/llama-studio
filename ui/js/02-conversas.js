@@ -268,13 +268,30 @@ async function deleteConv(c) {
   }
 }
 
+/** A conversa de um agente fica logo abaixo da conversa que o criou (aninhada), não solta na lista. */
+function agentChild(c) { return !!(c.agentOf && S.convs.some((x) => x.id === c.agentOf.parent)); }
+function withAgents(items, section, nested = false) {
+  const out = [];
+  const shown = new Set(items.map((c) => c.id));
+  for (const c of items) {
+    if (agentChild(c) && shown.has(c.agentOf.parent)) continue;
+    out.push(conversationItem(c, section, nested));
+    for (const a of c.agents || []) {
+      const k = S.convs.find((x) => x.id === a.id);
+      if (k && shown.has(k.id)) out.push(conversationItem(k, section + ":ag", true));
+    }
+  }
+  return out;
+}
+
 function conversationItem(c, section, nested = false) {
   const tags = tagsOf(c);
   return {
     kind: "conversation", key: section + ":" + c.id, name: c.title,
     title: c.title + (tags.length ? " · " + tags.map((t) => t.name).join(", ") : ""),
     get active() { return c.id === S.curId && S.view === "chat"; }, nested, colors: tags.slice(0, 3).map((t) => t.color),
-    icon: cleanUI() ? svg(c.coord ? "users" : "chat") : "",
+    icon: c.agentOf ? svg("robot") : cleanUI() ? svg(c.coord ? "users" : c.agents?.length ? "robots" : "chat") : "",
+    classes: c.agentOf ? "agent-conv" : "",
     get preview() { return nested ? "" : convPreview(c); },
     get status() { return convState(c); }, renameLabel: L("Renomear conversa"),
     open: () => selectConv(c.id),
@@ -525,6 +542,9 @@ function convState(c) {
   const w = (kind, text, title) => ({ kind, text, title: title || text });
   if (S.waiting.has(c.id)) return w("wait", L("esperando você"), L("Esperando sua permissão"));
   if (running(c) || c.bg) return w("run", c.goal?.status === "active" ? L("meta {0}", c.goal.round + 1) : L("rodando"));
+  // agentes da conversa ainda trabalhando (ela mesma parada)
+  const liveAgents = (c.agents || []).filter((a) => { const k = S.convs.find((x) => x.id === a.id); return k && (running(k) || k.bg || ["queued", "running"].includes(k.agentOf?.state)); }).length;
+  if (liveAgents) return w("run", L("{0} agente(s)", liveAgents), L("Agentes desta conversa trabalhando"));
   if (c.goal?.status === "review" || c.goal?.status === "stuck") return w("wait", L("conferir"), c.goal.why || "");
   const last = [...c.messages].reverse().find((m) => m.role !== "notice");
   if (last?.role === "error" && !last.limit) return w("err", L("erro"), String(last.content || "").slice(0, 200));
@@ -599,7 +619,7 @@ function renderConvList() {
         ],
       });
       if (!open) continue;
-      rows.push(...convs.map((c) => conversationItem(c, key, true)));
+      rows.push(...withAgents(convs, key, true));
       if (!convs.length && !q) addText(key + ":start", L("+ Começar uma conversa aqui"), "side-empty nested link", newTask);
     }
     if (recent && projects.length > limit) addText("more-projects",
@@ -643,7 +663,7 @@ function renderConvList() {
       const items = remainder.filter((c) => test(c.updatedAt));
       if (!items.length) continue;
       if (label) addText(key + "-heading", label, "conv-group");
-      rows.push(...items.map((c) => conversationItem(c, "recent")));
+      rows.push(...withAgents(items, "recent"));
     }
     if (!remainder.length && !(byTag && S.convs.some((c) => !projectOf(c) && match(c)))) {
       addText("no-conversations", q || tf ? L("Nada encontrado.") : L("Suas conversas aparecem aqui."));
@@ -769,17 +789,29 @@ function editPersona(p) {
     title: p ? L('Editar {0}', p.name) : L('Nova personalidade'), wide: true,
     editor: {
       type: 'persona', colors: PERSONA_COLORS,
-      initial: { name: p?.name || '', color: p?.color || PERSONA_COLORS[S.personas.length % PERSONA_COLORS.length], prompt: p?.prompt || '' },
+      initial: { name: p?.name || '', color: p?.color || PERSONA_COLORS[S.personas.length % PERSONA_COLORS.length], prompt: p?.prompt || '',
+        agentOn: !!p?.agent?.on, agentDesc: p?.agent?.desc || '', agentGroups: [...(p?.agent?.groups || [])], agentModel: p?.agent?.modelId || '' },
+      // como agente (agent_spawn): quais ferramentas e qual modelo
+      groups: TOOL_GROUPS.filter((g) => TOOL_INFO[g] && g !== 'coord' && g !== 'image_ai').map((g) => ({ id: g, label: TOOL_INFO[g].title })),
+      models: (S.models.models || []).filter((m) => m.name).map((m) => ({ id: m.id, label: m.name })),
       labels: {
         name: L('Nome'), nameExample: L('Ex.: Commander'), color: L('Cor'), prompt: L('Prompt de sistema'),
         promptExample: L('Quem o modelo é, como deve pensar, falar e trabalhar. Ex.: Você é um analista de segurança. Responda em tópicos, cite as evidências...'),
         hint: L('Entra depois do prompt geral das configurações e antes das instruções do projeto.'),
+        agent: L('Como agente'), agentHint: L('opcional: para o modelo criar agentes com esta personalidade'),
+        agentOn: L('Pode ser chamada como agente (agent_spawn)'),
+        agentDesc: L('Quando usar'), agentDescExample: L('Ex.: revisar código e apontar bugs antes do merge'),
+        agentDescHint: L('O modelo lê isto para escolher o agente certo.'),
+        agentGroups: L('Ferramentas'), agentGroupsHint: L('Nenhuma marcada: as mesmas da conversa que criou o agente.'),
+        agentModel: L('Modelo'), agentModelSame: L('O da conversa que criou o agente'),
         cancel: L('Cancelar'), save: p ? L('Salvar') : L('Criar'),
       },
       save(draft) {
         const name = draft.name.trim();
         if (!name) { toast(L('Dê um nome à personalidade.'), 'err'); return false; }
-        const value = { name, color: draft.color, prompt: draft.prompt.trim() };
+        const value = { name, color: draft.color, prompt: draft.prompt.trim(),
+          agent: draft.agentOn || draft.agentDesc.trim() || draft.agentGroups.length || draft.agentModel
+            ? { on: !!draft.agentOn, desc: draft.agentDesc.trim(), groups: [...draft.agentGroups], modelId: draft.agentModel || null } : undefined };
         if (p) Object.assign(p, value);
         else S.personas.push({ id: uid(), ...value });
         savePersonas();
@@ -821,6 +853,16 @@ function renderChatTitle() {
       title: L('Projeto · {0}', proj.dir), label: proj.name,
       secondary: folder.toLowerCase() !== proj.name.toLowerCase() ? folder : '',
       action: () => editProject(proj),
+    });
+  }
+  // conversa de um agente: selo com quem o criou (abre a conversa-mãe)
+  if (c?.agentOf) {
+    const mother = S.convs.find((x) => x.id === c.agentOf.parent);
+    details.push({
+      id: 'agent', className: 'hchip hc-agent', icon: svg('robot'),
+      title: mother ? L('Agente criado por "{0}" · abrir a conversa', mother.title) : L('A conversa que criou este agente foi apagada'),
+      label: L('Agente de {0}', clipText(mother?.title || '?', 28)),
+      action: () => { if (mother) selectConv(mother.id); },
     });
   }
   if (c?.forkOf) {
@@ -2614,13 +2656,16 @@ function toolItem(tc, res, live) {
       label: L("Agentes ({0}/{1} concluídos)", res.subs.filter((s) => s.status === "ok").length, res.subs.length) + (res.phase ? " · " + res.phase : ""),
       agents: res.subs.map((s, i) => {
         const stepsArr = s._sub?.length ? s._sub : s.sub || [];
+        // trabalhador que é um agente real (/coordenar): passos e Abrir vêm da conversa dele
+        const real = s.conv ? agentCardRow(s.conv) : null;
         return {
           key: i + ":" + s.task, status: s.status, icon: stepIcon(s.status), task: s.task,
-          sub: s.status === "queued" ? L("na fila") : s._sub?.[s._sub.length - 1]?.summary || "",
-          stepText: s.status === "running" && s.steps ? L("passo {0}", s.steps) : s.perf?.length ? fmtMs(s.perf.reduce((t, p) => t + p.ms, 0)) : "",
+          sub: s.status === "queued" ? L("na fila") : real && s.status === "running" ? real.sub : s._sub?.[s._sub.length - 1]?.summary || "",
+          stepText: real ? real.stepText : s.status === "running" && s.steps ? L("passo {0}", s.steps) : s.perf?.length ? fmtMs(s.perf.reduce((t, p) => t + p.ms, 0)) : "",
           runOn: s.runOn ? runOnData(s) : null,
           perf: s.perf?.length ? perfData(s.perf, s) : null,
-          steps: stepList(stepsArr), open: !!s._open, toggle: (on) => { s._open = on; },
+          steps: real ? real.steps : stepList(stepsArr), open: !!s._open, toggle: (on) => { s._open = on; },
+          ...(real ? { openConv: real.openConv, openLabel: real.openLabel, openTitle: real.openTitle, asking: real.asking } : {}),
         };
       }),
     });

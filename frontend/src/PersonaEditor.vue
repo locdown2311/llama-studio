@@ -32,6 +32,27 @@ function submit() {
         <textarea :id="id + '-prompt'" v-model="draft.prompt" class="textarea tw:min-h-[260px]" rows="12" :placeholder="model.labels.promptExample"></textarea>
         <small>{{ model.labels.hint }}</small>
       </div>
+      <details class="field persona-agent" :open="draft.agentOn">
+        <summary>{{ model.labels.agent }} <small>· {{ model.labels.agentHint }}</small></summary>
+        <div class="persona-agent-body">
+        <label class="kb-on"><input v-model="draft.agentOn" type="checkbox"><span>{{ model.labels.agentOn }}</span></label>
+        <template v-if="draft.agentOn">
+          <label :for="id + '-agent-desc'">{{ model.labels.agentDesc }}</label>
+          <input :id="id + '-agent-desc'" v-model="draft.agentDesc" class="input" :placeholder="model.labels.agentDescExample">
+          <small>{{ model.labels.agentDescHint }}</small>
+          <label :id="id + '-agent-groups'">{{ model.labels.agentGroups }}</label>
+          <div class="persona-groups" role="group" :aria-labelledby="id + '-agent-groups'">
+            <label v-for="g in model.groups" :key="g.id" class="kb-on"><input v-model="draft.agentGroups" type="checkbox" :value="g.id"><span>{{ g.label }}</span></label>
+          </div>
+          <small>{{ model.labels.agentGroupsHint }}</small>
+          <label :for="id + '-agent-model'">{{ model.labels.agentModel }}</label>
+          <select :id="id + '-agent-model'" v-model="draft.agentModel" class="input">
+            <option value="">{{ model.labels.agentModelSame }}</option>
+            <option v-for="m in model.models" :key="m.id" :value="m.id">{{ m.label }}</option>
+          </select>
+        </template>
+        </div>
+      </details>
     </form>
   </div>
   <footer class="modal-foot">

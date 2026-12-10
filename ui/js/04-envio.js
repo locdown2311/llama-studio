@@ -442,6 +442,40 @@ function activePlan() {
   };
 }
 
+/* ============================================================ agentes da conversa (agent_spawn e /coordenar)
+   Faixa acima da caixa enquanto há agente trabalhando (ou relatório ainda não entregue): quantos terminaram, o que
+   cada um faz agora, quem espera aprovação e Abrir. Some quando todos terminaram e foram entregues. */
+const AGENTS_OPEN = observeState({});
+function activeAgents() {
+  const c = cur();
+  // conversa de um agente: de quem ele é, como está e voltar à conversa-mãe (no celular o cabeçalho não mostra o selo)
+  if (c?.agentOf && typeof agentState === 'function') {
+    const mother = S.convs.find((x) => x.id === c.agentOf.parent);
+    const st = agentState(c);
+    return {
+      child: true, conversationId: c.id, icon: svg('robot'), live: st === 'running' || st === 'queued' ? 1 : 0,
+      title: L('Agente de {0}', mother?.title || '?'),
+      now: { running: L('trabalhando'), queued: L('na fila'), done: L('concluído'), error: L('deu erro'), stopped: L('parado') }[st] || '',
+      back: mother ? () => selectConv(mother.id) : null,
+    };
+  }
+  const list = c?.agents || [];
+  if (!list.length || typeof agentCardRow !== 'function') return null;
+  const rows = list.map((a) => ({ a, row: agentCardRow(a.id) }));
+  const live = rows.filter(({ row }) => row.status === 'running' || row.status === 'queued');
+  if (!live.length && list.every((a) => a.delivered)) return null;
+  const done = rows.filter(({ row }) => row.status === 'ok').length;
+  const asking = rows.some(({ row }) => row.asking);
+  const now = live.find(({ row }) => row.status === 'running');
+  return {
+    conversationId: c.id, total: rows.length, done, live: live.length, asking,
+    open: AGENTS_OPEN[c.id] ?? (asking || rows.length <= 4),
+    now: now ? now.row.task + ' · ' + now.row.sub : live.length ? L('na fila') : L('concluído'),
+    icon: svg('robots'),
+    items: rows.map(({ row }) => row),
+  };
+}
+
 /* ============================================================ fila de mensagens */
 function enqueue(conv, item) {
   conv.queue = [...(conv.queue || []), { ...item, id: uid(), ts: Date.now() }];

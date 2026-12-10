@@ -1048,6 +1048,113 @@ async function run() {
     await page.evaluate((ids) => { S.convs = S.convs.filter((c) => !ids.includes(c.id) && !ids.includes(c.agentOf?.parent)); S.curId = S.convs[0]?.id; renderChat(); }, [agents.parentId]);
     console.log('Agentes reais: conversa-filha, relatório, continuar depois do fim, limite, cartão com Abrir e entrega à mãe: ok.');
 
+    // Etapa 2: persona como agente (ferramentas e modelo próprios), /coordenar com agente real e os indicadores
+    backend.toolsReply = () => ({ tools: [{ type: 'function', function: { name: 'read_file', parameters: { type: 'object', properties: {} } } }], meta: { read_file: { source: 'builtin', mutating: false } } });
+    const ag2 = await page.evaluate(async () => {
+      window.__keep2 = { streamRaw, api, apis: S.info.apis, models: S.models.models.slice(), approval: S.settings.approval, personas: S.personas.slice() };
+      const keep = window.__keep2;
+      S.info.apis = [{ id: 'A', ready: true, model: 'modelo-a', name: 'API A', context: 128000 }, { id: 'B', ready: true, model: 'modelo-b', name: 'API B', context: 128000 }];
+      S.models.models.push({ id: 'api_A', model: 'remote:A', name: 'API A' }, { id: 'api_B', model: 'remote:B', name: 'API B' });
+      S.settings.approval = 'never';
+      S.personas.push({ id: 'rev', name: 'Revisor', color: '#5b5bd6', prompt: 'Você revisa código.', agent: { on: true, desc: 'revisar código e apontar bugs', groups: ['read'], modelId: 'api_B' } });
+      window.__groups = []; window.__hold = true;
+      api = async (path, body) => {
+        if (path === '/api/jobs/start') throw new Error('sem executor');
+        if (path === '/api/tools') window.__groups.push(body?.groups || []);
+        return keep.api(path, body);
+      };
+      streamRaw = async (msgs, tools, m) => {
+        if (!tools?.length) { m.content = 'ok'; return {}; }
+        const first = String(msgs.find((x) => x.role === 'user')?.content || '');
+        if (/Você é um agente criado/.test(first)) { while (window.__hold) await new Promise((ok) => setTimeout(ok, 50)); m.content = 'Relatório: feito.'; return {}; }
+        m.content = 'ok'; return {};
+      };
+      const out = {};
+      const P = newConv(); P.modelId = 'api_A'; P.title = 'Projeto ilha';
+      P.messages.push({ role: 'user', content: 'Revise e implemente', ts: Date.now() });
+      const tctx = { conv: P, signal: new AbortController().signal };
+      const t1 = {};
+      out.spawn = (await runAgentSpawn(tctx, { task: 'Revise src/', agent: 'revisor' }, t1)).content;
+      const kid = agentConv(t1.agents[0]);
+      out.kid = { persona: kid.personaId, model: kid.modelId, groups: kid.agentOf.groups, name: kid.agentOf.name };
+      out.note = agentsNote(P, ['read', 'explore']);
+      const s = {}; const t = { id: 'f1', title: 'Loader', role: 'implementar', files: ['src/loader.rs'] };
+      window.__coord = coordAgentWork(P, t, s, 'Implemente o loader', { ws: 'C:/iso/f1', signal: new AbortController().signal }, 'B');
+      await new Promise((ok) => setTimeout(ok, 400));
+      const w = agentConv(s.conv);
+      out.coord = { has: !!w, ws: w?.workspace, model: w?.modelId, files: w?.agentOf.files, delivered: P.agents.find((a) => a.id === s.conv)?.delivered };
+      const st = activeAgents();
+      out.strip = { total: st?.total, live: st?.live, done: st?.done };
+      out.state = convState(P)?.text;
+      out.kidGroups = window.__groups.some((g) => g.length === 1 && g[0] === 'read');
+      renderChat(); renderConvList();
+      return { out, kidId: kid.id, parentId: P.id };
+    });
+    assert.match(ag2.out.spawn, /Agente "Revisor" criado/);
+    assert.deepEqual(ag2.out.kid, { persona: 'rev', model: 'api_B', groups: ['read'], name: 'Revisor' });
+    assert.match(ag2.out.note, /Revisor: revisar código e apontar bugs/);
+    assert.deepEqual(ag2.out.coord, { has: true, ws: 'C:/iso/f1', model: 'api_B', files: ['src/loader.rs'], delivered: true });
+    assert.deepEqual(ag2.out.strip, { total: 2, live: 2, done: 0 });
+    assert.equal(ag2.out.state, '2 agente(s)');
+    assert.equal(ag2.out.kidGroups, true, 'o agente sob medida só recebeu as ferramentas dele');
+    // indicadores: faixa de agentes, filhas aninhadas na barra lateral com robô, selo "Agente de" (computador e celular)
+    for (const vp of [{ width: 1280, height: 800, name: 'desk' }, { width: 390, height: 800, name: 'cel' }]) {
+      const vpB = page.viewportSize();
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      await page.evaluate((id) => { selectConv(id); renderChat(); }, ag2.parentId);
+      const strip = page.locator('#agents-strip');
+      await strip.waitFor();
+      assert.match(await strip.textContent(), /Agentes.*2 trabalhando.*0\/2/s);
+      assert.equal(await strip.locator('.substep').count(), 2);
+      await page.waitForTimeout(450);
+      await page.screenshot({ path: '/tmp/agentes-faixa-' + vp.name + '.png' });
+      if (vp.name === 'desk') {
+        const nested = page.locator('#conv-list .conv.agent-conv.nested');
+        assert.equal(await nested.count(), 2, 'as duas filhas aninhadas sob a mãe');
+        await page.locator('#conv-list .conv', { hasText: 'Projeto ilha' }).first().scrollIntoViewIfNeeded();
+        await page.screenshot({ path: '/tmp/agentes-lateral.png', clip: { x: 0, y: 0, width: 300, height: 800 } });
+      }
+      await strip.getByRole('button', { name: 'Abrir' }).first().click();
+      // na conversa do agente: a faixa diz de quem ele é e volta (no celular o selo do cabeçalho fica escondido)
+      const back = page.locator('#agents-strip.agent-child');
+      await back.waitFor();
+      assert.match(await back.textContent(), /Agente de Projeto ilha/);
+      if (vp.name === 'desk') assert.match(await page.locator('#chat-sub .hc-agent').textContent(), /Agente de Projeto ilha/);
+      await page.waitForTimeout(450);
+      await page.screenshot({ path: '/tmp/agente-selo-' + vp.name + '.png' });
+      await back.getByRole('button', { name: 'Voltar à conversa-mãe' }).click();
+      assert.equal(await page.evaluate(() => S.curId), ag2.parentId);
+      await page.setViewportSize(vpB);
+    }
+    // editor de persona: seção Como agente (ferramentas e modelo)
+    await page.evaluate(() => editPersona(S.personas.find((p) => p.id === 'rev')));
+    const pe = page.locator('.persona-agent');
+    await pe.waitFor();
+    assert.equal(await pe.getByLabel('Pode ser chamada como agente (agent_spawn)').isChecked(), true);
+    await pe.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: '/tmp/persona-agente.png' });
+    await page.keyboard.press('Escape');
+    await page.locator('.persona-agent').waitFor({ state: 'detached' });
+    // os agentes terminam: a faixa mostra 2/2 e some quando os relatórios foram entregues
+    const ag2end = await page.evaluate(async () => {
+      window.__hold = false;
+      const r = await window.__coord;
+      const P = cur();
+      const t0 = Date.now();
+      while (Date.now() - t0 < 8000 && (P.agents || []).some((a) => !a.delivered)) await new Promise((ok) => setTimeout(ok, 200));
+      while (Date.now() - t0 < 8000 && running(P)) await new Promise((ok) => setTimeout(ok, 100));
+      const k = window.__keep2;
+      streamRaw = k.streamRaw; api = k.api; S.info.apis = k.apis; S.models.models = k.models; S.settings.approval = k.approval; S.personas = observeState(k.personas);
+      const res = { report: r.content, isError: r.isError, strip: activeAgents() };
+      const ids = [P.id, ...(P.agents || []).map((a) => a.id)];
+      S.convs = S.convs.filter((c) => !ids.includes(c.id)); S.curId = S.convs[0]?.id; renderChat(); renderConvList();
+      return res;
+    });
+    backend.toolsReply = null;
+    assert.deepEqual({ report: ag2end.report, isError: ag2end.isError, strip: ag2end.strip }, { report: 'Relatório: feito.', isError: false, strip: null });
+    console.log('Agentes etapa 2: persona como agente, /coordenar com agente real, faixa de agentes, filhas aninhadas e selo: ok.');
+
     // OpenCode Go: cada conversa manda a própria sessão (o servidor só repassa para opencode.ai)
     const sess = await page.evaluate(async () => {
       const c = cur();

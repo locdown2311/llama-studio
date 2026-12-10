@@ -3,9 +3,10 @@ import { nextTick, ref, watch } from 'vue';
 import StatusBar from './notices/StatusBar.vue';
 import PlanProgress from './notices/PlanProgress.vue';
 import MessageQueue from './notices/MessageQueue.vue';
+import AgentsProgress from './notices/AgentsProgress.vue';
 
 // Tudo o que fica acima da caixa de mensagem, numa ordem fixa: tarefa em segundo plano, meta, especificação,
-// ramo, progresso do plano, fila, aviso de limite de pedidos e aviso de modelo indisponível.
+// ramo, agentes, progresso do plano, fila, aviso de limite de pedidos e aviso de modelo indisponível.
 const props = defineProps({
   state: { type: Object, required: true },
   labels: { type: Object, required: true },
@@ -25,6 +26,7 @@ const fade = {
 <template>
   <TransitionGroup v-bind="fade">
     <StatusBar v-for="key in ['bg', 'goal', 'spec', 'fork'].filter((k) => state[k])" :key="key" :bar="state[key]" :icons="icons" />
+    <AgentsProgress v-if="state.agents" key="agents" :agents="state.agents" :labels="labels" :icons="icons" :actions="actions" />
     <PlanProgress v-if="state.plan" key="plan" :plan="state.plan" :labels="labels" :icons="icons" :actions="actions" />
     <MessageQueue v-if="state.queue" key="queue" :queue="state.queue" :labels="labels" :icons="icons" :actions="actions" />
     <div v-if="state.limit" id="lim-warn" key="limit" class="lim-warn" :class="state.limit.level" role="status">
