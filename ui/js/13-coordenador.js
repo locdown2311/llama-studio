@@ -147,6 +147,20 @@ function coordReviewerApi(not) {
 }
 
 /** coord_run: executa o que estiver pronto, em ondas. */
+/** Trabalhador do /coordenar como agente real (Configurações: ligado por padrão): implementar e testar. */
+function coordAgentsOn(t, team) {
+  return S.settings.coordAgents !== false && team === t.id && (t.role === 'implementar' || t.role === 'testar') && typeof agentCreate === 'function';
+}
+async function coordAgentWork(conv, t, s, text, ctx, apiId) {
+  const model = apiId ? (S.models.models || []).find((m) => m.model === 'remote:' + apiId) || null : null;
+  const c = agentCreate(conv, { task: text, name: `[${t.id}] ${clipText(t.title, 40)}`, files: t.role === 'implementar' ? t.files || [] : [], model, ws: ctx.ws, delivered: true });
+  s.conv = c.id;
+  scheduleRender();
+  await agentStart(c);
+  const res = await agentUntilDone(c.id, ctx.signal);
+  return { content: res.report || L('(terminou sem relatório)'), isError: res.state !== 'done' };
+}
+
 async function coordRun(args, tctx, tmsg) {
   const conv = tctx.conv;
   const all = conv.coord?.tasks || [];
@@ -164,7 +178,12 @@ async function coordRun(args, tctx, tmsg) {
   const work = async (t, s, apiId, text, ctx = wctx, team = t.id) => {
     s.status = 'running'; s.t0 = Date.now(); scheduleRender();
     let r;
-    try { r = await runExplorer({ task: text + coordAreaMemory(conv, t) + coordTeamBrief(conv, t) + '\n\n' + L('Você tem até {0} passos. Se não der para terminar, pare antes e diga no relatório o que já tem e o que ficou faltando (o coordenador cria outra tarefa).', coordSteps(t.role)), files: t.role === 'implementar' ? t.files : [], cmd: t.role !== 'pesquisar', team: { conv, id: team }, maxSteps: coordSteps(t.role), evidence: t.role === 'testar' && S.settings.coordEvidence !== false }, ctx, s, apiId, tmsg, `[${t.id}]`); }
+    try {
+      // implementar e testar: um agente de verdade (conversa própria, todas as ferramentas, dá para abrir e
+      // acompanhar); pesquisar e revisar seguem com o explorador, mais leve
+      if (coordAgentsOn(t, team)) r = await coordAgentWork(conv, t, s, text + coordAreaMemory(conv, t) + coordTeamBrief(conv, t), ctx, apiId);
+      else r = await runExplorer({ task: text + coordAreaMemory(conv, t) + coordTeamBrief(conv, t) + '\n\n' + L('Você tem até {0} passos. Se não der para terminar, pare antes e diga no relatório o que já tem e o que ficou faltando (o coordenador cria outra tarefa).', coordSteps(t.role)), files: t.role === 'implementar' ? t.files : [], cmd: t.role !== 'pesquisar', team: { conv, id: team }, maxSteps: coordSteps(t.role), evidence: t.role === 'testar' && S.settings.coordEvidence !== false }, ctx, s, apiId, tmsg, `[${t.id}]`);
+    }
     catch (e) { if (ctx.signal.aborted) throw e; r = { content: String(e.message || e), isError: true }; }
     s.status = r.isError ? 'error' : 'ok'; s.content = r.content; s.t1 = Date.now(); scheduleRender();
     if (s.shots?.length) t.shots = [...(t.shots || []), ...s.shots].slice(-8);

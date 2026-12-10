@@ -1167,6 +1167,57 @@ async function agentStart(c) {
   }
 }
 
+/** Cria a conversa do agente, filha de P (sem pôr para rodar). opts: task, name, files, persona, model, ws, groups,
+ *  delivered (quem criou já pega o relatório, como o /coordenar), extra (texto a mais na nota). */
+function agentCreate(P, opts) {
+  const persona = opts.persona || null;
+  const spec = persona?.agent?.on ? persona.agent : null;
+  const files = opts.files || [];
+  const groups = (opts.groups || spec?.groups || []).filter((g) => TOOL_GROUPS.includes(g));
+  const model = opts.model || (spec?.modelId ? (S.models.models || []).find((m) => m.id === spec.modelId) : null);
+  const note = L('(Você é um agente criado pela conversa "{0}" para esta tarefa. Ninguém está olhando agora e ninguém responde perguntas no meio: decida sozinho e trabalhe até terminar.', P.title)
+    + (files.length ? ' ' + L('Só altere estes arquivos: {0}.', files.join(', ')) : '')
+    + ' ' + L('Termine com um relatório curto: o que fez, arquivos alterados, como conferiu e o que falta.)');
+  const content = opts.task + '\n\n' + note;
+  const id = uid();
+  const c = observeConversation({
+    id, title: opts.name + ' · ' + clipText(opts.task.split('\n')[0], 60), messages: [{ role: 'user', content, parts: [{ t: 'text', v: content }], refs: [], ts: Date.now() }],
+    createdAt: Date.now(), updatedAt: Date.now(), autoApprove: !!P.autoApprove, projectId: P.projectId || null,
+    privateWorkspace: false, workspace: opts.ws || wsOf(P), ...(P.forkWs && !opts.ws ? { forkWs: P.forkWs } : {}),
+    personaId: persona ? persona.id : P.personaId ?? null, modelId: model?.id || P.modelId || null, think: P.think,
+    agentOf: { parent: P.id, name: opts.name, files, ...(groups.length ? { groups } : {}), state: 'queued', ts: Date.now() },
+  });
+  S.convs.unshift(c);
+  P.agents = [...(P.agents || []), { id, name: opts.name, files, ts: Date.now(), ...(opts.delivered ? { delivered: true } : {}) }];
+  return c;
+}
+/** Espera um agente terminar (ou o sinal parar: aí para o agente também). Devolve { state, report }. */
+async function agentUntilDone(id, signal, secs = 3600) {
+  const until = Date.now() + secs * 1000;
+  AGENT_WAITING.add(id);
+  try {
+    while (Date.now() < until && AGENT_LIVE.has(agentState(agentConv(id)))) {
+      if (signal?.aborted) {
+        const c = agentConv(id);
+        if (c) { if (running(c)) stop(c); else await api('/api/jobs/answer', { stop: c.id }).catch(() => {}); c.agentOf = { ...c.agentOf, state: 'stopped' }; }
+        throw new DOMException('abort', 'AbortError');
+      }
+      await new Promise((ok) => setTimeout(ok, 1500));
+    }
+  } finally { AGENT_WAITING.delete(id); }
+  const c = agentConv(id);
+  return { state: agentState(c), report: agentReport(c) };
+}
+/** Personas que podem ser chamadas como agente (agent_spawn com agent). */
+function agentPersonas() { return (S.personas || []).filter((p) => p.agent?.on); }
+/** Nota do sistema: os agentes sob medida que existem e quando usar cada um. */
+function agentsNote(conv, groups) {
+  if (conv.agentOf || !groups.includes('explore')) return '';
+  const list = agentPersonas();
+  if (!list.length) return '';
+  return L('# Agentes sob medida (agent_spawn com agent)') + '\n' + list.map((p) => `- ${p.name}: ${p.agent.desc || (p.prompt || '').split('\n')[0]}`).join('\n');
+}
+
 async function runAgentSpawn(tctx, args, tmsg) {
   const P = tctx.conv;
   if (P.agentOf) return agentErr('Agentes não criam agentes. Faça você mesmo, ou diga no relatório o que falta para a conversa que criou você.');
@@ -1192,24 +1243,12 @@ async function runAgentSpawn(tctx, args, tmsg) {
     if (!model) return agentErr('Modelo "{0}" não existe. Modelos: {1}', args.model, (S.models.models || []).map((m) => m.name).filter(Boolean).slice(0, 20).join(', '));
   }
   if (P._dry) return { content: L('(Teste) Criaria o agente para: {0}', clipText(task, 200)) };
-  const name = String(args.name || '').trim().slice(0, 40) || L('agente {0}', kids.length + 1);
-  const id = uid();
-  const note = L('(Você é um agente criado pela conversa "{0}" para esta tarefa. Ninguém está olhando agora e ninguém responde perguntas no meio: decida sozinho e trabalhe até terminar.', P.title)
-    + (files.length ? ' ' + L('Só altere estes arquivos: {0}.', files.join(', ')) : '')
-    + ' ' + L('Termine com um relatório curto: o que fez, arquivos alterados, como conferiu e o que falta.)');
-  const content = task + '\n\n' + note;
-  const c = observeConversation({
-    id, title: name + ' · ' + clipText(task, 60), messages: [{ role: 'user', content, parts: [{ t: 'text', v: content }], refs: [], ts: Date.now() }],
-    createdAt: Date.now(), updatedAt: Date.now(), autoApprove: !!P.autoApprove, projectId: P.projectId || null,
-    privateWorkspace: false, workspace: wsOf(P), ...(P.forkWs ? { forkWs: P.forkWs } : {}),
-    personaId: persona ? persona.id : P.personaId ?? null, modelId: model?.id || P.modelId || null, think: P.think,
-    agentOf: { parent: P.id, name, files, state: 'queued', ts: Date.now() },
-  });
-  S.convs.unshift(c);
-  P.agents = [...(P.agents || []), { id, name, files, ts: Date.now() }];
-  if (tmsg) tmsg.agents = [id];
+  const name = String(args.name || '').trim().slice(0, 40) || (persona?.agent?.on ? persona.name : '') || L('agente {0}', kids.length + 1);
+  const c = agentCreate(P, { task, name, files, persona, model });
+  if (tmsg) tmsg.agents = [c.id];
   await agentStart(c);
   agentWatch();
+  const id = c.id;
   if (args.wait) return runAgentWait(tctx, { ids: [id], timeout: args.timeout }, tmsg);
   return { content: L('Agente "{0}" criado (id {1}) e trabalhando em segundo plano, na mesma pasta. Siga com outra coisa; o relatório vem com agent_wait (ou sozinho, numa mensagem nova, se você terminar antes). Para corrigir o rumo dele: agent_send.', name, id) };
 }

@@ -200,6 +200,7 @@ function initComposerNotices() {
   composerNotices = window.StudioChat.mountComposerNotices($('#composer-notices'), {
     planModel: activePlan,
     queueModel: activeMessageQueue,
+    agentsModel: activeAgents,
     icons: menuIcons(),
     labels: liveLabels(() => ({
       progress: L('Progresso'), waiting: L('aguardando você'), proceed: L('Seguir com este plano?'), adjust: L('Ajustar'), continue: L('Continuar'),
@@ -209,8 +210,10 @@ function initComposerNotices() {
       up: L('Subir'), editTitle: L('Editar (volta para a caixa de texto)'), edit: L('Editar'), remove: L('Tirar da fila'),
       stopSend: L('Parar e mandar agora'), stopSendTitle: L('Para a resposta (e os subagentes) e manda a fila em seguida, sem esperar o passo atual'),
       configureModel: L('Configurar modelo'),
+      agents: L('Agentes'), agentsRunning: L('{0} trabalhando'), agentsAsk: L('um precisa da sua aprovação'), agentsBack: L('Voltar à conversa-mãe'),
     })),
     actions: {
+      agentsToggle: (id, open) => { if (active(id)) AGENTS_OPEN[id] = open; },
       planToggle: (id, open) => {
         if (!active(id)) return;
         const m = { ...planPreferences.collapsed, [id]: !open };

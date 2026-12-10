@@ -496,6 +496,8 @@ async function runAgent(conv) {
       if (on && at < 0) groups.push(g);
       if (!on && at >= 0) groups.splice(at, 1);
     }
+    // agente sob medida (persona com ferramentas escolhidas): só esses grupos
+    if (conv.agentOf?.groups?.length) for (let i = groups.length - 1; i >= 0; i--) if (!conv.agentOf.groups.includes(groups[i])) groups.splice(i, 1);
     act.mcp = [...new Set([...act.mcp, ...(au.mcp || [])])];
     act.skills = [...new Set([...act.skills, ...(au.skills || [])])].filter((id) => S.skills.some((s) => s.id === id));
     const sel = { groups, mcp: act.mcp.filter((n) => S.mcp.some((s) => s.name === n && s.status === 'connected')), skills: act.skills };
@@ -630,6 +632,7 @@ async function runAgent(conv) {
       // a nota da equipe fica congelada na conversa: uma API que cai ou volta mudaria o prompt de sistema (e o cache)
       groups.includes('explore') && (sameApiMode(conv) ? mainApiForChat(conv) : apiFor('explorer')) && S.settings.exploreMore !== false ? EXPLORE_MORE_NOTE + (sameApiMode(conv) ? exploreTeamNote(conv) : started && typeof conv.teamNote === 'string' ? conv.teamNote : (conv.teamNote = exploreTeamNote(conv))) : '',
       groups.includes('explore') && preferMulti(conv) ? MULTI_NOTE : '',
+      agentsNote(conv, groups),
       persona?.prompt?.trim() ? L('# Personalidade: {0}\n{1}', persona.name, persona.prompt.trim()) : '',
       bot ? botNote(conv, bot) : '',
       proj?.instructions?.trim() ? L('# Instruções do projeto "{0}"\n{1}', proj.name, proj.instructions.trim()) : '',
