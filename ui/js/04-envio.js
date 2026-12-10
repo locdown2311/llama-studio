@@ -770,7 +770,7 @@ async function streamCompletion(conv, system, tools, msg, signal) {
     // sem escrever nada, o studio corta e pede a resposta sem pensar mais
     // se a própria API já tem um limite de raciocínio configurado (thinking_budget, reasoning_tokens...), quem
     // corta é ela: o corte do studio ficaria por cima e interromperia antes do limite que você escolheu
-    const n = THINK_LEN[thinkLen()];
+    const n = THINK_LEN[thinkLen(conv)];
     if (n && extra._think === 'on' && !apiThinkBudget(mainApi)) extra._thinkCap = Math.round(n * (conv._step ? 0.5 : 1) * 3.5);
   }
   // a conexão caiu (rede, API ou llama-server reiniciando): tenta de novo do começo, até 2 vezes, sem

@@ -67,7 +67,32 @@ async function runPlan(conv) {
 function thinkDefault() { return S.settings.thinkDefault || 'eco'; }
 // o modo de pensar é o que você escolheu (na conversa ou o padrão); nada automático troca. O autoThink das
 // conversas antigas (gravado pelos recursos automáticos) é ignorado.
-function thinkOf(c) { return (c ? c.think : S.draftThink) || thinkDefault(); }
+function thinkOf(c) { return (c ? c.think : S.draftThink) || thinkByModel(c).think || thinkDefault(); }
+/* Raciocínio por conversa e por modelo: cada conversa guarda o modo (think) e o tamanho (thinkLen) que você
+   escolheu, e o de cada modelo que passou por ela (thinkBy). Trocar de modelo guarda o do anterior e traz o do
+   novo; conversa nova (ou antiga, sem escolha) começa com o último que você usou naquele modelo. */
+function thinkModelKey(c) { return (typeof convModel === 'function' && convModel(c)?.id) || ''; }
+function thinkByModel(c) { return S.settings.thinkByModel?.[thinkModelKey(c)] || {}; }
+function thinkRemember(c, patch) {
+  const k = thinkModelKey(c);
+  if (!k) return;
+  S.settings.thinkByModel = { ...(S.settings.thinkByModel || {}), [k]: { ...(S.settings.thinkByModel?.[k] || {}), ...patch } };
+  store.set('settings', S.settings);
+}
+/** Troca de modelo (na conversa ou no rascunho): guarda o raciocínio do modelo anterior e traz o do novo. */
+function thinkSwap(c, from, to) {
+  if (!from || !to || from === to) return;
+  const own = c ? c.thinkBy?.[to] : null;
+  const next = own || S.settings.thinkByModel?.[to];
+  if (c) {
+    c.thinkBy = { ...(c.thinkBy || {}), [from]: { think: c.think, len: c.thinkLen } };
+    if (next?.think) c.think = next.think;
+    if (next?.len) c.thinkLen = next.len;
+  } else {
+    if (next?.think) S.draftThink = next.think;
+    if (next?.len) S.draftThinkLen = next.len;
+  }
+}
 /** Econômico: raciocínio no primeiro passo do pedido, depois de erro ou de mensagem nova; nos outros, direto.
    Só muda o fim do prompt (a abertura da resposta), então não estraga o cache. */
 function thinkNow(conv) {
@@ -86,24 +111,34 @@ localizeData(() => {
 });
 const THINK_EFFORT = { short: 'low', med: 'medium', long: 'high', xhigh: 'xhigh', max: 'high' };
 const THINK_STOP_MSG = '\n\nOkay, I have thought about this enough. Now I will write the complete answer for the user.\n';
-function thinkLen() { return Object.hasOwn(THINK_LEN, S.settings.thinkLen) ? S.settings.thinkLen : 'med'; }
+/** Tamanho do raciocínio da conversa (sem argumento: a aberta, ou o rascunho): o dela, senão o último usado no
+ *  modelo dela, senão o padrão. */
+function thinkLen(c) {
+  if (c === undefined) c = typeof cur === 'function' ? cur() : null;
+  for (const v of [c ? c.thinkLen : S.draftThinkLen, thinkByModel(c).len, S.settings.thinkLen]) if (Object.hasOwn(THINK_LEN, v || '')) return v;
+  return 'med';
+}
 
 function syncThinkLengthControls() {
   const value = thinkLen();
-  if (chatHome) chatHome.thinkIndex = THINK_LEN_OPTIONS.findIndex(([key]) => key === value);
+  if (chatHome && chatHome.thinkIndex !== THINK_LEN_OPTIONS.findIndex(([key]) => key === value)) chatHome.thinkIndex = THINK_LEN_OPTIONS.findIndex(([key]) => key === value);
 }
 
+/** Muda o tamanho na conversa aberta (ou no rascunho) e lembra para o modelo dela. */
 function setThinkLen(value) {
-  if (!Object.hasOwn(THINK_LEN, value) || thinkLen() === value) return false;
+  const c = cur();
+  if (!Object.hasOwn(THINK_LEN, value) || thinkLen(c) === value) return false;
+  if (c) { c.thinkLen = value; saveConvs(); } else S.draftThinkLen = value;
   S.settings.thinkLen = value;
   store.set('settings', S.settings);
+  thinkRemember(c, { len: value });
   syncThinkLengthControls();
   return true;
 }
 
 /** Os controles Vue da tela inicial e do menu leem a mesma configuração. */
 function thinkLengthBlock(place) {
-  return liveLabels(() => ({ type: 'slider', id: 'think-length-' + place, label: L('Tamanho do raciocínio'), title: L('Vale para todas as conversas.'),
+  return liveLabels(() => ({ type: 'slider', id: 'think-length-' + place, label: L('Tamanho do raciocínio'), title: L('Vale para esta conversa, com este modelo.'),
     options: THINK_LEN_OPTIONS.map(([, label]) => label),
     get value() { return chatHome?.thinkIndex ?? THINK_LEN_OPTIONS.findIndex(([key]) => key === thinkLen()); },
     run: (i) => setThinkLen(THINK_LEN_OPTIONS[i][0]),
@@ -119,7 +154,7 @@ function requestExtras(conv) {
   if (t !== 'auto') x.chat_template_kwargs = { enable_thinking: t === 'on' || localLight };
   if (t === 'off') { x.reasoning_budget = 0; x.reasoning_budget_tokens = 0; }
   else if (localLight || t === 'on' || t === 'auto') {
-    const len = thinkLen(), n = THINK_LEN[len];
+    const len = thinkLen(conv), n = THINK_LEN[len];
     if (localLight) {
       // Sanduíche mantém um teto curto na execução, mesmo com o slider em Sem limite.
       x.reasoning_budget_tokens = Math.min(THINK_LEN.short, Math.floor((n || THINK_LEN.med) / 3));
@@ -140,7 +175,7 @@ function thinkMenu() {
     { type: 'head', text: L('Raciocínio nesta conversa') },
     ...THINK_OPTS.map(([v, l, d]) => ({ type: 'item', key: v, selected: v === cur0, label: l, sub: d,
       icon: v === 'off' ? ('zap' in ICONS ? 'zap' : 'send') : 'brain',
-      run: () => { const c = cur(); if (c) { c.think = v; saveConvs(); } else S.draftThink = v; updatePickers(); } })),
+      run: () => { const c = cur(); if (c) { c.think = v; saveConvs(); } else S.draftThink = v; thinkRemember(c, { think: v }); updatePickers(); } })),
   ] };
 }
 
