@@ -414,6 +414,7 @@ localizeData(() => {
   ['complete', L('Sugestões ao digitar'), L('Completa a frase que você está digitando: aparece em cinza depois do cursor; Tab aceita (no celular, toque na sugestão) e Esc descarta. Manda o fim da conversa e o que você já digitou. Use um modelo rápido e barato.')],
   ['vision', L('Modelos de visão'), L('Olham as imagens para o modelo que não enxerga (imagens anexadas, analyze_image, capturas e quadros de vídeo). Manda as imagens e a pergunta.')],
   ['judge', L('Juiz das metas'), L('Confere a cada rodada se a meta (/meta e /coordenar) foi cumprida. Um modelo diferente do que fez o trabalho costuma ser mais exigente. Se ele falhar, a conferência volta para a API da conversa. Vazio: a API da conversa (no /coordenar, a de tarefas de fundo). Manda o objetivo, o plano e o fim da conversa.')],
+  ['reviewer', L('Revisor do /coordenar'), L('Confere cada implementação do /coordenar: lê os arquivos alterados e roda os testes. Nunca é a API de quem fez o trabalho: se for a mesma, ou se falhar, passa para a próxima dos exploradores. Vazio: o primeiro explorador diferente de quem fez. Manda a tarefa, o relatório do trabalhador e o que ele lê.')],
   ['background', L('Tarefas de fundo'), L('Resumo do mapa da pasta, regras aprendidas, habilidades geradas, regras de arrumar pastas e temas de posts.')],
   ['compact', L('Resumo da compactação'), L('Manda a conversa inteira para resumir. Rápido, mas é o que mais expõe e mais gasta.')],
   ['apply', L('Aplicar edições (rascunho)'), L('Junta o rascunho do apply_edit no trecho do arquivo. Prefira um modelo rápido (Bolt, Nemo Light, Flash). Vazio: usa a das tarefas de fundo. Manda o trecho do arquivo e o rascunho.')],
@@ -423,7 +424,7 @@ localizeData(() => {
 const API_OPEN = new Set(store.get('apiOpen', []));
 let API_ROLE_SHORT;
 localizeData(() => {
-  API_ROLE_SHORT = { auditor: L('Auditor'), explorer: L('Exploradores'), vision: L('Visão'), judge: L('Juiz'), background: L('Fundo'), compact: L('Resumo'), apply: L('Aplicar'), complete: L('Sugestões') };
+  API_ROLE_SHORT = { auditor: L('Auditor'), explorer: L('Exploradores'), vision: L('Visão'), judge: L('Juiz'), reviewer: L('Revisor'), background: L('Fundo'), compact: L('Resumo'), apply: L('Aplicar'), complete: L('Sugestões') };
 });
 /** Cloudflare: o endereço leva o ID da conta (https://api.cloudflare.com/client/v4/accounts/<ID>/ai/v1). */
 const CF_RE = /^https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\/([^/]*)\/ai\/v1\/?$/;

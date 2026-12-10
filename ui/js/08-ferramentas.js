@@ -440,8 +440,10 @@ async function listPlugins() {
    As APIs marcadas em Configurações › API externa › Subagentes exploradores, na ordem de preferência. */
 
 /** Estado de um subagente: a API em que ele está, as que já tentou e o slot local (se cair no modelo local). */
-function teamStart(apiId, conv) {
-  const st = { tried: new Set(), remote: apiId || explorerNext(new Set(), conv), extra: undefined, slotTried: false };
+function teamStart(apiId, conv, avoid) {
+  // avoid: API que não deve assumir nem quando esta falhar (a revisão nunca cai na API de quem fez o trabalho)
+  const tried = new Set(avoid && avoid !== apiId ? [avoid] : []);
+  const st = { tried, remote: apiId || explorerNext(tried, conv), extra: undefined, slotTried: false };
   if (st.remote) st.tried.add(st.remote);
   return st;
 }
@@ -717,7 +719,7 @@ async function runExplorerInner(args, tctx, tmsg, apiId, root = tmsg, who = '') 
   if (writer) tmsg.files = asked;
   // fora do slot da conversa (ela fica esperando o relatório e não pode perder o cache)
   // equipe: a API indicada (multi_explore) ou a primeira da ordem que não falhou há pouco
-  const st = teamStart(apiId, tctx.conv);
+  const st = teamStart(apiId, tctx.conv, args.avoid);
   // onde o subagente roda, para o cartão mostrar (API e modelo, ou local)
   tmsg.runOn = teamRunOn(st);
   tmsg.apiTokens = 0;
