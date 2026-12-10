@@ -960,6 +960,94 @@ async function run() {
     assert.equal(judge.noRole.v.why, 'Ember: resposta vazia', 'sem juiz escolhido: a API da conversa, e não a de fundo (Step5)');
     console.log('Juiz das metas: escolhido primeiro, a conversa assume se ele falhar, e o aviso diz quem falhou: ok.');
 
+    // Agentes reais: conversa-filha em segundo plano, relatório, mensagem depois do fim, cartão com Abrir e entrega à mãe
+    backend.toolsReply = () => ({ tools: [{ type: 'function', function: { name: 'read_file', parameters: { type: 'object', properties: {} } } }], meta: { read_file: { source: 'builtin', mutating: false } } });
+    const agents = await page.evaluate(async () => {
+      const prevConv = S.curId;
+      const keep = { streamRaw, api, apis: S.info.apis, models: S.models.models.slice(), approval: S.settings.approval };
+      S.info.apis = [{ id: 'A', ready: true, model: 'modelo-a', name: 'API A', context: 128000 }];
+      S.models.models.push({ id: 'api_A', model: 'remote:A', name: 'API A' });
+      S.settings.approval = 'never';
+      // sem executor neste teste: o agente roda nesta página (o mesmo runAgent)
+      api = async (path, body) => { if (path === '/api/jobs/start') throw new Error('sem executor'); return keep.api(path, body); };
+      let childRuns = 0, parentRuns = 0;
+      streamRaw = async (msgs, tools, m) => {
+        if (!tools?.length) { m.content = 'ok'; return {}; }
+        const first = msgs.find((x) => x.role === 'user')?.content || '';
+        if (/Você é um agente criado/.test(String(first))) { childRuns++; await new Promise((ok) => setTimeout(ok, 250)); m.content = childRuns === 1 ? 'Relatório: loader escrito em src/loader.rs, testes passando.' : 'Relatório 2: ajustei o loader como pedido.'; return {}; }
+        parentRuns++; m.content = 'Conferi os relatórios dos agentes. Tudo pronto.'; return {};
+      };
+      const P = newConv(); P.modelId = 'api_A'; P.title = 'Port do jogo';
+      P.messages.push({ role: 'user', content: 'Faça o port', ts: Date.now() });
+      const ac = new AbortController();
+      const tctx = { conv: P, signal: ac.signal };
+      const out = {};
+      try {
+        const t1 = {};
+        out.spawn = (await runAgentSpawn(tctx, { task: 'Escreva o loader', name: 'loader', files: ['src/loader.rs'] }, t1)).content;
+        const kid = agentConv(t1.agents[0]);
+        out.kid = { parent: kid.agentOf.parent === P.id, ws: wsOf(kid) === wsOf(P), state: agentState(kid), files: kid.agentOf.files };
+        out.conflict = (await runAgentSpawn(tctx, { task: 'Mexa em src', files: ['src/'] }, {})).content;
+        out.grand = (await runAgentSpawn({ conv: kid, signal: ac.signal }, { task: 'neto' }, {})).content;
+        // o cartão na mãe: uma linha por agente com Abrir
+        P.messages.push({ role: 'assistant', content: '', tool_calls: [{ id: 'ag1', type: 'function', function: { name: 'agent_spawn', arguments: JSON.stringify({ task: 'Escreva o loader', name: 'loader' }) } }] },
+          { role: 'tool', tool_call_id: 'ag1', name: 'agent_spawn', status: 'ok', content: out.spawn, agents: [kid.id] });
+        renderChat();
+        const w = await runAgentWait(tctx, {}, {});
+        out.wait = w.content;
+        out.delivered = P.agents[0].delivered;
+        out.send = (await runAgentSend(tctx, { id: kid.id, message: 'Troque o nome da função para load_so' }, {})).content;
+        out.wait2 = (await runAgentWait(tctx, { ids: [kid.id] }, {})).content;
+        out.kidMsgs = agentConv(kid.id).messages.filter((m) => m.role === 'user').length;
+        out.kidTools = agentConv(kid.id).messages.filter((m) => m.role === 'tool').length;
+        // limite: 4 rodando
+        const P2 = { id: 'p2', title: 'x', messages: [], agents: [] };
+        for (let i = 0; i < 4; i++) { const c = observeConversation({ id: 'k' + i, title: 'k', messages: [], bg: { state: 'running' }, agentOf: { parent: 'p2', name: 'k' + i, state: 'running' } }); S.convs.push(c); P2.agents.push({ id: c.id, name: 'k' + i }); }
+        out.limit = (await runAgentSpawn({ conv: P2, signal: ac.signal }, { task: 'mais um' }, {})).content;
+        S.convs = S.convs.filter((c) => !/^k\d$/.test(c.id));
+        // sem esperar: quando a mãe está parada e o agente termina, o relatório volta sozinho
+        await runAgentSpawn(tctx, { task: 'Rode os testes', name: 'testes' }, {});
+        const t0 = Date.now();
+        while (Date.now() - t0 < 8000 && !P.messages.some((m) => m.agentReports)) await new Promise((ok) => setTimeout(ok, 200));
+        while (Date.now() - t0 < 8000 && running(P)) await new Promise((ok) => setTimeout(ok, 100));
+        const rep = P.messages.find((m) => m.agentReports)?.content || '';
+        out.auto = { report: /Os agentes que você criou terminaram[\s\S]*## testes \(.+\) — concluído/.test(rep), loaderAgain: /## loader/.test(rep), parentRuns, unseen: S.convs.filter((c) => c.agentOf && c.unseen).length };
+        out.kidId = kid.id; out.parentId = P.id;
+      } finally { streamRaw = keep.streamRaw; api = keep.api; S.info.apis = keep.apis; S.models.models = keep.models; S.settings.approval = keep.approval; }
+      return out;
+    });
+    backend.toolsReply = null;
+    assert.match(agents.spawn, /Agente "loader" criado/);
+    assert.deepEqual(agents.kid, { parent: true, ws: true, state: 'running', files: ['src/loader.rs'] });
+    assert.match(agents.conflict, /"src\/" já é do agente "loader"/);
+    assert.match(agents.grand, /Agentes não criam agentes/);
+    assert.match(agents.wait, /## loader \(.+\) — concluído[\s\S]*Relatório: loader escrito/);
+    assert.equal(agents.delivered, true);
+    assert.match(agents.send, /voltou a trabalhar/);
+    assert.match(agents.wait2, /Relatório 2/);
+    assert.equal(agents.kidMsgs, 2, 'o agente continuou a mesma conversa');
+    assert.equal(agents.kidTools, 0, 'o cartão do agente fica só na mãe');
+    assert.match(agents.limit, /Já há 4 agentes rodando/);
+    assert.deepEqual(agents.auto, { report: true, loaderAgain: false, parentRuns: 1, unseen: 0 });
+    // cartão: linha do agente com Abrir; Abrir leva à conversa dele (computador e celular)
+    for (const vp of [{ width: 1280, height: 800, name: 'desk' }, { width: 390, height: 800, name: 'cel' }]) {
+      const vpA = page.viewportSize();
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      await page.evaluate((id) => { selectConv(id); renderChat(); }, agents.parentId);
+      const card = page.locator('#messages .substep', { hasText: 'loader' }).first();
+      await card.scrollIntoViewIfNeeded();
+      assert.match(await card.textContent(), /concluído/);
+      await page.screenshot({ path: '/tmp/agentes-' + vp.name + '.png' });
+      await card.getByRole('button', { name: 'Abrir' }).click();
+      assert.equal(await page.evaluate(() => S.curId), agents.kidId);
+      await page.waitForFunction(() => !document.querySelector('#messages .substep'));
+      await page.waitForTimeout(200);
+      await page.screenshot({ path: '/tmp/agente-filho-' + vp.name + '.png' });
+      await page.setViewportSize(vpA);
+    }
+    await page.evaluate((ids) => { S.convs = S.convs.filter((c) => !ids.includes(c.id) && !ids.includes(c.agentOf?.parent)); S.curId = S.convs[0]?.id; renderChat(); }, [agents.parentId]);
+    console.log('Agentes reais: conversa-filha, relatório, continuar depois do fim, limite, cartão com Abrir e entrega à mãe: ok.');
+
     // OpenCode Go: cada conversa manda a própria sessão (o servidor só repassa para opencode.ai)
     const sess = await page.evaluate(async () => {
       const c = cur();

@@ -185,6 +185,10 @@ async function execTool(name, args, info, tctx, tmsg) {
     if (name === 'bot_send') return runBotSend(tctx, args || {});
     if (name === 'bots_report') return runBotsReport(tctx, args || {});
     if (name === 'bot_wake') return await runBotWake(tctx, args || {});
+    if (name === 'agent_spawn') return await runAgentSpawn(tctx, args || {}, tmsg);
+    if (name === 'agent_wait') return await runAgentWait(tctx, args || {}, tmsg);
+    if (name === 'agent_send') return await runAgentSend(tctx, args || {}, tmsg);
+    if (name === 'agent_stop') return await runAgentStop(tctx, args || {}, tmsg);
     if (name === 'bot_propose') return runBotPropose(tctx, args || {});
     if (name === 'search_knowledge') return await runSearchKnowledge(tctx, args || {});
     if (name === 'list_chats') return runListChats(tctx);
@@ -1106,4 +1110,211 @@ async function outsideGate(name, tctx, tmsg, mode, path) {
     saveConvs();
   }
   return entry;
+}
+
+/* ============================================================ agentes reais (agent_spawn, agent_wait, agent_send, agent_stop)
+   Diferente do explore (um loop dentro da ferramenta, só leitura), o agente é uma CONVERSA de verdade, filha desta:
+   roda o mesmo runAgent (todas as ferramentas, conectores, skills, memória, compactação, aprovações e especulação),
+   na mesma pasta e com as mesmas permissões, em segundo plano (executor), e a mãe segue trabalhando. Dá para abrir a
+   conversa do agente, falar com ele, mandar instruções no meio (agent_send) e continuar depois que ele terminou.
+   Regras: agentes não criam agentes; até AGENT_MAX rodando por conversa; dois agentes não recebem os mesmos arquivos.
+   Quando a mãe está parada e todos os agentes dela terminam, os relatórios voltam sozinhos numa mensagem nova. */
+const AGENT_MAX = 4;
+const AGENT_LIVE = new Set(['queued', 'running']);
+/** Agentes que um agent_wait está esperando agora: a entrega automática não pega esses. */
+const AGENT_WAITING = new Set();
+function agentStateLabel(st) {
+  return { done: L('concluído'), error: L('deu erro'), stopped: L('parado'), gone: L('apagado'), running: L('ainda rodando'), queued: L('na fila') }[st] || st;
+}
+function agentConv(id) { return S.convs.find((c) => c.id === id) || null; }
+/** Estado do agente: rodando aqui, no executor (bg) ou o que ele gravou ao terminar. */
+function agentState(c) {
+  if (!c) return 'gone';
+  if (running(c)) return 'running';
+  if (c.bg?.state === 'running' || c.bg?.state === 'queued') return c.bg.state;
+  return c.agentOf?.state || 'queued';
+}
+function agentReport(c) {
+  if (!c) return L('(a conversa do agente foi apagada)');
+  if (c.agentOf?.report) return c.agentOf.report;
+  const last = c.messages.findLast((m) => m.role === 'assistant' && String(m.content || '').trim());
+  return last ? splitThink(String(last.content)).text.trim() : '';
+}
+function agentErr(msg, ...a) { return { content: L(msg, ...a), isError: true }; }
+function agentPathHit(a, b) {
+  const n = (p) => String(p).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  const x = n(a), y = n(b);
+  return x === y || x.startsWith(y + '/') || y.startsWith(x + '/');
+}
+function agentFindModel(q) {
+  const k = String(q || '').trim().toLowerCase();
+  if (!k) return null;
+  const list = S.models.models || [];
+  return list.find((m) => m.id.toLowerCase() === k || String(m.name || '').toLowerCase() === k)
+    || list.find((m) => String(m.name || '').toLowerCase().includes(k) || String(m.model || '').toLowerCase().includes(k)) || null;
+}
+/** Põe o agente para rodar: no executor (segundo plano) e, sem executor, nesta página mesmo. */
+async function agentStart(c) {
+  c.bg = observeState({ state: 'queued', at: Date.now() });
+  c.updatedAt = Date.now();
+  saveConvsNow(true);
+  try {
+    await uiFlush();
+    await api('/api/jobs/start', { conv: c.id, title: c.title, origin: typeof DEV_ID !== 'undefined' ? DEV_ID : '' });
+  } catch {
+    c.bg = null; saveConvsNow(true);
+    runAgent(c).catch(() => {});
+  }
+}
+
+async function runAgentSpawn(tctx, args, tmsg) {
+  const P = tctx.conv;
+  if (P.agentOf) return agentErr('Agentes não criam agentes. Faça você mesmo, ou diga no relatório o que falta para a conversa que criou você.');
+  const task = String(args.task || '').trim();
+  if (!task) return agentErr('Passe task: o pedido completo (o agente não vê esta conversa).');
+  const kids = (P.agents || []).map((a) => ({ a, c: agentConv(a.id) }));
+  const live = kids.filter((k) => AGENT_LIVE.has(agentState(k.c)));
+  if (live.length >= AGENT_MAX) return agentErr('Já há {0} agentes rodando nesta conversa (o máximo). Espere algum terminar (agent_wait) antes de criar outro.', live.length);
+  const files = (Array.isArray(args.files) ? args.files : []).map((f) => String(f).trim()).filter(Boolean).slice(0, 40);
+  for (const k of live) for (const f of files) {
+    const g = (k.a.files || []).find((x) => agentPathHit(x, f));
+    if (g) return agentErr('"{0}" já é do agente "{1}", que ainda está rodando. Dê outros arquivos, ou espere ele terminar.', f, k.a.name);
+  }
+  let persona = null;
+  if (args.agent) {
+    const q = String(args.agent).toLowerCase();
+    persona = S.personas.find((p) => String(p.name).toLowerCase() === q) || S.personas.find((p) => String(p.name).toLowerCase().includes(q));
+    if (!persona) return agentErr('Persona "{0}" não existe. Personas: {1}', args.agent, S.personas.map((p) => p.name).join(', '));
+  }
+  let model = null;
+  if (args.model) {
+    model = agentFindModel(args.model);
+    if (!model) return agentErr('Modelo "{0}" não existe. Modelos: {1}', args.model, (S.models.models || []).map((m) => m.name).filter(Boolean).slice(0, 20).join(', '));
+  }
+  if (P._dry) return { content: L('(Teste) Criaria o agente para: {0}', clipText(task, 200)) };
+  const name = String(args.name || '').trim().slice(0, 40) || L('agente {0}', kids.length + 1);
+  const id = uid();
+  const note = L('(Você é um agente criado pela conversa "{0}" para esta tarefa. Ninguém está olhando agora e ninguém responde perguntas no meio: decida sozinho e trabalhe até terminar.', P.title)
+    + (files.length ? ' ' + L('Só altere estes arquivos: {0}.', files.join(', ')) : '')
+    + ' ' + L('Termine com um relatório curto: o que fez, arquivos alterados, como conferiu e o que falta.)');
+  const content = task + '\n\n' + note;
+  const c = observeConversation({
+    id, title: name + ' · ' + clipText(task, 60), messages: [{ role: 'user', content, parts: [{ t: 'text', v: content }], refs: [], ts: Date.now() }],
+    createdAt: Date.now(), updatedAt: Date.now(), autoApprove: !!P.autoApprove, projectId: P.projectId || null,
+    privateWorkspace: false, workspace: wsOf(P), ...(P.forkWs ? { forkWs: P.forkWs } : {}),
+    personaId: persona ? persona.id : P.personaId ?? null, modelId: model?.id || P.modelId || null, think: P.think,
+    agentOf: { parent: P.id, name, files, state: 'queued', ts: Date.now() },
+  });
+  S.convs.unshift(c);
+  P.agents = [...(P.agents || []), { id, name, files, ts: Date.now() }];
+  if (tmsg) tmsg.agents = [id];
+  await agentStart(c);
+  agentWatch();
+  if (args.wait) return runAgentWait(tctx, { ids: [id], timeout: args.timeout }, tmsg);
+  return { content: L('Agente "{0}" criado (id {1}) e trabalhando em segundo plano, na mesma pasta. Siga com outra coisa; o relatório vem com agent_wait (ou sozinho, numa mensagem nova, se você terminar antes). Para corrigir o rumo dele: agent_send.', name, id) };
+}
+
+async function runAgentWait(tctx, args, tmsg) {
+  const P = tctx.conv;
+  const mine = P.agents || [];
+  let ids = (Array.isArray(args.ids) ? args.ids : []).map(String).filter((id) => mine.some((a) => a.id === id));
+  if (!ids.length) ids = mine.filter((a) => !a.delivered || AGENT_LIVE.has(agentState(agentConv(a.id)))).map((a) => a.id);
+  if (!ids.length) return { content: L('Nenhum agente para esperar nesta conversa.') };
+  if (tmsg) tmsg.agents = ids;
+  const secs = Math.min(3600, Math.max(5, Number(args.timeout) || 600));
+  const until = Date.now() + secs * 1000;
+  for (const id of ids) AGENT_WAITING.add(id);
+  try {
+    while (Date.now() < until && !tctx.signal?.aborted) {
+      if (ids.every((id) => !AGENT_LIVE.has(agentState(agentConv(id))))) break;
+      scheduleRender();
+      await new Promise((ok) => setTimeout(ok, 1500));
+    }
+  } finally { for (const id of ids) AGENT_WAITING.delete(id); }
+  const out = [];
+  for (const id of ids) {
+    const a = mine.find((x) => x.id === id), c = agentConv(id), st = agentState(c);
+    const done = !AGENT_LIVE.has(st);
+    if (done) a.delivered = true;
+    const label = agentStateLabel(st);
+    out.push(`## ${a.name} (${id}) — ${label}\n\n` + (done ? clipText(agentReport(c) || L('(terminou sem relatório)'), 12000) : L('Segue rodando; espere de novo com agent_wait ou mande instruções com agent_send.')));
+  }
+  saveConvs();
+  return { content: out.join('\n\n') };
+}
+
+async function runAgentSend(tctx, args, tmsg) {
+  const P = tctx.conv;
+  const a = (P.agents || []).find((x) => x.id === String(args.id || ''));
+  if (!a) return agentErr('Agente "{0}" não é desta conversa. Agentes: {1}', args.id, (P.agents || []).map((x) => x.id + ' (' + x.name + ')').join(', ') || '-');
+  const c = agentConv(a.id);
+  if (!c) return agentErr('A conversa do agente "{0}" foi apagada.', a.name);
+  const text = String(args.message || '').trim();
+  if (!text) return agentErr('Passe message.');
+  if (tmsg) tmsg.agents = [a.id];
+  const st = agentState(c);
+  const item = { content: text, parts: [{ t: 'text', v: text }], refs: [], qid: uid() };
+  if (running(c)) { c.queue = [...(c.queue || []), { ...item, id: uid(), ts: Date.now(), now: true }]; saveConvs(); return { content: L('Mensagem entregue a "{0}": entra no próximo passo dele.', a.name) }; }
+  if (st === 'running') { await api('/api/jobs/answer', { say: c.id, item }).catch(() => {}); return { content: L('Mensagem entregue a "{0}": entra no próximo passo dele.', a.name) }; }
+  if (st === 'queued') return agentErr('"{0}" ainda não começou. Mande de novo daqui a pouco.', a.name);
+  // terminou: continua com todo o contexto que já tinha
+  c.messages.push({ role: 'user', ...item, ts: Date.now() });
+  c.agentOf = { ...c.agentOf, state: 'queued', report: '' };
+  a.delivered = false;
+  await agentStart(c);
+  agentWatch();
+  return { content: L('"{0}" voltou a trabalhar com a sua mensagem (com todo o contexto que já tinha). O relatório novo vem com agent_wait.', a.name) };
+}
+
+async function runAgentStop(tctx, args, tmsg) {
+  const P = tctx.conv;
+  const list = (P.agents || []).filter((a) => !args.id || a.id === String(args.id));
+  if (!list.length) return agentErr('Nenhum agente com esse id nesta conversa.');
+  if (tmsg) tmsg.agents = list.map((a) => a.id);
+  const stopped = [];
+  for (const a of list) {
+    const c = agentConv(a.id);
+    if (!c || !AGENT_LIVE.has(agentState(c))) continue;
+    if (running(c)) stop(c);
+    else { await api('/api/jobs/answer', { stop: c.id }).catch(() => {}); if (c.bg?.state === 'queued') c.bg = null; }
+    c.agentOf = { ...c.agentOf, state: 'stopped' };
+    stopped.push(a.name);
+  }
+  saveConvsNow(true);
+  return { content: stopped.length ? L('Parado(s): {0}.', stopped.join(', ')) : L('Nenhum agente estava rodando.') };
+}
+
+/** Fim de uma rodada do agente (aqui ou no executor): grava o estado e o relatório para a mãe. */
+function agentAfterRun(conv, aborted) {
+  const last = conv.messages.at(-1);
+  const state = aborted ? 'stopped' : last?.role === 'error' ? 'error' : 'done';
+  conv.agentOf = { ...conv.agentOf, state, report: clipText(agentReport({ ...conv, agentOf: null }) || (last?.role === 'error' ? String(last.content || '') : ''), 20000), finished: Date.now() };
+}
+
+/** Mãe parada e todos os agentes dela terminaram: os relatórios voltam numa mensagem nova e ela continua. */
+let AGENT_WATCH = 0;
+function agentWatch() {
+  if (EXECUTOR || AGENT_WATCH) return;
+  AGENT_WATCH = setInterval(() => {
+    let any = false;
+    for (const P of S.convs) {
+      const list = (P.agents || []).filter((a) => !a.delivered && !AGENT_WAITING.has(a.id));
+      if (!list.length) continue;
+      any = true;
+      if (P.id === S.curId) scheduleRender();
+      if (list.some((a) => AGENT_LIVE.has(agentState(agentConv(a.id))))) continue;
+      if (running(P) || P.bg) continue;
+      for (const a of list) a.delivered = true;
+      const body = L('Os agentes que você criou terminaram. Relatórios:') + '\n\n' + list.map((a) => {
+        const c = agentConv(a.id);
+        return `## ${a.name} (${a.id}) — ${agentStateLabel(agentState(c))}\n\n` + clipText(agentReport(c) || L('(terminou sem relatório)'), 12000);
+      }).join('\n\n') + '\n\n' + L('(Mensagem automática do studio. Confira o trabalho deles e continue a tarefa; se já estiver tudo pronto, responda ao usuário com o resultado.)');
+      P.messages.push({ role: 'user', content: body, parts: [{ t: 'text', v: body }], refs: [], ts: Date.now(), agentReports: list.map((a) => a.id) });
+      P.updatedAt = Date.now();
+      saveConvs();
+      if (P.id === S.curId) renderMessages(false);
+      (bgMode() ? startBg(P) : runAgent(P)).catch(() => {});
+    }
+    if (!any) { clearInterval(AGENT_WATCH); AGENT_WATCH = 0; }
+  }, 2000);
 }
