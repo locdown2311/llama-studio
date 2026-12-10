@@ -139,11 +139,11 @@ function coordReviewTask(conv, t, report) {
   ].join('\n\n');
 }
 
-/** API do revisor: a do auditor, se houver e não for a de quem fez; senão outra da equipe. */
+/** API do revisor: a escolhida em "Revisor do /coordenar"; senão o primeiro explorador; o auditor só no fim.
+    Nunca a de quem fez (revisão independente), a não ser que não reste outra. */
 function coordReviewerApi(not) {
-  const aud = apiFor('auditor');
-  if (aud && aud !== not && !apiCooled(aud)) return aud;
-  return apiForAll('explorer').find((id) => id !== not && !apiCooled(id)) || not || null;
+  const order = [...new Set([...apiForAll('reviewer'), ...apiForAll('explorer'), apiFor('auditor')].filter(Boolean))];
+  return order.find((id) => id !== not && !apiCooled(id)) || not || null;
 }
 
 /** coord_run: executa o que estiver pronto, em ondas. */
@@ -182,7 +182,7 @@ async function coordRun(args, tctx, tmsg) {
       // implementar e testar: um agente de verdade (conversa própria, todas as ferramentas, dá para abrir e
       // acompanhar); pesquisar e revisar seguem com o explorador, mais leve
       if (coordAgentsOn(t, team)) r = await coordAgentWork(conv, t, s, text + coordAreaMemory(conv, t) + coordTeamBrief(conv, t), ctx, apiId);
-      else r = await runExplorer({ task: text + coordAreaMemory(conv, t) + coordTeamBrief(conv, t) + '\n\n' + L('Você tem até {0} passos. Se não der para terminar, pare antes e diga no relatório o que já tem e o que ficou faltando (o coordenador cria outra tarefa).', coordSteps(t.role)), files: t.role === 'implementar' ? t.files : [], cmd: t.role !== 'pesquisar', team: { conv, id: team }, maxSteps: coordSteps(t.role), evidence: t.role === 'testar' && S.settings.coordEvidence !== false }, ctx, s, apiId, tmsg, `[${t.id}]`);
+      else r = await runExplorer({ task: text + coordAreaMemory(conv, t) + coordTeamBrief(conv, t) + '\n\n' + L('Você tem até {0} passos. Se não der para terminar, pare antes e diga no relatório o que já tem e o que ficou faltando (o coordenador cria outra tarefa).', coordSteps(t.role)), files: t.role === 'implementar' ? t.files : [], cmd: t.role !== 'pesquisar', team: { conv, id: team }, avoid: t.avoid, maxSteps: coordSteps(t.role), evidence: t.role === 'testar' && S.settings.coordEvidence !== false }, ctx, s, apiId, tmsg, `[${t.id}]`);
     }
     catch (e) { if (ctx.signal.aborted) throw e; r = { content: String(e.message || e), isError: true }; }
     s.status = r.isError ? 'error' : 'ok'; s.content = r.content; s.t1 = Date.now(); scheduleRender();
@@ -245,7 +245,7 @@ async function coordRun(args, tctx, tmsg) {
       }
       // revisão independente de toda implementação
       const rs = sub(t, L('Revisão'));
-      const rv = await work({ ...t, role: 'revisar' }, rs, coordReviewerApi(apiId), coordReviewTask(conv, t, r.content), ctx, t.id + '-rev');
+      const rv = await work({ ...t, role: 'revisar', avoid: apiId }, rs, coordReviewerApi(apiId), coordReviewTask(conv, t, r.content), ctx, t.id + '-rev');
       const verdict = String(rv.content || '');
       t.review = clipText(verdict, 4000); t.reviewBy = teamBy(rs);
       const bad = !rv.isError && /(?:VEREDITO|VERDICT):\s*(?:REPROVADO|REJECTED)/i.test(verdict);

@@ -1155,6 +1155,34 @@ async function run() {
     assert.deepEqual({ report: ag2end.report, isError: ag2end.isError, strip: ag2end.strip }, { report: 'Relatório: feito.', isError: false, strip: null });
     console.log('Agentes etapa 2: persona como agente, /coordenar com agente real, faixa de agentes, filhas aninhadas e selo: ok.');
 
+    // Revisor do /coordenar: função própria, nunca a API de quem fez, nem quando a escolhida falha
+    const rev = await page.evaluate(async () => {
+      const keep = { apis: S.info.apis, roles: S.settings.apiRoles, streamApi };
+      S.info.apis = ['W', 'G', 'X', 'A'].map((id) => ({ id, ready: true, model: 'm-' + id, name: 'API ' + id }));
+      const out = {};
+      try {
+        S.settings.apiRoles = { auditor: 'G', explorer: ['W', 'X'] };
+        out.noRole = coordReviewerApi('W');
+        S.settings.apiRoles = { auditor: 'G', explorer: ['W', 'X'], reviewer: 'A' };
+        out.role = coordReviewerApi('W');
+        out.sameAsWorker = coordReviewerApi('A');
+        out.label = API_ROLES.some(([id]) => id === 'reviewer');
+        // a escolhida falha: a próxima da equipe assume, pulando a de quem fez
+        const used = [];
+        streamApi = async (msgs, tools, m, signal, _a, o) => { used.push(o._p); if (o._p === 'A') throw new Error('API externa respondeu 400'); m.content = 'VEREDITO: APROVADO'; };
+        const st = teamStart('A', null, 'W');
+        await teamStep(st, [], [], { content: '' }, { signal: new AbortController().signal, conv: null }, {});
+        out.used = used;
+      } finally { S.info.apis = keep.apis; S.settings.apiRoles = keep.roles; streamApi = keep.streamApi; ['A', 'W', 'X', 'G'].forEach((id) => API_COOL?.delete?.(id)); }
+      return out;
+    });
+    assert.equal(rev.noRole, 'X', 'sem revisor escolhido: o explorador que não fez, antes do auditor');
+    assert.equal(rev.role, 'A');
+    assert.equal(rev.sameAsWorker, 'W', 'a escolhida fez o trabalho: outra');
+    assert.ok(rev.label);
+    assert.deepEqual(rev.used, ['A', 'X'], 'a queda pula a API de quem fez');
+    console.log('Revisor do /coordenar: função própria, revisão independente e queda sem cair em quem fez: ok.');
+
     // Agente que narra e para ("reparseando e rodando…"): continua ou relata; no fim, relatório sem ferramentas
     backend.toolsReply = () => ({ tools: [{ type: 'function', function: { name: 'read_file', parameters: { type: 'object', properties: {} } } }], meta: { read_file: { source: 'builtin', mutating: false } } });
     const ag3 = await page.evaluate(async () => {
