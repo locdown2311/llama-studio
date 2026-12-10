@@ -233,6 +233,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/hf/downloads", get(hf_downloads))
         .route("/api/hf/cancel", post(hf_cancel))
         .route("/remote/v1/chat/completions", post(remote_chat))
+        .route("/canal", get(crate::canal::upgrade))
         .route("/api/remote/models", get(remote_models))
         .route("/api/videos", get(videos_list))
         .route("/api/videos/create", post(videos_create))
