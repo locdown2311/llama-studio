@@ -2572,7 +2572,8 @@ function toolItem(tc, res, live) {
   }
 
   const stepIcon = (st) => svg(st === "running" ? "loader" : st === "queued" ? "clock" : st === "error" ? "alert" : "check", st === "running" ? "spin" : "");
-  const stepList = (list) => list.map((st) => ({ status: st.status, icon: stepIcon(st.status), name: st.name, summary: st.summary || "" }));
+  // ⚡ já rodava enquanto o subagente escrevia; 🔮 foi prevista depois do resultado anterior (zona de Testes)
+  const stepList = (list) => list.map((st) => ({ status: st.status, icon: stepIcon(st.status), name: st.name, summary: (st.spec === "paste" ? "🔮 " : st.spec ? "⚡ " : "") + (st.summary || "") }));
   const subs = res?._sub?.length ? res._sub : res?.sub || [];
   if (name === "explore" && res?.perf?.length) sec({ label: L("Desempenho"), perf: perfData(res.perf, res) });
   if (subs.length)

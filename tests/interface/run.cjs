@@ -860,6 +860,39 @@ async function run() {
     assert.equal(halt.paused, false);
     console.log('"Pare" durante a resposta: para na hora, ou para e manda a mensagem em seguida: ok.');
 
+    // Subagentes: ⚡ leitura que roda enquanto o modelo escreve e 🔮 leitura prevista (zona de Testes)
+    const subSpec = await page.evaluate(async () => {
+      const keep = { advanced: S.settings.advanced, specTools: S.settings.specTools, pasteSpec: S.settings.pasteSpec };
+      Object.assign(S.settings, { advanced: true, specTools: true, pasteSpec: true });
+      const realStep = window.teamStep, realExec = window.execTool, realApi = window.api;
+      const calls = [];
+      window.api = async (path, body) => path === '/api/tools' ? { tools: ['search_files', 'read_file', 'list_directory'].map((name) => ({ type: 'function', function: { name, parameters: { type: 'object', properties: {} } } })), meta: {} } : realApi(path, body);
+      window.execTool = async (name, a) => { calls.push(name + ' ' + (a.path || a.query || '')); await new Promise((ok) => setTimeout(ok, 30)); return name === 'search_files' ? { content: 'src/a.js\nsrc/b.js', isError: false } : { content: 'conteúdo de ' + a.path, isError: false }; };
+      let n = 0; const seenAt = [];
+      window.teamStep = async (st, msgs, tools, m) => {
+        n++;
+        if (n === 1) { m.tool_calls = [{ id: 'c1', function: { name: 'search_files', arguments: '{"query":"orbit"}' } }]; await new Promise((ok) => setTimeout(ok, 300)); seenAt.push(calls.length); }
+        else if (n === 2) { await new Promise((ok) => setTimeout(ok, 80)); m.tool_calls = [{ id: 'c2', function: { name: 'read_file', arguments: '{"path":"src/a.js"}' } }]; }
+        else m.content = 'Relatório: achei o orbit em src/a.js.';
+      };
+      const prevConv = S.curId;
+      const c = newConv();
+      const ac = new AbortController();
+      const tctx = { conv: c, groups: ['read'], ws: S.ws.path || 'C:/proj', signal: ac.signal, ctxText: '', mcp: [] };
+      const tmsg = {};
+      let r;
+      try { r = await runExplorerInner({ task: 'Ache o orbit' }, tctx, tmsg, null); }
+      finally { window.teamStep = realStep; window.execTool = realExec; window.api = realApi; Object.assign(S.settings, keep); S.convs = S.convs.filter((x) => x !== c); S.curId = prevConv; renderChat(); }
+      return { report: r.content, calls, seenAt, steps: tmsg.sub.map((x) => [x.name, x.spec || '']), stats: c._pasteStats };
+    });
+    assert.match(subSpec.report, /Relatório/);
+    assert.deepEqual(subSpec.seenAt, [1], 'o search_files rodou enquanto o modelo ainda escrevia o passo');
+    assert.deepEqual(subSpec.steps, [['search_files', true], ['read_file', 'paste']]);
+    assert.equal(subSpec.calls.filter((x) => x.startsWith('search_files')).length, 1, 'não roda de novo');
+    assert.equal(subSpec.calls.filter((x) => x === 'read_file src/a.js').length, 1, 'a leitura prevista vale pela pedida');
+    assert.deepEqual(subSpec.stats, { tried: 2, hit: 1 });
+    console.log('Subagentes: ⚡ leitura durante a escrita e 🔮 leitura prevista, sem rodar duas vezes: ok.');
+
     // OpenCode Go: cada conversa manda a própria sessão (o servidor só repassa para opencode.ai)
     const sess = await page.evaluate(async () => {
       const c = cur();
@@ -2190,6 +2223,7 @@ async function run() {
       let script = [];
       let step = 0, sent = [];
       streamRaw = async (msgs, tools, m, signal, onDelta, extra) => {
+        if (!tools?.length) { m.content = 'ok'; return {}; } // pedido lateral atrasado (título de outra conversa): não é um passo
         sent.push({ msgs: msgs.map((x) => ({ role: x.role, content: typeof x.content === 'string' ? x.content : '' })), tools: (tools || []).map((t) => t.function.name), sys: msgs[0]?.content || '' });
         const next = script[step++];
         if (next) m.tool_calls = next; else m.content = 'Pronto.';
@@ -2267,6 +2301,7 @@ async function run() {
         const out = {};
         let step = 0, ended = 0;
         streamRaw = async (msgs, tools, m, signal, onDelta, extra) => {
+          if (!tools?.length) { m.content = 'ok'; return {}; } // pedido lateral atrasado (título de outra conversa): não é um passo
           out.sys = msgs[0]?.content || ''; out.tools = (tools || []).map((t) => t.function.name);
           if (step++ === 0) {
             // o JSON da chamada chega aos pedaços; depois de completo, o modelo ainda demora para terminar

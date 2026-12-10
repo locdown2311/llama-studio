@@ -739,6 +739,14 @@ async function runExplorerInner(args, tctx, tmsg, apiId, root = tmsg, who = '') 
   const seen = new Map(); // mesma chamada com os mesmos argumentos repetida: hora de fechar o relatório
   let loop = false, prevErr = false;
   tmsg.perf = [];
+  // zona de Testes, como no agente principal: ⚡ leituras que já rodam enquanto o modelo escreve o passo, e
+  // 🔮 a leitura que costuma vir depois de um resultado (abrir os primeiros arquivos de um search_files, as
+  // primeiras páginas de um web_search). Só leituras sem efeito; o resultado só é usado se o subagente pedir
+  // exatamente aquela chamada, então o que ele vê não muda.
+  const early = (name) => PARALLEL_READS.has(name) && only.includes(name) && !mcpMeta[name];
+  const readRun = (name, a) => execTool(name, a, mcpMeta[name] || {}, tctx, { _askRoot: root, _who: who }).catch((e) => ({ content: String(e?.message || e), isError: true }));
+  const guess = new Map(); // 🔮 chave -> { step, at, p }
+  const pStats = (tctx.conv._pasteStats ||= { tried: 0, hit: 0 });
   for (let step = 0; step <= max; step++) {
     if (tctx.signal.aborted) return { content: 'Cancelado.', isError: true };
     const last = step === max || loop;
@@ -750,7 +758,20 @@ async function runExplorerInner(args, tctx, tmsg, apiId, root = tmsg, who = '') 
     compactSubMsgs(msgs);
     const think = subThinkFor({ first: step === 0, last, err: prevErr }, tctx.conv);
     const t0 = Date.now();
-    await teamStep(st, msgs, last ? [] : tools, m, tctx, tmsg, think);
+    for (const [k, v] of guess) if (v.step < step - 1) guess.delete(k);
+    const spec = new Map();
+    const specT = specToolsOn() && !last ? setInterval(() => {
+      for (const tc of m.tool_calls || []) {
+        const name = tc?.function?.name;
+        if (!early(name)) continue;
+        const a = parseArgs(tc.function.arguments);
+        if (!a || Array.isArray(a) || typeof a !== 'object') continue;
+        const key = name + ' ' + normArgs(tc.function.arguments);
+        if (!spec.has(key) && !guess.has(key)) spec.set(key, { at: Date.now(), p: readRun(name, a) });
+      }
+    }, 100) : null;
+    try { await teamStep(st, msgs, last ? [] : tools, m, tctx, tmsg, think); }
+    finally { if (specT) clearInterval(specT); }
     (tmsg.perf ||= []).push(subPerf(m, t0, st.remote));
     if (tmsg.perf.length > 60) tmsg.perf.splice(0, tmsg.perf.length - 60);
     const calls = m.tool_calls.filter((t) => t && t.function?.name);
@@ -761,7 +782,7 @@ async function runExplorerInner(args, tctx, tmsg, apiId, root = tmsg, who = '') 
     repairCalls(calls, tools);
     const text = splitThink(m.content).text;
     if (!calls.length) {
-      tmsg.sub = tmsg._sub.map((x) => ({ name: x.name, summary: x.summary, status: x.status }));
+      tmsg.sub = tmsg._sub.map((x) => ({ name: x.name, summary: x.summary, status: x.status, ...(x.spec ? { spec: x.spec } : {}) }));
       const wrote = tmsg.wrote?.length ? '\n\n' + L('[Arquivos alterados por este subagente: {0}]', tmsg.wrote.join(', ')) : '';
       return { content: (text.trim() || L('O subagente terminou sem relatório.')) + wrote, isError: false };
     }
@@ -775,13 +796,23 @@ async function runExplorerInner(args, tctx, tmsg, apiId, root = tmsg, who = '') 
       const a = parseArgs(t.function.arguments) || {};
       const st = { name: t.function.name, summary: toolSummary(t.function.name, a), status: 'running' };
       tmsg._sub.push(st); scheduleRender();
-      const run = () => (t.bad ? Promise.resolve({ content: t.bad, isError: true }) : !only.includes(t.function.name) ? Promise.resolve({ content: L('Ferramenta não disponível para o subagente. Use uma destas: {0}', only.join(', ')), isError: true })
+      const key = t.function.name + ' ' + normArgs(t.function.arguments);
+      const hit = !t.bad && early(t.function.name) ? spec.get(key) || guess.get(key) : null;
+      if (hit) { st.spec = spec.get(key) ? true : 'paste'; if (st.spec === 'paste') { guess.delete(key); pStats.hit++; } }
+      const run = () => (hit ? hit.p : t.bad ? Promise.resolve({ content: t.bad, isError: true }) : !only.includes(t.function.name) ? Promise.resolve({ content: L('Ferramenta não disponível para o subagente. Use uma destas: {0}', only.join(', ')), isError: true })
         : FILE_MUT.has(t.function.name) ? write(t.function.name, a)
         : t.function.name === 'run_command' ? runCmd(a)
         : t.function.name === 'team_message' && team ? Promise.resolve(coordMail(team.conv, team.id, a.to, a.text))
         : execTool(t.function.name, a, mcpMeta[t.function.name] || {}, tctx, { _askRoot: root, _who: who }))
         .then((r) => {
           results[i] = r; st.status = r.isError ? 'error' : 'ok';
+          // 🔮 a leitura que costuma vir depois já começa, enquanto o subagente lê este resultado
+          if (pasteOn() && !r.isError && !last) for (const pr of pastePredict(t.function.name, r.content)) {
+            const k = pr.name + ' ' + normArgs(JSON.stringify(pr.args));
+            if (!early(pr.name) || guess.has(k)) continue;
+            pStats.tried++;
+            guess.set(k, { step, at: Date.now(), p: readRun(pr.name, pr.args) });
+          }
           // captura de tela: o caminho vai para o cartão (evidência)
           if (!r.isError && /screenshot$/.test(t.function.name)) { const p = /(?:salva em|saved to)\s+(.+?)\s*$/im.exec(String(r.content || ''))?.[1]; if (p) (tmsg.shots ||= []).push(p); }
           scheduleRender();
