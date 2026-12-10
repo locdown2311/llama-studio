@@ -787,6 +787,14 @@ async function runAgent(conv) {
           saveConvs(); scheduleRender();
           continue;
         }
+        // agente (agent_spawn, /coordenar): quem o criou só lê a última resposta. Se ela é narração ("reparseando e
+        // rodando de novo…") e não relatório: continue, ou relate (até 2 vezes; no fim, um relatório sem ferramentas)
+        if (tools?.length && conv.agentOf && !agentLooksFinal(said) && (g.agentNudges || 0) < 2) {
+          g.agentNudges = (g.agentNudges || 0) + 1;
+          conv.messages.push({ role: 'user', hidden: true, note: true, content: AGENT_GO_NOTE() });
+          saveConvs(); scheduleRender();
+          continue;
+        }
       }
       if (!msg.tool_calls?.length) {
         // verificador determinístico (uma vez por resposta): fatos checados em código antes de concluir
@@ -1039,6 +1047,13 @@ async function runAgent(conv) {
         conv.messages.push({ role: 'error', limit: true, content: g.limit > g.base ? L('Parei depois de {0} passos com ferramentas (o limite de {1} foi esticado porque a tarefa estava avançando).', g.limit, g.base) : L('Parei depois de {0} passos com ferramentas.', g.limit) });
         await finalAnswer(conv, system, ac.signal);
       }
+    }
+    // agente: a última resposta tem de ser o relatório (a conversa-mãe só lê ela). Ainda é narração ou parou no
+    // meio de uma ferramenta: uma chamada final, sem ferramentas, pede o relatório
+    if (conv.agentOf && !ac.signal.aborted) {
+      const lastA = conv.messages.findLast((m) => m.role === 'assistant');
+      const lastAny = conv.messages.at(-1);
+      if (lastAny?.role !== 'error' && (!lastA || lastA.tool_calls?.length || !agentLooksFinal(splitThink(String(lastA.content || '')).text))) await finalAnswer(conv, system, ac.signal, AGENT_REPORT_NOTE());
     }
   } catch (e) {
     if (!(e.name === 'AbortError' || ac.signal.aborted)) conv.messages.push({ role: 'error', content: e.message || String(e) });
@@ -2140,11 +2155,21 @@ async function reviewFacts(conv) {
   } catch { /* fica para a próxima */ }
 }
 
+/** Agente (agent_spawn, /coordenar): a resposta parece o relatório final? Narração do próximo passo
+ *  ("vou…", "reparseando e rodando…") ou resposta curta sem relatório não conta. */
+function agentLooksFinal(text) {
+  const t = String(text || '').trim();
+  if (!t || healIntentWithoutAction(t)) return false;
+  return t.length >= 400 || /relat[óo]rio|\breport\b|o que fiz|arquivos? alterad|o que falta|conclu[íi]|what i did|files? changed|what'?s left/i.test(t);
+}
+const AGENT_GO_NOTE = () => L('(Nota do studio: você é um agente e ninguém está olhando: a conversa que criou você só lê a sua última resposta. Se ainda há trabalho, continue agora chamando a ferramenta. Se acabou, ou travou, escreva o relatório final: o que fez, arquivos alterados, como conferiu e o que falta.)');
+const AGENT_REPORT_NOTE = () => L('(Nota do studio: seu trabalho como agente terminou e as ferramentas não estão mais disponíveis. Escreva agora o relatório final para a conversa que criou você, a partir dos resultados acima: o que fez, arquivos alterados, como conferiu, o que ficou provado e o que falta ou travou. Não diga o que vai fazer: só o que foi feito.)');
+
 /** Parou por limite ou repetição: uma última chamada sem ferramentas, para nunca terminar sem resposta
  *  (como o _FINAL_ANSWER_RETRY_NUDGE do Unsloth Studio, AGPL-3.0; ver NOTICE). */
-async function finalAnswer(conv, system, signal) {
-  if (S.settings.healCalls === false || signal?.aborted) return;
-  const note = { role: 'user', hidden: true, note: true, content: L('(Nota do studio: as ferramentas não estão mais disponíveis. Escreva sua resposta agora a partir dos resultados acima, em texto: o que foi feito, o que achou e o que falta.)') };
+async function finalAnswer(conv, system, signal, text) {
+  if ((S.settings.healCalls === false && !text) || signal?.aborted) return;
+  const note = { role: 'user', hidden: true, note: true, content: text || L('(Nota do studio: as ferramentas não estão mais disponíveis. Escreva sua resposta agora a partir dos resultados acima, em texto: o que foi feito, o que achou e o que falta.)') };
   const fm = { role: 'assistant', content: '', reasoning: '', tool_calls: [], t0: Date.now(), finalNoTools: true };
   conv.messages.push(note, fm);
   scheduleRender();
