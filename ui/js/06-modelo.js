@@ -111,7 +111,8 @@ function thinkLengthBlock(place) {
 }
 
 function requestExtras(conv) {
-  const x = {};
+  // sessão estável por conversa (APIs como o OpenCode Go exigem; o servidor só repassa para elas)
+  const x = { _session: conv.id };
   const t = thinkNow(conv);
   x._think = t;
   const localLight = t === 'eco' && !mainApiForChat(conv);
@@ -451,12 +452,13 @@ async function waitStudio(signal, maxMs = 90000) {
 }
 
 async function streamRaw(messages, tools, msg, signal, onDelta, extra = {}) {
-  const { _fixed, _remote, _p, _think, _bg, _effort, _thinkCap, ...rest } = extra;
+  const { _fixed, _remote, _p, _think, _bg, _effort, _thinkCap, _session, ...rest } = extra;
   // return_progress: o llama-server conta quanto do prompt já leu (barra de progresso antes da 1ª palavra)
   const body = { messages, stream: true, ...(_remote ? {} : { cache_prompt: true }), ...rest };
   if (!noProgress && !_remote) body.return_progress = true;
   // O backend escolhe os campos do modo Pensar configurados para este provedor.
   if (_remote && _think && _think !== 'auto') { body._think = _think; if (_effort) body._effort = _effort; }
+  if (_remote && _session) body._session = _session;
   msg._t0 = Date.now(); msg._pp = null;
   if (tools.length) body.tools = tools;
   const st = S.settings;
