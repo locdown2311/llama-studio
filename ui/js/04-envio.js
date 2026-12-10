@@ -1228,7 +1228,9 @@ function healToolCalls(content, enabled) {
 /* Os avisos do laço do agente (mesma origem e licença acima). */
 // O modelo diz o que vai fazer ("vou pesquisar…", "I'll check…") e termina sem chamar nada.
 const HEAL_INTENT = /(\b(i['’](ll|m going to|m gonna)|i am (going to|gonna)|i will|i shall)\b(?!\s+(?:not|never)\b)|\b(?:let me|allow me)\b(?!\s+(?:not|never|know)\b)|\b(?:vou|irei|preciso|deixa eu|deixe-me|vamos)\s+(?:\w+\s+){0,2}?(?:pesquisar|procurar|buscar|verificar|conferir|checar|ler|abrir|rodar|executar|chamar|usar|analisar|olhar|consultar|calcular|baixar|listar|criar|editar|escrever|testar|investigar)\b|\b(?:primeiro|em seguida|agora)\s*[,:]?\s+(?:vou|preciso|irei)\b|\bhere['’]?s (?:my |the |a )?(?:plan|approach)|\b(?:now i|next i)\b)/im;
+// Ou anuncia no gerúndio e para ("Escrevendo `src/main.rs`.", "Running the tests…"): a última frase da resposta.
+const HEAL_GERUND = /(?:^|[.!?\n]\s*)(?:agora\s+|então\s+|now\s+)?(?:escrevendo|criando|editando|alterando|rodando|executando|lendo|abrindo|testando|compilando|implementando|aplicando|corrigindo|ajustando|gerando|instalando|baixando|procurando|buscando|pesquisando|verificando|conferindo|montando|atualizando|writing|creating|editing|running|reading|opening|testing|building|compiling|implementing|applying|fixing|checking|searching|installing|updating)\b(?:[^.!?\n]|\.(?=\S)){0,160}?(?:[.:…]|\.{3})?\s*$/i;
 const HEAL_REPROMPT_MAX_CHARS = 2000;
 const HEAL_MAX_REPROMPTS = 3;
-function healIntentWithoutAction(text) { const s = String(text || '').trim(); return s.length > 0 && s.length < HEAL_REPROMPT_MAX_CHARS && HEAL_INTENT.test(s); }
+function healIntentWithoutAction(text) { const s = String(text || '').trim(); return s.length > 0 && s.length < HEAL_REPROMPT_MAX_CHARS && (HEAL_INTENT.test(s) || HEAL_GERUND.test(s)); }
 function healNormRepeat(t) { return String(t || '').toLowerCase().split(/\s+/).map((w) => w.replace(/[.,;:!?"'`()[\]{}<>‘’“”]+$/, '').replace(/^["'`([{‘“]+/, '') || w).join(' ').trim(); }

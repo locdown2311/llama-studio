@@ -4435,4 +4435,5 @@ const STUDIO_MESSAGES = {
   "Para a resposta (e os subagentes) e manda a fila em seguida, sem esperar o passo atual": { "en": "Stops the answer (and the subagents) and sends the queue right after, without waiting for the current step", "zh-CN": "停止回答（及子代理），随后立即发送队列，不等待当前步骤" },
   "Parando a resposta e os subagentes.": { "en": "Stopping the answer and the subagents.", "zh-CN": "正在停止回答和子代理。" },
   "Parando a resposta; sua mensagem vai em seguida.": { "en": "Stopping the answer; your message goes right after.", "zh-CN": "正在停止回答；你的消息将随后发送。" },
+  "(Nota do studio: sua lista ainda tem {0} passo(s) aberto(s); o atual é \"{1}\". Continue agora, chamando a ferramenta do próximo passo. Se estiver bloqueado ou precisar do usuário, diga o bloqueio com clareza e atualize a lista com update_todos.)": { "en": "(Studio note: your list still has {0} open step(s); the current one is \"{1}\". Continue now by calling the tool for the next step. If you are blocked or need the user, state the blocker clearly and update the list with update_todos.)", "zh-CN": "（studio 提示：你的列表还有 {0} 个未完成的步骤；当前是“{1}”。请立即调用下一步所需的工具继续。如果受阻或需要用户，请清楚说明阻碍，并用 update_todos 更新列表。）" },
 };
