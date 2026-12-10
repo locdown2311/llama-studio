@@ -275,6 +275,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/videos/file", get(videos_file))
         .route("/api/remote/warm", post(remote_warm))
         .route("/api/remote/ping", get(remote_ping))
+        .route("/api/remote/efforts", get(remote_efforts))
         .route("/v1/{*rest}", any(proxy))
         .route("/props", any(proxy))
         .route("/health", any(proxy))
@@ -814,6 +815,13 @@ async fn remote_models(State(app): S, Query(qs): Q) -> Res {
         Ok(m) => ok(json!({ "models": m })),
         Err(e) => Err(bad(e)),
     }
+}
+
+/// O que o studio já aprendeu sobre os níveis de raciocínio que o modelo desta API aceita.
+async fn remote_efforts(State(app): S, Query(qs): Q) -> Res {
+    let id = q(&qs, "p");
+    let efforts = app.cfg().api_providers.iter().find(|p| p.id == id).map(|p| crate::remote::effort_vocab(&app, p)).unwrap_or_default();
+    ok(json!({ "efforts": efforts }))
 }
 
 async fn remote_ping(State(app): S, Query(qs): Q) -> Res {
