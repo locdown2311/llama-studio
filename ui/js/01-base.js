@@ -612,6 +612,7 @@ function observeConversation(conversation) {
   conversation.messages = observeState(conversation.messages);
   if (conversation.bg) conversation.bg = observeState(conversation.bg);
   if (conversation.goal) conversation.goal = observeState(conversation.goal);
+  if (conversation.orch) conversation.orch = observeState(conversation.orch);
   if (Array.isArray(conversation.queue) && conversation.queue.some((item) => !item.id)) {
     conversation.queue = conversation.queue.map((item) => item.id ? item : { ...item, id: uid() });
   }

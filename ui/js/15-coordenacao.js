@@ -57,13 +57,31 @@ setInterval(drawCoordBadge, 3000);
 
 let coordPageT = 0;
 function coordPageSoon() { if (!coordPageT) coordPageT = setTimeout(() => { coordPageT = 0; renderCoordPage(); }, 400); }
-// relógio dos cartões enquanto a escolhida trabalha
-setInterval(() => { if (S.view === 'coord' && !document.hidden) { const c = S.convs.find((x) => x.id === S.coordSel); if (c && (running(c) || c.bg || (c.orch && (c.agents || []).some((a) => AGENT_LIVE.has(agentState(agentConv(a.id))))))) renderCoordPage(); } }, 1000);
+function teamClock(task) {
+  return task.at && task.status === 'active' ? { start: task.at + (task.pausedMs || 0), format: coordDur } : null;
+}
+
+// Os relógios são locais. Só reconstruir o painel quando o estado de trabalho mudar.
+// Mensagens são rasas, por isso as transições de ferramenta também notificam explicitamente.
+window.StudioChat.watchState(() => {
+  if (S.view !== 'coord') return null;
+  return S.convs.filter(c => c.goal || c.orch || c.coord || c.agentOf).map(c => [
+    c.id, c.goal?.status, c.goal?.checking, c.goal?.round, c.orch?.status, c.orch?.ledger,
+    c.orch?.board, c.orch?.mailLog, c.agents, c.agentOf, c.todos, c.bg?.state,
+    running(c), S.waiting.has(c.id), c.messages.length, c.coordArchived,
+  ]);
+}, value => { if (value) coordPageSoon(); });
+// O quadro legado calcula tempos na própria projeção.
+setInterval(() => {
+  if (S.view !== 'coord' || document.hidden) return;
+  const selected = agentConv(S.coordSel);
+  if (selected?.coord && !selected.orch && teamBusy(selected)) coordPageSoon();
+}, 1000);
 
 let coordinationPage;
 function renderCoordPage() {
   const host = $('#view-coord .page');
-  if (!host) return;
+  if (!host || S.view !== 'coord') return;
   coordinationPage ||= window.StudioChat.mountCoordinationPage(host, {
     labels: liveLabels(() => ({
       title: L('Equipes e metas'), lead: '',
@@ -82,8 +100,8 @@ function renderCoordPage() {
   Object.assign(coordinationPage, {
     items: list.map(c => {
       const row = c.orch ? orchRow(c) : coordinationRow(c);
-      const waiting = [c, ...(c.agents || []).map(a => agentConv(a.id))].some(x => x?.messages.some(m => m.status === 'approval'));
-      const project = S.projects?.find?.(p => p.id === c.projectId)?.name || '';
+      const waiting = [c, ...(c.agents || []).map(a => agentConv(a.id))].some(x => x && (S.waiting.has(x.id) || (x.bg || running(x)) && x.messages.some(m => m.status === 'approval')));
+      const project = S.projects.find(p => p.id === c.projectId)?.name || '';
       return { ...row, project, waiting, filter: waiting || row.status === 'idle' ? 'wait' : row.status };
     }), selected: S.coordSel, archived: !!S.coordArch, archive: coordArchiveToggleData(),
     selectedActions: selected ? (selected.orch ? orchPageActions(selected) : coordinationPageActions(selected)) : [],
@@ -202,6 +220,7 @@ function goalPaneData(conv) {
   return {
     budget: budgetLabel(conv), title: goal.text, status, statusLabel, icon: svg('target' in ICONS ? 'target' : 'flag' in ICONS ? 'flag' : 'check'),
     stats: [goalRound(goal), goal.check ? L('conferência: {0}', goal.check) : '', teamFolder(conv)].filter(Boolean),
+    clock: teamClock(goal),
     duration: coordDur(Math.max(0, (goal.endedAt || Date.now()) - goal.at - (goal.pausedMs || 0))),
     progress: L('{0} de {1} etapas concluídas', (conv.todos || []).filter(t => t.status === 'done').length, (conv.todos || []).length),
     checking: goal.checking ? L('Conferindo a meta...') : '',
@@ -242,7 +261,7 @@ function teamBudgetDialog(conv) {
     } });
 }
 function teamUsage(c) {
-  const task = c.orch || c.goal;
+  const task = c.orch && c.goal?.status !== 'active' ? c.orch : c.goal || c.orch;
   const elapsed = Math.max(0, (task.endedAt || Date.now()) - task.at - (task.pausedMs || 0));
   const tokens = task.tokens ? teamTokens(c, task.startIndex || 0) + (c.agents || []).reduce((sum, a) => sum + teamTokens(agentConv(a.id)), 0) : 0;
   return { elapsed, tokens };
@@ -253,18 +272,18 @@ function budgetLabel(c) {
   return [task.minutes ? L('Limite de {0} min', task.minutes) : '', task.tokens ? L('{0} de {1} tokens', usage.tokens, task.tokens) : ''].filter(Boolean).join(' · ');
 }
 function enforceTeamBudget(c) {
-  const task = c.orch || c.goal;
+  const task = c.orch?.status === 'active' ? c.orch : c.goal;
   if (task?.status !== 'active' || (!task.minutes && !task.tokens)) return false;
   const { elapsed, tokens } = teamUsage(c);
   if (!(task.minutes && elapsed >= task.minutes * 60000) && !(task.tokens && tokens >= task.tokens)) return false;
   const why = L('Limite de execução atingido. Ajuste os limites para continuar.');
-  if (c.orch) pauseTeam(c, why);
+  if (task === c.orch) pauseTeam(c, why);
   else goalEnd(c, 'paused', why);
   return true;
 }
 function pauseTeam(c, why = L('Pausada por você.')) {
   if (c.orch?.status !== 'active') return;
-  if (c.bg && !EXECUTOR) return api('/api/jobs/answer', { coordAct: { conv: c.id, action: 'pauseTeam' } }).catch(e => toast(e.message, 'err'));
+  if (c.bg && !EXECUTOR) return api('/api/jobs/answer', { coordAct: { conv: c.id, action: 'pauseTeam', why } }).catch(e => toast(e.message, 'err'));
   Object.assign(c.orch, { status: 'paused', endedAt: Date.now(), why });
   orchEvent(c, 'pause', why);
   if (running(c)) stop(c);
@@ -276,7 +295,7 @@ function pauseTeam(c, why = L('Pausada por você.')) {
 
 function agentControls(parent, a) {
   const child = agentConv(a.id);
-  if (!child || parent.orch.status !== 'active' || a.isoDone || a.reviewer || child.agentOf?.review) return [];
+  if (!child || parent.orch.status !== 'active' || a.isoDone || (a.reviewer && !a.reviewed) || child.agentOf?.review) return [];
   const state = agentState(child);
   const live = AGENT_LIVE.has(state);
   const actions = [];
@@ -313,13 +332,14 @@ function agentControls(parent, a) {
 function approvalQueue(parent) {
   const requests = [];
   for (const child of [parent, ...(parent.agents || []).map(a => agentConv(a.id))]) {
-    if (!child) continue;
+    if (!child || (!child.bg && !S.approvals.size)) continue;
     for (const m of child.messages) {
       if (m.role !== 'tool' || m.status !== 'approval') continue;
       const id = m.tool_call_id;
       const tc = child.messages.findLast(x => x.tool_calls?.some(t => t.id === id))?.tool_calls.find(t => t.id === id);
       if (!tc || !id || (!S.approvals.has(id) && !child.bg)) continue;
       const local = S.approvals.get(id);
+      if (local && S.convs.some(other => other !== child && other.messages.some(t => t.status === 'approval' && t.tool_call_id === id))) continue;
       const args = tc.function.arguments;
       const answer = async decision => {
         if (tc.function.arguments !== args || S.approvals.get(id) !== local) return;

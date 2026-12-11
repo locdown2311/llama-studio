@@ -1367,6 +1367,7 @@ function agentWatch() {
     for (const P of S.convs) {
       // orquestrador: um evento por agente que termina (não espera todos) e lembrete quando nada mais roda
       if (P.orch?.status === 'active') { any = true; if (P.id === S.curId && (P.agents || []).some((a) => !a.delivered)) scheduleRender(); orchTick(P); continue; }
+      if (P.orch) continue; // uma equipe pausada não pode acordar pelo caminho de agentes avulsos
       const list = (P.agents || []).filter((a) => !a.delivered && !AGENT_WAITING.has(a.id));
       if (!list.length) continue;
       any = true;

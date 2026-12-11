@@ -41,6 +41,7 @@ const ORCH_LOOP = 4;
 const ORCH_BREAKER = 3;
 /** Linha do tempo da orquestração (painel): criou, terminou, travou, disjuntor, pausa, retomada, fim. */
 function orchEvent(P, kind, text) {
+  if (S.view === 'coord') coordPageSoon();
   const ev = P.orch.events ||= [];
   ev.push({ at: Date.now(), kind, text: clipText(String(text || ''), 300) });
   if (ev.length > 200) ev.splice(0, ev.length - 200);
@@ -184,6 +185,7 @@ async function orchFinish(args, tctx) {
   if (live.length) return { content: L('Ainda há agentes rodando ({0}). Espere os relatórios (chegam sozinhos) ou pare com agent_stop.', live.map((a) => a.name).join(', ')), isError: true };
   if (conv.orch.check) {
     const r = await coordSh({ ...tctx, conv }, wsOf(conv), conv.orch.check);
+    if (conv.orch.status !== 'active') return { isError: true, content: L('Orquestração pausada.') };
     if (!r.ok) {
       conv.orch.checkFails = (conv.orch.checkFails || 0) + 1;
       orchEvent(conv, 'check', L('a conferência `{0}` falhou', conv.orch.check));
@@ -262,7 +264,12 @@ async function orchMerge(P, a) {
  *  nova e o orquestrador continua. Falhas seguidas demais: o disjuntor pausa em vez de acordar o orquestrador. */
 async function orchDeliver(P, done, stuck = [], mail = []) {
   const notes = [];
-  for (const a of done) { const n = await orchMerge(P, a).catch((e) => String(e.message || e)); if (n) notes.push(n); }
+  for (const a of done) {
+    if (P.orch.status !== 'active') return;
+    const note = await orchMerge(P, a).catch(e => String(e.message || e));
+    if (note) notes.push(note);
+  }
+  if (P.orch.status !== 'active') return;
   for (const a of done) {
     a.delivered = true;
     const st = agentState(agentConv(a.id));
@@ -276,7 +283,6 @@ async function orchDeliver(P, done, stuck = [], mail = []) {
     orchTrip(P, L('{0} agentes seguidos terminaram com erro ou parados', P.orch.fails));
     return;
   }
-  if (P.orch.status !== 'active') return;
   const still = (P.agents || []).filter((a) => AGENT_LIVE.has(agentState(agentConv(a.id))));
   const head = done.length
     ? (done.length === 1 ? L('Evento: o agente "{0}" terminou.', done[0].name) : L('Evento: {0} agentes terminaram.', done.length))
@@ -426,6 +432,7 @@ function rosterAgent(a) {
   }
   return { ...row, model: child ? convModel(child)?.name || '' : '', tokens, files: [...files],
     tokensLabel: tokens ? L('{0} tokens', tokens) : '',
+    clock: info?.ts && AGENT_LIVE.has(state) ? { start: info.ts, format: coordDur } : null,
     duration: info?.ts && (info.finished || AGENT_LIVE.has(state)) ? coordDur((info.finished || Date.now()) - info.ts) : '',
     stateLabel: row.asking ? L('Aguardando aprovação') : state === 'running' ? L('Executando') : agentStateLabel(state),
     report: info?.report || '' };
@@ -433,17 +440,19 @@ function rosterAgent(a) {
 
 function orchPaneData(conv) {
   const o = conv.orch;
-  const [status, statusLabel] = orchStateOf(conv);
+  const approvals = approvalQueue(conv);
+  const [status, statusLabel] = approvals.length ? ['stop', L('Aguardando aprovação')] : orchStateOf(conv);
   const other = 'clock';
   const icon = (st) => svg(st === 'done' ? 'check' : st === 'running' ? 'loader' : st === 'failed' ? 'alert' : other, st === 'running' ? 'spin' : '');
   const agents = conv.agents || [];
   const live = agents.filter((a) => AGENT_LIVE.has(agentState(agentConv(a.id)))).length;
   const t = (at) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   return {
-    approvals: approvalQueue(conv),
+    approvals,
     finished: o.status === 'done', check: o.check,
     title: o.text, status, statusLabel, icon: svg('users'),
     stats: [L('{0} de {1} agentes', o.spawned || 0, orchMaxAgents(conv)), live ? L('{0} rodando', live) : '', o.check ? L('conferência: {0}', o.check) : '', convModel(conv)?.name || '', teamFolder(conv)].filter(Boolean),
+    clock: teamClock(o),
     duration: coordDur((o.endedAt || Date.now()) - o.at - (o.pausedMs || 0)),
     why: o.status === 'active' ? '' : o.why || '', summary: o.summary ? md(clipText(o.summary, 2000)) : '',
     plan: (o.ledger?.plan || []).map((p) => ({ ...p, icon: icon(p.status) })),
@@ -455,7 +464,7 @@ function orchPaneData(conv) {
       r.controls = agentControls(conv, a);
       const tags = [a.iso ? L('cópia isolada') : '', a.reviewed ? (a.reviewed.ok ? L('revisão aprovou') : L('revisão reprovou')) : '', a.isoDone === 'merged' ? L('juntado') : ''].filter(Boolean);
       return tags.length ? { ...r, task: r.task + ' · ' + tags.join(' · ') } : r;
-    }).filter(Boolean),
+    }).filter(Boolean).sort((a, b) => Number(b.asking) - Number(a.asking)),
     agentsNote: agents.length ? L('{0} criados · {1} rodando', agents.length, live) : '',
     events: (o.events || []).slice(-60).reverse().map((e, i) => ({ id: e.at + ':' + i, kind: e.kind, time: t(e.at), text: e.text || e.kind })),
     board: (o.board || []).map((b) => ({ id: b.id, title: b.title, status: b.status === 'done' ? 'done' : b.status === 'claimed' ? 'running' : b.status === 'blocked' ? 'failed' : 'pending', icon: icon(b.status === 'done' ? 'done' : b.status === 'claimed' ? 'running' : b.status === 'blocked' ? 'failed' : 'pending'), owner: b.owner || '', deps: b.deps?.length ? L('depois de {0}', b.deps.join(', ')) : '' })),

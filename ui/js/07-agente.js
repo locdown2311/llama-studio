@@ -1141,6 +1141,7 @@ async function runAgent(conv) {
       }
       if (urgent.length) { saveConvs(); scheduleRender(); g.stop = ''; g.seen.clear(); g.errs.clear(); g.warned.clear(); }
       if (g.stop) { conv.messages.push({ role: 'error', loop: true, content: L('Parei: {0}. Diga como prefere seguir, ou continue mesmo assim.', g.stop) }); await finalAnswer(conv, system, ac.signal); break; }
+      if (S.view === 'coord' && (conv.agentOf || conv.orch || conv.goal)) coordPageSoon();
       guardBudget(conv, msg, g, step);
       if (refetch) { ({ tools, meta } = await fetchTools()); conv.ctxParts = ctxBreakdown(system, ctx.text, catalogSys, tools, meta, conv); }
       if (step === g.limit - 1) {
@@ -1990,7 +1991,7 @@ function execTick() {
         if (target && EXEC.running.has(target.id)) orchCommand(target, { text: 'parar' });
       } else if (x.coordAct?.action === 'pauseTeam') {
         const target = agentConv(x.coordAct.conv);
-        if (target && EXEC.running.has(target.id)) pauseTeam(target);
+        if (target && EXEC.running.has(target.id)) pauseTeam(target, x.coordAct.why);
       } else if (x.coordAct?.action === 'pauseGoal') {
         const target = agentConv(x.coordAct.conv);
         if (target && EXEC.running.has(target.id)) pauseGoal(target);

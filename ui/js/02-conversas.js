@@ -545,7 +545,7 @@ function convState(c) {
   if (running(c) || c.bg) return w("run", c.goal?.status === "active" ? L("meta {0}", c.goal.round + 1) : L("rodando"));
   // agentes da conversa ainda trabalhando (ela mesma parada)
   const liveAgents = (c.agents || []).filter((a) => { const k = S.convs.find((x) => x.id === a.id); return k && (running(k) || k.bg || ["queued", "running"].includes(k.agentOf?.state)); }).length;
-  if (liveAgents) return w("run", L("{0} agente(s)", liveAgents), L("Agentes desta conversa trabalhando"));
+  if (liveAgents) return w("run", liveAgents === 1 ? L("1 agente") : L("{0} agentes", liveAgents), L("Agentes desta conversa trabalhando"));
   if (c.goal?.status === "review" || c.goal?.status === "stuck") return w("wait", L("conferir"), c.goal.why || "");
   const last = [...c.messages].reverse().find((m) => m.role !== "notice");
   if (last?.role === "error" && !last.limit) return w("err", L("erro"), String(last.content || "").slice(0, 200));

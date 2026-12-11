@@ -1,4 +1,5 @@
 <script setup>
+import TeamClock from './TeamClock.vue';
 defineProps({ model: Object });
 </script>
 
@@ -8,7 +9,7 @@ defineProps({ model: Object });
       <div class="cv-title"><span class="cv-ico" aria-hidden="true" v-html="model.icon"></span><b :title="model.title">{{ model.title }}</b></div>
       <div class="cv-stats">
         <span class="cv-state" :class="model.status">{{ model.statusLabel }}</span>
-        <span v-for="item in model.stats" :key="item">{{ item }}</span><span class="spacer"></span><span class="muted">{{ model.duration }}</span>
+        <span v-for="item in model.stats" :key="item">{{ item }}</span><span class="spacer"></span><TeamClock class="muted" :clock="model.clock" :fallback="model.duration" />
       </div>
     </div>
     <div v-if="model.tasks.length" class="goal-progress">

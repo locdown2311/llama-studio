@@ -1,4 +1,5 @@
 <script setup>
+import TeamClock from './TeamClock.vue';
 import { ref } from 'vue';
 
 defineProps({ agents: Array, labels: Object, icons: Object, root: String });
@@ -14,7 +15,7 @@ const view = ref('cards');
     <table>
       <thead><tr><th v-for="col in labels.columns" :key="col">{{ col }}</th></tr></thead>
       <tbody><tr v-for="a in agents" :key="a.key">
-        <td>{{ a.task }}<small>{{ a.stateLabel }}</small></td><td>{{ a.model }}</td><td>{{ a.duration }}</td>
+        <td>{{ a.task }}<small>{{ a.stateLabel }}</small></td><td>{{ a.model }}</td><td><TeamClock :clock="a.clock" :fallback="a.duration" /></td>
         <td>{{ a.tokens || '—' }}</td><td>{{ a.files.length }}</td>
       </tr></tbody>
     </table>
@@ -28,7 +29,10 @@ const view = ref('cards');
         <span class="roster-state">{{ a.stateLabel }}</span>
         <button v-if="a.openConv" type="button" class="btn ghost sm ss-open" @click="a.openConv">{{ a.openLabel }}</button>
       </div>
-      <div class="roster-meta">{{ [a.model, a.duration, a.stepText, a.tokensLabel].filter(Boolean).join(' · ') }}</div>
+      <div class="roster-meta tw:flex tw:flex-wrap tw:gap-x-3">
+        <span v-if="a.model">{{ a.model }}</span><TeamClock v-if="a.duration" :clock="a.clock" :fallback="a.duration" />
+        <span v-if="a.stepText">{{ a.stepText }}</span><span v-if="a.tokensLabel">{{ a.tokensLabel }}</span>
+      </div>
       <div v-if="a.sub !== a.stateLabel" class="roster-current">{{ a.sub }}</div>
       <details v-if="a.steps.length || a.files.length || a.report">
         <summary>{{ labels.details }}</summary>
