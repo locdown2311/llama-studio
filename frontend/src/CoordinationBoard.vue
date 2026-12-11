@@ -1,4 +1,5 @@
 <script setup>
+import TeamObjective from './TeamObjective.vue';
 import { reactive } from 'vue';
 import CoordinationTask from './CoordinationTask.vue';
 import CoordinationActions from './CoordinationActions.vue';
@@ -20,6 +21,7 @@ function toggle(id) {
       <span v-for="stat in model.stats" :key="stat.id" :class="stat.class" :title="stat.title">{{ stat.text }}</span>
       <span class="spacer"></span><span class="muted">{{ model.duration }}</span>
     </div>
+    <TeamObjective :model="model" />
     <div class="cv-boss" :class="'p-' + model.boss.phase">
       <span class="cv-ico" aria-hidden="true" v-html="model.boss.icon"></span>
       <div class="cv-boss-main">

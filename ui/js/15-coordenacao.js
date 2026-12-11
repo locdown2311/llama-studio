@@ -102,13 +102,40 @@ function renderCoordPage() {
       const row = c.orch ? orchRow(c) : coordinationRow(c);
       const waiting = [c, ...(c.agents || []).map(a => agentConv(a.id))].some(x => x && (S.waiting.has(x.id) || (x.bg || running(x)) && x.messages.some(m => m.status === 'approval')));
       const project = S.projects.find(p => p.id === c.projectId)?.name || '';
-      return { ...row, project, waiting, filter: waiting || row.status === 'idle' ? 'wait' : row.status };
+      return { ...row, shortTitle: teamTitle(c, row.title), project, waiting, filter: waiting || row.status === 'idle' ? 'wait' : row.status };
     }), selected: S.coordSel, archived: !!S.coordArch, archive: coordArchiveToggleData(),
     selectedActions: selected ? (selected.orch ? orchPageActions(selected) : coordinationPageActions(selected)) : [],
     orch: selected?.orch ? orchPaneData(selected) : null,
     goal: selected && !selected.orch && !selected.coord ? goalPaneData(selected) : null,
     board: selected?.coord && !selected.orch ? coordinationData(selected) : null,
   });
+}
+
+// Só a apresentação é abreviada. Busca, retomada e avaliação usam o texto original.
+function teamTitle(conv, objective) {
+  const raw = String(objective || conv.title || '').trim();
+  const clean = value => value.replace(/^#{1,6}\s+/, '').replace(/\*\*|__|\x60/g, '').replace(/\s+/g, ' ').trim();
+  const first = clean(raw.split(/\n|\s+#{1,6}\s+/, 1)[0]);
+  if (first && first.length <= 80) return first;
+  const named = first.match(/\b(?:chamad[oa]|intitulad[oa]|named|called)\s+["“«']([^"”»'\n]{2,60})["”»']/iu);
+  if (named) return named[1];
+  const title = clean(String(conv.title || ''));
+  if (conv.titled && title && title.length <= 80 && title !== L('Nova tarefa')) return title;
+  const sentence = first.split(/(?<=[.!?。！？])(?:\s+|(?=[\u3400-\u9fff]))/, 1)[0] || clean(raw);
+  const chars = Array.from(sentence);
+  if (chars.length <= 80) return sentence;
+  const part = chars.slice(0, 76).join('');
+  const boundary = part.lastIndexOf(' ');
+  return (boundary > 45 ? part.slice(0, boundary) : part).trimEnd() + '…';
+}
+
+function teamObjective(conv, raw) {
+  const title = teamTitle(conv, raw);
+  return { title, objective: raw && raw !== title ? raw : '', expandLabel: L('Ver objetivo completo'),
+    collapseLabel: L('Ocultar objetivo'), sourceLabel: L('Texto original'), formattedLabel: L('Formatado'),
+    formatObjective: text => {
+      try { return mdParse(text, true); } catch { return mdPlain(text); }
+    } };
 }
 
 function teamFolder(conv) {
@@ -218,7 +245,7 @@ function goalPaneData(conv) {
   const word = coordLastWord(conv);
   const otherIcon = 'clock';
   return {
-    budget: budgetLabel(conv), title: goal.text, status, statusLabel, icon: svg('target' in ICONS ? 'target' : 'flag' in ICONS ? 'flag' : 'check'),
+    budget: budgetLabel(conv), ...teamObjective(conv, goal.text), status, statusLabel, icon: svg('target' in ICONS ? 'target' : 'flag' in ICONS ? 'flag' : 'check'),
     stats: [goalRound(goal), goal.check ? L('conferência: {0}', goal.check) : '', teamFolder(conv)].filter(Boolean),
     clock: teamClock(goal),
     duration: coordDur(Math.max(0, (goal.endedAt || Date.now()) - goal.at - (goal.pausedMs || 0))),

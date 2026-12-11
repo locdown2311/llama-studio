@@ -145,5 +145,40 @@ module.exports = async function teams(page) {
     return [p.messages.length === n, p.agents[0].delivered, p.orch.status];
   });
   assert.deepEqual(paused, [true, false, 'paused']);
+  await page.evaluate(() => {
+    const p = agentConv(window.testParent);
+    p.orch.text = 'Crie um protótipo jogável em 3D, em um só arquivo HTML, de um jogo de aventura chamado “LayerCraft”.'
+      + '\n\n### Cenário\n' + '**Impressão 3D** no cânion. '.repeat(220) + 'Zeta-999';
+    p.orch.status = 'done';
+    p.orch.summary = 'Entregue em **LayerCraft.html**.';
+    p.orch.endedAt = Date.now();
+    S.coordSel = p.id;
+    renderCoordPage();
+  });
+  await search.fill('Zeta-999');
+  assert.equal(await page.locator('.coord-item').count(), 1);
+  assert.equal(await page.locator('.ci-title').innerText(), 'LayerCraft');
+  assert.equal(await pane.locator('.cv-title b').innerText(), 'LayerCraft');
+  for (const width of [320, 1366]) {
+    await page.setViewportSize({ width, height: 820 });
+    assert(await page.locator('.coord-item').evaluate(el => el.offsetHeight < 190));
+    assert(await pane.locator('.team-delivery').evaluate(el => el.offsetTop - el.parentElement.offsetTop < 300));
+    await pane.getByRole('button', { name: 'Ver objetivo completo' }).click();
+    assert.equal(await pane.locator('.objective-body h3').innerText(), 'Cenário');
+    await pane.getByRole('button', { name: 'Texto original' }).click();
+    assert(await page.evaluate(() => document.querySelector('.objective-source').textContent === agentConv(window.testParent).orch.text));
+    assert(await pane.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    await pane.getByRole('button', { name: 'Formatado' }).click();
+    await pane.getByRole('button', { name: 'Ocultar objetivo' }).click();
+  }
+  await search.fill('');
+  await page.evaluate(() => {
+    const g = S.convs.find(c => c.goal);
+    g.goal.text = '测'.repeat(3000);
+    S.coordSel = g.id;
+    renderCoordPage();
+  });
+  assert(await page.locator('.goal-pane:not(.orch-pane) .cv-title b').evaluate(el => el.textContent.length <= 80));
+  assert.equal(await page.locator('.objective-body').count(), 0);
   console.log('Equipes, ações, limites, aprovações, pausa e retomada: ok.');
 };

@@ -4075,18 +4075,35 @@ body.frameless .ws-head { padding-right: 124px; }
 .team-filters .btn { border-radius: 20px; color: var(--muted); min-height: 32px; }
 .team-filters [aria-pressed=true] { background: var(--accent-soft); color: var(--accent-ink); }
 .team-filters small { font-variant-numeric: tabular-nums; }
-.coord-page .coord-body { gap: 24px; }
+.page.coord-page { max-width: 1320px; }
+.coord-page .coord-body { gap: clamp(18px, 3vw, 44px); }
+@media (min-width: 901px) {
+  .coord-page .coord-body { grid-template-columns: minmax(260px, 28%) minmax(0, 1fr); }
+}
 .coord-page .coord-list { padding: 1px; min-width: 0; }
-.coord-page .coord-item { width: 100%; padding: 12px; gap: 9px; }
+.coord-page .coord-item { flex: none; width: 100%; padding: 12px 14px; gap: 8px; }
+.coord-page .ci-label { flex: 1; color: var(--muted); font-size: 12px; }
+.coord-page .ci-title, .coord-page .ci-sub {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  overflow: hidden; overflow-wrap: anywhere; line-height: 1.45;
+}
+.coord-page .ci-title { font-size: 14px; font-weight: 600; }
+.coord-page .coord-item .cv-bar { height: 3px; }
+.coord-page .ci-top { flex-wrap: wrap; gap: 6px; }
+.coord-page .ci-sub { text-align: left; }
+.coord-page .coord-main { gap: 4px; }
+.coord-page .goal-pane { gap: 10px; }
+.coord-page .cv-title { align-items: flex-start; }
+.coord-page .cv-title .cv-ico { margin-top: 6px; }
 .coord-page .coord-item.on { background: var(--accent-soft); box-shadow: none; border-color: var(--accent-line); }
 .coord-page .ci-top, .coord-page .cv-bar { width: 100%; }
-.coord-page .ci-top b, .coord-page .cv-title b { white-space: normal; overflow-wrap: anywhere; }
+.coord-page .cv-title b { white-space: normal; overflow-wrap: anywhere; }
 .coord-page .ci-sub, .coord-page .cv-stats { overflow-wrap: anywhere; }
 .coord-page .coord-acts { flex-wrap: wrap; }
-.coord-page .cv-title b { font-size: 17px; line-height: 1.4; }
-.coord-page .cv-head { padding-block: 6px 12px; }
+.coord-page .cv-title b { font-size: clamp(18px, 1.6vw, 23px); line-height: 1.35; letter-spacing: -.02em; }
+.coord-page .cv-head { padding-block: 6px; }
 .coord-page .cv-sec-label { margin-bottom: 10px; letter-spacing: .055em; }
-.coord-page .cv-sec { border-top: 1px solid var(--line); padding-top: 16px; margin-top: 16px; }
+.coord-page .cv-sec { border-top: 1px solid var(--line); padding-top: 16px; margin-top: 6px; }
 @media (max-width: 900px) {
   .coord-page .coord-list { position: static; max-height: 32dvh; }
   .coord-page .coord-acts { justify-content: flex-start; }
@@ -4137,3 +4154,25 @@ body.frameless .ws-head { padding-right: 124px; }
 
 .team-approvals { margin: 12px 0; padding: 14px; border: 1px solid var(--warn); background: var(--warn-soft); border-radius: 12px; }
 .team-approvals pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; }
+
+.team-objective { min-width: 0; }
+.objective-toggle { display: inline-flex; align-items: center; gap: 5px; background: none; color: var(--muted); border: 0; padding: 6px 0; cursor: pointer; font: inherit; font-size: 13px; }
+.objective-toggle:hover, .objective-toggle[aria-expanded=true] { color: var(--accent-ink); }
+.objective-toggle[aria-expanded=true] svg { transform: rotate(90deg); }
+.objective-body { padding: 14px 16px; margin-top: 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); max-height: min(45dvh, 420px); overflow: auto; overflow-wrap: anywhere; }
+.objective-source { white-space: pre-wrap; font-size: 14px; }
+.team-delivery { border: 1px solid var(--line); border-radius: 14px; background: var(--card); padding: clamp(12px, 2vw, 20px); min-width: 0; }
+.delivery-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.delivery-heading span { font-size: 12px; color: var(--ok); }
+.delivery-heading .pending { color: var(--warn); }
+.team-delivery .md, .objective-body .md { font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
+.delivery-files { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 12px; }
+.delivery-files ul { list-style: none; padding: 0; max-height: 220px; overflow: auto; }
+.delivery-files li { padding: 4px; font-size: 13px; }
+@media (prefers-reduced-motion: no-preference) {
+  .objective-toggle svg { transition: transform var(--motion-fast); }
+  .objective-body, .delivery-files[open] ul { animation: studio-enter var(--motion-fast) var(--motion-ease); }
+}
+@media (max-width: 760px) {
+  .objective-toggle, .delivery-files summary { min-height: 40px; }
+}

@@ -1,4 +1,5 @@
 <script setup>
+import TeamObjective from './TeamObjective.vue';
 import TeamClock from './TeamClock.vue';
 defineProps({ model: Object });
 </script>
@@ -11,6 +12,7 @@ defineProps({ model: Object });
         <span class="cv-state" :class="model.status">{{ model.statusLabel }}</span>
         <span v-for="item in model.stats" :key="item">{{ item }}</span><span class="spacer"></span><TeamClock class="muted" :clock="model.clock" :fallback="model.duration" />
       </div>
+      <TeamObjective :model="model" />
     </div>
     <div v-if="model.tasks.length" class="goal-progress">
       <progress :aria-label="model.progress" :value="model.tasks.filter(t => t.status === 'done').length" :max="model.tasks.length"></progress>

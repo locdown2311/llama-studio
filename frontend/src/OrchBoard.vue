@@ -1,4 +1,5 @@
 <script setup>
+import TeamObjective from './TeamObjective.vue';
 import TeamClock from './TeamClock.vue';
 import { computed } from 'vue';
 import CoordinationActions from './CoordinationActions.vue';
@@ -19,6 +20,7 @@ const remaining = computed(() => [...props.model.plan, ...props.model.board].fil
         <span class="cv-state" :class="model.status">{{ model.statusLabel }}</span>
         <span v-for="item in model.stats" :key="item">{{ item }}</span><span class="spacer"></span><TeamClock class="muted" :clock="model.clock" :fallback="model.duration" />
       </div>
+      <TeamObjective :model="model" />
     </div>
     <div v-if="model.budget" class="muted small">{{ model.budget }}</div>
     <section v-if="model.approvals.length" class="team-approvals">
@@ -32,14 +34,19 @@ const remaining = computed(() => [...props.model.plan, ...props.model.board].fil
       </div>
     </section>
     <div v-if="model.why" class="cv-end-why">{{ model.why }}</div>
-    <div v-if="model.finished" class="goal-verdict">
-      <b>{{ model.labels.delivery }}</b>
-      <p v-if="model.check">{{ model.labels.checked }} · {{ model.check }}</p>
-      <p v-if="changed.length">{{ model.labels.files }} · {{ changed.join(', ') }}</p>
-      <p>{{ model.labels.pending }} · {{ remaining.length }}</p>
-      <ul v-if="remaining.length"><li v-for="(task,i) in remaining" :key="i">{{ task.text || task.title }}</li></ul>
-    </div>
-    <div v-if="model.summary" class="cv-sec"><div class="cv-sec-label">{{ model.labels.summary }}</div><div class="md" v-html="model.summary"></div></div>
+    <section v-if="model.finished || model.summary" class="team-delivery">
+      <div class="delivery-heading">
+        <strong>{{ model.finished ? model.labels.delivery : model.labels.summary }}</strong>
+        <span v-if="model.finished" :class="{ pending: remaining.length }">{{ model.labels.pending }} · {{ remaining.length }}</span>
+      </div>
+      <ul v-if="model.finished && remaining.length"><li v-for="(task,i) in remaining" :key="i">{{ task.text || task.title }}</li></ul>
+      <div v-if="model.summary" class="md" v-html="model.summary"></div>
+      <p v-if="model.finished && model.check">{{ model.labels.checked }} · <code>{{ model.check }}</code></p>
+      <details v-if="model.finished && changed.length" class="delivery-files">
+        <summary>{{ model.labels.files }} · {{ changed.length }}</summary>
+        <ul><li v-for="file in changed" :key="file"><code>{{ file }}</code></li></ul>
+      </details>
+    </section>
     <div class="cv-sec">
       <div class="cv-sec-label">{{ model.labels.plan }}</div>
       <p v-if="!model.plan.length" class="muted small">{{ model.labels.noPlan }}</p>
