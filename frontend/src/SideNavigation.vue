@@ -1,5 +1,6 @@
 <script setup>
-import { computed, ref, watch } from 'vue';
+import { durationFor, playMotion } from './motion.js';
+import { computed, nextTick, ref, watch } from 'vue';
 import { listMotion } from './listMotion.js';
 import ConversationRow from './ConversationRow.vue';
 import GettingStarted from './GettingStarted.vue';
@@ -16,6 +17,18 @@ watch(() => props.state.rows, (rows, previous) => {
   animateRows = keys.size + added <= 12;
 });
 const rowMotion = listMotion('conversation', () => animateRows && !props.state.query);
+watch(() => props.state.rows.find(r => r.kind === 'conversation' && r.active)?.key, async (key, old) => {
+  if (!key || !old || !durationFor(1)) return;
+  const previous = document.querySelector('#conv-list .conv.active');
+  if (!previous) return;
+  const y = previous.getBoundingClientRect().top;
+  await nextTick();
+  const marker = document.querySelector('#conv-list .conv.active .conv-marker');
+  if (!marker) return;
+  const delta = y - marker.parentElement.getBoundingClientRect().top;
+  if (delta && Math.abs(delta) < 480) playMotion(marker, [{ transform: 'translateY(' + delta + 'px)' },
+    { transform: 'none' }], { duration: 215, id: 'conversation-marker' });
+});
 const settingsButton = ref(null);
 const favorites = ref(props.actions.favorites());
 const customizing = ref(false);
@@ -112,7 +125,7 @@ function dismissGettingStarted() {
       </div>
     </template>
   </nav>
-  <TransitionGroup id="conv-list" tag="div" class="side-scroll" v-bind="rowMotion">
+  <TransitionGroup id="conv-list" tag="div" class="side-scroll" v-bind="rowMotion" :move-class="animateRows && state.rows.length < 100 ? 'conversation-move' : 'no-move'">
     <template v-for="row in state.rows" :key="row.key">
       <ConversationRow v-if="row.kind === 'conversation'" :item="row" />
       <div v-else-if="row.kind === 'tags'" class="tag-bar">

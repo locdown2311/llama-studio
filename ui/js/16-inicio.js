@@ -263,7 +263,7 @@ if (document.readyState === 'loading') {
   function animateWindow(id, frames, duration) {
     motion?.cancel();
     if (!app?.animate || prefersReducedMotion() || document.hidden) return;
-    motion = app.animate(frames, { id, duration, easing: 'cubic-bezier(.2,.75,.3,1)' });
+    motion = window.StudioChat.playMotion(app, frames, { id, duration, easing: 'cubic-bezier(.2,.75,.3,1)' });
   }
   function send(c) {
     if (pendingMin) {

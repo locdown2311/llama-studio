@@ -27,6 +27,6 @@ const title = computed(() => [props.requests?.title, props.context?.title].filte
       <circle :cx="C" :cy="C" :r="R" class="trk" />
       <circle :cx="C" :cy="C" :r="R" class="val" :stroke-dasharray="dash" :transform="`rotate(-90 ${C} ${C})`" />
     </svg>
-    <span v-for="m in near" :key="m.label" class="usage-item" :class="m.level"><span class="meter-label">{{ m.label }}</span>{{ m.text }}</span>
+    <span v-for="m in near" :key="m.label" class="usage-item" :class="m.level"><span class="meter-label">{{ m.label }}</span><span :key="m.text" class="motion-number">{{ m.text }}</span></span>
   </button>
 </template>

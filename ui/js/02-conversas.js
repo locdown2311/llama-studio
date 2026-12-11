@@ -1116,6 +1116,30 @@ function nearBottom() {
   return el.scrollHeight - el.scrollTop - el.clientHeight < 60;
 }
 
+let followFrame = 0;
+function followStream() {
+  const box = $('#messages');
+  const gap = box.scrollHeight - box.clientHeight - box.scrollTop;
+  // Saltos grandes (histórico, imagem ou bloco de código) não formam fila de animações.
+  if (gap <= 1 || gap > 180 || prefersReducedMotion() || document.hidden) {
+    if (gap > 0) box.scrollTop = box.scrollHeight;
+    return;
+  }
+  if (followFrame) return;
+  function step() {
+    followFrame = 0;
+    if (!pinned() || !box.isConnected) return;
+    const remaining = box.scrollHeight - box.clientHeight - box.scrollTop;
+    if (remaining <= 2 || remaining > 180 || prefersReducedMotion()) {
+      box.scrollTop = box.scrollHeight;
+      return;
+    }
+    const before = box.scrollTop;
+    box.scrollTop += Math.ceil(remaining * .45);
+    if (box.scrollTop > before) followFrame = requestAnimationFrame(step);
+  }
+  followFrame = requestAnimationFrame(step);
+}
 function toBottom() {
   const el = $("#messages");
   el.scrollTop = el.scrollHeight;
@@ -1169,7 +1193,7 @@ function watchSizes() {
   if (!box || typeof ResizeObserver === "undefined") return;
   if (!sizeObs) {
     sizeObs = new ResizeObserver(() => {
-      if (pinned()) { box.scrollTop = box.scrollHeight; return; }
+      if (pinned()) { followStream(); return; }
       restoreAnchor(scrollAnchor);
       scrollAnchor = captureAnchor();
       drawToEnd();
@@ -1207,6 +1231,8 @@ function initScrollFollow() {
   }
 
   const mark = () => {
+    cancelAnimationFrame(followFrame);
+    followFrame = 0;
     userScrollAt = Date.now();
   };
 
@@ -1262,7 +1288,7 @@ function initScrollFollow() {
       // só gestos da pessoa mudam o modo; as rolagens do próprio app não contam
 
       // arrastando a barra de rolagem (botão pressionado) também conta, por mais que demore
-      if (pressing || Date.now() - userScrollAt < 800) followBottom = nearBottom();
+      if (pressing || (!followFrame && Date.now() - userScrollAt < 800)) followBottom = nearBottom();
       scrollAnchor = captureAnchor();
       drawToEnd();
     },
@@ -1523,7 +1549,7 @@ function revealChat(box, tail, previous) {
   const easing = 'cubic-bezier(.2,.78,.23,1)';
   if (previous.conv !== renderedConv) {
     conversationMotion?.cancel();
-    conversationMotion = box.animate([
+    conversationMotion = window.StudioChat.playMotion(box, [
       { opacity: .18, transform: 'translateY(7px)' },
       { opacity: 1, transform: 'none' },
     ], { duration: 205, easing, id: 'conversation-switch' });
@@ -1537,7 +1563,7 @@ function revealChat(box, tail, previous) {
   if (!el || el.dataset.kind !== tail.kind) return;
   const target = response ? el.querySelector('[data-chat-bubble="assistant"] .md')
     : tail.kind === 'ai' ? el.querySelector('.ai-head') : ['error', 'notice'].includes(tail.kind) ? el : null;
-  target?.animate([
+  window.StudioChat.playMotion(target, [
     { opacity: 0, transform: 'translateY(7px)' },
     { opacity: 1, transform: 'none' },
   ], { duration: response ? 265 : 185, easing, id: response ? 'reply-appear' : 'chat-event' });
@@ -1695,7 +1721,8 @@ function renderMessages() {
   const tail = lastAiTurn(box);
   if (tail) for (const e of $$(".think-body", tail)) if (inner.get(e.dataset.key) !== false) e.scrollTop = e.scrollHeight;
 
-  if (stick) toBottom();
+  if (switched) toBottom();
+  else if (stick) followStream();
   else { restoreAnchor(anchor); scrollAnchor = captureAnchor(); drawToEnd(); }
   watchSizes();
   coordTick();
@@ -1703,7 +1730,7 @@ function renderMessages() {
 
   window.StudioChat.afterChatUpdate(() => {
     if (cur() !== conv) return;
-    if (pinned()) toBottom();
+    if (pinned()) followStream();
     else { restoreAnchor(scrollAnchor); scrollAnchor = captureAnchor(); drawToEnd(); }
     markVisibleHistory();
   });
@@ -2477,7 +2504,7 @@ function aiItem(b, conv, isLast) {
     const imgs = S.settings.answerThumbs !== false ? turnImages(assistants, results, conv) : [];
     if (imgs.length) finalResponse.thumbnail = {
       src: imgs[0].src, title: imgs.length > 1 ? L('{0} imagens', imgs.length) : imgs[0].title || L('Abrir imagem'),
-      more: imgs.length - 1, open: () => imgGallery(imgs, 0),
+      more: imgs.length - 1, open: (event) => imgGallery(imgs, 0, event?.currentTarget?.getBoundingClientRect()),
     };
   }
 
@@ -3141,6 +3168,6 @@ function turnImages(assistants, results, conv) {
 }
 
 /** Visualizador das imagens da resposta: a grande em cima, as outras embaixo; Esc ou clique fora fecha. */
-function imgGallery(imgs, i0) {
-  overlays().gallery = { items: imgs, index: i0 || 0, reveal: (path) => api('/api/reveal', { path, ws: S.ws.path }).catch(() => {}) };
+function imgGallery(imgs, i0, origin) {
+  overlays().gallery = { origin, items: imgs, index: i0 || 0, reveal: (path) => api('/api/reveal', { path, ws: S.ws.path }).catch(() => {}) };
 }

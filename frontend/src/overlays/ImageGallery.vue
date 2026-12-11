@@ -1,4 +1,5 @@
 <script setup>
+import { playMotion } from '../motion.js';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 
 // As imagens de uma resposta: a grande em cima e as outras embaixo. Setas trocam, Esc ou clique fora fecha, o foco
@@ -11,6 +12,19 @@ const item = computed(() => items.value[index.value]);
 const closeBtn = ref(null);
 const back = ref(null);
 let before = null;
+let origin = props.gallery.origin;
+function zoom(event) {
+  const from = origin;
+  origin = null;
+  const image = event.target;
+  if (!from?.width || index.value !== props.gallery.index || !image.isConnected) return;
+  const to = image.getBoundingClientRect();
+  if (!to.width || !to.height) return;
+  const x = from.left + from.width / 2 - to.left - to.width / 2;
+  const y = from.top + from.height / 2 - to.top - to.height / 2;
+  playMotion(image, [{ opacity: .5, transform: 'translate(' + x + 'px,' + y + 'px) scale(' + Math.min(1, from.width / to.width) + ')' },
+    { opacity: 1, transform: 'none' }], { duration: 245, id: 'gallery-zoom' });
+}
 const show = (k) => { index.value = (k + items.value.length) % items.value.length; };
 function key(e) {
   if (e.key === 'Escape') { e.preventDefault(); emit('close'); }
@@ -33,7 +47,7 @@ onBeforeUnmount(() => { document.removeEventListener('keydown', key); before?.fo
       <button ref="closeBtn" type="button" class="gal-x" :aria-label="labels.close" :title="labels.close" @click="emit('close')" v-html="icons.x"></button>
       <Transition mode="out-in" enter-from-class="tw:opacity-0" enter-active-class="tw:transition-opacity tw:duration-150 tw:motion-reduce:transition-none"
         leave-to-class="tw:opacity-0" leave-active-class="tw:transition-opacity tw:duration-100 tw:motion-reduce:transition-none">
-        <img :key="item.src" class="gal-big" :src="item.src" :alt="item.title || ''" referrerpolicy="no-referrer">
+        <img :key="item.src" class="gal-big" @load="zoom" :src="item.src" :alt="item.title || ''" referrerpolicy="no-referrer">
       </Transition>
       <div class="gal-cap">
         <span>{{ item.title }}</span>

@@ -2,7 +2,8 @@
 import ComposerUsage from './ComposerUsage.vue';
 import ComposerMenu from './ComposerMenu.vue';
 import MentionMenu from './MentionMenu.vue';
-import { ref } from 'vue';
+import { playMotion } from './motion.js';
+import { onMounted, onBeforeUnmount, ref } from 'vue';
 import AttachmentTray from './AttachmentTray.vue';
 import { useAttachments } from './useAttachments.js';
 import { useHoldWhilePressing } from './useHoldWhilePressing.js';
@@ -18,6 +19,21 @@ const props = defineProps({
   icons: { type: Object, required: true },
 });
 const editor = ref(null);
+let observer, growth;
+onMounted(() => {
+  let height;
+  observer = new ResizeObserver(([entry]) => {
+    const next = entry.contentRect.height;
+    const delta = next - height;
+    height = next;
+    if (!(delta > 1) || document.activeElement !== editor.value) return;
+    growth?.cancel();
+    growth = playMotion(editor.value, [{ clipPath: 'inset(' + Math.min(delta, 25) + 'px 0 0)' },
+      { clipPath: 'inset(0)' }], { duration: 135, id: 'editor-grow' });
+  });
+  observer.observe(editor.value);
+});
+onBeforeUnmount(() => observer?.disconnect());
 const { items: attachmentItems } = useAttachments(editor, props.attachments);
 // toque fora do texto em andamento: a caixa só encolhe depois que o clique chegou ao destino
 const holdOpen = useHoldWhilePressing(editor);
@@ -59,7 +75,7 @@ function keepEditorFocus(e) {
       <ComposerMenu id="pop-plus" :menu="menuFor(state, 'pop-plus')" :icons="icons" @close="actions.closeMenu" />
       <button id="pick-model" class="bar-btn" type="button" :title="state.model.title"
         aria-controls="pop-model" :aria-expanded="['pop-model', 'pop-think'].includes(state.menu?.id)" @click="actions.model">
-        <span class="dot" :class="state.model.dot"></span><b>{{ state.model.label }}</b>
+        <span class="dot" :class="state.model.dot"></span><b :key="state.model.label">{{ state.model.label }}</b>
         <span class="model-effort" :title="reasoning.label">{{ reasoning.options[reasoning.value] }}</span>
         <span class="tw:contents" aria-hidden="true" v-html="icons.caret"></span>
       </button>
