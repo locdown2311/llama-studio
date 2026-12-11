@@ -2746,21 +2746,13 @@ function toolItem(tc, res, live) {
   // ferramenta longa sem subagentes (legendas, quadros descritos por outra API): a etapa atual
   if (res?.phase && !res?.subs?.length && status === "running") sec({ label: " " + res.phase, spin: true });
 
+  // os trabalhadores e agentes aparecem uma vez só, no cartão de agentes da resposta (e preso acima da caixa):
+  // repetir a lista em cada ferramenta (criar, mandar mensagem, esperar) virava três cópias do mesmo agente
   if (res?.subs?.length) {
-    sec({
-      cls: "sec-subs",
-      label: L("Agentes ({0}/{1} concluídos)", res.subs.filter((s) => s.status === "ok").length, res.subs.length) + (res.phase ? " · " + res.phase : ""),
-      agents: subRows(res.subs),
-    });
+    if (res.phase) sec({ label: " " + res.phase, spin: status === "running" });
     for (const s of res.subs)
       if (s.content && s.status !== "error" && name !== "video_scenes" && name !== "coord_run")
         sec({ label: s.task, md: md(s.content), report: true });
-  }
-
-  // agentes reais (agent_spawn e companhia): uma linha por agente, ao vivo, com Abrir a conversa dele
-  if (res?.agents?.length) {
-    const rows = res.agents.map((id) => agentCardRow(id)).filter(Boolean);
-    if (rows.length) sec({ cls: "sec-subs", label: L("Agentes ({0}/{1} concluídos)", rows.filter((r) => r.status === "ok").length, rows.length), agents: rows });
   }
 
   if (res?._images?.length) sec({ label: L("Imagem"), images: res._images, imageAlt: L("Captura"), openImage: (src) => window.open(src) });

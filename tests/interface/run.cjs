@@ -590,6 +590,11 @@ async function run() {
     const cards = page.locator('#messages .agc');
     await cards.first().waitFor();
     assert.equal(await cards.count(), 2, 'um cartão para o /coordenar, um para os agentes');
+    // abrir os passos não repete os agentes em cada ferramenta (criar, mandar mensagem, esperar)
+    await page.evaluate(() => { S.settings.collapseTurns = false; renderChat(); });
+    for (const t of await page.locator('#messages .tl-item.k-tool .tl-head, #messages .tool-card .tc-head').all()) await t.click().catch(() => {});
+    assert.equal(await page.locator('#messages .sec-subs').count(), 0, 'sem lista de agentes dentro das ferramentas');
+    await page.evaluate(() => { delete S.settings.collapseTurns; renderChat(); });
     const flow = cards.nth(0);
     assert.equal(await flow.locator('.agc-title').innerText(), 'oth-postgame-plan');
     assert.match(await flow.locator('.agc-meta').innerText(), /Fluxo de trabalho\s+5 agentes\s+\d+ min/);
@@ -1287,6 +1292,9 @@ async function run() {
       const vpA = page.viewportSize();
       await page.setViewportSize({ width: vp.width, height: vp.height });
       await page.evaluate((id) => { selectConv(id); renderChat(); }, agents.parentId);
+      // o agente aparece uma vez, no cartão de agentes da resposta: abre e mostra a linha com Abrir
+      const group = page.locator('#messages .agc', { hasText: 'loader' }).first();
+      if (await group.locator('.agc-head').getAttribute('aria-expanded') === 'false') await group.locator('.agc-head').click();
       const card = page.locator('#messages .substep', { hasText: 'loader' }).first();
       await card.scrollIntoViewIfNeeded();
       assert.match(await card.textContent(), /concluído/);
@@ -2712,7 +2720,10 @@ async function run() {
     await multiStep.locator('svg .rb').nth(2).waitFor({ state: 'attached' });
     assert.equal(await multiStep.locator('svg .rb').count() >= 3, true);
     assert.match(await multiStep.getAttribute('class'), /s-running/);
-    assert.match(await multiStep.locator('.run-on').first().getAttribute('title'), /esperando o limite de pedidos por minuto/);
+    // os trabalhadores (e em que API cada um roda) ficam no cartão de agentes da resposta
+    const multiCard = page.locator('#messages .agc', { hasText: 'Pesquisa em paralelo' }).first();
+    await multiCard.locator('.agc-head').click();
+    assert.match(await multiCard.locator('.run-on').first().getAttribute('title'), /esperando o limite de pedidos por minuto/);
     await page.evaluate(() => { $('#toasts').style.visibility = 'hidden'; });
     const wide2 = page.viewportSize();
     await page.setViewportSize({ width: 1366, height: 900 });

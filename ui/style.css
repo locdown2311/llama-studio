@@ -1247,7 +1247,7 @@ body.tree-dragging, body.tree-dragging * { cursor: grabbing !important; user-sel
 .think-length-caption label { color: var(--text-2); }
 .think-length-value { color: var(--accent-ink); font-weight: 600; white-space: nowrap; }
 .agc-list { display: grid; gap: 8px; margin: 6px 0 10px; }
-.agc { max-width: 520px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); overflow: hidden; }
+.agc { max-width: 680px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); overflow: hidden; }
 .agc-head { display: flex; align-items: center; gap: 12px; width: 100%; padding: 11px 14px 10px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .agc-head:hover { background: var(--hover, rgba(127,127,127,.06)); }
 .agc-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -1279,6 +1279,7 @@ body.tree-dragging, body.tree-dragging * { cursor: grabbing !important; user-sel
 .agc-now { overflow: hidden; color: var(--text-2); font-size: 12px; white-space: nowrap; text-overflow: ellipsis; }
 .agc-now.ask { color: var(--accent); font-weight: 500; }
 .agc-body { padding: 0 10px 8px; border-top: 1px solid var(--line); }
+.agc-body .ss-name { flex: 0 1 auto; max-width: 45%; }
 .agc-progress { padding: 8px 4px 4px; color: var(--text-2); font-size: 12px; }
 .think-length-note { padding: 0 0 4px; color: var(--text-3, var(--text-2)); font-size: 11px; line-height: 1.35; overflow-wrap: anywhere; }
 .think-length input {
