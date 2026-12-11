@@ -362,6 +362,8 @@ async function run() {
 
     const homeLength = page.locator('#home-extras').getByRole('slider', { name: 'Tamanho do raciocínio' });
     const modelLength = page.locator('#pop-model').getByRole('slider', { name: 'Tamanho do raciocínio' });
+    const effortToggle = page.locator('.home-reasoning summary');
+    await effortToggle.click();
     await homeLength.waitFor().catch((cause) => { throw new Error(`Slider inicial indisponível: ${errors.join('\n')}`, { cause }); });
     assert.equal(await homeLength.getAttribute('aria-valuetext'), 'Médio');
     await homeLength.press('End');
@@ -675,8 +677,8 @@ async function run() {
     await welcome.getByRole('button', { name: /Corrija o português deste texto/ }).tap();
     assert.match(await page.locator('#input').innerText(), /^Corrija o português/);
     await page.evaluate((simple) => { S.settings.simple = simple; applySimple(); }, originalSimple);
-    await welcome.getByRole('heading', { name: 'O llama studio facilita o seu trabalho.' }).waitFor();
-    await homeLength.waitFor();
+    await welcome.getByRole('heading', { name: 'O que vamos fazer hoje?' }).waitFor();
+    await effortToggle.waitFor();
     const welcomeMark = welcome.locator('.empty-mark');
     assert.equal(await welcomeMark.evaluate((element) => getComputedStyle(element).animationName), 'welcome-mark');
     await page.emulateMedia({ reducedMotion: 'reduce' });

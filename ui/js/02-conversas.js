@@ -1692,12 +1692,10 @@ function homeWelcome() {
   ].map(([icon, text]) => ({ icon, text })) : null;
   return {
     key: 'empty', kind: 'empty', starters, use: setEditorText,
-    title: simple ? L('Pergunte o que quiser') : L('O llama studio facilita o seu trabalho.'),
+    title: simple ? L('Pergunte o que quiser') : L('O que vamos fazer hoje?'),
     description: simple
       ? L('Escreva do jeito que você falaria com uma pessoa. Se quiser, toque no microfone e fale.')
-      : S.info?.cloud
-        ? L('Peça do seu jeito. Ele planeja, faz e mostra o resultado, na sua nuvem.')
-        : L('Peça do seu jeito. Ele planeja, faz e mostra o resultado, no seu computador.'),
+      : '',
   };
 }
 
