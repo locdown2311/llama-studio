@@ -32,4 +32,6 @@ jobs:
           npm ci --no-audit --no-fund
           npx playwright-core install chromium
           node run.cjs
+      - working-directory: tests/interface
+        run: node run.cjs --benchmark-optimizations
       - run: cargo check --locked

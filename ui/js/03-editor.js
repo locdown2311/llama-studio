@@ -634,7 +634,12 @@ function escalateWhy(conv, msg, st) {
   if (st.fails >= cfg.after) return L('{0} falhas seguidas', st.fails);
   return '';
 }
-function normArgs(a) { const o = parseArgs(a); return o ? JSON.stringify(o, Object.keys(o).sort()) : String(a || ''); }
+function normArgs(a) {
+  const o = parseArgs(a);
+  if (!o) return String(a || '');
+  return JSON.stringify(o, (_, v) => v && typeof v === 'object' && !Array.isArray(v)
+    ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v);
+}
 async function escalate(conv, why, st, signal) {
   const cfg = escalateCfg(); st.done = true;
   const big = modelById(cfg.model); const small = modelById(S.models.active);
