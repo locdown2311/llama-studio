@@ -17,11 +17,16 @@
    e dá o veredito; reprovada, as mudanças não entram e o orquestrador decide) e retomar o que o reinício (ou um
    executor que caiu) interrompeu: agentes que ficaram "rodando" sem ninguém rodando voltam a trabalhar, e o
    orquestrador parado no meio acorda com "você estava aqui".
+   Fase 4: equipe (estilo agent teams do Claude Code): lista de tarefas compartilhada no servidor (orch_tasks; os
+   agentes pegam com trava, team_claim, e marcam, team_done) e mensagens entre agentes e com o orquestrador
+   (team_message; chegam entre os passos de quem recebe). Agente com pool: true trabalha na lista até acabar.
+   E um juiz por modelo (opcional, ligado): de tempos em tempos pergunta a um modelo de fundo se cada agente que
+   anda está indo na direção do pedido; "desviou" vira evento como o de travado.
    Substitui o /coordenar (o comando antigo agora abre uma orquestração). */
 'use strict';
 /** O que o orquestrador usa: ler, pesquisar, lembrar, o registro e os agentes. Nada que escreva ou rode. */
 const ORCH_KEEP_GROUPS = ['read', 'web', 'history', 'memory', 'kb', 'coord', 'explore'];
-const ORCH_TOOLS = new Set(['list_directory', 'read_file', 'search_files', 'web_search', 'web_fetch', 'recall_history', 'memory', 'search_knowledge', 'orch_ledger', 'orch_finish', 'agent_spawn', 'agent_send', 'agent_wait', 'agent_stop']);
+const ORCH_TOOLS = new Set(['list_directory', 'read_file', 'search_files', 'web_search', 'web_fetch', 'recall_history', 'memory', 'search_knowledge', 'orch_ledger', 'orch_tasks', 'orch_finish', 'agent_spawn', 'agent_send', 'agent_wait', 'agent_stop']);
 const ORCH_PLAN_STATUS = { pending: 'a fazer', running: 'em andamento', done: 'feito', failed: 'falhou', blocked: 'bloqueado' };
 /** Lembretes quando o orquestrador para sem agentes rodando e sem terminar; depois disso, a orquestração pausa. */
 const ORCH_NUDGES = 2;
@@ -108,7 +113,8 @@ function orchHow() {
     + '\n' + L('4. Crie agentes com agent_spawn, cada um com objetivo, entregável (o que devolver, em que formato), por onde começar, limites (arquivos que pode alterar, o que não fazer) e como conferir. O agente não vê esta conversa: pedido vago vira trabalho duplicado.')
     + '\n' + L('5. Crie os agentes independentes juntos, na mesma resposta, e encerre a vez. O studio acorda você quando um agente terminar, com o relatório. Não fique esperando com agent_wait.')
     + '\n' + L('6. A cada evento: confira o relatório, atualize o registro e decida: próximos agentes, um agente de correção, agent_send para corrigir o rumo de quem ainda roda.')
-    + '\n' + L('7. Para terminar: confira o resultado (um agente que testa, rodando o que foi pedido) e chame orch_finish com o resumo; depois responda ao usuário.');
+    + '\n' + L('7. Para terminar: confira o resultado (um agente que testa, rodando o que foi pedido) e chame orch_finish com o resumo; depois responda ao usuário.')
+    + '\n' + L('Muitas tarefas parecidas? Ponha na lista da equipe (orch_tasks, com dependências e arquivos) e crie alguns agentes com pool: true: eles pegam uma de cada vez até acabar. Os agentes trocam recados entre si e com você (team_message); os recados para você chegam como evento.');
 }
 
 function orchLedgerText(conv) {
@@ -133,6 +139,7 @@ function orchNote(conv) {
   return L('# Modo orquestrador') + '\n' + L('Objetivo: {0}', conv.orch.text)
     + '\n\n' + L('## Registro') + '\n' + orchLedgerText(conv)
     + '\n\n' + L('## Agentes') + '\n' + orchAgentsText(conv)
+    + (conv.orch.board?.length ? '\n\n' + L('## Tarefas da equipe') + '\n' + teamBoardText(conv.orch.board) : '')
     + '\n\n' + L('Orçamento: {0} de {1} agentes criados; {2} rodando (até {3} ao mesmo tempo).', conv.orch.spawned || 0, orchMaxAgents(), live, orchMaxLive())
     + '\n' + L('Você só tem ferramentas de leitura, o registro e os agentes. Crie os agentes e encerre a vez; os relatórios chegam sozinhos.');
 }
@@ -218,14 +225,15 @@ async function orchSpawnPrep(P, args, tctx, files, live) {
     return { err: L('Disjuntor: "{0}" já foi criado {1} vezes e o trabalho não fechou. A orquestração foi pausada para o usuário decidir; termine a vez explicando o que travou e o que você sugere.', args.name, again) };
   }
   if ((P.orch.spawned || 0) >= orchMaxAgents()) return { err: L('Orçamento esgotado: {0} agentes já criados nesta orquestração. Termine com o que tem (orch_finish) ou peça ao usuário para aumentar o limite.', orchMaxAgents()) };
-  const out = { task: orchTaskText(P, args, files), model: null, ws: null, iso: null, extra: '' };
+  const out = { task: orchTaskText(P, args, files), model: null, ws: null, iso: null, extra: teamNote(args.pool), team: P.id };
+  if (args.pool) out.task += '\n\n' + L('Modo lista: trabalhe na lista de tarefas da equipe. Pegue uma com team_claim, faça, confira e marque com team_done (com o resultado, ou status blocked e o motivo); repita até team_claim dizer que não há mais nada para você. Então termine com o relatório de todas as que fez.');
   if (!args.model) out.model = orchWorkerModel(P);
   const clash = files.length && live.some((k) => (k.a.files || []).some((x) => files.some((f) => agentPathHit(x, f))));
   if (clash) {
     const iso = await coordWtOpen({ ...tctx, conv: P, ws: wsOf(P) }, { id: 'a' + ((P.orch.spawned || 0) + 1) }, []);
     if (iso.err) return { err: L('Os arquivos se cruzam com os de um agente que ainda roda, e não deu para criar uma cópia isolada ({0}). Dê outros arquivos ou espere o outro terminar.', iso.err) };
     out.ws = iso.ws; out.iso = { top: iso.top, dir: iso.dir, base: iso.base };
-    out.extra = L('Você trabalha numa cópia isolada do repositório (outro agente mexe nos mesmos arquivos ao mesmo tempo). Suas mudanças voltam para a pasta principal quando você terminar.');
+    out.extra = L('Você trabalha numa cópia isolada do repositório (outro agente mexe nos mesmos arquivos ao mesmo tempo). Suas mudanças voltam para a pasta principal quando você terminar.') + ' ' + out.extra;
   }
   return out;
 }
@@ -246,7 +254,7 @@ async function orchMerge(P, a) {
 
 /** Evento: agentes que terminaram (e os que o juiz achou travados). O relatório de cada um volta numa mensagem
  *  nova e o orquestrador continua. Falhas seguidas demais: o disjuntor pausa em vez de acordar o orquestrador. */
-async function orchDeliver(P, done, stuck = []) {
+async function orchDeliver(P, done, stuck = [], mail = []) {
   const notes = [];
   for (const a of done) { const n = await orchMerge(P, a).catch((e) => String(e.message || e)); if (n) notes.push(n); }
   for (const a of done) {
@@ -256,6 +264,7 @@ async function orchDeliver(P, done, stuck = []) {
     orchEvent(P, st === 'done' ? 'done' : 'fail', L('"{0}" {1}', a.name, agentStateLabel(st)));
   }
   for (const s of stuck) s.a.stuckSent = s.sig;
+  if (mail.length) { P.orch.mailSeen = Math.max(P.orch.mailSeen || 0, ...mail.map((m) => m.id)); orchEvent(P, 'mail', L('{0} mensagem(ns) dos agentes', mail.length)); }
   if ((P.orch.fails || 0) >= ORCH_BREAKER) {
     saveConvs();
     orchTrip(P, L('{0} agentes seguidos terminaram com erro ou parados', P.orch.fails));
@@ -264,13 +273,15 @@ async function orchDeliver(P, done, stuck = []) {
   const still = (P.agents || []).filter((a) => AGENT_LIVE.has(agentState(agentConv(a.id))));
   const head = done.length
     ? (done.length === 1 ? L('Evento: o agente "{0}" terminou.', done[0].name) : L('Evento: {0} agentes terminaram.', done.length))
-    : (stuck.length === 1 ? L('Evento: o agente "{0}" parece travado.', stuck[0].a.name) : L('Evento: {0} agentes parecem travados.', stuck.length));
+    : stuck.length ? (stuck.length === 1 ? L('Evento: o agente "{0}" parece travado.', stuck[0].a.name) : L('Evento: {0} agentes parecem travados.', stuck.length))
+    : L('Evento: mensagens dos agentes.');
   const body = head + '\n\n'
     + done.map((a) => {
       const c = agentConv(a.id);
       return `## ${a.name} (${a.id}) — ${agentStateLabel(agentState(c))}\n\n` + clipText(agentReport(c) || L('(terminou sem relatório)'), 12000);
     }).join('\n\n')
     + (stuck.length ? (done.length ? '\n\n' : '') + stuck.map((s) => `## ${s.a.name} (${s.a.id}) — ` + L('parece travado: {0}', s.why) + '\n\n' + L('Ainda rodando. Decida: agent_send com uma orientação concreta, agent_stop e criar outro com um pedido melhor, ou deixar seguir.')).join('\n\n') : '')
+    + (mail.length ? '\n\n' + L('## Mensagens para você') + '\n' + mail.map((m) => `- ${m.from}${m.to === 'todos' ? ' → ' + L('todos') : ''}: ${clipText(m.text, 1500)}`).join('\n') : '')
     + (notes.length ? '\n\n' + notes.join('\n') : '')
     + '\n\n' + (still.length ? L('Ainda rodando: {0}.', still.map((a) => a.name).join(', ')) : L('Nenhum agente rodando agora.'))
     + '\n\n' + L('(Mensagem automática do studio. Confira o relatório, atualize o registro (orch_ledger) e decida o próximo passo. Os próximos eventos chegam sozinhos.)');
@@ -288,12 +299,15 @@ function orchTick(P) {
   const stuck = orchJudge(P);
   if (P._orchBusy || running(P) || P.bg || P.orch.status !== 'active') return;
   orchRecoverAgents(P);
+  teamPoll(P);
+  const mail = P._orchMail || [];
   const pending = (P.agents || []).filter((a) => !a.delivered && !AGENT_WAITING.has(a.id));
   // cópia isolada que terminou bem: só vira evento depois da revisão (ela começa aqui e roda como agente)
   const done = pending.filter((a) => !AGENT_LIVE.has(agentState(agentConv(a.id))) && orchReviewGate(P, a));
-  if (done.length || stuck.length) {
+  if (done.length || stuck.length || mail.length) {
     P._orchBusy = true;
-    orchDeliver(P, done, stuck).catch(() => {}).finally(() => { P._orchBusy = false; });
+    P._orchMail = [];
+    orchDeliver(P, done, stuck, mail).catch(() => {}).finally(() => { P._orchBusy = false; });
     return;
   }
   if ((P.agents || []).some((a) => AGENT_LIVE.has(agentState(agentConv(a.id))))) return;
@@ -349,9 +363,12 @@ function orchJudge(P) {
     if (!seen || seen.sig !== sig) { ORCH_SEEN.set(a.id, { sig, at: now }); }
     const loop = orchLoopOf(c);
     const idle = now - (ORCH_SEEN.get(a.id).at) >= orchStallMs();
-    if (!loop && !idle) continue;
-    if (a.stuckSent === sig) continue;
-    const why = loop ? L('repetiu a mesma chamada ({0}) {1} vezes seguidas', loop, ORCH_LOOP) : L('sem nenhuma atividade há {0}', fmtMs(now - ORCH_SEEN.get(a.id).at));
+    orchLlmJudge(P, a, c);
+    const drift = a.drift && !a.driftSent ? a.drift : null;
+    if (!loop && !idle && !drift) continue;
+    if (a.stuckSent === sig && !drift) continue;
+    if (drift) a.driftSent = true;
+    const why = loop ? L('repetiu a mesma chamada ({0}) {1} vezes seguidas', loop, ORCH_LOOP) : idle ? L('sem nenhuma atividade há {0}', fmtMs(now - ORCH_SEEN.get(a.id).at)) : L('o juiz acha que desviou: {0}', drift.why);
     if (a.stuckSig !== sig) { a.stuckSig = sig; orchEvent(P, 'stuck', L('"{0}" parece travado: {1}', a.name, why)); }
     out.push({ a, sig, why });
   }
@@ -401,8 +418,10 @@ function orchPaneData(conv) {
     }).filter(Boolean),
     agentsNote: agents.length ? L('{0} criados · {1} rodando', agents.length, live) : '',
     events: (o.events || []).slice(-60).reverse().map((e, i) => ({ id: e.at + ':' + i, kind: e.kind, time: t(e.at), text: e.text || e.kind })),
+    board: (o.board || []).map((b) => ({ id: b.id, title: b.title, status: b.status === 'done' ? 'done' : b.status === 'claimed' ? 'running' : b.status === 'blocked' ? 'failed' : 'pending', icon: icon(b.status === 'done' ? 'done' : b.status === 'claimed' ? 'running' : b.status === 'blocked' ? 'failed' : 'pending'), owner: b.owner || '', deps: b.deps?.length ? L('depois de {0}', b.deps.join(', ')) : '' })),
+    mail: (o.mailLog || []).slice(-20).reverse().map((m) => ({ id: m.id, time: t(m.at), from: m.from, to: m.to, text: m.text })),
     icons: menuIcons(),
-    labels: { summary: L('Resumo'), plan: L('Plano'), noPlan: L('O orquestrador ainda não montou o plano.'), facts: L('Fatos'), guesses: L('Palpites'), agents: L('Agentes'), noAgents: L('Nenhum agente ainda.'), events: L('Linha do tempo') },
+    labels: { board: L('Tarefas da equipe'), mail: L('Recados'), summary: L('Resumo'), plan: L('Plano'), noPlan: L('O orquestrador ainda não montou o plano.'), facts: L('Fatos'), guesses: L('Palpites'), agents: L('Agentes'), noAgents: L('Nenhum agente ainda.'), events: L('Linha do tempo') },
   };
 }
 function orchPageActions(conv) {
@@ -551,3 +570,110 @@ function orchRecoverSelf(P) {
 }
 // depois de reiniciar, o vigia volta sozinho para as orquestrações ativas
 if (!EXECUTOR) setInterval(() => { if (S.convs?.some((c) => c.orch?.status === 'active')) agentWatch(); }, 5000);
+
+/* ============================================================ equipe: lista compartilhada e mensagens (fase 4) */
+const TEAM_TOOL_NAMES = new Set(['team_tasks', 'team_claim', 'team_done', 'team_message']);
+function teamApi(team, op, extra = {}) { return api('/api/team', { team, op, ...extra }); }
+function teamBoardText(tasks) {
+  const st = { open: L('aberta'), claimed: L('com alguém'), done: L('feita'), blocked: L('bloqueada') };
+  return (tasks || []).map((t) => `- [${t.id}] ${t.title || ''} · ${st[t.status] || t.status}` + (t.owner ? ' · ' + t.owner : '') + (t.deps?.length ? ' · ' + L('depois de {0}', t.deps.join(', ')) : '') + (t.files?.length ? ' · ' + t.files.join(', ') : '') + (t.result ? ' · ' + clipText(t.result, 160) : '')).join('\n') || L('(lista vazia)');
+}
+/** Nota no pedido de cada agente da orquestração: a equipe e as ferramentas dela. */
+function teamNote(pool) {
+  return L('Você faz parte de uma equipe coordenada por um orquestrador. Ferramentas da equipe: team_tasks (ver a lista de tarefas), team_claim (pegar uma), team_done (marcar feita ou bloqueada, com o resultado) e team_message (recado para outro agente pelo nome, para "todos" ou para "orquestrador": use para avisar o que outro precisa saber, ou para perguntar ao orquestrador). Recados chegam sozinhos entre os seus passos.');
+}
+/** Ferramentas da equipe para os agentes (definidas aqui; não vêm do servidor). */
+function teamToolDefs() {
+  const obj = (props, req = []) => ({ type: 'object', properties: props, ...(req.length ? { required: req } : {}) });
+  return [
+    { type: 'function', function: { name: 'team_tasks', description: L('Equipe: mostra a lista de tarefas compartilhada (estado, quem pegou, dependências, arquivos).'), parameters: obj({}) } },
+    { type: 'function', function: { name: 'team_claim', description: L('Equipe: pega uma tarefa da lista (a pedida, ou a próxima livre: aberta, com as dependências feitas e sem arquivos em comum com a de outro agente). Devolve o detalhe dela.'), parameters: obj({ id: { type: 'string', description: L('Opcional: a tarefa que você quer') } }) } },
+    { type: 'function', function: { name: 'team_done', description: L('Equipe: marca uma tarefa sua como feita (done) ou bloqueada (blocked), com o resultado ou o motivo. open devolve à lista.'), parameters: obj({ id: { type: 'string' }, status: { type: 'string', enum: ['done', 'blocked', 'open'] }, result: { type: 'string' } }, ['id', 'result']) } },
+    { type: 'function', function: { name: 'team_message', description: L('Equipe: manda um recado para outro agente (pelo nome), para "todos" ou para "orquestrador". Chega entre os passos de quem recebe.'), parameters: obj({ to: { type: 'string' }, text: { type: 'string' } }, ['to', 'text']) } },
+  ];
+}
+async function teamTool(name, args, tctx) {
+  const c = tctx.conv, team = c.agentOf.team, who = c.agentOf.name;
+  try {
+    if (name === 'team_tasks') return { content: teamBoardText((await teamApi(team, 'list')).tasks) };
+    if (name === 'team_claim') {
+      const r = await teamApi(team, 'claim', { who, ...(args.id ? { id: String(args.id) } : {}) });
+      if (!r.task) return { content: L('Nada para pegar agora: {0}.', r.none || '') };
+      const t = r.task;
+      return { content: L('Tarefa [{0}] {1} é sua.', t.id, t.title) + '\n\n' + (t.detail || '') + (t.files?.length ? '\n\n' + L('Arquivos: {0}', t.files.join(', ')) : '') + '\n\n' + L('Quando terminar: team_done com o resultado.') };
+    }
+    if (name === 'team_done') {
+      const r = await teamApi(team, 'done', { who, id: String(args.id || ''), status: args.status || 'done', result: String(args.result || '') });
+      return { content: L('Tarefa [{0}] marcada: {1}.', r.task.id, r.task.status) };
+    }
+    if (name === 'team_message') {
+      const to = String(args.to || '').trim();
+      await teamApi(team, 'send', { from: who, to, text: String(args.text || '') });
+      return { content: L('Recado entregue a {0}.', to) };
+    }
+  } catch (e) { return { content: String(e.message || e), isError: true }; }
+  return { content: L('Ferramenta desconhecida.'), isError: true };
+}
+/** Recados novos para este agente (entram como nota antes do próximo passo). */
+async function teamInbox(conv) {
+  const team = conv.agentOf?.team;
+  if (!team) return [];
+  try {
+    const r = await teamApi(team, 'inbox', { to: conv.agentOf.name, since: conv.agentOf.mailSeen || 0 });
+    if (!r.mail?.length) return [];
+    conv.agentOf = { ...conv.agentOf, mailSeen: Math.max(...r.mail.map((m) => m.id)) };
+    return r.mail.map((m) => L('(Recado de {0} pela equipe: {1})', m.from, m.text));
+  } catch { return []; }
+}
+/** Orquestrador: lista e recados (a cada ~3 s, do vigia). Recados para ele viram evento quando ele estiver livre. */
+function teamPoll(P) {
+  if (P._teamBusy || Date.now() - (P._teamAt || 0) < 3000) return;
+  P._teamBusy = true; P._teamAt = Date.now();
+  Promise.all([teamApi(P.id, 'list'), teamApi(P.id, 'log', { since: 0 })]).then(([b, l]) => {
+    const tasks = b.tasks || [], log = (l.mail || []).slice(-40);
+    if (JSON.stringify(tasks) !== JSON.stringify(P.orch.board || [])) { P.orch.board = tasks; saveConvs(); }
+    if (log.length !== (P.orch.mailLog || []).length || log.at(-1)?.id !== P.orch.mailLog?.at(-1)?.id) { P.orch.mailLog = log; saveConvs(); }
+    const seen = P.orch.mailSeen || 0;
+    P._orchMail = log.filter((m) => m.id > seen && (m.to === 'orquestrador' || m.to === 'todos') && m.from !== 'orquestrador');
+  }).catch(() => {}).finally(() => { P._teamBusy = false; });
+}
+/** orch_tasks: o orquestrador mexe na lista. */
+async function orchTasks(args, tctx) {
+  const P = tctx.conv;
+  if (!P.orch) return { content: L('Só no modo orquestrador (/orquestrar).'), isError: true };
+  try {
+    let r;
+    if (Array.isArray(args.remove) && args.remove.length) r = await teamApi(P.id, 'remove', { ids: args.remove.map(String) });
+    if (Array.isArray(args.add) && args.add.length) r = await teamApi(P.id, 'upsert', { tasks: args.add });
+    if (!r) r = await teamApi(P.id, 'list');
+    P.orch.board = r.tasks || [];
+    if (args.add?.length) orchEvent(P, 'tasks', L('lista da equipe: {0} tarefa(s)', P.orch.board.length));
+    saveConvs(); scheduleRender();
+    return { content: L('Lista da equipe:') + '\n' + teamBoardText(P.orch.board) };
+  } catch (e) { return { content: String(e.message || e), isError: true }; }
+}
+
+/* ============================================================ juiz por modelo (opcional)
+   A regra de "parado" e "em laço" não pega o agente que anda na direção errada. De tempos em tempos (orchJudgeMin,
+   padrão 6 min, e só depois de pelo menos 6 passos novos), um modelo de fundo lê o pedido do agente e os últimos
+   passos e responde PROGRESSO ou DESVIO. Desvio vira evento "parece travado" com o motivo. Desliga com
+   orchLlmJudge: false. */
+function orchLlmJudgeOn() { return S.settings.orchLlmJudge !== false; }
+function orchJudgeMs() { const v = Number(S.settings.orchJudgeMin); return (v > 0 ? v : 6) * 60000; }
+function orchLlmJudge(P, a, c) {
+  if (!orchLlmJudgeOn() || a._judging || typeof sideAsk !== 'function') return;
+  const steps = c.messages.filter((m) => m.role === 'tool').length;
+  if (steps - (a.judgedSteps || 0) < 6 || Date.now() - (a.judgedAt || a.ts || 0) < orchJudgeMs()) return;
+  a._judging = true; a.judgedSteps = steps; a.judgedAt = Date.now();
+  const asked = clipText(String(c.messages.find((m) => m.role === 'user')?.content || '').split('\n\n(Você é um agente')[0], 3000);
+  const calls = new Map();
+  for (const m of c.messages) for (const tc of m.role === 'assistant' ? m.tool_calls || [] : []) calls.set(tc.id, tc);
+  const recent = c.messages.filter((m) => m.role === 'tool').slice(-12).map((m) => { const tc = calls.get(m.tool_call_id); return '- ' + (m.name || tc?.function?.name || '') + ' ' + clipText(tc?.function?.arguments || '', 160) + ' → ' + clipText(String(m.content || ''), 200).replace(/\s+/g, ' '); }).join('\n');
+  const said = clipText(splitThink(String(c.messages.findLast((m) => m.role === 'assistant' && m.content)?.content || '')).text, 800);
+  const sys = L('Você avalia se um agente está avançando no pedido dele. Responda numa linha só: "PROGRESSO" se os passos recentes levam ao pedido, ou "DESVIO: <o que está errado, curto>" se ele está fazendo outra coisa, girando em volta do mesmo ponto sem avançar, ou insistindo numa abordagem que não funciona.');
+  const user = L('Pedido do agente:\n{0}\n\nÚltimos passos:\n{1}\n\nÚltima fala:\n{2}', asked, recent, said);
+  sideAsk(c, sys, user, { maxTokens: 120, timeout: 60000 }).then((r) => {
+    const m = String(r || '').match(/DESVIO\s*:?\s*(.*)/i);
+    if (m) { a.drift = { why: clipText(m[1].trim() || L('fora do pedido'), 300), sig: orchAgentSig(c) }; saveConvs(); }
+  }).catch(() => {}).finally(() => { a._judging = false; });
+}

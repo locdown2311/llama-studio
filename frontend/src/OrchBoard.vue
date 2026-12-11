@@ -33,6 +33,19 @@ defineProps({ model: Object });
       <p v-if="!model.agents.length" class="muted small">{{ model.labels.noAgents }}</p>
       <SubagentList v-else :agents="model.agents" :icons="model.icons" />
     </div>
+    <div v-if="model.board.length" class="cv-sec">
+      <div class="cv-sec-label">{{ model.labels.board }}</div>
+      <div v-for="task in model.board" :key="task.id" class="goal-todo" :class="'s-' + task.status">
+        <span aria-hidden="true" v-html="task.icon"></span><span><b>{{ task.id }}</b> {{ task.title }}</span>
+        <span v-if="task.owner" class="muted">· {{ task.owner }}</span><span v-if="task.deps" class="muted">· {{ task.deps }}</span>
+      </div>
+    </div>
+    <div v-if="model.mail.length" class="cv-sec">
+      <div class="cv-sec-label">{{ model.labels.mail }}</div>
+      <ol class="orch-events orch-mail">
+        <li v-for="m in model.mail" :key="m.id"><span class="muted">{{ m.time }}</span><span><b>{{ m.from }} → {{ m.to }}</b> {{ m.text }}</span></li>
+      </ol>
+    </div>
     <div v-if="model.events.length" class="cv-sec">
       <div class="cv-sec-label">{{ model.labels.events }}</div>
       <ol class="orch-events">

@@ -276,6 +276,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/remote/warm", post(remote_warm))
         .route("/api/remote/ping", get(remote_ping))
         .route("/api/remote/efforts", get(remote_efforts))
+        .route("/api/team", post(team_api))
         .route("/v1/{*rest}", any(proxy))
         .route("/props", any(proxy))
         .route("/health", any(proxy))
@@ -818,6 +819,13 @@ async fn remote_models(State(app): S, Query(qs): Q) -> Res {
 }
 
 /// O que o studio já aprendeu sobre os níveis de raciocínio que o modelo desta API aceita.
+/// Equipe de uma orquestração: tarefas compartilhadas e mensagens entre agentes (team.rs).
+async fn team_api(State(app): S, b: Bytes) -> Res {
+    let v = body(&b);
+    let dir = app.root.join("equipes");
+    tokio::task::spawn_blocking(move || crate::team::op(&dir, &v)).await.map_err(|e| bad(e.to_string()))?.map(ok).map_err(bad)?
+}
+
 async fn remote_efforts(State(app): S, Query(qs): Q) -> Res {
     let id = q(&qs, "p");
     let efforts = app.cfg().api_providers.iter().find(|p| p.id == id).map(|p| crate::remote::effort_vocab(&app, p)).unwrap_or_default();

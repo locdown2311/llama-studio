@@ -178,6 +178,8 @@ async function execTool(name, args, info, tctx, tmsg) {
     if (name === 'coord_plan') return coordPlan(tctx.conv, args || {});
     if (name === 'coord_run') return await coordRun(args || {}, tctx, tmsg);
     if (name === 'orch_ledger') return orchLedger(args || {}, tctx);
+    if (name === 'orch_tasks') return await orchTasks(args || {}, tctx);
+    if (TEAM_TOOL_NAMES.has(name) && tctx.conv?.agentOf?.team) return await teamTool(name, args || {}, tctx);
     if (name === 'orch_finish') return await orchFinish(args || {}, tctx);
     if (name === 'ask_user') return await askUser(tctx, tmsg, args);
     if (name === 'memory') return runMemory(tctx, args || {});
@@ -1190,7 +1192,7 @@ function agentCreate(P, opts) {
     createdAt: Date.now(), updatedAt: Date.now(), autoApprove: !!P.autoApprove, projectId: P.projectId || null,
     privateWorkspace: false, workspace: opts.ws || wsOf(P), ...(P.forkWs && !opts.ws ? { forkWs: P.forkWs } : {}),
     personaId: persona ? persona.id : P.personaId ?? null, modelId: model?.id || P.modelId || null, think: P.think,
-    agentOf: { parent: P.id, name: opts.name, files, ...(groups.length ? { groups } : {}), state: 'queued', ts: Date.now() },
+    agentOf: { parent: P.id, name: opts.name, files, ...(groups.length ? { groups } : {}), ...(opts.team ? { team: opts.team } : {}), state: 'queued', ts: Date.now() },
   });
   S.convs.unshift(c);
   P.agents = [...(P.agents || []), { id, name: opts.name, files, ts: Date.now(), ...(opts.delivered ? { delivered: true } : {}), ...(opts.iso ? { iso: opts.iso } : {}) }];
@@ -1258,7 +1260,7 @@ async function runAgentSpawn(tctx, args, tmsg) {
     if (prep.err) return agentErr(prep.err);
     P.orch.spawned = (P.orch.spawned || 0) + 1;
   }
-  const c = agentCreate(P, { task: prep ? prep.task : task, name, files, persona, model: model || prep?.model || null, ws: prep?.ws || undefined, iso: prep?.iso || undefined, extra: prep?.extra || '' });
+  const c = agentCreate(P, { task: prep ? prep.task : task, name, files, persona, model: model || prep?.model || null, ws: prep?.ws || undefined, iso: prep?.iso || undefined, extra: prep?.extra || '', team: prep?.team || undefined });
   if (tmsg) tmsg.agents = [c.id];
   await agentStart(c);
   agentWatch();
