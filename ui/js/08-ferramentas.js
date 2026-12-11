@@ -1316,6 +1316,8 @@ async function runAgentSend(tctx, args, tmsg) {
   c.messages.push({ role: 'user', ...item, ts: Date.now() });
   c.agentOf = { ...c.agentOf, state: 'queued', report: '' };
   a.delivered = false;
+  // orquestrador: trabalho novo na cópia isolada precisa de revisão nova
+  delete a.reviewed; delete a.reviewer;
   await agentStart(c);
   agentWatch();
   return { content: L('"{0}" voltou a trabalhar com a sua mensagem (com todo o contexto que já tinha). O relatório novo vem com agent_wait.', a.name) };

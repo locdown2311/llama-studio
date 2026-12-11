@@ -1419,6 +1419,7 @@ async function run() {
       S.models.models.push(...['O', 'A', 'B'].map((id) => ({ id: 'api_' + id, model: 'remote:' + id, name: 'API ' + id })));
       S.settings.apiRoles = { orchestrator: 'O', explorer: ['O', 'A', 'B'] };
       S.settings.approval = 'never';
+      S.settings.orchReview = false; // a revisão antes de juntar tem teste próprio (fase 3)
       const out = { orchTools: [], orchNotes: [], agentApis: [], wt: [], merged: [], checks: [] };
       api = async (path, body) => { if (path === '/api/jobs/start') throw new Error('sem executor'); return keep.api(path, body); };
       coordWtOpen = async (tctx, t) => { out.wt.push(t.id); return { top: '/repo', dir: '/repo/.git/studio-wt/' + t.id, base: 'abc1234', ws: '/repo/.git/studio-wt/' + t.id }; };
@@ -1490,7 +1491,7 @@ async function run() {
       } finally {
         Object.assign(window, { streamRaw: keep.streamRaw });
         streamRaw = keep.streamRaw; api = keep.api; S.info.apis = keep.apis; S.models.models = keep.models; S.settings.approval = keep.approval; S.settings.apiRoles = keep.roles;
-        coordWtOpen = keep.wtOpen; coordWtMerge = keep.wtMerge; coordWtClose = keep.wtClose; coordSh = keep.sh;
+        coordWtOpen = keep.wtOpen; coordWtMerge = keep.wtMerge; coordWtClose = keep.wtClose; coordSh = keep.sh; delete S.settings.orchReview;
         S.curId = keep.prev; renderChat();
       }
       return out;
@@ -1609,6 +1610,98 @@ async function run() {
     }
     await page.evaluate(() => { for (const c of S.convs) if (c.orch && ['Juiz', 'Disjuntor', 'Falhas'].includes(c.orch.text)) c.orch.status = 'stopped'; for (const c of S.convs) if (c.bg?.state === 'running' && c.agentOf) c.bg = null; setView('chat'); });
     console.log('Orquestrador fase 2: juiz de progresso (parado e em laço), disjuntor (nome repetido e falhas seguidas), retomar e painel: ok.');
+
+    // Orquestrador, fase 3: revisão independente antes de juntar a cópia isolada (reprova, corrige, aprova) e
+    // retomar o que o reinício interrompeu (agente órfão e o próprio orquestrador)
+    backend.toolsReply = () => ({ tools: ['read_file', 'run_command', 'orch_ledger', 'orch_finish', 'agent_spawn', 'agent_send', 'agent_stop'].map((name) => ({ type: 'function', function: { name, parameters: { type: 'object', properties: {} } } })), meta: { run_command: { source: 'builtin', mutating: true } } });
+    const orch3 = await page.evaluate(async () => {
+      const keep = { streamRaw, api, apis: S.info.apis, models: S.models.models.slice(), approval: S.settings.approval, roles: S.settings.apiRoles, orphan: S.settings.orchOrphanMs, wtMerge: coordWtMerge, wtClose: coordWtClose, prev: S.curId };
+      S.info.apis = ['O', 'A', 'B'].map((id) => ({ id, ready: true, model: 'm-' + id, name: 'API ' + id, context: 128000 }));
+      S.models.models.push(...['O', 'A', 'B'].map((id) => ({ id: 'api_' + id, model: 'remote:' + id, name: 'API ' + id })));
+      S.settings.apiRoles = { orchestrator: 'O', explorer: ['O', 'A', 'B'] };
+      S.settings.approval = 'never';
+      const out = { merged: 0, closed: 0, reviews: [], orchEvents: [] };
+      api = async (path, body) => { if (path === '/api/jobs/start') throw new Error('sem executor'); return keep.api(path, body); };
+      coordWtMerge = async () => { out.merged++; return { ok: true, files: ['src/a.js'] }; };
+      coordWtClose = async () => { out.closed++; };
+      let kidRuns = 0;
+      streamRaw = async (msgs, tools, m, signal, onDelta, extra) => {
+        if (!tools?.length) { m.content = 'ok'; return {}; }
+        const sys = String(msgs.find((x) => x.role === 'system')?.content || '');
+        const first = String(msgs.find((x) => x.role === 'user')?.content || '');
+        const last = msgs.at(-1);
+        if (/revisor independente/.test(first)) {
+          out.reviews.push(extra?._p);
+          m.content = out.reviews.length === 1 ? 'Li o diff.\n\nVEREDITO: REPROVADO - faltou o teste do loader' : 'Agora tem teste.\n\nVEREDITO: APROVADO';
+          return {};
+        }
+        if (/# Modo orquestrador/.test(sys)) {
+          if (last.role === 'user' && /Evento:/.test(String(last.content))) {
+            out.orchEvents.push(String(last.content));
+            if (/reprovou/.test(String(last.content))) { m.tool_calls = [{ id: 'snd', type: 'function', function: { name: 'agent_send', arguments: JSON.stringify({ id: window.__kid, message: 'Adicione o teste do loader.' }) } }]; return {}; }
+          }
+          if (last.role === 'user' && /interrompida no meio/.test(String(last.content))) out.selfNote = true;
+          m.content = 'Anotado.'; return {};
+        }
+        kidRuns++;
+        m.content = '## Relatório\n- O que fiz: ' + (kidRuns === 1 ? 'retomei e terminei' : 'adicionei o teste do loader') + '.\n- Arquivos alterados: src/a.js\n- Como conferi: testes.\n- O que falta: nada.';
+        return {};
+      };
+      const mkOrch = (title) => {
+        const P = newConv(); P.title = title; P.modelId = 'api_O'; P.messages.push({ role: 'user', content: 'x' }, { role: 'assistant', content: 'criei os agentes' });
+        P.orch = observeState({ text: title, status: 'active', at: Date.now(), ledger: { facts: [], guesses: [], plan: [{ id: 'p1', text: 'Portar a.js', status: 'running' }] }, events: [], spawned: 1, nudges: 0 });
+        return P;
+      };
+      try {
+        // revisão
+        const P = mkOrch('Revisão');
+        const kid = observeConversation({ id: uid(), title: 'impl', modelId: 'api_A', workspace: '/repo/.git/studio-wt/a1', messages: [{ role: 'user', content: 'Objetivo: portar a.js\n\n(Você é um agente criado…)' }, { role: 'assistant', content: '## Relatório\n- O que fiz: portei a.js.\n- Arquivos alterados: src/a.js' }], agentOf: { parent: P.id, name: 'impl', state: 'done', report: '## Relatório\n- O que fiz: portei a.js.', ts: Date.now(), finished: Date.now() } });
+        S.convs.push(kid); window.__kid = kid.id;
+        P.agents = [{ id: kid.id, name: 'impl', files: ['src/a.js'], ts: Date.now(), iso: { top: '/repo', dir: '/repo/.git/studio-wt/a1', base: 'abc1234' } }];
+        agentWatch();
+        const t0 = Date.now();
+        while (Date.now() - t0 < 25000 && !(out.merged === 1 && P.agents[0].delivered && !running(P) && out.orchEvents.length >= 2)) await new Promise((ok) => setTimeout(ok, 200));
+        const a = P.agents.find((x) => x.name === 'impl');
+        out.rev = {
+          reviewers: P.agents.filter((x) => /revisão/.test(x.name)).map((x) => agentConv(x.id)?.modelId),
+          firstEvent: /revisão reprovou[\s\S]*faltou o teste/.test(out.orchEvents[0] || '') || /reprovou o trabalho de "impl": faltou o teste/.test(out.orchEvents[0] || ''),
+          isoDone: a.isoDone, merged: out.merged, reviewed: a.reviewed?.ok, kidMsgs: agentConv(kid.id).messages.filter((m) => m.role === 'user').length,
+          events: P.orch.events.filter((e) => e.kind === 'review').map((e) => e.text),
+        };
+        P.orch.status = 'stopped';
+        // retomar: agente "rodando" que ninguém roda, e o orquestrador parado no meio
+        S.settings.orchOrphanMs = 200;
+        const R = mkOrch('Retomar');
+        const orphan = observeConversation({ id: uid(), title: 'orfao', modelId: 'api_B', messages: [{ role: 'user', content: 'Objetivo: b.js\n\n(Você é um agente criado…)' }], agentOf: { parent: R.id, name: 'orfao', state: 'queued', ts: Date.now() } });
+        S.convs.push(orphan);
+        R.agents = [{ id: orphan.id, name: 'orfao', files: [], ts: Date.now() }];
+        const t1 = Date.now();
+        while (Date.now() - t1 < 15000 && !(R.agents[0].delivered && !running(R))) { orchTick(R); await new Promise((ok) => setTimeout(ok, 150)); }
+        out.recover = { restarts: R.agents[0].restarts, note: orphan.messages.some((m) => m.hidden && /interrompido no meio/.test(m.content)), state: agentState(orphan), events: R.orch.events.filter((e) => e.kind === 'recover').length };
+        // o orquestrador: a última mensagem é um evento e nada roda
+        R.messages.push({ role: 'user', content: 'Evento: teste', orchEvent: true });
+        const t2 = Date.now();
+        while (Date.now() - t2 < 8000 && !out.selfNote) { orchTick(R); await new Promise((ok) => setTimeout(ok, 150)); }
+        out.recover.self = !!out.selfNote;
+        R.orch.status = 'stopped';
+      } finally {
+        streamRaw = keep.streamRaw; api = keep.api; S.info.apis = keep.apis; S.models.models = keep.models; S.settings.approval = keep.approval; S.settings.apiRoles = keep.roles;
+        if (keep.orphan === undefined) delete S.settings.orchOrphanMs; else S.settings.orchOrphanMs = keep.orphan;
+        coordWtMerge = keep.wtMerge; coordWtClose = keep.wtClose; S.curId = keep.prev; renderChat();
+      }
+      return out;
+    });
+    backend.toolsReply = null;
+    assert.deepEqual(orch3.reviews, ['B', 'B'], 'a revisão roda noutra API que não a de quem fez');
+    assert.ok(orch3.rev.firstEvent, 'o evento conta que a revisão reprovou');
+    assert.equal(orch3.rev.merged, 1, 'só junta depois da revisão aprovar');
+    assert.equal(orch3.rev.isoDone, 'merged');
+    assert.equal(orch3.rev.reviewed, true);
+    assert.equal(orch3.rev.kidMsgs, 2, 'o agente corrigiu na mesma conversa (e na mesma cópia)');
+    assert.equal(orch3.rev.reviewers.length, 2);
+    assert.ok(orch3.rev.events.some((e) => /reprovou/.test(e)) && orch3.rev.events.some((e) => /aprovou/.test(e)));
+    assert.deepEqual(orch3.recover, { restarts: 1, note: true, state: 'done', events: 1, self: true });
+    console.log('Orquestrador fase 3: revisão antes de juntar (reprova, corrige, aprova, junta) e retomar agente órfão e o orquestrador: ok.');
 
     // Revisor do /coordenar: função própria, nunca a API de quem fez, nem quando a escolhida falha
     const rev = await page.evaluate(async () => {
