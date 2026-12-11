@@ -397,7 +397,7 @@ function orchRow(conv) {
   return {
     id: conv.id, status, statusLabel, goal: false, title: o.text || conv.title, kind: L('Orquestração'), icon: svg('users'),
     progress: (plan.length ? Math.round(done * 100 / plan.length) : 0) + '%',
-    description: [plan.length ? L('{0} de {1} passos', done, plan.length) : L('montando o plano'), L('{0} agentes', (conv.agents || []).length), live ? L('{0} rodando', live) : '', basename(wsOf(conv) || ''), fmtStamp(o.at)].filter(Boolean).join(' · '),
+    description: [plan.length ? L('{0} de {1} passos', done, plan.length) : L('montando o plano'), L('{0} agentes', (conv.agents || []).length), live ? L('{0} rodando', live) : '', teamFolder(conv), fmtStamp(o.at)].filter(Boolean).join(' · '),
   };
 }
 function orchPaneData(conv) {
@@ -410,7 +410,7 @@ function orchPaneData(conv) {
   const t = (at) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   return {
     title: o.text, status, statusLabel, icon: svg('users'),
-    stats: [L('{0} de {1} agentes', o.spawned || 0, orchMaxAgents()), live ? L('{0} rodando', live) : '', o.check ? L('conferência: {0}', o.check) : '', convModel(conv)?.name || '', basename(wsOf(conv) || '')].filter(Boolean),
+    stats: [L('{0} de {1} agentes', o.spawned || 0, orchMaxAgents()), live ? L('{0} rodando', live) : '', o.check ? L('conferência: {0}', o.check) : '', convModel(conv)?.name || '', teamFolder(conv)].filter(Boolean),
     duration: coordDur((o.endedAt || Date.now()) - o.at),
     why: o.status === 'active' ? '' : o.why || '', summary: o.summary ? md(clipText(o.summary, 2000)) : '',
     plan: (o.ledger?.plan || []).map((p) => ({ ...p, icon: icon(p.status) })),

@@ -1,5 +1,14 @@
 /* Traduções da interface por texto de origem. O texto em português é a chave. */
 const STUDIO_MESSAGES = {
+  "Buscar objetivo ou projeto": {"en":"Search goals or projects","zh-CN":"搜索目标或项目"},
+  "Nenhum resultado para este filtro.": {"en":"No results for this filter.","zh-CN":"此筛选条件下无结果。"},
+  "Todas": {"en":"All","zh-CN":"全部"},
+  "Executando": {"en":"Running","zh-CN":"运行中"},
+  "Aguardando": {"en":"Waiting","zh-CN":"等待中"},
+  "Concluídas": {"en":"Completed","zh-CN":"已完成"},
+  "Interrompidas": {"en":"Interrupted","zh-CN":"已中断"},
+  "Nenhuma equipe ou meta ainda.": {"en":"No teams or goals yet.","zh-CN":"暂无团队或目标。"},
+  "Use uma meta para trabalhar em rodadas ou uma orquestração para dividir o trabalho entre agentes.": {"en":"Work in rounds with a goal or delegate tasks to agents with orchestration.","zh-CN":"通过目标分轮工作，或通过编排将任务分配给智能体。"},
   "Retome a orquestração após o erro e confira o que falta.": {"en":"Resume orchestration after the error and check what remains.","zh-CN":"出错后恢复编排并检查剩余任务。"},
   "Animações": {"en":"Animations","zh-CN":"动画"},
   "Desativado": {"en":"Off","zh-CN":"关闭"},

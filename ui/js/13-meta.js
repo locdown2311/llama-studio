@@ -296,8 +296,8 @@ function goalItems(f) {
 }
 
 /** A janela para começar uma meta (o mesmo que /meta com os argumentos, sem decorar a sintaxe). */
-function goalDialog() {
-  const conv0 = cur();
+function goalDialog(fresh = false) {
+  const conv0 = fresh === true ? null : cur();
   formDialog({
     title: L('Nova meta'), submit: L('Começar'), icon: svg('play'), submitShortcut: true,
     description: L('O agente trabalha sozinho, em rodadas: monta um plano, faz, confere e continua até alcançar o objetivo. Roda em segundo plano (dá para fechar o app) e avisa quando terminar.'),
@@ -312,9 +312,10 @@ function goalDialog() {
     async save(values, close) {
       const text = values.goal.trim();
       if (!text) throw new Error(L('Escreva o objetivo.'));
-      const conv = cur() || newConv();
+      const conv = fresh === true ? newConv() : cur() || newConv();
       if (running(conv) || conv.bg) throw new Error(L('Espere esta resposta terminar para começar uma meta.'));
       close();
+      if (fresh === true) selectConv(conv.id);
       const item = goalStart(conv, { text, check: values.check.trim(), here: values.here, max: goalClamp(values.rounds === '' ? GOAL_MAX : Number(values.rounds)) });
       await submit(conv, item);
       return true;

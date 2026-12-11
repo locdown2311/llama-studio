@@ -66,19 +66,26 @@ function renderCoordPage() {
   if (!host) return;
   coordinationPage ||= window.StudioChat.mountCoordinationPage(host, {
     labels: liveLabels(() => ({
-      title: L('Equipes e metas'), lead: L('Tudo que trabalha sozinho, de todos os projetos: orquestrações (um modelo forte planeja e coordena agentes completos), coordenações antigas e metas (/meta). As que estão rodando aparecem primeiro.'),
-      create: L('Nova orquestração'), noArchive: L('Nenhuma arquivada.'), empty: L('Nenhuma orquestração ainda.'),
-      hint: L('Comece uma aqui ou escreva /orquestrar <objetivo> numa conversa.'),
+      title: L('Equipes e metas'), lead: '',
+      newGoal: L('Nova meta'), search: L('Buscar objetivo ou projeto'), waiting: L('Aguardando'), noMatch: L('Nenhum resultado para este filtro.'),
+      filters: [['all', L('Todas')], ['run', L('Executando')], ['wait', L('Aguardando')], ['end', L('Concluídas')], ['stop', L('Interrompidas')]],
+      create: L('Nova orquestração'), noArchive: L('Nenhuma arquivada.'), empty: L('Nenhuma equipe ou meta ainda.'),
+      hint: L('Use uma meta para trabalhar em rodadas ou uma orquestração para dividir o trabalho entre agentes.'),
     })),
     icons: { add: svg('plus'), team: svg('users') },
-    actions: { create: orchNewDialog, select: (id) => { S.coordSel = id; renderCoordPage(); narrowScrollTo('#view-coord .coord-main'); } },
+    actions: { create: orchNewDialog, goal: () => goalDialog(true), select: (id, scroll = true) => { S.coordSel = id; renderCoordPage(); if (scroll) narrowScrollTo('#view-coord .coord-main'); } },
   });
   drawCoordBadge();
   const list = coordConvs();
   const selected = list.find((conv) => conv.id === S.coordSel) || list[0];
   S.coordSel = selected?.id || null;
   Object.assign(coordinationPage, {
-    items: list.map((c) => (c.orch ? orchRow(c) : coordinationRow(c))), selected: S.coordSel, archived: !!S.coordArch, archive: coordArchiveToggleData(),
+    items: list.map(c => {
+      const row = c.orch ? orchRow(c) : coordinationRow(c);
+      const waiting = [c, ...(c.agents || []).map(a => agentConv(a.id))].some(x => x?.messages.some(m => m.status === 'approval'));
+      const project = S.projects?.find?.(p => p.id === c.projectId)?.name || '';
+      return { ...row, project, waiting, filter: waiting || row.status === 'idle' ? 'wait' : row.status };
+    }), selected: S.coordSel, archived: !!S.coordArch, archive: coordArchiveToggleData(),
     selectedActions: selected ? (selected.orch ? orchPageActions(selected) : coordinationPageActions(selected)) : [],
     orch: selected?.orch ? orchPaneData(selected) : null,
     goal: selected && !selected.orch && !selected.coord ? goalPaneData(selected) : null,
@@ -86,9 +93,13 @@ function renderCoordPage() {
   });
 }
 
+function teamFolder(conv) {
+  return conv.privateWorkspace ? '' : basename(wsOf(conv) || '');
+}
+
 function coordinationRow(conv) {
   const { coord, goal } = conv;
-  const folder = basename(wsOf(conv) || '');
+  const folder = teamFolder(conv);
   const [status, statusLabel] = coordStateOf(conv);
   const tasks = coord?.tasks || conv.todos || [];
   const done = tasks.filter((item) => item.status === (coord ? 'feita' : 'done')).length;
@@ -184,7 +195,7 @@ function goalPaneData(conv) {
   const otherIcon = 'clock';
   return {
     title: goal.text, status, statusLabel, icon: svg('target' in ICONS ? 'target' : 'flag' in ICONS ? 'flag' : 'check'),
-    stats: [goalRound(goal), goal.check ? L('conferência: {0}', goal.check) : '', basename(wsOf(conv) || '')].filter(Boolean),
+    stats: [goalRound(goal), goal.check ? L('conferência: {0}', goal.check) : '', teamFolder(conv)].filter(Boolean),
     duration: coordDur((goal.endedAt || Date.now()) - goal.at),
     why: goal.status === 'active' ? '' : goal.why, word: word ? md(clipText(word, 1200)) : '',
     wordTitle: L('Última fala'), tasksTitle: L('Etapas'), roundsTitle: L('Rodadas'),

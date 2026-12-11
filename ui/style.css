@@ -4067,3 +4067,30 @@ body.frameless .ws-head { padding-right: 124px; }
 :root[data-motion="off"], :root[data-motion="off"] *, :root[data-motion="off"] *::before, :root[data-motion="off"] *::after {
   animation: none !important; transition: none !important; scroll-behavior: auto !important;
 }
+
+/* Equipes e metas */
+.team-tools { margin-bottom: 20px; }
+.team-tools .input { width: min(100%, 248px); min-width: 0; }
+.team-tools .coord-arch-toggle { width: auto; margin: 0 0 0 auto; }
+.team-filters .btn { border-radius: 20px; color: var(--muted); min-height: 32px; }
+.team-filters [aria-pressed=true] { background: var(--accent-soft); color: var(--accent-ink); }
+.team-filters small { font-variant-numeric: tabular-nums; }
+.coord-page .coord-body { gap: 24px; }
+.coord-page .coord-list { padding: 1px; min-width: 0; }
+.coord-page .coord-item { width: 100%; padding: 12px; gap: 9px; }
+.coord-page .coord-item.on { background: var(--accent-soft); box-shadow: none; border-color: var(--accent-line); }
+.coord-page .ci-top, .coord-page .cv-bar { width: 100%; }
+.coord-page .ci-top b, .coord-page .cv-title b { white-space: normal; overflow-wrap: anywhere; }
+.coord-page .ci-sub, .coord-page .cv-stats { overflow-wrap: anywhere; }
+.coord-page .coord-acts { flex-wrap: wrap; }
+.coord-page .cv-title b { font-size: 17px; line-height: 1.4; }
+.coord-page .cv-head { padding-block: 6px 12px; }
+.coord-page .cv-sec-label { margin-bottom: 10px; letter-spacing: .055em; }
+.coord-page .cv-sec { border-top: 1px solid var(--line); padding-top: 16px; margin-top: 16px; }
+@media (max-width: 900px) {
+  .coord-page .coord-list { position: static; max-height: 32dvh; }
+  .coord-page .coord-acts { justify-content: flex-start; }
+  .coord-page .page-actions, .coord-page .page-head { flex-wrap: wrap; }
+  .coord-page .btn { min-height: 36px; }
+  .team-tools .input { width: 100%; }
+}
