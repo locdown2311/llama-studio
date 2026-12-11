@@ -390,7 +390,16 @@ function toggleWs() {
   else store.set('wsHidden', !store.get('wsHidden', false));
   applyLayout();
 }
-function setSideCollapsed(on) { store.set('sideCollapsed', on); applyLayout(); }
+function setSideCollapsed(on) {
+  const main = $('.view.active');
+  const before = main?.getBoundingClientRect().left;
+  store.set('sideCollapsed', on);
+  applyLayout();
+  if (main && before !== main.getBoundingClientRect().left) {
+    window.StudioChat.playMotion(main, [{ transform: 'translateX(' + (on ? 12 : -12) + 'px)' }, { transform: 'none' }],
+      { duration: 185, id: 'side-toggle' });
+  }
+}
 
 /** Arrastar a borda direita da barra muda a largura (200 a 440 px), e ela fica lembrada. */
 function initSideResize() {

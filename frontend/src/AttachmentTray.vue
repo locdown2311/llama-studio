@@ -11,7 +11,7 @@ defineProps({
 </script>
 
 <template>
-  <TransitionGroup v-if="items.length" tag="ul" class="attach-tray tw:m-0 tw:flex tw:list-none tw:gap-[8px] tw:overflow-x-auto tw:px-[16px] tw:pt-[12px] tw:pb-[2px] tw:mobile:px-[10px] tw:mobile:pt-[8px]"
+  <TransitionGroup appear v-if="items.length" tag="ul" class="attach-tray tw:m-0 tw:flex tw:list-none tw:gap-[8px] tw:overflow-x-auto tw:px-[16px] tw:pt-[12px] tw:pb-[2px] tw:mobile:px-[10px] tw:mobile:pt-[8px]"
     :aria-label="labels.tray" move-class="tw:transition-transform tw:duration-200 tw:motion-reduce:transition-none"
     enter-from-class="tw:opacity-0 tw:scale-95" enter-active-class="tw:transition tw:duration-150 tw:motion-reduce:transition-none"
     leave-to-class="tw:opacity-0 tw:scale-95" leave-active-class="tw:transition tw:duration-100 tw:absolute tw:motion-reduce:transition-none">

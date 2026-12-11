@@ -5,7 +5,7 @@ defineProps({ model: Object, writing: Boolean });
 </script>
 
 <template>
-  <p v-if="model.note" class="res-empty" role="status">{{ model.note }}</p>
+  <p v-if="model.note" :aria-busy="!!model.loading" class="res-empty" role="status">{{ model.note }}</p>
   <template v-if="model.ready">
     <div class="git-branch">
       <span class="tw:contents" aria-hidden="true" v-html="model.icon"></span><strong>{{ model.branch }}</strong>

@@ -3785,10 +3785,10 @@ body.frameless .ws-head { padding-right: 124px; }
   .message-entering .bubble {
     --entry-shift: 10px; --entry-scale: .975; --entry-opacity: .08;
     transform-origin: bottom right;
-    animation: studio-enter 250ms var(--motion-ease);
+    animation: studio-enter var(--motion-enter) var(--motion-ease);
   }
   .modal-back:not(.closing) > .modal:not(.chat-history-dialog) {
-    animation: dialog-lift 195ms var(--motion-ease);
+    animation: dialog-lift var(--motion-enter) var(--motion-ease);
   }
   .modal-back.closing > .modal:not(.chat-history-dialog) {
     animation: dialog-dismiss 155ms ease-in both;
@@ -3804,9 +3804,9 @@ body.frameless .ws-head { padding-right: 124px; }
   .win-btn:active svg { transform: scale(.78); }
   .win-btn:nth-child(2) svg { animation: studio-icon 190ms var(--motion-ease); }
   #side .conv.active .conv-ico { animation: studio-icon 210ms var(--motion-ease); }
-  .send-icon { animation: studio-icon 180ms var(--motion-ease); }
+  .send-icon { animation: studio-icon var(--motion-fast) var(--motion-ease); }
   #side .nav-item.active .nav-glyph svg, .ws-tabs [aria-selected="true"] .wt-i svg {
-    animation: studio-icon 180ms var(--motion-ease);
+    animation: studio-icon var(--motion-fast) var(--motion-ease);
   }
 
   .send { transition: background-color var(--motion-fast), transform var(--motion-fast) var(--motion-ease); }
@@ -3837,8 +3837,12 @@ body.frameless .ws-head { padding-right: 124px; }
     transition: opacity var(--motion-fast) ease-out, transform var(--motion-enter) var(--motion-ease);
   }
   .activity-reveal-enter-from, .activity-step-enter-from { opacity: 0; transform: translateY(-4px); }
-  .activity-reveal-leave-active { transition: opacity 95ms ease-out; pointer-events: none; }
-  .activity-reveal-leave-to { opacity: 0; }
+  .activity-reveal-leave-active {
+    display: grid; grid-template-rows: 1fr; pointer-events: none;
+    transition: opacity var(--motion-fast) ease-out, grid-template-rows var(--motion-enter) var(--motion-ease);
+  }
+  .activity-reveal-leave-active > .tl { min-height: 0; overflow: hidden; margin-block: 0; }
+  .activity-reveal-leave-to { opacity: 0; grid-template-rows: 0fr; }
   .turn-sum-chev { transition: transform var(--motion-enter) var(--motion-ease); }
   .td.done .td-box svg, .to-end.live::after { animation: studio-icon var(--motion-enter) var(--motion-ease); }
   .q-item, .grp-head { transition: background-color var(--motion-fast); }
@@ -4011,4 +4015,55 @@ body.frameless .ws-head { padding-right: 124px; }
   .git-file details[open] .chg-body, #ws-git:not([hidden]), #ws-changes:not([hidden]) {
     animation: studio-enter var(--motion-fast) var(--motion-ease);
   }
+}
+
+
+/* Perfis de movimento. Não alterar o fluxo nem a área de toque durante a entrada. */
+#side .conv.active { position: relative; box-shadow: none; }
+.conv-marker { position: absolute; inset: 10% auto 10% 0; width: 2px; border-radius: 2px; background: var(--accent); pointer-events: none; }
+.voice-bars { display: flex; position: relative; gap: 2px; }
+.voice-bars i { width: 2px; height: 17px; border-radius: 2px; background: var(--accent); }
+.motion-number { display: inline-block; font-variant-numeric: tabular-nums; }
+
+@keyframes studio-count { from { opacity: .65; transform: translateY(2px); } }
+@keyframes studio-check { from { stroke-dashoffset: 36; } to { stroke-dashoffset: 0; } }
+@keyframes studio-glow { 50% { opacity: .55; } }
+@keyframes studio-flash { from { box-shadow: inset 0 0 0 16px color-mix(in srgb, currentColor 16%, transparent); } }
+@keyframes studio-send { from { transform: rotate(-22deg) scale(.72); opacity: .55; } }
+@keyframes studio-load { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-motion="subtle"] { --motion-fast: 85ms; --motion-enter: 130ms; }
+  :root[data-motion="expressive"] {
+    --motion-fast: 190ms; --motion-enter: 300ms; --motion-ease: cubic-bezier(.2,.85,.3,1.14);
+  }
+  .theme-switch :is(body, #app, #side, #ws, .composer, .set-pane, .set-nav, .chat-head) {
+    transition: background-color var(--motion-enter), color var(--motion-enter), border-color var(--motion-fast);
+  }
+  .voice-bars i { transition: transform 90ms ease-out; }
+  .motion-number, #pick-model b { animation: studio-count var(--motion-fast) ease-out; }
+  .send .send-icon { animation: studio-send var(--motion-enter) var(--motion-ease); }
+  .task-finish-enter-active { animation: studio-enter var(--motion-enter) var(--motion-ease); }
+  .task-finish-enter-active:not(.has-err) .turn-sum-ico svg :is(path, polyline) {
+    stroke-dasharray: 36; animation: studio-check var(--motion-enter) ease-out;
+  }
+  .tool-state[data-status="ok"] svg, .copy-btn.done svg, .chip[aria-pressed="true"] svg, .agc-dots .d-ok {
+    animation: studio-icon var(--motion-enter) var(--motion-ease);
+  }
+  .conversation-move { transition: transform var(--motion-enter) var(--motion-ease); }
+  .sec-head svg, .node.dir > span:first-child svg { transition: transform var(--motion-fast) ease-out; }
+  .conv-st.done, .ws-preview.open { animation: studio-enter var(--motion-enter) var(--motion-ease); }
+  :root:not([data-motion="subtle"]) :is(.node.busy-w .lk, .agc.live .agc-progress progress, .tl-item.s-running .tl-node, .tool-state[data-status="running"]) {
+    animation: studio-glow 1.5s ease-in-out infinite;
+  }
+  .change-badge:is(.new,.edit,.removed) { animation: studio-flash 640ms ease-out; }
+  .diff.unified { animation: studio-enter var(--motion-enter) var(--motion-ease); }
+  :is(.wp-note, #ws-git .res-empty)[aria-busy="true"]::after {
+    content: ''; display: block; margin-top: 12px; width: 80%; height: 42px;
+    background: linear-gradient(100deg, var(--hover) 30%, var(--line) 50%, var(--hover) 70%) 100% 0 / 200% 100%;
+    mask: repeating-linear-gradient(black 0 8px, transparent 8px 16px);
+    animation: studio-load 1.3s linear infinite;
+  }
+}
+:root[data-motion="off"], :root[data-motion="off"] *, :root[data-motion="off"] *::before, :root[data-motion="off"] *::after {
+  animation: none !important; transition: none !important; scroll-behavior: auto !important;
 }

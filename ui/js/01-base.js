@@ -345,7 +345,7 @@ function toast(msg, kind = '') {
   window.StudioChat.showToast($('#toasts'), { message: String(msg), kind, icon: svg(kind === 'err' ? 'alert' : 'check') }, kind === 'err' ? 5000 : 2600);
 }
 
-function prefersReducedMotion() { return matchMedia('(prefers-reduced-motion: reduce)').matches; }
+function prefersReducedMotion() { return document.documentElement.dataset.motion === 'off' || matchMedia('(prefers-reduced-motion: reduce)').matches; }
 function scrollMotion() { return prefersReducedMotion() ? 'auto' : 'smooth'; }
 
 function focusableIn(root) {
@@ -720,11 +720,20 @@ function applyKit(id, announce) {
   return true;
 }
 
+let themeTimer;
 function applyTheme() {
+  const root = document.documentElement;
+  root.dataset.motion = S.settings.motion || 'fluid';
+  window.StudioChat?.finishIfReduced();
   document.documentElement.dataset.density = S.settings.density || 'comfortable';
   let t = S.settings.theme;
   if (t === 'auto') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-  document.documentElement.setAttribute('data-theme', t);
+  if (root.dataset.theme && root.dataset.theme !== t && !prefersReducedMotion()) {
+    root.classList.add('theme-switch');
+    clearTimeout(themeTimer);
+    themeTimer = setTimeout(() => root.classList.remove('theme-switch'), 350);
+  }
+  root.dataset.theme = t;
   document.documentElement.classList.toggle('clean', S.settings.cleanUI !== false);
 }
 
@@ -735,7 +744,12 @@ function narrowScrollTo(sel) {
   requestAnimationFrame(() => $(sel)?.scrollIntoView({ behavior: scrollMotion(), block: 'start' }));
 }
 
+const paneScroll = new Map();
+const paneKey = view => view === 'settings' ? 'set:' + store.get('setPage') : view;
 function setView(v) {
+  const previous = S.view;
+  const active = $('.view.active');
+  if (previous !== v && active?.id === 'view-settings') paneScroll.set(paneKey(previous), $('#view-settings').scrollTop);
   if (S.view === 'bots' && v !== 'bots') setBotFileTarget(null);
   S.view = v;
   if (navigation) navigation.active = v;
@@ -748,7 +762,11 @@ function setView(v) {
     $('#settings-form').hidden = v !== 'settings';
     $$('.set-embed').forEach((e) => { e.hidden = e.dataset.v !== v; });
     if (v !== 'settings') { if (!SET_PAGES.length) renderSettings(); drawSetNav('v:' + v); }
-    $('#set-pane').scrollTop = 0;
+  }
+  if (previous !== v && active) {
+    const next = $('.view.active');
+    const forward = next === active || (next && active.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING);
+    window.StudioChat.slidePane(inSet ? $('#set-pane') : next?.querySelector(':scope > .page'), forward, 'view-switch');
   }
   if (v === 'skills') renderSkillsPage();
   if (v === 'mcp') renderMcpPage();
@@ -765,6 +783,7 @@ function setView(v) {
   if (v === 'publicar') renderPublicarPage();
   if (v === 'addons') renderAddonsPage();
   if (v === 'videos') renderVideos();
+  if (inSet && previous !== v) $('#view-settings').scrollTop = paneScroll.get(paneKey(v)) || 0;
   if (v === 'chat') {
     renderConvList();
     if (chatLocaleDirty) renderMessages();

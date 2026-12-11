@@ -13,7 +13,7 @@ const mode = ref('preview');
       :title="button.label" :aria-label="button.label" @click="button.run" v-html="button.icon"></button>
   </div>
   <div class="wp-body">
-    <div v-if="model.note" class="wp-note" role="status">{{ model.note }}</div>
+    <div v-if="model.note" class="wp-note" :aria-busy="!!model.loading" role="status">{{ model.note }}</div>
     <template v-else>
       <template v-if="model.preview">
         <div class="prev-tabs wp-tabs">

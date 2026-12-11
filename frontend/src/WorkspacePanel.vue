@@ -1,5 +1,6 @@
 <script setup>
-import { computed } from 'vue';
+import { slidePane } from './motion.js';
+import { computed, watch } from 'vue';
 import WorkspaceFileTree from './WorkspaceFileTree.vue';
 import WorkspaceGit from './WorkspaceGit.vue';
 import WorkspaceChanges from './WorkspaceChanges.vue';
@@ -13,6 +14,15 @@ const visibleTabs = computed(() => props.tabs.filter(({ id }) => {
   if (id === 'browser') return props.state.browserOpen || props.state.tab === id;
   return true;
 }));
+// Os painéis continuam montados, inclusive a posição da rolagem de cada aba.
+watch([() => props.state.tab, () => props.state.explorer], ([tab, mode], [oldTab, oldMode]) => {
+  if (tab === 'browser') return;
+  const order = tab === oldTab ? props.modes : props.tabs;
+  const index = id => order.findIndex(item => item.id === id);
+  const forward = tab === oldTab ? index(mode) > index(oldMode) : index(tab) > index(oldTab);
+  const pane = document.getElementById('ws-' + (tab === 'files' ? mode : tab));
+  slidePane(pane, forward, 'workspace-switch');
+}, { flush: 'post' });
 </script>
 
 <template>

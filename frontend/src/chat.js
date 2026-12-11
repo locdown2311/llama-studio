@@ -1,3 +1,4 @@
+export { playMotion, slidePane, finishIfReduced } from './motion.js';
 import { computed, createApp, h, nextTick, reactive, ref, render, shallowReactive, watch, watchEffect } from 'vue';
 import ChatHeader from './ChatHeader.vue';
 import ChatComposer from './ChatComposer.vue';

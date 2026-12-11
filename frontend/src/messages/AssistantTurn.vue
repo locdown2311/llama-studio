@@ -37,12 +37,14 @@ defineProps({
         </span>
         <span v-if="turn.status.cache" class="muted" :class="{ 'cache-low': turn.status.cache.low }" :title="turn.status.cache.title">{{ turn.status.cache.text }}</span>
       </div>
-      <button v-if="turn.summary" type="button" class="turn-sum" :class="{ 'has-err': turn.summary.err, open: turn.summary.open }"
-        :title="turn.summary.title" :aria-expanded="turn.summary.open" @click="turn.summary.toggle()">
-        <span class="turn-sum-ico" v-html="icons[turn.summary.open ? 'list' : 'check']"></span>
-        <span>{{ turn.summary.text }}</span>
-        <span class="turn-sum-chev" aria-hidden="true" v-html="icons.down"></span>
-      </button>
+      <Transition name="task-finish">
+        <button v-if="turn.summary" type="button" class="turn-sum" :class="{ 'has-err': turn.summary.err, open: turn.summary.open }"
+          :title="turn.summary.title" :aria-expanded="turn.summary.open" @click="turn.summary.toggle()">
+          <span class="turn-sum-ico" v-html="icons[turn.summary.open ? 'list' : 'check']"></span>
+          <span>{{ turn.summary.text }}</span>
+          <span class="turn-sum-chev" aria-hidden="true" v-html="icons.down"></span>
+        </button>
+      </Transition>
       <Transition name="activity-reveal">
         <div v-if="turn.timeline" class="tl-host"><Timeline :timeline="turn.timeline" :icons="icons" /></div>
       </Transition>

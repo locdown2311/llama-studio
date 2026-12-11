@@ -49,7 +49,10 @@ defineExpose({ loop });
         <span class="tw:absolute tw:inset-0 tw:rounded-full tw:bg-(--accent-soft) tw:transition-[box-shadow] tw:duration-100 tw:motion-reduce:transition-none"
           :class="{ 'tw:animate-pulse': v.status === 'waiting' || v.status === 'transcribing' }"
           :style="{ boxShadow: `0 0 0 ${v.status === 'hearing' || v.status === 'listening' ? ring : '0px'} color-mix(in srgb, var(--accent) 22%, transparent)` }"></span>
-        <span class="tw:relative tw:text-(--accent) tw:[&_svg]:h-[16px] tw:[&_svg]:w-[16px]" v-html="v.status === 'speaking' ? icons.volume : icons.mic"></span>
+        <span v-if="v.status === 'hearing'" class="voice-bars">
+          <i v-for="(weight, index) in [.45, .8, 1, .7, .4]" :key="index" :style="{ transform: 'scaleY(' + (.16 + weight * Math.min(.84, v.level * 2)) + ')' }"></i>
+        </span>
+        <span v-else class="tw:relative tw:text-(--accent) tw:[&_svg]:h-[16px] tw:[&_svg]:w-[16px]" v-html="v.status === 'speaking' ? icons.volume : icons.mic"></span>
       </span>
       <div class="tw:min-w-0 tw:flex-1">
         <div class="tw:text-[13px] tw:font-semibold" role="status" aria-live="polite">{{ label }}</div>

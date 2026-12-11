@@ -200,6 +200,8 @@ function renderSettings() {
     sw(L('Modo simples'), L('Para quem só quer perguntar: some com as ferramentas, os seletores, o raciocínio e os detalhes técnicos; fica a caixa de mensagem e as respostas. O studio decide o resto sozinho. Dá para voltar aqui a qualquer momento.'), simpleMode(), (v) => { put({ simple: v }); applySimple(); }),
     field(L('Seu nível'), nivelBox, L('O studio observa como você usa (perguntas, código, robôs, metas) e ajusta o quanto pergunta e explica. Escolher um nível aqui desliga a inferência automática.')),
     field(L('Idioma'), seg(STUDIO_LANGUAGES, LANG, setLang)),
+    field(L('Animações'), select([['off', L('Desativado')], ['subtle', L('Discreto')], ['fluid', L('Fluido')], ['expressive', L('Expressivo')]],
+      st.motion || 'fluid', (x) => { put({ motion: x.value }); applyTheme(); }), L('A opção de reduzir movimento do sistema tem prioridade.')),
     field(L('Densidade'), seg([['comfortable', L('Confortável')], ['compact', L('Compacta')]], st.density || 'comfortable', (v) => { put({ density: v }); applyTheme(); })),
     field(L('Tema'), seg([['auto', L('Automático')], ['dark', L('Escuro')], ['light', L('Claro')]], st.theme, (v) => { put({ theme: v }); applyTheme(); })));
 
@@ -290,10 +292,18 @@ let setPage = null;
 function openSettings(page) { setPage = page; setView('settings'); }
 function showSetPage(id) {
   const p = SET_PAGES.find((x) => x.id === id); if (!p) return;
+  const scroller = $('#view-settings');
+  const previous = store.get('setPage');
+  const switching = S.view === 'settings' && previous !== id && settingsNavigation?.active === 'set:' + previous;
+  if (switching) paneScroll.set('set:' + previous, scroller.scrollTop);
   store.set('setPage', id);
   window.StudioChat.renderSettingsContent($('#settings-form'), { id: 'set-' + id, title: p.title, description: p.desc, body: p.body });
   if (id === 'economy') refreshEconomySettings();
-  $('#set-pane').scrollTop = 0;
+  scroller.scrollTop = paneScroll.get('set:' + id) || 0;
+  if (switching) {
+    const forward = SET_PAGES.indexOf(p) > SET_PAGES.findIndex(page => page.id === previous);
+    window.StudioChat.slidePane($('#set-pane'), forward, 'settings-switch');
+  }
   drawSetNav('set:' + id);
 }
 const CLOUD_HIDE = ['v:server', 'set:sandbox', 'set:window', 'set:updates', 'set:cloud'];
@@ -367,7 +377,7 @@ function runSetSearch(q0) {
       },
     })),
   });
-  $('#set-pane').scrollTop = 0;
+  $('#view-settings').scrollTop = 0;
   Object.assign(settingsNavigation, { active: '', query: q0 });
 }
 

@@ -42,7 +42,7 @@ const time = computed(() => {
           <i v-for="d in card.dots" :key="d.key" :class="'d-' + d.status" :title="d.title"></i>
         </span>
       </span>
-      <span v-if="!dock" class="agent-count" aria-hidden="true">{{ completed }}/{{ card.rows.length }}</span>
+      <span v-if="!dock" class="agent-count motion-number" :key="completed" aria-hidden="true">{{ completed }}/{{ card.rows.length }}</span>
       <span class="agc-chev" aria-hidden="true" v-html="icons.chev"></span>
     </button>
     <div v-if="open" class="agc-body">

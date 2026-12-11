@@ -351,7 +351,7 @@ async function previewFile(it) {
       { id: 'close', label: L('Fechar'), icon: svg('x'), run: closeFilePreview },
     ],
   };
-  const publish = (data) => { if (id === previewRequest && ws === S.ws.path) workspacePanel.preview = { ...model, ...data }; };
+  const publish = (data) => { if (id === previewRequest && ws === S.ws.path) workspacePanel.preview = { ...model, loading: !data, ...data }; };
   publish();
   try {
     const r = await api('/api/ws/read?path=' + encodeURIComponent(it.rel) + '&ws=' + encodeURIComponent(ws));
@@ -482,12 +482,12 @@ async function syncGitExplorer() {
 function workspaceGitModel(ws) {
   if (!ws) return {};
   const snapshot = gitState.snapshot;
-  if (snapshot?.ws !== ws) return { note: L('Consultando o Git…') };
+  if (snapshot?.ws !== ws) return { loading: true, note: L('Consultando o Git…') };
   const { repo, error, loading, revision } = snapshot;
   if (error && !loading) return { note: error };
-  if (!repo) return { note: L('Consultando o Git…') };
+  if (!repo) return { loading: true, note: L('Consultando o Git…') };
   if (repo.state !== 'ready') return {
-    note: loading ? L('Consultando o Git…') : repo.state === 'missing' ? L('Git não está instalado neste sistema.') : L('Esta pasta não está em um repositório Git.'),
+    loading, note: loading ? L('Consultando o Git…') : repo.state === 'missing' ? L('Git não está instalado neste sistema.') : L('Esta pasta não está em um repositório Git.'),
   };
   const items = gitItems(repo.files);
   const sections = [['conflicts', L('Conflitos')], ['staged', L('Preparados para commit')],

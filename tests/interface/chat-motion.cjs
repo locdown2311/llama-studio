@@ -46,6 +46,45 @@ module.exports = async function checkMotion(page) {
   });
   assert.deepEqual(state, { switched: true, stable: true, leaving: true, entered: true, fading: true });
   await page.waitForFunction(() => !document.querySelector('#conv-list [inert], #toasts [inert]'));
+  const streaming = await page.evaluate(async () => {
+    const c = cur();
+    S.runs.set(c.id, new AbortController());
+    try {
+      renderMessages();
+      const paragraph = $('#messages .md-live p');
+      c.messages.at(-1).content += '\n\nNovo parágrafo.';
+      renderMessages();
+      await StudioChat.afterChatUpdate();
+      const last = $('#messages .md-live p:last-child');
+      return [!!paragraph && paragraph === $('#messages .md-live p'), last?.textContent,
+        last?.getAnimations().some(a => a.id === 'stream-block')];
+    } finally {
+      S.runs.delete(c.id);
+      renderMessages();
+    }
+  });
+  assert.deepEqual(streaming, [true, 'Novo parágrafo.', true]);
+  const explorer = await page.evaluate(async () => {
+    const tree = workspacePanel.tree;
+    const mode = workspacePanel.explorer;
+    const folder = { item: { path: 'src', rel: 'src', name: 'src', dir: true }, depth: 0 };
+    const file = { item: { path: 'src/a', rel: 'src/a', name: 'a' }, depth: 1 };
+    try {
+      workspacePanel.explorer = 'tree';
+      workspacePanel.tree = [folder];
+      await StudioChat.afterChatUpdate();
+      workspacePanel.tree = [{ ...folder, open: true }, file];
+      await StudioChat.afterChatUpdate();
+      const entered = $('#ws-tree [data-rel="src/a"]')?.getAnimations().length > 0;
+      workspacePanel.explorer = 'changes';
+      await StudioChat.afterChatUpdate();
+      return [entered, $('#ws-changes').getAnimations().some(a => a.id === 'workspace-switch')];
+    } finally {
+      workspacePanel.explorer = mode;
+      workspacePanel.tree = tree;
+    }
+  });
+  assert.deepEqual(explorer, [true, true]);
   const dialogMotion = await page.evaluate(async () => {
     confirmBox('Teste de movimento');
     await new Promise(resolve => requestAnimationFrame(resolve));
@@ -76,6 +115,28 @@ module.exports = async function checkMotion(page) {
     return { max, normal, min, restore: active(), commands: window.windowCommands.filter(c => c.startsWith('win:')) };
   });
   assert.deepEqual(native, { max: ['studio-maximize'], normal: ['studio-unmaximize'], min: ['studio-minimize'], restore: ['studio-restore'], commands: ['win:max', 'win:min'] });
+  await page.evaluate(() => openSettings('look'));
+  const profile = page.getByLabel('Animações', { exact: true });
+  assert.equal(await profile.inputValue(), 'fluid');
+  for (const [mode, duration] of [['subtle', 60], ['off', 0], ['expressive', 135]]) {
+    await profile.selectOption(mode);
+    assert.deepEqual(await page.evaluate(() => {
+      const motion = StudioChat.playMotion($('#set-pane'), [{ opacity: .9 }, { opacity: 1 }], { duration: 100 });
+      return [store.get('settings').motion, motion?.effect.getTiming().duration || 0, prefersReducedMotion()];
+    }), [mode, duration, mode === 'off']);
+  }
+  assert.deepEqual(await page.evaluate(() => {
+    showSetPage('model');
+    const pane = $('#view-settings');
+    pane.scrollTop = 90;
+    const saved = pane.scrollTop;
+    showSetPage('look');
+    showSetPage('model');
+    return [saved > 0, pane.scrollTop === saved, $('#set-pane').getAnimations().some(a => a.id === 'settings-switch')];
+  }), [true, true, true]);
+  await page.evaluate(() => { setView('chat'); openSettings('look'); });
+  assert.equal(await profile.inputValue(), 'expressive');
+  await page.evaluate(() => setView('chat'));
   await page.emulateMedia({ reducedMotion: 'reduce' });
   assert.deepEqual(await page.evaluate(async () => {
     studioWinMax(true);

@@ -1,10 +1,16 @@
 <script setup>
-import { nextTick, ref } from 'vue';
+import { playMotion } from './motion.js';
+import { nextTick, ref, watch } from 'vue';
 
 const props = defineProps({ item: { type: Object, required: true } });
 const editing = ref(false);
 const draft = ref('');
 const field = ref(null);
+const title = ref(null);
+watch(() => props.item.name, () => {
+  playMotion(title.value, [{ opacity: .45, transform: 'translateY(3px)' }, { opacity: 1, transform: 'none' }],
+    { duration: 190, id: 'conversation-title' });
+}, { flush: 'post' });
 
 async function edit() {
   if (editing.value) return;
@@ -26,12 +32,13 @@ function finish(save) {
   <div class="conv" :class="[{ active: item.active, nested: item.nested }, item.classes]" :title="item.title"
     tabindex="0" :aria-current="item.active ? 'page' : undefined" @click="item.open" @keydown.enter.self="item.open"
     @dblclick="edit" @contextmenu.prevent="item.context">
+    <i v-if="item.active" class="conv-marker" aria-hidden="true"></i>
     <span v-if="item.colors.length" class="conv-tags"><i v-for="(color, index) in item.colors" :key="index" :style="{ background: color }"></i></span>
     <span v-if="item.icon" class="conv-ico" aria-hidden="true" v-html="item.icon"></span>
     <span class="conv-text">
       <input v-if="editing" ref="field" v-model="draft" :aria-label="item.renameLabel" @click.stop @dblclick.stop
         @keydown.enter.stop.prevent="finish(true)" @keydown.esc.stop.prevent="finish(false)" @blur="finish(true)">
-      <span v-else class="conv-name">{{ item.name }}</span>
+      <span v-else ref="title" class="conv-name">{{ item.name }}</span>
       <span v-if="item.preview" class="conv-prev">{{ item.preview }}</span>
     </span>
     <span v-if="item.status" class="conv-st" :class="item.status.kind" :title="item.status.title">{{ item.status.text }}</span>
