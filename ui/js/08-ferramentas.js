@@ -468,7 +468,8 @@ function subThinkFor({ first, last, err }, conv) {
   if (mode === 'high') return { think: 'on', effort: 'high' };
   if (mode === 'low') return { think: 'eco' };
   if (mode === 'conv') {
-    const t = thinkOf(conv);
+    const t = thinkNow({ ...conv, _step: first ? 0 : 1, _thinkNext: last || err });
+    if (t === 'eco') return { think: 'eco', effort: 'low', lightBudget: lightThinkBudget(THINK_LEN[thinkLen(conv)]) };
     if (t === 'on') return { think: 'on', effort: THINK_EFFORT[thinkLen(conv)] || 'medium' };
     if (t === 'off') return { think: 'off' };
     if (t === 'auto') return { think: null };
@@ -482,7 +483,9 @@ const SUB_NO_OFF = new Set();
 function subLocalThink(t) {
   if (!t?.think) return {};
   if (t.think === 'off') return { chat_template_kwargs: { enable_thinking: false }, reasoning_budget_tokens: 0 };
-  const n = t.think === 'eco' ? THINK_LEN.short : t.effort === 'high' ? THINK_LEN.long : THINK_LEN.med;
+  const level = Object.keys(THINK_EFFORT).find(k => THINK_EFFORT[k] === t.effort);
+  const n = t.think === 'eco' ? (t.lightBudget || THINK_LEN.short) : THINK_LEN[level] ?? THINK_LEN.med;
+  if (!n) return { chat_template_kwargs: { enable_thinking: true } };
   return { chat_template_kwargs: { enable_thinking: true }, reasoning_budget_tokens: n, reasoning_budget_message: THINK_STOP_MSG };
 }
 /** Tokens do pedido que vieram do cache do provedor (cada um conta de um jeito). */
@@ -640,14 +643,15 @@ const SUB_CTX_SKIP = /^(Diagramas:|Diagrams:|Computador:|Computer:|Navegador:|Br
 /** Resultados antigos de ferramentas: os dois últimos ficam inteiros; os de antes, quando já são três ou mais
  *  grandes, viram o começo e um aviso. Encurta em lote (não a cada passo) para o cache do provedor valer. */
 const SUB_SHORT = new WeakSet();
-const SUB_KEEP = 2, SUB_BIG = 1500, SUB_HEAD = 700;
+const SUB_KEEP = 2, SUB_BIG = 1500, SUB_HEAD = 450, SUB_TAIL = 250;
 function compactSubMsgs(msgs) {
+  if (preferQuality()) return 0;
   const tools = msgs.filter((x) => x.role === 'tool');
   const old = tools.slice(0, -SUB_KEEP).filter((x) => !SUB_SHORT.has(x) && String(x.content).length > SUB_BIG);
-  if (old.length < 3) return 0;
+  if (old.length < (performanceProfile() === 'speed' ? 1 : 3)) return 0;
   for (const x of old) {
     const s = String(x.content);
-    x.content = s.slice(0, SUB_HEAD) + '\n' + L('[… resultado antigo encurtado pelo studio: tinha {0} caracteres. Se precisar dele de novo, chame a ferramenta outra vez.]', s.length);
+    x.content = s.slice(0, SUB_HEAD) + '\n' + L('[… resultado antigo encurtado pelo studio: tinha {0} caracteres. Se precisar dele de novo, chame a ferramenta outra vez.]', s.length) + '\n' + s.slice(-SUB_TAIL);
     SUB_SHORT.add(x);
   }
   return old.length;
@@ -773,9 +777,9 @@ async function runExplorerInner(args, tctx, tmsg, apiId, root = tmsg, who = '') 
     const specT = specToolsOn() && !last ? setInterval(() => {
       for (const tc of m.tool_calls || []) {
         const name = tc?.function?.name;
-        if (!early(name)) continue;
+        if (!early(name)) break;
         const a = parseArgs(tc.function.arguments);
-        if (!a || Array.isArray(a) || typeof a !== 'object') continue;
+        if (!tc.function.arguments || !a || Array.isArray(a) || typeof a !== 'object') continue;
         const key = name + ' ' + normArgs(tc.function.arguments);
         if (!spec.has(key) && !guess.has(key)) spec.set(key, { at: Date.now(), p: readRun(name, a) });
       }
@@ -800,6 +804,7 @@ async function runExplorerInner(args, tctx, tmsg, apiId, root = tmsg, who = '') 
     for (const t of calls) { const k = t.function.name + ':' + t.function.arguments; seen.set(k, (seen.get(k) || 0) + 1); if (seen.get(k) >= 4) loop = true; }
     // leituras do mesmo passo rodam juntas; o navegador (uma página só) e as escritas vão em ordem
     const results = new Array(calls.length);
+    const predictNext = pasteOn() && !last && calls.every(t => early(t.function.name));
     const pend = [];
     for (let i = 0; i < calls.length; i++) {
       const t = calls[i];
@@ -817,7 +822,7 @@ async function runExplorerInner(args, tctx, tmsg, apiId, root = tmsg, who = '') 
         .then((r) => {
           results[i] = r; st.status = r.isError ? 'error' : 'ok';
           // 🔮 a leitura que costuma vir depois já começa, enquanto o subagente lê este resultado
-          if (pasteOn() && !r.isError && !last) for (const pr of pastePredict(t.function.name, r.content)) {
+          if (predictNext && !r.isError) for (const pr of pastePredict(t.function.name, r.content)) {
             const k = pr.name + ' ' + normArgs(JSON.stringify(pr.args));
             if (!early(pr.name) || guess.has(k)) continue;
             pStats.tried++;
@@ -828,7 +833,7 @@ async function runExplorerInner(args, tctx, tmsg, apiId, root = tmsg, who = '') 
           scheduleRender();
         });
       if (PARALLEL_READS.has(t.function.name)) pend.push(run());
-      else { await Promise.all(pend); pend.length = 0; await run(); }
+      else { await Promise.all(pend); pend.length = 0; spec.clear(); guess.clear(); await run(); }
     }
     await Promise.all(pend);
     calls.forEach((t, i) => msgs.push({ role: 'tool', tool_call_id: t.id, content: String(results[i].content).slice(0, 16000) }));

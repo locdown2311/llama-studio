@@ -91,6 +91,20 @@ Host `studio-hub` on an ARM64 or x86_64 server and open Studio in a mobile or de
 | Long conversations | Automatic compaction summarizes earlier turns near the context limit. The chat shows cache reuse and can explain why the server reread context. |
 | Project learning | Studio can learn which tools a project uses and restore tools on demand. This work draws on [TokenEconomizer](https://github.com/microsoft/TokenEconomizer). |
 
+### Performance profiles
+
+Choose a profile under **Settings → Token savings**. Balanced is the default and uses your existing settings.
+
+| Profile | What changes |
+| --- | --- |
+| Maximum quality | Suspends speculative reads, unused tool pruning, and automatic shortening of older tool results before summarization. This can increase token usage. |
+| Balanced | Uses the configured compaction threshold and optional read optimizations. |
+| Speed | Shortens older subagent results sooner and caps the automatic compaction threshold at 60% when enabled. |
+
+The **context A/B test** sends two synthetic requests to the selected model. API charges may apply. The test places a code at the beginning, middle, and end of a log. The shortened version omits the middle code. Compare the number of codes sent and recovered to see whether missing information was removed before inference. Timing depends on cache reuse and server load.
+
+For an offline regression test, run `node tests/interface/run.cjs --benchmark-optimizations` after building the frontend and installing the interface test dependencies and Chromium. This uses simulated model and tool responses. It checks read ordering, summary recovery, and profile behavior without contacting a provider.
+
 ## Updates
 
 Windows releases include the installer, the standalone executable, and a UI bundle. Studio checks release checksums before updating. The UI and executable can update independently when their versions are compatible.
