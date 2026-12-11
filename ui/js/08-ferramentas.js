@@ -1263,6 +1263,7 @@ async function runAgentSpawn(tctx, args, tmsg) {
   await agentStart(c);
   agentWatch();
   const id = c.id;
+  if (orch) orchEvent(P, 'spawn', L('criou "{0}"{1}', name, (c.modelId ? ' · ' + (convModel(c)?.name || '') : '') + (prep?.iso ? ' · ' + L('cópia isolada') : '')));
   if (orch) return { content: L('Agente "{0}" criado (id {1}){2} e trabalhando. Crie os outros independentes agora e encerre a vez: o relatório chega sozinho, como evento.', name, id, (c.modelId ? ' · ' + (convModel(c)?.name || '') : '') + (prep?.iso ? ' · ' + L('cópia isolada') : '')) };
   if (args.wait) return runAgentWait(tctx, { ids: [id], timeout: args.timeout }, tmsg);
   return { content: L('Agente "{0}" criado (id {1}) e trabalhando em segundo plano, na mesma pasta. Siga com outra coisa; o relatório vem com agent_wait (ou sozinho, numa mensagem nova, se você terminar antes). Para corrigir o rumo dele: agent_send.', name, id) };

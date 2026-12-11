@@ -3,6 +3,7 @@ import PageHeader from './PageHeader.vue';
 import CoordinationActions from './CoordinationActions.vue';
 import CoordinationBoard from './CoordinationBoard.vue';
 import GoalBoard from './GoalBoard.vue';
+import OrchBoard from './OrchBoard.vue';
 
 defineProps({ state: Object, labels: Object, icons: Object, actions: Object });
 </script>
@@ -40,7 +41,8 @@ defineProps({ state: Object, labels: Object, icons: Object, actions: Object });
       </div>
       <div class="coord-main">
         <div class="coord-acts"><CoordinationActions :actions="state.selectedActions" /></div>
-        <GoalBoard v-if="state.goal" :key="state.selected" :model="state.goal" />
+        <OrchBoard v-if="state.orch" :key="state.selected" :model="state.orch" />
+        <GoalBoard v-else-if="state.goal" :key="state.selected" :model="state.goal" />
         <div v-else-if="state.board" class="coord-view coord-pane">
           <CoordinationBoard :key="state.selected" :model="state.board" />
         </div>

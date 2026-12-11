@@ -227,7 +227,7 @@ export function mountProcessesPage(element, { initialView, entries, ...props }) 
 }
 
 export function mountCoordinationPage(element, props) {
-  const state = shallowReactive({ items: [], selected: null, selectedActions: [], archive: [], archived: false, goal: null, board: null });
+  const state = shallowReactive({ items: [], selected: null, selectedActions: [], archive: [], archived: false, goal: null, board: null, orch: null });
   createApp(CoordinationPage, { ...props, state }).mount(element);
   return state;
 }

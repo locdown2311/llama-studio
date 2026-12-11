@@ -1,0 +1,43 @@
+<script setup>
+import SubagentList from './timeline/tool/SubagentList.vue';
+
+// Painel de uma orquestração: o registro do orquestrador (plano, fatos, palpites), os agentes (linha de cada um,
+// com os passos e Abrir) e a linha do tempo dos eventos (criou, terminou, travou, disjuntor, pausa, fim).
+defineProps({ model: Object });
+</script>
+
+<template>
+  <div class="goal-pane orch-pane">
+    <div class="cv-head">
+      <div class="cv-title"><span class="cv-ico" aria-hidden="true" v-html="model.icon"></span><b :title="model.title">{{ model.title }}</b></div>
+      <div class="cv-stats">
+        <span class="cv-state" :class="model.status">{{ model.statusLabel }}</span>
+        <span v-for="item in model.stats" :key="item">{{ item }}</span><span class="spacer"></span><span class="muted">{{ model.duration }}</span>
+      </div>
+    </div>
+    <div v-if="model.why" class="cv-end-why">{{ model.why }}</div>
+    <div v-if="model.summary" class="cv-sec"><div class="cv-sec-label">{{ model.labels.summary }}</div><div class="md" v-html="model.summary"></div></div>
+    <div class="cv-sec">
+      <div class="cv-sec-label">{{ model.labels.plan }}</div>
+      <p v-if="!model.plan.length" class="muted small">{{ model.labels.noPlan }}</p>
+      <div v-for="step in model.plan" :key="step.id" class="goal-todo" :class="'s-' + step.status">
+        <span aria-hidden="true" v-html="step.icon"></span><span>{{ step.text }}</span><span v-if="step.agent" class="muted">· {{ step.agent }}</span>
+      </div>
+    </div>
+    <div v-if="model.facts.length || model.guesses.length" class="cv-sec orch-notes">
+      <div v-if="model.facts.length"><div class="cv-sec-label">{{ model.labels.facts }}</div><ul><li v-for="fact in model.facts" :key="fact">{{ fact }}</li></ul></div>
+      <div v-if="model.guesses.length"><div class="cv-sec-label">{{ model.labels.guesses }}</div><ul><li v-for="guess in model.guesses" :key="guess">{{ guess }}</li></ul></div>
+    </div>
+    <div class="cv-sec">
+      <div class="cv-sec-label">{{ model.labels.agents }} <span class="muted">{{ model.agentsNote }}</span></div>
+      <p v-if="!model.agents.length" class="muted small">{{ model.labels.noAgents }}</p>
+      <SubagentList v-else :agents="model.agents" :icons="model.icons" />
+    </div>
+    <div v-if="model.events.length" class="cv-sec">
+      <div class="cv-sec-label">{{ model.labels.events }}</div>
+      <ol class="orch-events">
+        <li v-for="event in model.events" :key="event.id" :class="'k-' + event.kind"><span class="muted">{{ event.time }}</span><span>{{ event.text }}</span></li>
+      </ol>
+    </div>
+  </div>
+</template>

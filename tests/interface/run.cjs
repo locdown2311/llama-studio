@@ -1519,6 +1519,97 @@ async function run() {
     assert.deepEqual(orch.nudge, { status: 'paused', notes: 2 });
     console.log('Orquestrador: modelo forte, agentes da equipe em rodízio com contrato, registro, eventos por agente, cópia isolada, conferência e pausa: ok.');
 
+    // Orquestrador, fase 2: juiz de progresso por agente (parado e em laço), disjuntor e painel na página Coordenação
+    const orch2 = await page.evaluate(async () => {
+      const keep = { streamRaw, api, stall: S.settings.orchStallMin, approval: S.settings.approval, prev: S.curId };
+      S.settings.approval = 'never';
+      api = async (path, body) => { if (path === '/api/jobs/start') throw new Error('sem executor'); return keep.api(path, body); };
+      const seen = [];
+      streamRaw = async (msgs, tools, m) => { const last = String(msgs.at(-1)?.content || ''); if (/Evento:/.test(last)) seen.push(last); m.content = 'Anotado.'; return {}; };
+      const mkOrch = (title) => {
+        const P = newConv(); P.title = title; P.messages.push({ role: 'user', content: 'x' }, { role: 'assistant', content: 'criei os agentes' });
+        P.orch = observeState({ text: title, status: 'active', at: Date.now() - 600000, ledger: { facts: ['A usa B'], guesses: ['talvez C'], plan: [{ id: 'p1', text: 'Ler', status: 'done' }, { id: 'p2', text: 'Portar', status: 'running', agent: 'lento' }] }, events: [], spawned: 0, nudges: 0 });
+        return P;
+      };
+      const mkKid = (P, name, state, msgs = []) => {
+        const c = observeConversation({ id: uid(), title: name, messages: [{ role: 'user', content: 'tarefa' }, ...msgs], bg: state === 'running' ? { state: 'running' } : null, agentOf: { parent: P.id, name, state, ts: Date.now() - 60000, ...(state !== 'running' ? { finished: Date.now(), report: 'falhou' } : {}) } });
+        S.convs.push(c); P.agents = [...(P.agents || []), { id: c.id, name, files: [], ts: Date.now() }];
+        P.orch.spawned++;
+        return c;
+      };
+      const out = {};
+      try {
+        // parado: sem atividade além do limite
+        S.settings.orchStallMin = 0.002; // ~120 ms
+        const P = mkOrch('Juiz');
+        mkKid(P, 'lento', 'running');
+        const call = { role: 'assistant', content: '', tool_calls: [{ id: 'x', type: 'function', function: { name: 'read_file', arguments: '{"path":"a.js"}' } }] };
+        mkKid(P, 'laco', 'running', [call, { role: 'tool', content: '...' }, call, { role: 'tool', content: '...' }, call, { role: 'tool', content: '...' }, call]);
+        orchTick(P);
+        await new Promise((ok) => setTimeout(ok, 300));
+        orchTick(P);
+        const t0 = Date.now();
+        while (Date.now() - t0 < 8000 && (seen.length < 2 || running(P))) { orchTick(P); await new Promise((ok) => setTimeout(ok, 150)); }
+        out.stuck = seen.slice();
+        out.stuckEvents = P.orch.events.filter((e) => e.kind === 'stuck').map((e) => e.text);
+        orchTick(P); await new Promise((ok) => setTimeout(ok, 300));
+        out.again = seen.length;
+        // painel na página Coordenação
+        selectConv(P.id); S.coordSel = P.id;
+        out.pane = (() => { const d = orchPaneData(P); return { plan: d.plan.length, facts: d.facts, agents: d.agents.length, events: d.events.length, status: d.statusLabel }; })();
+        window.__orchPane = P.id;
+        // disjuntor: o mesmo nome criado 3 vezes
+        const Q = mkOrch('Disjuntor');
+        for (let i = 0; i < 3; i++) mkKid(Q, 'teste', 'done');
+        for (const a of Q.agents) a.delivered = true;
+        out.trip = (await runAgentSpawn({ conv: Q, signal: new AbortController().signal }, { task: 'de novo', name: 'teste', deliverable: 'x' }, {})).content;
+        out.tripState = [Q.orch.status, /disjuntor/.test(Q.orch.why), Q.orch.events.some((e) => e.kind === 'breaker')];
+        // disjuntor: 3 falhas seguidas não acordam o orquestrador
+        const R = mkOrch('Falhas');
+        for (let i = 0; i < 3; i++) mkKid(R, 'f' + i, 'error');
+        const before = seen.length;
+        orchTick(R);
+        await new Promise((ok) => setTimeout(ok, 400));
+        out.fails = [R.orch.status, seen.length - before, R.agents.every((a) => a.delivered)];
+        // retomar zera o disjuntor
+        orchResume(R);
+        out.resumed = [R.orch.status, R.orch.fails, R.orch.events.at(-1).kind];
+        R.orch.status = 'stopped'; Q.orch.status = 'stopped';
+      } finally {
+        streamRaw = keep.streamRaw; api = keep.api; S.settings.approval = keep.approval;
+        if (keep.stall === undefined) delete S.settings.orchStallMin; else S.settings.orchStallMin = keep.stall;
+      }
+      return out;
+    });
+    // o laço é visto na hora; o parado, depois do limite sem atividade: dois eventos
+    assert.equal(orch2.stuck.length, 2);
+    assert.match(orch2.stuck[0], /"laco" parece travado[\s\S]*repetiu a mesma chamada \(read_file\) 4 vezes/);
+    assert.match(orch2.stuck[1], /"lento" parece travado[\s\S]*sem nenhuma atividade/);
+    assert.equal(orch2.stuckEvents.length, 2);
+    assert.equal(orch2.again, 2, 'a mesma travada não vira evento de novo');
+    assert.deepEqual(orch2.pane, { plan: 2, facts: ['A usa B'], agents: 2, events: 2, status: 'trabalhando' });
+    assert.match(orch2.trip, /Disjuntor: "teste" já foi criado 3 vezes/);
+    assert.deepEqual(orch2.tripState, ['paused', true, true]);
+    assert.deepEqual(orch2.fails, ['paused', 0, true]);
+    assert.deepEqual(orch2.resumed, ['active', 0, 'resume']);
+    // o painel na página Coordenação (computador e celular)
+    for (const vp of [{ width: 1200, height: 860, name: 'pc' }, { width: 320, height: 740, name: '320' }]) {
+      const vp0 = page.viewportSize();
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      await page.evaluate((id) => { S.coordSel = id; setView('coord'); renderCoordPage(); }, orch2 && await page.evaluate(() => window.__orchPane));
+      const pane = page.locator('#view-coord .orch-pane');
+      await pane.waitFor();
+      assert.equal(await pane.locator('.goal-todo').count(), 2);
+      assert.equal(await pane.locator('.substep').count(), 2);
+      assert.match(await pane.locator('.orch-events').innerText(), /parece travado/);
+      assert.ok(await pane.evaluate((e) => e.scrollWidth <= e.clientWidth + 1), 'cabe na largura');
+      await page.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove())); await page.waitForTimeout(400);
+      await pane.screenshot({ path: `/tmp/orquestrador-painel-${vp.name}.png` });
+      await page.setViewportSize(vp0);
+    }
+    await page.evaluate(() => { for (const c of S.convs) if (c.orch && ['Juiz', 'Disjuntor', 'Falhas'].includes(c.orch.text)) c.orch.status = 'stopped'; for (const c of S.convs) if (c.bg?.state === 'running' && c.agentOf) c.bg = null; setView('chat'); });
+    console.log('Orquestrador fase 2: juiz de progresso (parado e em laço), disjuntor (nome repetido e falhas seguidas), retomar e painel: ok.');
+
     // Revisor do /coordenar: função própria, nunca a API de quem fez, nem quando a escolhida falha
     const rev = await page.evaluate(async () => {
       const keep = { apis: S.info.apis, roles: S.settings.apiRoles, streamApi };
@@ -4238,26 +4329,24 @@ async function run() {
       submit = async (conversation, item) => {
         submit = originalSubmit;
         window.coordinationStarted = {
-          modelId: conversation.modelId, isolate: conversation.coord.isolate, approve: conversation.coord.approve,
-          goal: conversation.goal.text, check: conversation.goal.check, rounds: conversation.goal.max, background: item.bg,
+          modelId: conversation.modelId, goal: conversation.orch.text, check: conversation.orch.check, orch: !!item.orch, status: conversation.orch.status,
         };
       };
       setView('coord');
     });
-    await coordination.getByRole('button', { name: 'Nova coordenação', exact: true }).first().tap();
-    const setupCoord = page.getByRole('dialog', { name: 'Nova coordenação' });
+    await coordination.getByRole('button', { name: 'Nova orquestração', exact: true }).first().tap();
+    const setupCoord = page.getByRole('dialog', { name: 'Nova orquestração' });
     await setupCoord.getByLabel('Objetivo', { exact: true }).fill('Revisar o arquivo de teste');
-    const coordModel = setupCoord.getByLabel('Modelo do coordenador');
-    await coordModel.selectOption('local');
+    await setupCoord.getByLabel('Modelo do orquestrador').selectOption('local');
     await setupCoord.getByLabel('Comando de conferência').fill('cargo test');
-    await setupCoord.getByLabel('Limite de rodadas').fill('7');
-    await setupCoord.getByRole('checkbox', { name: /^Só aplicar as mudanças/ }).check();
-    await setupCoord.getByRole('checkbox', { name: /^Rodar nesta tela/ }).check();
+    assert(await setupCoord.locator('.modal-body').evaluate((element) => element.scrollWidth <= element.clientWidth + 1));
     await setupCoord.getByRole('button', { name: 'Começar', exact: true }).tap();
     await setupCoord.waitFor({ state: 'hidden' });
     assert.deepEqual(await page.evaluate(() => window.coordinationStarted), {
-      modelId: 'local', isolate: true, approve: true, goal: 'Revisar o arquivo de teste', check: 'cargo test', rounds: 7, background: false,
+      modelId: 'local', goal: 'Revisar o arquivo de teste', check: 'cargo test', orch: true, status: 'active',
     });
+    // os diálogos da coordenação antiga seguem valendo para as conversas que já eram coordenadas
+    await page.evaluate(() => { const c = cur(); c.coord = { text: 'Revisar o arquivo de teste', at: Date.now(), tasks: [], status: 'active', mail: [] }; });
     await page.evaluate(() => {
       const conversation = cur();
       const coordTask = { id: 'T1', title: 'Revisão em andamento', status: 'rodando', role: 'revisar', detail: 'Conferir as notas.' };

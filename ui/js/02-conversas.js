@@ -1858,7 +1858,7 @@ function agentCardRow(id) {
   const steps = tools.slice(-12).map((m) => {
     const tc = calls.get(m.tool_call_id);
     const s = m.status === "approval" ? "queued" : m.status === "running" ? "running" : m.status === "error" || m.isError ? "error" : "ok";
-    return { status: s, icon: svg(s === "running" ? "loader" : s === "queued" ? "clock" : s === "error" ? "alert" : "check", s === "running" ? "spin" : ""), name: m.name, summary: tc ? toolSummary(m.name, parseArgs(tc.function.arguments) || {}) : "" };
+    return { status: s, icon: svg(s === "running" ? "loader" : s === "queued" ? "clock" : s === "error" ? "alert" : "check", s === "running" ? "spin" : ""), name: m.name || tc?.function?.name || "", summary: tc ? toolSummary(m.name || tc.function.name, parseArgs(tc.function.arguments) || {}) : "" };
   });
   const asking = tools.some((m) => m.status === "approval");
   const lastStep = steps.at(-1);
