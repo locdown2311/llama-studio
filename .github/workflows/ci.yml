@@ -34,4 +34,7 @@ jobs:
           node run.cjs
       - working-directory: tests/interface
         run: node run.cjs --benchmark-optimizations
+      - working-directory: tests/interface
+        run: node run.cjs --web-research
       - run: cargo check --locked
+      - run: cargo test --locked web::

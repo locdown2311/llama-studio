@@ -10,7 +10,6 @@
 use crate::app::App;
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::sync::Mutex;
 use std::time::Duration;
 
 const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
@@ -27,15 +26,12 @@ pub struct Hit {
     pub image: String,
 }
 
-/// Páginas lidas recentemente (url -> texto), para a verificação das afirmações conferir sem baixar de novo.
-static PAGES: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
-/// Imagem de capa (og:image) das páginas lidas: a resposta do chat mostra uma miniatura no canto.
-static OG: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+mod reader;
+pub use reader::{cached, fetch, pdf_worker};
 
 /// A imagem de capa que a página declara (og:image / twitter:image), já com o endereço completo.
 fn og_image(html: &str, page: &str) -> String {
-    let head = &html[..html.len().min(200_000)];
-    let head = &head[..(0..=head.len()).rev().find(|i| head.is_char_boundary(*i)).unwrap_or(0)];
+    let head = &html[..html.floor_char_boundary(200_000)];
     let re = regex_lite::Regex::new(r#"(?is)<meta\s[^>]*?(?:property|name)\s*=\s*["'](?:og:image(?::url|:secure_url)?|twitter:image(?::src)?)["'][^>]*>"#).unwrap();
     let content = regex_lite::Regex::new(r#"(?is)content\s*=\s*["']([^"']+)["']"#).unwrap();
     let Some(tag) = re.find(head) else { return String::new() };
@@ -46,19 +42,6 @@ fn og_image(html: &str, page: &str) -> String {
     if let Some(r) = u.strip_prefix("//") { return format!("https://{r}"); }
     if u.starts_with('/') { return format!("{origin}{u}"); }
     String::new()
-}
-
-pub fn remember(url: &str, text: &str) {
-    let mut v = PAGES.lock().unwrap();
-    v.retain(|(u, _)| u != url);
-    v.push((url.to_string(), text.chars().take(200_000).collect()));
-    if v.len() > 60 {
-        v.remove(0);
-    }
-}
-
-pub fn cached(url: &str) -> Option<String> {
-    PAGES.lock().unwrap().iter().find(|(u, _)| u == url).map(|(_, t)| t.clone())
 }
 
 pub fn enc(s: &str) -> String {
@@ -195,8 +178,8 @@ fn client(app: &App) -> &reqwest::Client {
     &app.web
 }
 
-async fn get_text(app: &App, url: &str, secs: u64) -> Result<(u16, String, String), String> {
-    let r = client(app)
+async fn download(app: &App, url: &str, secs: u64) -> Result<(u16, String, String, Vec<u8>, bool), String> {
+    let mut r = client(app)
         .get(url)
         .header("User-Agent", UA)
         .header("Accept", "text/html,application/xhtml+xml,application/json;q=0.9,text/plain;q=0.8,*/*;q=0.5")
@@ -208,13 +191,20 @@ async fn get_text(app: &App, url: &str, secs: u64) -> Result<(u16, String, Strin
     let status = r.status().as_u16();
     let ct = r.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_lowercase();
     let final_url = r.url().to_string();
-    let bytes = r.bytes().await.map_err(|e| e.to_string())?;
-    if bytes.len() > 8 * 1024 * 1024 {
-        return Err(L!("Página grande demais (mais de 8 MB).", "Page too large (over 8 MB).").into());
+    let cacheable = !r.headers().get("cache-control").and_then(|h| h.to_str().ok())
+        .is_some_and(|h| h.to_lowercase().split(',').any(|v| matches!(v.trim(), "no-store" | "no-cache" | "private" | "max-age=0")));
+    let mut bytes = Vec::new();
+    while let Some(chunk) = r.chunk().await.map_err(|e| e.to_string())? {
+        if bytes.len() + chunk.len() > 8 * 1024 * 1024 {
+            return Err(L!("Página grande demais (mais de 8 MB).", "Page too large (over 8 MB).").into());
+        }
+        bytes.extend_from_slice(&chunk);
     }
-    if ct.contains("application/pdf") || bytes.starts_with(b"%PDF") {
-        return Err(LF!("{final_url} é um PDF: este leitor não lê PDF. Baixe com run_command (curl/Invoke-WebRequest) e leia com uma ferramenta de PDF, ou abra no navegador.", "{final_url} is a PDF: this reader does not read PDFs. Download it with run_command (curl/Invoke-WebRequest) and read it with a PDF tool, or open it in the browser."));
-    }
+    Ok((status, ct, final_url, bytes, cacheable))
+}
+
+async fn get_text(app: &App, url: &str, secs: u64) -> Result<(u16, String, String), String> {
+    let (status, ct, _, bytes, _) = download(app, url, secs).await?;
     Ok((status, ct, String::from_utf8_lossy(&bytes).to_string()))
 }
 
@@ -592,85 +582,11 @@ fn eh_desafio(body: &str) -> bool {
 
 /// Segunda tentativa do web_fetch: abre a URL no navegador sem janela.
 /// Se o navegador também falhar, o erro é terminal (não há terceira via).
-async fn via_navegador(app: &App, url: &str, motivo: &str) -> Result<(String, String), String> {
+async fn via_navegador(app: &App, url: &str, motivo: &str) -> Result<(String, String, Option<String>), String> {
     match app.browser_fetch.fetch_text(&app.http, url).await {
         Ok(t) => Ok(t),
         Err(e) => Err(LF!("{motivo}, e o navegador também não conseguiu ler a página ({e}). Use os trechos do web_search ou busque outra fonte.", "{motivo}, and the browser could not read the page either ({e}). Use the web_search snippets or another source.")),
     }
-}
-
-/// web_fetch: o texto da página, em pedaços (offset em caracteres).
-pub async fn fetch(app: &App, args: &Value) -> Result<(String, Value), String> {
-    let mut url = args.get("url").and_then(Value::as_str).unwrap_or("").trim().to_string();
-    if url.is_empty() {
-        return Err(L!("Falta a URL.", "Missing the URL.").into());
-    }
-    if !url.starts_with("http://") && !url.starts_with("https://") {
-        url = format!("https://{url}");
-    }
-    if eh_pagina_busca(&url) {
-        return Err(L!("Isso é uma página de resultados de busca: o conteúdo está nos trechos do web_search, não dá para ler a página de busca com web_fetch. Não tente de novo — use os trechos ou outra fonte.", "That is a search results page: the content is in the web_search snippets, a search page cannot be read with web_fetch. Do not try again — use the snippets or another source.").into());
-    }
-    let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
-    let max = args.get("max_chars").and_then(Value::as_u64).unwrap_or(12000).clamp(1000, 40000) as usize;
-    // Cache só vale quando o texto é substancial: texto curto guardado de uma
-    // leitura direta falhada volta a cair na segunda tentativa (navegador).
-    let cached_ok = cached(&url).filter(|t| {
-        let (_, body) = t.split_once('\n').unwrap_or(("", t));
-        body.chars().count() >= 200
-    });
-    let (title, text) = match cached_ok {
-        Some(t) => {
-            let (ti, body) = t.split_once('\n').unwrap_or(("", &t));
-            (ti.to_string(), body.to_string())
-        }
-        None => {
-            let (st, ct, body) = get_text(app, &url, 30).await?;
-            if st == 403 || st == 429 || st == 503 {
-                // Bloqueio: segunda tentativa no navegador sem janela.
-                let (ti, tx) = via_navegador(app, &url, &LF!("A página respondeu {st}", "The page answered {st}")).await?;
-                remember(&url, &format!("{ti}\n{tx}"));
-                (ti, tx)
-            } else if st >= 400 {
-                return Err(LF!("A página respondeu {st}. Não tente de novo do mesmo jeito: use os trechos do web_search ou busque outra fonte.", "The page answered {st}. Do not try again the same way: use the web_search snippets or another source."));
-            } else {
-                let is_html = ct.contains("html") || body.trim_start().starts_with('<');
-                if is_html {
-                    let img = og_image(&body, &url);
-                    if !img.is_empty() {
-                        let mut o = OG.lock().unwrap();
-                        o.retain(|(u, _)| u != &url);
-                        o.push((url.clone(), img));
-                        if o.len() > 200 { o.remove(0); }
-                    }
-                }
-                let desafio = is_html && eh_desafio(&body);
-                let (ti, tx) = if is_html { html_text(&body) } else { (String::new(), body) };
-                let n = tx.chars().count();
-                if n < 200 || (n < 1000 && desafio) {
-                    // Vazia ou desafio JS: segunda tentativa no navegador sem janela.
-                    let (bi, bx) = via_navegador(app, &url, L!("A leitura direta veio quase vazia ou com desafio", "The direct read came almost empty or with a challenge")).await?;
-                    remember(&url, &format!("{bi}\n{bx}"));
-                    (bi, bx)
-                } else {
-                    remember(&url, &format!("{ti}\n{tx}"));
-                    (ti, tx)
-                }
-            }
-        }
-    };
-    let chars: Vec<char> = text.chars().collect();
-    if chars.len() < 200 && offset == 0 {
-        return Err(LF!("A página veio quase vazia ({} caracteres) e o navegador também não conseguiu ler o conteúdo. Use os trechos do web_search ou busque outra fonte.", "The page came almost empty ({} characters) and the browser could not read the content either. Use the web_search snippets or another source.", chars.len()));
-    }
-    let end = (offset + max).min(chars.len());
-    let part: String = chars[offset.min(chars.len())..end].iter().collect();
-    let more = if end < chars.len() { LF!("\n\n[caracteres {offset}–{end} de {}; para continuar, web_fetch com offset={end}]", "\n\n[characters {offset}–{end} of {}; to continue, web_fetch with offset={end}]", chars.len()) } else { String::new() };
-    let head = if title.is_empty() { format!("{url}\n\n") } else { format!("# {title}\n{url}\n\n") };
-    let image = OG.lock().unwrap().iter().find(|(u, _)| u == &url).map(|(_, i)| i.clone()).unwrap_or_default();
-    let mut data = json!({ "url": url, "title": title, "chars": chars.len() });
-    if !image.is_empty() { data["image"] = json!(image); }
-    Ok((format!("{head}{part}{more}"), data))
 }
 
 #[cfg(test)]
