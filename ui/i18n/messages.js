@@ -1,5 +1,13 @@
 /* Traduções da interface por texto de origem. O texto em português é a chave. */
 const STUDIO_MESSAGES = {
+  "Pausa solicitada.": {"en":"Pause requested.","zh-CN":"已请求暂停。"},
+  "Pausada por você.": {"en":"Paused by you.","zh-CN":"已由你暂停。"},
+  "Ajustar meta": {"en":"Edit goal","zh-CN":"调整目标"},
+  "Pausar": {"en":"Pause","zh-CN":"暂停"},
+  "Reserve pelo menos mais uma rodada ou use 0.": {"en":"Allow at least one more round or use 0.","zh-CN":"请至少再留一轮，或使用 0。"},
+  "Continuar por mais uma rodada": {"en":"Continue for one more round","zh-CN":"再继续一轮"},
+  "{0} de {1} etapas concluídas": {"en":"{0} of {1} steps complete","zh-CN":"已完成 {0}/{1} 步"},
+  "Última avaliação": {"en":"Latest assessment","zh-CN":"最近评估"},
   "Aguardando aprovação": {"en":"Awaiting approval","zh-CN":"等待批准"},
   "Cartões": {"en":"Cards","zh-CN":"卡片"},
   "Hierarquia": {"en":"Hierarchy","zh-CN":"层级"},

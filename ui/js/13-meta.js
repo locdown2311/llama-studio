@@ -37,9 +37,10 @@ function goalCommand(conv, raw) {
   }
   if (['parar', 'stop', 'cancelar'].includes(word)) { if (conv?.goal) goalStopBtn(conv); return true; }
   if (['continuar', 'continue', 'retomar'].includes(word)) {
-    if (conv?.goal && !running(conv) && !conv.bg) {
+    if (conv?.goal && !running(conv) && !conv.bg && !conv.goal.checking) {
       const goal = conv.goal;
       goal.status = 'active';
+      if (goal.endedAt) goal.pausedMs = (goal.pausedMs || 0) + Date.now() - goal.endedAt;
       delete goal.endedAt; delete goal.why;
       const revision = goal.revision = (goal.revision || 0) + 1;
       // meta de coordenação: o modo coordenador volta junto (sem isso o painel dizia "parado" e o agente seguia
@@ -61,7 +62,7 @@ function goalCommand(conv, raw) {
 function goalState(g, conv) {
   const t = conv?.todos || [];
   const plan = t.length ? ' · ' + L('etapas {0}/{1}', t.filter((x) => x.status === 'done').length, t.length) : '';
-  return { active: goalRound(g) + plan, done: L('alcançada'), stopped: L('parada'), limit: L('limite de rodadas'), stuck: L('sem progresso'), review: L('para conferir') }[g.status] || g.status;
+  return { paused: L('pausada'), active: goalRound(g) + plan, done: L('alcançada'), stopped: L('parada'), limit: L('limite de rodadas'), stuck: L('sem progresso'), review: L('para conferir') }[g.status] || g.status;
 }
 
 // Metas persistentes (parte 2 item 2): o JS continua sendo a autoridade do
@@ -70,7 +71,7 @@ function goalState(g, conv) {
 function metaParaSalvar(conv) {
   const g = conv.goal;
   if (!g) return null;
-  const statusMap = { active: 'Ativa', done: 'Concluida', stuck: 'Travada', stopped: 'Cancelada', limit: 'Travada', review: 'Travada' };
+  const statusMap = { paused: 'Travada', active: 'Ativa', done: 'Concluida', stuck: 'Travada', stopped: 'Cancelada', limit: 'Travada', review: 'Travada' };
   // contadores da sequência final de rodadas sem avanço (mais recente primeiro)
   const seq = [];
   for (let i = (g.log || []).length - 1; i >= 0; i--) {
@@ -335,6 +336,43 @@ function goalBarModel(c) {
 }
 
 /** Parar: rodando em segundo plano, quem para é o executor (ele grava o fim); aqui, para na hora. */
+function pauseGoal(c) {
+  const g = c.goal;
+  if (g?.status !== 'active') return;
+  if (c.bg && !EXECUTOR) {
+    return api('/api/jobs/answer', { coordAct: { conv: c.id, action: 'pauseGoal' } })
+      .then(() => toast(L('Pausa solicitada.'))).catch(e => toast(e.message, 'err'));
+  }
+  g.status = 'paused';
+  g.endedAt = Date.now();
+  g.why = L('Pausada por você.');
+  const run = EXEC.running.get(c.id);
+  if (run) run.stopped = true;
+  if (running(c)) stop(c);
+  saveConvs(); salvarMeta(c); scheduleRender(); coordPageSoon();
+}
+
+function adjustGoal(c) {
+  const g = c.goal;
+  formDialog({
+    title: L('Ajustar meta'), submit: L('Salvar'),
+    values: { goal: g.text, check: g.check || '', rounds: g.max || 0 },
+    fields: [
+      { key: 'goal', label: L('Objetivo'), type: 'textarea', attrs: { required: true, rows: 4 } },
+      { key: 'check', label: L('Comando de conferência'), type: 'text' },
+      { key: 'rounds', label: L('Máximo de rodadas'), type: 'number', attrs: { min: 0, max: 1000 }, hint: L('0 = sem limite') },
+    ],
+    save(values, close) {
+      const max = goalClamp(values.rounds);
+      if (!values.goal.trim()) throw new Error(L('Escreva o objetivo.'));
+      if (max && max <= g.round) throw new Error(L('Reserve pelo menos mais uma rodada ou use 0.'));
+      if (c.goal !== g || teamBusy(c) || g.status === 'active') return false;
+      Object.assign(g, { text: values.goal.trim(), check: values.check.trim(), max });
+      saveConvs(); salvarMeta(c); close(); renderCoordPage(); return true;
+    },
+  });
+}
+
 function goalStopBtn(c, btn) {
   if (c.bg) { toast(L('Parando a meta...')); return bgStop(c, btn); }
   goalEnd(c, 'stopped', L('Parada por você.'));

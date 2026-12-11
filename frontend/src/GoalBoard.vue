@@ -11,14 +11,22 @@ defineProps({ model: Object });
         <span v-for="item in model.stats" :key="item">{{ item }}</span><span class="spacer"></span><span class="muted">{{ model.duration }}</span>
       </div>
     </div>
+    <div v-if="model.tasks.length" class="goal-progress">
+      <progress :aria-label="model.progress" :value="model.tasks.filter(t => t.status === 'done').length" :max="model.tasks.length"></progress>
+      <span>{{ model.progress }}</span>
+    </div>
+    <div v-if="model.checking" role="status" class="muted">{{ model.checking }}</div>
     <div v-if="model.why" class="cv-end-why">{{ model.why }}</div>
-    <div v-if="model.word" class="cv-sec"><div class="cv-sec-label">{{ model.wordTitle }}</div><div class="md" v-html="model.word"></div></div>
+    <div v-if="model.latest" class="goal-verdict">
+      <b>{{ model.verdict }}</b><p>{{ model.latest }}</p>
+    </div>
     <div v-if="model.tasks.length" class="cv-sec">
       <div class="cv-sec-label">{{ model.tasksTitle }}</div>
       <div v-for="task in model.tasks" :key="task.id" class="goal-todo" :class="'s-' + task.status">
         <span aria-hidden="true" v-html="task.icon"></span><span>{{ task.text }}</span>
       </div>
     </div>
+    <details v-if="model.word" class="cv-sec"><summary>{{ model.wordTitle }}</summary><div class="md" v-html="model.word"></div></details>
     <div v-if="model.rounds.length" class="cv-sec">
       <div class="cv-sec-label">{{ model.roundsTitle }}</div>
       <div v-for="round in model.rounds" :key="round.id" class="goal-log">

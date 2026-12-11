@@ -40,7 +40,7 @@ function coordStateOf(c) {
   if (c.orch) return orchStateOf(c);
   if (!c.coord) {
     const g = c.goal;
-    if (g.status !== 'active') return g.status === 'done' ? ['end', L('alcançada')] : ['stop', L({ stopped: 'parada', limit: 'limite de rodadas', stuck: 'sem progresso', review: 'para conferir' }[g.status] || 'parada')];
+    if (g.status !== 'active') return g.status === 'done' ? ['end', L('alcançada')] : ['stop', L({ paused: 'pausada', stopped: 'parada', limit: 'limite de rodadas', stuck: 'sem progresso', review: 'para conferir' }[g.status] || 'parada')];
     return running(c) || c.bg ? ['run', L('trabalhando')] : ['idle', L('parada')];
   }
   if (c.coord.status !== 'active') {
@@ -126,11 +126,17 @@ function coordinationPageActions(conv) {
     if (conv.coord) S.coordView = null;
     setView('chat');
   })];
+  if (active && goalActive && !conv.coord && conv.bg?.state !== 'queued') {
+    actions.push(coordinationAction('pause', L('Pausar'), 'clock', () => pauseGoal(conv)));
+  }
+  if (!active && idle && !conv.coord && conv.goal.status !== 'done') {
+    actions.push(coordinationAction('adjust', L('Ajustar meta'), 'edit', () => adjustGoal(conv)));
+  }
   if (active && goalActive) actions.push(coordinationAction('stop', L('Parar'), 'stop', () => {
     goalStopBtn(conv);
     if (!conv.coord) setTimeout(renderCoordPage, 600);
   }));
-  if (!active && conv.goal && idle) actions.push(coordinationAction('resume', L('Continuar'), 'play', () => {
+  if (!active && conv.goal && idle && conv.goal.status !== 'done') actions.push(coordinationAction('resume', conv.goal.max && conv.goal.round >= conv.goal.max ? L('Continuar por mais uma rodada') : L('Continuar'), 'play', () => {
     if (conv.coord) coordResume(conv);
     else { goalCommand(conv, '/meta continuar'); setTimeout(renderCoordPage, 500); }
   }));
@@ -196,15 +202,18 @@ function goalPaneData(conv) {
   return {
     title: goal.text, status, statusLabel, icon: svg('target' in ICONS ? 'target' : 'flag' in ICONS ? 'flag' : 'check'),
     stats: [goalRound(goal), goal.check ? L('conferência: {0}', goal.check) : '', teamFolder(conv)].filter(Boolean),
-    duration: coordDur((goal.endedAt || Date.now()) - goal.at),
+    duration: coordDur(Math.max(0, (goal.endedAt || Date.now()) - goal.at - (goal.pausedMs || 0))),
+    progress: L('{0} de {1} etapas concluídas', (conv.todos || []).filter(t => t.status === 'done').length, (conv.todos || []).length),
+    checking: goal.checking ? L('Conferindo a meta...') : '',
+    latest: goal.log?.at(-1)?.reason || '', verdict: L('Última avaliação'),
     why: goal.status === 'active' ? '' : goal.why, word: word ? md(clipText(word, 1200)) : '',
     wordTitle: L('Última fala'), tasksTitle: L('Etapas'), roundsTitle: L('Rodadas'),
     tasks: (conv.todos || []).map((task, index) => ({
       id: task.id ?? index, status: task.status, text: task.text,
-      icon: svg(task.status === 'done' ? 'check' : task.status === 'in_progress' ? 'loader' : otherIcon, task.status === 'in_progress' ? 'spin' : ''),
+      icon: svg(task.status === 'done' ? 'check' : goal.status === 'active' && task.status === 'in_progress' ? 'loader' : otherIcon, goal.status === 'active' && task.status === 'in_progress' ? 'spin' : ''),
     })),
-    rounds: (goal.log || []).slice(-8).reverse().map((round) => ({
-      id: round.round, title: L('rodada {0}', round.round), status: round.done ? L('pronto') : round.unclear ? L('sem avaliação') : L('falta'),
+    rounds: (goal.log || []).slice(-8).reverse().map((round, index) => ({
+      id: round.t || index, title: L('rodada {0}', round.round), status: round.done && round.check !== false ? L('pronto') : round.unclear ? L('sem avaliação') : L('falta'),
       check: round.check == null ? '' : round.check ? L('conferência passou') : L('conferência falhou'), reason: round.reason,
     })),
   };

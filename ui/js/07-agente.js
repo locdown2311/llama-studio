@@ -1984,7 +1984,10 @@ function execTick() {
         if (run && c) { run.stopped = true; stop(c); }
       } else if (x.say) execSay(x.say, x.item);
       else if (x.mail) coordMailIn(x.mail);
-      else if (x.coordAct) coordActIn(x.coordAct);
+      else if (x.coordAct?.action === 'pauseGoal') {
+        const target = agentConv(x.coordAct.conv);
+        if (target && EXEC.running.has(target.id)) pauseGoal(target);
+      } else if (x.coordAct) coordActIn(x.coordAct);
       else if (x.id) { const fn = S.approvals.get(x.id); if (fn) { S.approvals.delete(x.id); fn(x.a); } }
     }
   }, 1500);
