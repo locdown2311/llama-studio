@@ -22,7 +22,7 @@ function toggle(a) {
         :tabindex="a.steps.length ? 0 : null" :aria-expanded="a.steps.length ? String(open.has(a.key)) : null"
         @click="toggle(a)" @keydown.enter.space.prevent="toggle(a)">
         <span v-if="a.steps.length" class="tw:inline-grid tw:transition-transform tw:motion-reduce:transition-none" :class="{ 'tw:rotate-90': open.has(a.key) }" v-html="icons.chev"></span>
-        <span v-html="a.icon"></span>
+        <span class="agent-symbol" aria-hidden="true" v-html="a.icon"></span>
         <span class="ss-name" :title="a.task">{{ a.task }}</span>
         <span class="ss-sub">{{ a.sub }}</span>
         <span v-if="a.stepText" class="ss-steps">{{ a.stepText }}</span>

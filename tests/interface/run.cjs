@@ -603,6 +603,7 @@ async function run() {
     await flow.locator('.agc-head').click();
     await flow.locator('.agc-body .substep').first().waitFor();
     assert.equal(await flow.locator('.agc-body > .substeps > .substep').count(), 5);
+    assert.equal(await flow.locator('.agc-progress progress').evaluate(el => el.position), 3 / 5);
     assert.match(await flow.locator('.agc-progress').innerText(), /3 de 5 concluídos/);
     assert.equal(await flow.locator('.agc-head').getAttribute('aria-expanded'), 'true');
     // o relógio anda sozinho (Vue), e o cartão continua aberto depois de redesenhar a conversa

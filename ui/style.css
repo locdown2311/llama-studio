@@ -3934,3 +3934,34 @@ body.frameless .ws-head { padding-right: 124px; }
   .home-chip { padding-inline: 6px; }
   #composer { border-radius: 17px; }
 }
+
+.agc:not(.agc-dock) { max-width: 100%; background: var(--bg); border-radius: 14px; }
+.agc:not(.agc-dock) .agc-head { background: var(--card); }
+.agc .agc-head:hover { background: var(--hover); }
+.agent-count { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.agc-progress { display: flex; align-items: center; gap: 10px; }
+.agc-progress progress { width: 25%; height: 5px; accent-color: var(--accent); }
+.agc-dots i.d-ok { background: var(--ok); }
+:is(.agc-body, .orch-pane) > .substeps > .substep {
+  align-items: center; flex-wrap: wrap; gap: 6px; padding: 10px 4px; border-top: 1px solid var(--line);
+}
+:is(.agc-body, .orch-pane) .agent-symbol {
+  display: grid; place-items: center; width: 27px; height: 27px; flex: none;
+  border-radius: 50%; background: var(--hover);
+}
+:is(.agc-body, .orch-pane) .agent-symbol svg { margin: 0; }
+:is(.agc-body, .orch-pane) .s-running > .agent-symbol { background: var(--accent-soft); }
+:is(.agc-body, .orch-pane) .substep:has(> .agent-symbol) .ss-name {
+  font: 500 13px/1.45 var(--font); flex: 1 1 120px; max-width: 100%;
+}
+:is(.agc-body, .orch-pane) .substep:has(> .agent-symbol) .ss-sub {
+  flex: 1 1 110px; font: 12px/1.5 var(--font); white-space: normal; overflow-wrap: anywhere;
+}
+.orch-events li { border-inline-start: 2px solid var(--line-2); padding: 5px 10px; overflow-wrap: anywhere; }
+.orch-events li.k-finish { border-color: var(--ok); }
+.orch-events li:is(.k-breaker,.k-stuck) { border-color: var(--warn); }
+.orch-notes { grid-template-columns: repeat(auto-fit, minmax(min(220px,100%),1fr)); overflow-wrap: anywhere; }
+.agents-dock { max-height: min(32dvh,340px); overflow-y: auto; }
+@media (prefers-reduced-motion: no-preference) {
+  .agc-body, .orch-pane .substeps-nested { animation: studio-enter var(--motion-fast) var(--motion-ease); }
+}
