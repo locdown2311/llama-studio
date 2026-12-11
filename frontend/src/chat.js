@@ -115,7 +115,7 @@ export function mountComposerNotices(element, { planModel, queueModel, agentsMod
 }
 
 export function mountChatHome(element, { thinkIndex, ...props }) {
-  const state = shallowReactive({ data: null, menu: null, thinkIndex });
+  const state = shallowReactive({ data: null, menu: null, thinkIndex, effortNote: '' });
   watch(() => state.data === null, (hidden) => { element.hidden = hidden; }, { immediate: true, flush: 'sync' });
   createApp(ChatHome, { ...props, state }).mount(element);
   return state;

@@ -367,11 +367,11 @@ async function run() {
     await homeLength.press('End');
     await page.setViewportSize({ width: 320, height: 520 });
     await page.locator('#pick-model').tap();
-    assert.equal(await modelLength.getAttribute('aria-valuetext'), 'Sem limite');
+    assert.equal(await modelLength.getAttribute('aria-valuetext'), 'Máximo');
     const sliderBox = await modelLength.boundingBox();
     assert(sliderBox && sliderBox.y >= 0 && sliderBox.x + sliderBox.width <= 320);
     await modelLength.press('ArrowLeft');
-    assert.equal(await homeLength.getAttribute('aria-valuetext'), 'Extra longo');
+    assert.equal(await homeLength.getAttribute('aria-valuetext'), 'Muito alto');
     assert.deepEqual(await page.evaluate(() => {
       const initial = requestExtras({ think: 'on' });
       const later = requestExtras({ think: 'on', _step: 1 });
@@ -379,13 +379,41 @@ async function run() {
     }), ['xhigh', 16384, 'xhigh', 8192]);
     await page.evaluate(() => { closePops(); openSettings('model'); });
     const reasoning = page.getByRole('group', { name: 'Tamanho do raciocínio', exact: true });
-    assert.equal(await reasoning.getByRole('button', { name: 'Extra longo', exact: true }).getAttribute('aria-pressed'), 'true');
-    await reasoning.getByRole('button', { name: 'Curto', exact: true }).tap();
+    assert.equal(await reasoning.getByRole('button', { name: 'Muito alto', exact: true }).getAttribute('aria-pressed'), 'true');
+    await reasoning.getByRole('button', { name: 'Baixo', exact: true }).tap();
     await page.setViewportSize({ width: 320, height: 740 });
     await page.evaluate(() => setView('chat'));
-    assert.equal(await homeLength.getAttribute('aria-valuetext'), 'Curto');
+    assert.equal(await homeLength.getAttribute('aria-valuetext'), 'Baixo');
     assert.deepEqual(await page.evaluate(() => [store.get('settings', {}).thinkLen, requestExtras({ think: 'on' }).reasoning_budget_tokens, requestExtras({ think: 'on' })._effort]), ['short', 1024, 'low']);
     console.log('Tamanho do raciocínio sincronizado entre tela inicial, seletor de modelo e Configurações: ok.');
+
+    // Nível de raciocínio: uma escala para todos; cada modelo recebe o valor que aceita, escrito do jeito dele
+    const eff = await page.evaluate(async () => {
+      const out = {};
+      out.scale = THINK_LEN_OPTIONS.map(([k]) => THINK_EFFORT[k]);
+      out.aliases = ['minimum', 'Maximum', 'extra_high', 'x-high', 'med'].map(effortPos);
+      out.three = ['minimal', 'max', 'xhigh'].map((w) => effortClosest(w, ['low', 'medium', 'high']));
+      out.minmax = effortClosest('xhigh', ['minimum', 'low', 'high', 'maximum']);
+      const keep = { apis: S.info.apis, models: S.models.models.slice(), api };
+      S.info.apis = [{ id: 'E', ready: true, model: 'm-e', name: 'API E', efforts: [] }];
+      S.models.models.push({ id: 'api_E', model: 'remote:E', name: 'API E' });
+      const c = newConv(); c.modelId = 'api_E'; c.messages.push({ role: 'user', content: 'oi' }); S.curId = c.id; c.thinkLen = 'max'; renderChat();
+      try {
+        syncThinkLengthControls(); out.unknown = chatHome.effortNote;
+        api = async (path) => path.startsWith('/api/remote/efforts') ? { efforts: ['low', 'medium', 'high'] } : keep.api(path);
+        await effortLearn('E'); out.learned = chatHome.effortNote;
+        S.models.models.push({ id: 'loc', model: 'local.gguf', name: 'Local' }); c.modelId = 'loc'; syncThinkLengthControls(); out.local = chatHome.effortNote;
+      } finally { S.info.apis = keep.apis; S.models.models = keep.models; api = keep.api; S.convs = S.convs.filter((x) => x !== c); S.curId = null; renderChat(); }
+      return out;
+    });
+    assert.deepEqual(eff.scale, ['minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+    assert.deepEqual(eff.aliases, [1, 6, 5, 5, 3]);
+    assert.deepEqual(eff.three, ['low', 'high', 'high']);
+    assert.equal(eff.minmax, 'high', 'empate: o menor');
+    assert.match(eff.unknown, /Vai como "max"\. Se o modelo não aceitar/);
+    assert.equal(eff.learned, 'Este modelo não tem "max": vai como "high". Aceita: low, medium, high.');
+    assert.match(eff.local, /No modelo local/);
+    console.log('Nível de raciocínio: escala única, nomes de cada provedor e tradução mostrada embaixo do slider: ok.');
 
     // Raciocínio por conversa e por modelo: trocar de modelo ou de conversa preserva o de cada um
     const perConv = await page.evaluate(() => {
@@ -664,7 +692,7 @@ async function run() {
     await page.waitForFunction(() => !running(cur()));
     assert.equal(await homeLength.isVisible(), false);
     await page.locator('#pick-model').tap();
-    assert.equal(await modelLength.getAttribute('aria-valuetext'), 'Curto');
+    assert.equal(await modelLength.getAttribute('aria-valuetext'), 'Baixo');
     await page.locator('#pick-model').tap();
     await page.locator('#side-btn').focus();
     await page.keyboard.press('Tab');

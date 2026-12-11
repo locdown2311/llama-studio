@@ -104,12 +104,62 @@ function thinkNow(conv) {
 }
 /* Tamanho do raciocínio: quantos tokens o modelo local pode pensar antes de ser obrigado a responder
    (o llama-server fecha o bloco de pensamento e insere a mensagem abaixo). Nas APIs vira o esforço. */
-const THINK_LEN = { short: 1024, med: 3072, long: 8192, xhigh: 16384, max: 0 };
+/* Nível de raciocínio: uma escala só para todos os modelos. No modelo local vira um teto de tokens; nas APIs vira
+   o reasoning_effort, e o servidor traduz para o que cada modelo aceita (uns vão de "minimal" a "high", outros têm
+   "xhigh" e "max", outros escrevem "minimum"/"maximum"): manda o aceito mais próximo e aprende a lista de cada
+   modelo na primeira recusa. As chaves antigas (short…max) continuam valendo nas conversas salvas. */
+const THINK_LEN = { min: 512, short: 1024, med: 3072, long: 8192, xhigh: 16384, max: 0 };
 let THINK_LEN_OPTIONS;
 localizeData(() => {
-  THINK_LEN_OPTIONS = [['short', L('Curto')], ['med', L('Médio')], ['long', L('Longo')], ['xhigh', L('Extra longo')], ['max', L('Sem limite')]];
+  THINK_LEN_OPTIONS = [['min', L('Mínimo')], ['short', L('Baixo')], ['med', L('Médio')], ['long', L('Alto')], ['xhigh', L('Muito alto')], ['max', L('Máximo')]];
 });
-const THINK_EFFORT = { short: 'low', med: 'medium', long: 'high', xhigh: 'xhigh', max: 'high' };
+const THINK_EFFORT = { min: 'minimal', short: 'low', med: 'medium', long: 'high', xhigh: 'xhigh', max: 'max' };
+/** Posição na escala (0 nenhum … 6 máximo), com os nomes que cada provedor usa. Igual ao servidor (remote.rs). */
+function effortPos(v) {
+  const k = String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const at = { none: 0, off: 0, disabled: 0, minimal: 1, minimum: 1, min: 1, lowest: 1, low: 2, medium: 3, med: 3, mid: 3, moderate: 3, default: 3, normal: 3, high: 4, xhigh: 5, extrahigh: 5, veryhigh: 5, higher: 5, ultra: 5, max: 6, maximum: 6, highest: 6 }[k];
+  return at ?? null;
+}
+/** O valor aceito mais próximo (empate: o menor), escrito como o modelo escreve. */
+function effortClosest(want, accepted) {
+  const at = effortPos(want);
+  if (at == null) return null;
+  let best = null;
+  for (const v of accepted || []) {
+    const p = effortPos(v);
+    if (p == null) continue;
+    const d = Math.abs(p - at);
+    if (!best || d < best.d || (d === best.d && p < best.p)) best = { v, d, p };
+  }
+  return best?.v ?? null;
+}
+/** Linha embaixo do slider: o que este nível vira no modelo da conversa. */
+function effortNote(c) {
+  if (c === undefined) c = typeof cur === 'function' ? cur() : null;
+  const len = thinkLen(c);
+  const api = typeof mainApiForChat === 'function' ? mainApiForChat(c) : null;
+  if (!api) {
+    const n = THINK_LEN[len];
+    return n ? L('No modelo local: até {0} tokens pensando.', n.toLocaleString()) : L('No modelo local: sem limite.');
+  }
+  const want = THINK_EFFORT[len];
+  const acc = api.efforts || [];
+  if (!acc.length) return L('Vai como "{0}". Se o modelo não aceitar, o studio usa o mais próximo e aprende.', want);
+  const sent = effortClosest(want, acc) || want;
+  return sent === want ? L('Vai como "{0}". Este modelo aceita: {1}.', sent, acc.join(', '))
+    : L('Este modelo não tem "{0}": vai como "{1}". Aceita: {2}.', want, sent, acc.join(', '));
+}
+/** Depois de um pedido com esforço, busca o que o servidor aprendeu sobre o modelo (uma vez por minuto, por API). */
+const EFFORT_ASKED = new Map();
+async function effortLearn(apiId) {
+  const a = S.info?.apis?.find((x) => x.id === apiId);
+  if (!a || a.efforts?.length || Date.now() - (EFFORT_ASKED.get(apiId) || 0) < 60000) return;
+  EFFORT_ASKED.set(apiId, Date.now());
+  try {
+    const r = await api('/api/remote/efforts?p=' + encodeURIComponent(apiId));
+    if (r?.efforts?.length) { a.efforts = r.efforts; syncThinkLengthControls(); }
+  } catch { /* servidor antigo */ }
+}
 const THINK_STOP_MSG = '\n\nOkay, I have thought about this enough. Now I will write the complete answer for the user.\n';
 /** Tamanho do raciocínio da conversa (sem argumento: a aberta, ou o rascunho): o dela, senão o último usado no
  *  modelo dela, senão o padrão. */
@@ -122,6 +172,7 @@ function thinkLen(c) {
 function syncThinkLengthControls() {
   const value = thinkLen();
   if (chatHome && chatHome.thinkIndex !== THINK_LEN_OPTIONS.findIndex(([key]) => key === value)) chatHome.thinkIndex = THINK_LEN_OPTIONS.findIndex(([key]) => key === value);
+  if (chatHome) { const note = effortNote(); if (chatHome.effortNote !== note) chatHome.effortNote = note; }
 }
 
 /** Muda o tamanho na conversa aberta (ou no rascunho) e lembra para o modelo dela. */
@@ -141,6 +192,7 @@ function thinkLengthBlock(place) {
   return liveLabels(() => ({ type: 'slider', id: 'think-length-' + place, label: L('Tamanho do raciocínio'), title: L('Vale para esta conversa, com este modelo.'),
     options: THINK_LEN_OPTIONS.map(([, label]) => label),
     get value() { return chatHome?.thinkIndex ?? THINK_LEN_OPTIONS.findIndex(([key]) => key === thinkLen()); },
+    get note() { return chatHome?.effortNote ?? effortNote(); },
     run: (i) => setThinkLen(THINK_LEN_OPTIONS[i][0]),
   }));
 }
@@ -602,7 +654,11 @@ async function streamRawGo(messages, tools, msg, signal, onDelta, extra = {}) {
   const body = { messages, stream: true, ...(_remote ? {} : { cache_prompt: true }), ...rest };
   if (!noProgress && !_remote) body.return_progress = true;
   // O backend escolhe os campos do modo Pensar configurados para este provedor.
-  if (_remote && _think && _think !== 'auto') { body._think = _think; if (_effort) body._effort = _effort; }
+  if (_remote && _think && _think !== 'auto') {
+    body._think = _think;
+    // o servidor traduz o nível para o que o modelo aceita; depois do primeiro pedido, a tela mostra a tradução
+    if (_effort) { body._effort = _effort; if (_p) setTimeout(() => effortLearn(_p), 4000); }
+  }
   if (_remote && _session) body._session = _session;
   msg._t0 = Date.now(); msg._pp = null;
   if (tools.length) body.tools = tools;

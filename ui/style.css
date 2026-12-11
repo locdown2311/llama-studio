@@ -1246,6 +1246,7 @@ body.tree-dragging, body.tree-dragging * { cursor: grabbing !important; user-sel
 .think-length-caption { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
 .think-length-caption label { color: var(--text-2); }
 .think-length-value { color: var(--accent-ink); font-weight: 600; white-space: nowrap; }
+.think-length-note { padding: 0 0 4px; color: var(--text-3, var(--text-2)); font-size: 11px; line-height: 1.35; overflow-wrap: anywhere; }
 .think-length input {
   --think-length-track: linear-gradient(to right, var(--accent) var(--think-length-progress), var(--line-2) var(--think-length-progress));
   appearance: none; width: 100%; height: 24px; margin: 0; background: transparent; cursor: pointer;

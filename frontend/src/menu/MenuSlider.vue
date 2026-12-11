@@ -13,6 +13,7 @@ const progress = computed(() => `${props.block.value / (props.block.options.leng
       <span class="think-length-value" aria-hidden="true">{{ label }}</span>
     </div>
     <input :id="block.id" type="range" min="0" :max="block.options.length - 1" step="1" :value="block.value"
-      :aria-valuetext="label" :style="{ '--think-length-progress': progress }" @input="block.run(Number($event.target.value))">
+      :aria-valuetext="label" :aria-describedby="block.note ? block.id + '-note' : undefined" :style="{ '--think-length-progress': progress }" @input="block.run(Number($event.target.value))">
+    <small v-if="block.note" :id="block.id + '-note'" class="think-length-note">{{ block.note }}</small>
   </div>
 </template>

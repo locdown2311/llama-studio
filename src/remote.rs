@@ -119,6 +119,7 @@ pub fn public(app: &App) -> Value {
 
         "params": p.params,
         "thinkParams": p.think_params,
+        "efforts": effort_vocab(app, p),
         "hasKey": !p.key.trim().is_empty() || !pool(p).is_empty(),
         "rotate": p.rotate,
         "keys": rot_public(p),
@@ -320,7 +321,7 @@ fn apply_think(o: &mut serde_json::Map<String, Value>, c: &ApiProvider, mode: Op
         }
     } else {
         let effort = match mode {
-            "on" => effort.filter(|e| matches!(*e, "low" | "medium" | "high" | "xhigh")).unwrap_or("high"),
+            "on" => effort.filter(|e| effort_pos(e).is_some_and(|p| p > 0)).unwrap_or("high"),
             "eco" => "low",
             _ => "none",
         };
@@ -408,17 +409,63 @@ pub async fn chat(app: &App, id: &str, body: Bytes, side: bool) -> Response {
     }
 }
 
-/* ---- esforço de raciocínio que o modelo não aceita ----
-   Para desligar o raciocínio o studio manda reasoning_effort "none"; alguns modelos só aceitam de "minimal" para
-   cima e recusam o pedido inteiro com 400 ("reasoning_effort 'none' is not supported ... Supported values:
-   [minimal, low, ...]"). Aí o pedido vai de novo com o valor aceito mais próximo, e o studio lembra (por API e
-   modelo) para não errar de novo. */
+/* ---- esforço de raciocínio: uma escala só, traduzida para cada modelo ----
+   Cada modelo aceita um conjunto de nomes: uns vão de "minimal" a "high", outros têm "xhigh" e "max", outros
+   escrevem "minimum" ou "maximum", e quase nenhum aceita todos. O studio pensa numa escala só (nenhum, mínimo,
+   baixo, médio, alto, muito alto, máximo) e manda o nome canônico. Quando o modelo recusa e diz o que aceita
+   ("Supported values: [...]"), o studio guarda essa lista (por endereço e modelo, em esforcos.json) e daí em
+   diante manda sempre o valor aceito mais próximo, escrito do jeito do modelo. Recusa sem lista: tenta o vizinho
+   e lembra só aquele valor. */
 static EFFORT_FIX: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, String>>> = std::sync::LazyLock::new(Default::default);
+static EFFORT_VOCAB: std::sync::LazyLock<std::sync::Mutex<Option<std::collections::HashMap<String, Vec<String>>>>> = std::sync::LazyLock::new(Default::default);
 const EFFORT_SCALE: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 
-fn effort_key(c: &ApiProvider, model: &str, value: &str) -> String {
-    format!("{}|{}|{}", c.base.trim(), model.trim(), value)
+/// Posição na escala (0 nenhum … 6 máximo), aceitando os nomes que cada provedor usa.
+pub fn effort_pos(v: &str) -> Option<usize> {
+    let k: String = v.trim().to_lowercase().chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    Some(match k.as_str() {
+        "none" | "off" | "disabled" | "disable" | "zero" => 0,
+        "minimal" | "minimum" | "min" | "lowest" => 1,
+        "low" => 2,
+        "medium" | "med" | "mid" | "moderate" | "default" | "normal" => 3,
+        "high" => 4,
+        "xhigh" | "extrahigh" | "veryhigh" | "higher" | "ultra" => 5,
+        "max" | "maximum" | "highest" => 6,
+        _ => return None,
+    })
 }
+
+fn effort_model_key(c: &ApiProvider, model: &str) -> String {
+    format!("{}|{}", c.base.trim(), model.trim())
+}
+fn effort_key(c: &ApiProvider, model: &str, value: &str) -> String {
+    format!("{}|{}", effort_model_key(c, model), value)
+}
+fn vocab_file(app: &App) -> std::path::PathBuf {
+    app.root.join("esforcos.json")
+}
+fn vocab_with<R>(app: &App, f: impl FnOnce(&mut std::collections::HashMap<String, Vec<String>>) -> R) -> R {
+    let mut g = EFFORT_VOCAB.lock().unwrap_or_else(|e| e.into_inner());
+    let m = g.get_or_insert_with(|| std::fs::read_to_string(vocab_file(app)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default());
+    f(m)
+}
+/// Os valores que este modelo aceita, se o studio já aprendeu.
+pub fn effort_vocab(app: &App, c: &ApiProvider) -> Vec<String> {
+    vocab_with(app, |m| m.get(&effort_model_key(c, c.model.trim())).cloned().unwrap_or_default())
+}
+fn learn_vocab(app: &App, c: &ApiProvider, model: &str, list: Vec<String>) {
+    let snapshot = vocab_with(app, |m| {
+        m.insert(effort_model_key(c, model), list);
+        serde_json::to_string(m).unwrap_or_default()
+    });
+    let _ = std::fs::write(vocab_file(app), snapshot);
+}
+/// O valor aceito mais próximo do pedido (empate: o menor), escrito como o modelo escreve.
+pub fn effort_closest(want: &str, accepted: &[String]) -> Option<String> {
+    let at = effort_pos(want)?;
+    accepted.iter().filter_map(|v| Some((effort_pos(v)?, v))).min_by_key(|(p, _)| (p.abs_diff(at), *p)).map(|(_, v)| v.clone())
+}
+
 /// O reasoning_effort do corpo (se houver).
 fn body_effort(body: &str) -> Option<String> {
     serde_json::from_str::<Value>(body).ok()?.get("reasoning_effort")?.as_str().map(str::to_string)
@@ -432,28 +479,39 @@ fn set_effort(body: &str, value: &str) -> String {
         Err(_) => body.to_string(),
     }
 }
+/// A lista "Supported values: [...]" (ou "Allowed values", "must be one of") de uma recusa por causa do esforço.
+fn effort_supported(text: &str) -> Option<Vec<String>> {
+    let low = text.to_lowercase();
+    if !low.contains("reasoning_effort") && !low.contains("reasoning effort") && !low.contains("reasoning.effort") {
+        return None;
+    }
+    let i = ["supported values", "allowed values", "valid values", "one of", "expected"].iter().filter_map(|k| low.find(k)).min()?;
+    // fatia no texto original (para manter a grafia), a não ser que minúsculas mudem os tamanhos
+    let rest = if low.len() == text.len() { &text[i..] } else { &low[i..] };
+    let (a, close) = rest.char_indices().find_map(|(j, ch)| match ch {
+        '[' => Some((j, ']')),
+        '(' => Some((j, ')')),
+        '{' => Some((j, '}')),
+        _ => None,
+    })?;
+    let b = rest[a + 1..].find(close)? + a + 1;
+    let list: Vec<String> = rest[a + 1..b]
+        .split(|c| c == ',' || c == '|')
+        .map(|x| x.trim().trim_matches(|c| c == '\'' || c == '"' || c == '`').to_string())
+        .filter(|x| effort_pos(x).is_some())
+        .collect();
+    (!list.is_empty()).then_some(list)
+}
 /// A recusa é por causa do reasoning_effort? Devolve o valor aceito mais próximo do recusado (empate: o menor).
 fn effort_rejected(text: &str, sent: &str) -> Option<String> {
     let low = text.to_lowercase();
-    if !low.contains("reasoning_effort") || !(low.contains("not supported") || low.contains("unsupported") || low.contains("invalid")) {
+    let about = low.contains("reasoning_effort") || low.contains("reasoning effort") || low.contains("reasoning.effort");
+    if !about || !(low.contains("not supported") || low.contains("unsupported") || low.contains("invalid") || low.contains("must be") || low.contains("not one of")) {
         return None;
     }
-    let list: Vec<String> = low
-        .find("supported values")
-        .and_then(|i| {
-            let rest = &low[i..];
-            let a = rest.find('[')?;
-            let b = rest[a..].find(']')? + a;
-            Some(rest[a + 1..b].split(',').map(|x| x.trim().trim_matches(|c| c == '\'' || c == '"').to_string()).filter(|x| !x.is_empty()).collect())
-        })
-        .unwrap_or_default();
-    let pos = |v: &str| EFFORT_SCALE.iter().position(|x| *x == v);
-    let at = pos(sent)?;
-    let cands: Vec<&str> = if list.is_empty() { EFFORT_SCALE.to_vec() } else { list.iter().map(String::as_str).filter(|v| pos(v).is_some()).collect() };
-    cands.into_iter().filter(|v| *v != sent).min_by_key(|v| {
-        let p = pos(v).unwrap_or(0);
-        (p.abs_diff(at), p)
-    }).map(str::to_string)
+    let list = effort_supported(text).unwrap_or_else(|| EFFORT_SCALE.iter().map(|s| s.to_string()).collect());
+    let list: Vec<String> = list.into_iter().filter(|v| v != sent).collect();
+    effort_closest(sent, &list)
 }
 
 /// Envia com o esforço já corrigido (se este modelo recusou antes) e, numa recusa nova por causa do esforço,
@@ -461,8 +519,13 @@ fn effort_rejected(text: &str, sent: &str) -> Option<String> {
 async fn send_effort(app: &App, c: &ApiProvider, model: &str, body: String, max_retries: u32, side: bool, rotating: bool) -> Result<reqwest::Response, SendErr> {
     let mut body = body;
     if let Some(sent) = body_effort(&body) {
-        let fix = EFFORT_FIX.lock().unwrap_or_else(|e| e.into_inner()).get(&effort_key(c, model, &sent)).cloned();
-        if let Some(fix) = fix {
+        // já sabe o que o modelo aceita: manda o mais próximo, do jeito dele
+        let known = vocab_with(app, |m| m.get(&effort_model_key(c, model)).cloned());
+        let fix = match known.as_deref().and_then(|list| effort_closest(&sent, list)) {
+            Some(v) => Some(v),
+            None => EFFORT_FIX.lock().unwrap_or_else(|e| e.into_inner()).get(&effort_key(c, model, &sent)).cloned(),
+        };
+        if let Some(fix) = fix.filter(|f| *f != sent) {
             body = set_effort(&body, &fix);
         }
     }
@@ -475,6 +538,9 @@ async fn send_effort(app: &App, c: &ApiProvider, model: &str, body: String, max_
     let status = res.status();
     let headers = res.headers().clone();
     let text = res.text().await.unwrap_or_default();
+    if let Some(list) = effort_supported(&text) {
+        learn_vocab(app, c, model, list);
+    }
     if let Some(fix) = effort_rejected(&text, &sent) {
         EFFORT_FIX.lock().unwrap_or_else(|e| e.into_inner()).insert(effort_key(c, model, &sent), fix.clone());
         return send_with_retries(app, c, model, &set_effort(&body, &fix), max_retries, side, rotating).await;
@@ -791,6 +857,17 @@ mod t {
     use super::*;
     #[test]
     fn esforco_recusado() {
+        // a escala única: nomes de cada provedor caem na mesma posição
+        assert_eq!(effort_pos("minimum"), effort_pos("minimal"));
+        assert_eq!(effort_pos("Maximum"), effort_pos("max"));
+        assert_eq!(effort_pos("extra_high"), effort_pos("xhigh"));
+        let three = vec!["low".to_string(), "medium".into(), "high".into()];
+        assert_eq!(effort_closest("max", &three).as_deref(), Some("high"));
+        assert_eq!(effort_closest("minimal", &three).as_deref(), Some("low"));
+        assert_eq!(effort_closest("xhigh", &["minimum".to_string(), "maximum".into()]).as_deref(), Some("maximum"));
+        assert_eq!(effort_supported("Invalid value for reasoning_effort: must be one of ('minimum', 'low', 'high', 'maximum')").unwrap(), vec!["minimum", "low", "high", "maximum"]);
+        assert_eq!(effort_rejected("Invalid value for reasoning_effort: must be one of ('minimum', 'low', 'high', 'maximum')", "max").as_deref(), Some("maximum"));
+        assert!(effort_supported("model not found").is_none());
         let ember = "[invalid_request_error] reasoning_effort 'none' is not supported for model 'muse-ember-1.1-free'. Supported values: [minimal, low, medium, high, xhigh, max]";
         assert_eq!(effort_rejected(ember, "none").as_deref(), Some("minimal"));
         assert_eq!(effort_rejected("reasoning_effort 'none' is not supported. Supported values: ['low', 'high']", "none").as_deref(), Some("low"));
@@ -840,6 +917,10 @@ mod t {
         assert_eq!(o2.get("reasoning_effort"), Some(&json!("medium")));
         apply_think(&mut o2, &c2, Some("on"), Some("xhigh"));
         assert_eq!(o2.get("reasoning_effort"), Some(&json!("xhigh")));
+        apply_think(&mut o2, &c2, Some("on"), Some("max"));
+        assert_eq!(o2.get("reasoning_effort"), Some(&json!("max")));
+        apply_think(&mut o2, &c2, Some("on"), Some("minimal"));
+        assert_eq!(o2.get("reasoning_effort"), Some(&json!("minimal")));
         apply_think(&mut o2, &c2, Some("on"), Some("xyz"));
         assert_eq!(o2.get("reasoning_effort"), Some(&json!("high")));
     }
