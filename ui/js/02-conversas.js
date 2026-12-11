@@ -1915,8 +1915,8 @@ function agentsSig(b) {
 function agentCardRow(id) {
   const c = agentConv(id);
   const st = agentState(c);
-  const status = st === "running" ? "running" : st === "queued" ? "queued" : st === "done" ? "ok" : "error";
-  const icon = svg(status === "running" ? "loader" : status === "queued" ? "clock" : status === "error" ? "alert" : "check", status === "running" ? "spin" : "");
+  const status = st === "running" ? "running" : st === "queued" ? "queued" : st === "done" ? "ok" : st === "stopped" ? "stopped" : "error";
+  const icon = svg(status === "running" ? "loader" : status === "queued" ? "clock" : status === "stopped" ? "stop" : status === "error" ? "alert" : "check", status === "running" ? "spin" : "");
   const name = c?.agentOf?.name || id;
   if (!c) return { key: id, status: "error", icon, task: name, sub: L("a conversa do agente foi apagada"), stepText: "", steps: [], open: false, toggle() {} };
   const calls = new Map();
@@ -1931,7 +1931,7 @@ function agentCardRow(id) {
   const lastStep = steps.at(-1);
   const sub = asking ? L("esperando sua aprovação") : st === "queued" ? L("na fila") : st === "running" ? (lastStep ? lastStep.name + (lastStep.summary ? " · " + lastStep.summary : "") : L("começando")) : st === "done" ? L("concluído") : st === "stopped" ? L("parado") : L("deu erro");
   return {
-    key: id, status, icon, task: name, sub, stepText: tools.length ? L("{0} passos", tools.length) : "",
+    key: id, status, icon, task: name, sub, stepText: tools.length === 1 ? L("1 passo") : tools.length ? L("{0} passos", tools.length) : "",
     steps, open: !!c.agentOf?._open, toggle: (on) => { c.agentOf._open = on; },
     openLabel: L("Abrir"), openTitle: L("Abrir a conversa do agente"), openConv: () => selectConv(id), asking,
   };

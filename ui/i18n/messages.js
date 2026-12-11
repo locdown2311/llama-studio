@@ -1,5 +1,6 @@
 /* Traduções da interface por texto de origem. O texto em português é a chave. */
 const STUDIO_MESSAGES = {
+  "Retome a orquestração após o erro e confira o que falta.": {"en":"Resume orchestration after the error and check what remains.","zh-CN":"出错后恢复编排并检查剩余任务。"},
   "Animações": {"en":"Animations","zh-CN":"动画"},
   "Desativado": {"en":"Off","zh-CN":"关闭"},
   "Discreto": {"en":"Subtle","zh-CN":"轻微"},

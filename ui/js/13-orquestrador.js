@@ -83,9 +83,13 @@ function orchCommand(conv, g) {
 }
 
 /** Volta a orquestrar (mensagem sua, ou /orquestrar continuar): zera lembretes e o disjuntor. */
-function orchResume(conv) {
+function orchResume(conv, retry = true) {
   if (!conv?.orch || conv.orch.status === 'active') return;
   conv.orch.status = 'active'; conv.orch.nudges = 0; conv.orch.fails = 0; delete conv.orch.why; delete conv.orch.endedAt;
+  if (retry && conv.messages.at(-1)?.role === 'error') {
+    conv.messages.push({ role: 'user', hidden: true, note: true, content: L('Retome a orquestração após o erro e confira o que falta.'), ts: Date.now() });
+    if (!running(conv) && !conv.bg) (bgMode() ? startBg(conv) : runAgent(conv)).catch(() => {});
+  }
   orchEvent(conv, 'resume', L('retomada'));
   saveConvs(); agentWatch();
 }
@@ -399,7 +403,7 @@ function orchRow(conv) {
 function orchPaneData(conv) {
   const o = conv.orch;
   const [status, statusLabel] = orchStateOf(conv);
-  const other = 'circle' in ICONS ? 'circle' : 'dot' in ICONS ? 'dot' : 'check';
+  const other = 'clock';
   const icon = (st) => svg(st === 'done' ? 'check' : st === 'running' ? 'loader' : st === 'failed' ? 'alert' : other, st === 'running' ? 'spin' : '');
   const agents = conv.agents || [];
   const live = agents.filter((a) => AGENT_LIVE.has(agentState(agentConv(a.id)))).length;
@@ -433,7 +437,7 @@ function orchPageActions(conv) {
     if (!running(conv) && !conv.bg) orchTick(conv);
     setTimeout(renderCoordPage, 300);
   }));
-  if (!running(conv) && !conv.bg) {
+  if (!teamBusy(conv)) {
     const archived = !!conv.coordArchived;
     actions.push(coordinationAction('archive', archived ? L('Desarquivar') : L('Arquivar'), 'archive', () => coordArchive(conv, !archived)));
   }

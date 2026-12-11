@@ -3,19 +3,24 @@
 'use strict';
 
 /* Tela "manager": todas as coordenações e metas, de todos os projetos, num lugar só (as que trabalham primeiro). */
+function teamBusy(c) {
+  return !!(running(c) || c.bg || c.goal?.checking || (c.agents || []).some(a => AGENT_LIVE.has(agentState(agentConv(a.id)))));
+}
+
 function coordConvs() {
   const act = (c) => (c.orch ? c.orch.status === 'active' : c.coord ? c.coord.status === 'active' : c.goal?.status === 'active');
   const at = (c) => (c.orch?.at || c.coord?.at || c.goal?.at || 0);
-  const rank = (c) => (act(c) ? (running(c) || c.bg ? 0 : 1) : 2);
+  const rank = (c) => (act(c) ? (teamBusy(c) ? 0 : 1) : 2);
   return S.convs.filter((c) => (c.orch || c.coord || c.goal) && !c.agentOf && coordArchived(c) === !!S.coordArch).sort((a, b) => rank(a) - rank(b) || at(b) - at(a));
 }
 
 /** Arquivada: some da lista principal (fica em "Arquivadas"). Voltando a trabalhar, reaparece sozinha. */
 function coordArchived(c) {
-  return !!c.coordArchived && !running(c) && !c.bg;
+  return !!c.coordArchived && !teamBusy(c);
 }
 
 function coordArchive(c, on) {
+  if (on && teamBusy(c)) return;
   if (on) c.coordArchived = Date.now(); else delete c.coordArchived;
   saveConvs();
   S.coordSel = null;
@@ -46,7 +51,7 @@ function coordStateOf(c) {
 }
 
 function drawCoordBadge() {
-  if (navigation) navigation.badges.coord = S.convs.filter((c) => (c.coord?.status === 'active' || c.orch?.status === 'active') && (running(c) || c.bg || (c.agents || []).some((a) => AGENT_LIVE.has(agentState(agentConv(a.id)))))).length;
+  if (navigation) navigation.badges.coord = S.convs.filter(c => !c.agentOf && (c.coord || c.orch || c.goal) && teamBusy(c)).length;
 }
 setInterval(drawCoordBadge, 3000);
 
@@ -103,7 +108,7 @@ function coordinationRow(conv) {
 
 function coordinationPageActions(conv) {
   const active = conv.coord ? conv.coord.status === 'active' : conv.goal.status === 'active';
-  const idle = !running(conv) && !conv.bg;
+  const idle = !teamBusy(conv);
   const goalActive = conv.goal?.status === 'active';
   const actions = [coordinationAction('open', L('Abrir a conversa'), 'chat', () => {
     selectConv(conv.id);
@@ -176,7 +181,7 @@ function goalPaneData(conv) {
   const goal = conv.goal;
   const [status, statusLabel] = coordStateOf(conv);
   const word = coordLastWord(conv);
-  const otherIcon = 'circle' in ICONS ? 'circle' : 'dot' in ICONS ? 'dot' : 'check';
+  const otherIcon = 'clock';
   return {
     title: goal.text, status, statusLabel, icon: svg('target' in ICONS ? 'target' : 'flag' in ICONS ? 'flag' : 'check'),
     stats: [goalRound(goal), goal.check ? L('conferência: {0}', goal.check) : '', basename(wsOf(conv) || '')].filter(Boolean),

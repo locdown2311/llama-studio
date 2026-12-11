@@ -358,6 +358,11 @@ async function run() {
     assert(await page.evaluate(() => !!document.activeElement.closest('[role=dialog]')));
     await dialog.getByRole('button', { name: 'Configurar depois' }).tap();
     await dialog.waitFor({ state: 'hidden' });
+    if (require('node:process').argv.includes('--teams')) {
+      await require('./teams.cjs')(page);
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (motionTest) {
       await require('./chat-motion.cjs')(page);
       assert.deepEqual(errors, []);
