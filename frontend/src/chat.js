@@ -318,7 +318,7 @@ export function mountInternalBrowser(element, { mode, ...props }) {
 
 export function mountNavigation(element, { initialMore, ...props }) {
   const state = shallowReactive({
-    active: 'chat', more: initialMore, badges: reactive({}), videos: false, compact: false, query: '', rows: [],
+    active: 'chat', commands: false, more: initialMore, badges: reactive({}), videos: false, compact: false, query: '', rows: [],
     version: null, gettingStarted: null, serverStatus: null, update: null,
   });
   createApp(SideNavigation, { ...props, state }).mount(element);

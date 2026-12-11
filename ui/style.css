@@ -3890,3 +3890,18 @@ body.frameless .ws-head { padding-right: 124px; }
 @media (pointer: coarse) {
   #side .nav-item, #side .conv, #side .proj { min-height: 40px; }
 }
+
+#side .nav { max-height: 39dvh; overflow-y: auto; flex-shrink: 0; }
+#side .nav-item { flex-shrink: 0; }
+#side #nav-new { background: var(--card); border: 1px solid var(--line); margin: 3px 0 6px; font-weight: 600; }
+#side #nav-new:hover, #side .shortcut-option:hover { background: var(--hover); }
+#side .shortcut-option { display: flex; gap: 10px; align-items: center; padding: 8px; border-radius: 7px; cursor: pointer; }
+#side .shortcut-option input { accent-color: var(--accent); }
+#side .conv.nested { border-inline-start: 1px solid var(--line-2); border-radius: 0 8px 8px 0; }
+#side .conv.active { background: var(--hover); font-weight: 600; box-shadow: inset 2px 0 var(--accent); }
+#side .logo { font-size: 16px; letter-spacing: -.025em; }
+#side .side-top { padding-block: 15px 10px; }
+@media (hover: hover) { #side .search kbd { display: inline; white-space: nowrap; cursor: pointer; } }
+@media (prefers-reduced-motion: no-preference) {
+  #side .nav-more.open { animation: studio-enter var(--motion-fast) var(--motion-ease); }
+}

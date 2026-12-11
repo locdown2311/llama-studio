@@ -1,10 +1,46 @@
 <script setup>
-import { ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import ConversationRow from './ConversationRow.vue';
 import GettingStarted from './GettingStarted.vue';
 
 const props = defineProps({ state: Object, labels: Object, icons: Object, items: Object, actions: Object });
 const settingsButton = ref(null);
+const favorites = ref(props.actions.favorites());
+const customizing = ref(false);
+const selected = ref(0);
+const commands = computed(() => [
+  ...props.items.main, ...props.items.more,
+  { id: 'settings', label: props.labels.settings, icon: props.icons.settings },
+].filter(item => item.id !== 'videos' || props.state.videos));
+const shortcuts = computed(() => [commands.value[0], ...favorites.value
+  .map(id => commands.value.find(item => item.id === id)).filter(Boolean)]);
+const others = computed(() => commands.value.filter(item =>
+  !['chat', 'settings'].includes(item.id) && !favorites.value.includes(item.id)));
+const matches = computed(() => commands.value.filter(item =>
+  item.label.toLocaleLowerCase().includes(props.state.query.trim().toLocaleLowerCase())));
+watch(favorites, ids => props.actions.saveFavorites([...ids]));
+watch(() => props.state.query, () => { selected.value = 0; });
+function finishSearch() {
+  props.state.commands = false;
+  selected.value = 0;
+  props.actions.search('');
+}
+function execute(item) {
+  finishSearch();
+  props.actions.navigate(item.id);
+}
+function keydown(event) {
+  if (!props.state.commands || event.isComposing) return;
+  const count = matches.value.length;
+  if (event.key === 'Escape') finishSearch();
+  else if (event.key === 'Enter' && matches.value[selected.value]) execute(matches.value[selected.value]);
+  else if (count && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
+    selected.value = (selected.value + (event.key === 'ArrowDown' ? 1 : -1) + count) % count;
+    document.getElementById('command-' + selected.value)?.scrollIntoView({ block: 'nearest' });
+  } else return;
+  event.preventDefault();
+  event.stopPropagation();
+}
 
 function dismissGettingStarted() {
   settingsButton.value?.focus({ preventScroll: true });
@@ -23,29 +59,46 @@ function dismissGettingStarted() {
   <div id="side-resize" :title="labels.resize"></div>
   <label class="search">
     <span class="search-ico" aria-hidden="true" v-html="icons.search"></span>
-    <input id="search" :value="state.query" :placeholder="labels.search" autocomplete="off" @input="actions.search($event.target.value)">
+    <input id="search" :value="state.query" :placeholder="labels.search" autocomplete="off" @keydown="keydown"
+      @blur="state.commands = false" :aria-activedescendant="state.commands && matches[selected] ? 'command-' + selected : undefined" @input="actions.search($event.target.value)">
     <kbd>Ctrl K</kbd>
   </label>
   <nav class="nav" :aria-label="labels.menu">
-    <button v-for="item in items.main" :id="item.id === 'chat' ? 'nav-new' : undefined" :key="item.id" type="button"
-      class="nav-item" :class="{ active: state.active === item.id && item.id !== 'chat' }" :data-view="item.id"
-      :aria-current="state.active === item.id && item.id !== 'chat' ? 'page' : undefined"
-      :aria-label="item.label" :title="item.label" @click="actions.navigate(item.id)">
-      <span class="nav-glyph tw:contents" aria-hidden="true" v-html="item.icon"></span><span>{{ item.label }}</span>
-      <span v-if="state.badges[item.id]" class="nav-badge">{{ state.badges[item.id] }}</span>
-    </button>
-    <button id="nav-more" class="nav-item nav-more-btn" type="button" :class="{ open: state.more }" :aria-expanded="state.more" aria-controls="nav-more-list" @click="actions.more">
-      <span class="nav-glyph tw:contents" aria-hidden="true" v-html="icons.more"></span><span>{{ labels.more }}</span>
-      <span class="nav-glyph nav-chevron tw:contents" aria-hidden="true" v-html="icons.chevron"></span>
-    </button>
-    <div id="nav-more-list" class="nav-more" :class="{ open: state.more }" :hidden="!state.more">
-      <button v-for="item in items.more" :key="item.id" type="button" class="nav-item"
-        :class="{ active: state.active === item.id }" :data-view="item.id" :hidden="item.id === 'videos' && !state.videos"
-        :aria-current="state.active === item.id ? 'page' : undefined" :aria-label="item.label" :title="item.label" @click="actions.navigate(item.id)">
+    <template v-if="state.commands">
+      <button v-for="(item, index) in matches" :id="'command-' + index" :key="item.id" type="button"
+        class="nav-item" tabindex="-1" :class="{ active: selected === index }" @pointerdown.prevent @click="execute(item)">
+        <span class="nav-glyph tw:contents" v-html="item.icon"></span><span>{{ item.label }}</span>
+      </button>
+    </template>
+    <template v-else>
+      <button v-for="item in shortcuts" :id="item.id === 'chat' ? 'nav-new' : undefined" :key="item.id" type="button"
+        class="nav-item" :class="{ active: state.active === item.id && item.id !== 'chat' }" :data-view="item.id"
+        :aria-current="state.active === item.id && item.id !== 'chat' ? 'page' : undefined"
+        :aria-label="item.label" :title="item.label" @click="actions.navigate(item.id)">
         <span class="nav-glyph tw:contents" aria-hidden="true" v-html="item.icon"></span><span>{{ item.label }}</span>
         <span v-if="state.badges[item.id]" class="nav-badge">{{ state.badges[item.id] }}</span>
       </button>
-    </div>
+      <button id="nav-more" class="nav-item nav-more-btn" type="button" :class="{ open: state.more }" :aria-expanded="state.more" aria-controls="nav-more-list" @click="actions.more">
+        <span class="nav-glyph tw:contents" aria-hidden="true" v-html="icons.more"></span><span>{{ labels.more }}</span>
+        <span class="nav-glyph nav-chevron tw:contents" aria-hidden="true" v-html="icons.chevron"></span>
+      </button>
+      <div id="nav-more-list" class="nav-more" :class="{ open: state.more }" :hidden="!state.more">
+        <button v-for="item in others" :key="item.id" type="button" class="nav-item"
+          :class="{ active: state.active === item.id }" :data-view="item.id" :hidden="item.id === 'videos' && !state.videos"
+          :aria-current="state.active === item.id ? 'page' : undefined" :aria-label="item.label" :title="item.label" @click="actions.navigate(item.id)">
+          <span class="nav-glyph tw:contents" aria-hidden="true" v-html="item.icon"></span><span>{{ item.label }}</span>
+          <span v-if="state.badges[item.id]" class="nav-badge">{{ state.badges[item.id] }}</span>
+        </button>
+        <button class="nav-item" type="button" :aria-expanded="customizing" @click="customizing = !customizing">
+          <span class="nav-glyph tw:contents" v-html="icons.settings"></span><span>{{ labels.customize }}</span>
+        </button>
+        <template v-if="customizing">
+          <label v-for="item in commands.filter(item => !['chat', 'settings'].includes(item.id))" :key="item.id" class="shortcut-option">
+            <input v-model="favorites" type="checkbox" :value="item.id">{{ item.label }}
+          </label>
+        </template>
+      </div>
+    </template>
   </nav>
   <div id="conv-list" class="side-scroll">
     <template v-for="row in state.rows" :key="row.key">

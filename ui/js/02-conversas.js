@@ -582,8 +582,7 @@ function renderConvList() {
   }
   if (!q && !tf) {
     const priorities = priorityItems();
-    const open = addSection("priority", L("Prioridade"), null, priorities.length);
-    if (open && !priorities.length) addText("no-priority", L("Nada requer atenção"), "side-empty prio-none");
+    const open = priorities.length && addSection("priority", L("Prioridade"), null, priorities.length);
     if (open) priorities.forEach((item, i) => rows.push({
       kind: "priority", key: "priority:" + i, name: item.t, sub: item.sub, icon: svg(item.ico), run: item.go,
     }));
