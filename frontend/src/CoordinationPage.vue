@@ -28,9 +28,9 @@ watch(visible, rows => {
       <span class="tw:contents" aria-hidden="true" v-html="icons.add"></span>{{ labels.create }}
     </button>
   </PageHeader>
-  <div v-if="state.items.length" class="team-tools tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+  <div v-if="state.items.length" class="team-tools tw:flex tw:flex-wrap tw:items-center tw:gap-[8px]">
     <input v-model="query" type="search" class="input" :aria-label="labels.search" :placeholder="labels.search">
-    <div class="team-filters tw:flex tw:flex-wrap tw:gap-1">
+    <div class="team-filters tw:flex tw:flex-wrap tw:gap-[4px]">
       <button v-for="[key, label] in labels.filters" :key="key" type="button" class="btn ghost sm"
         :aria-pressed="filter === key" @click="filter = key">{{ label }} <small>{{ key === 'all' ? state.items.length : state.items.filter(r => r.filter === key).length }}</small></button>
     </div>

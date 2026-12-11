@@ -56,7 +56,7 @@ const remaining = computed(() => [...props.model.plan, ...props.model.board].fil
       <p v-if="!model.agents.length" class="muted small">{{ model.labels.noAgents }}</p>
       <AgentRoster v-else :agents="model.agents" :root="model.root" :labels="model.labels" :icons="model.icons">
         <template #controls="{ agent }">
-          <div v-if="agent.controls.length" class="tw:flex tw:flex-wrap tw:gap-2"><CoordinationActions :actions="agent.controls" /></div>
+          <div v-if="agent.controls.length" class="tw:flex tw:flex-wrap tw:gap-[8px]"><CoordinationActions :actions="agent.controls" /></div>
         </template>
       </AgentRoster>
     </div>

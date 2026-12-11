@@ -61,6 +61,7 @@ module.exports = async function teams(page) {
   await pane.getByText('Comparar', { exact: true }).click();
   assert.match(await pane.locator('table').innerText(), /27/);
   await pane.getByText('Cartões', { exact: true }).click();
+  assert(await pane.locator('.roster-meta').first().evaluate(el => getComputedStyle(el).display === 'flex' && parseFloat(getComputedStyle(el).columnGap) >= 8));
   await pane.locator('summary').first().click();
   await page.evaluate(() => { window.testRow = document.querySelector('.agent-entry'); });
   await page.waitForTimeout(1200);

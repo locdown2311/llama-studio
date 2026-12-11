@@ -29,11 +29,11 @@ const view = ref('cards');
         <span class="roster-state">{{ a.stateLabel }}</span>
         <button v-if="a.openConv" type="button" class="btn ghost sm ss-open" @click="a.openConv">{{ a.openLabel }}</button>
       </div>
-      <div class="roster-meta tw:flex tw:flex-wrap tw:gap-x-3">
+      <div class="roster-meta tw:flex tw:flex-wrap tw:gap-x-[12px]">
         <span v-if="a.model">{{ a.model }}</span><TeamClock v-if="a.duration" :clock="a.clock" :fallback="a.duration" />
         <span v-if="a.stepText">{{ a.stepText }}</span><span v-if="a.tokensLabel">{{ a.tokensLabel }}</span>
       </div>
-      <div v-if="a.sub !== a.stateLabel" class="roster-current">{{ a.sub }}</div>
+      <div v-if="!a.asking && a.sub !== a.stateLabel" class="roster-current">{{ a.sub }}</div>
       <details v-if="a.steps.length || a.files.length || a.report">
         <summary>{{ labels.details }}</summary>
         <div v-for="(step,index) in a.steps" :key="index" class="roster-step">

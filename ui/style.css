@@ -4095,7 +4095,8 @@ body.frameless .ws-head { padding-right: 124px; }
   .team-tools .input { width: 100%; }
 }
 
-.roster-tabs { margin-bottom: 12px; }
+.roster-tabs { margin-bottom: 12px; gap: 4px; }
+.roster-meta { display: flex; flex-wrap: wrap; column-gap: 12px; }
 .roster-tabs [aria-pressed=true] { background: var(--accent-soft); color: var(--accent-ink); }
 .roster { display: grid; gap: 9px; grid-template-columns: minmax(0,1fr); }
 .agent-entry { --state: var(--muted); border: 1px solid var(--line); background: var(--card); padding: 10px 14px; border-radius: 12px; overflow-wrap: anywhere; }
@@ -4108,7 +4109,8 @@ body.frameless .ws-head { padding-right: 124px; }
 .roster-symbol, .roster-state { color: var(--state); }
 .roster-symbol { display: grid; place-items: center; border-radius: 50%; width: 26px; height: 26px; background: color-mix(in srgb, var(--state) 12%, transparent); }
 .roster-symbol svg, .roster-step svg, .team-root svg { width: 14px; height: 14px; }
-.roster-meta, .agent-entry summary, .roster-comparison small { color: var(--muted); font-size: 12px; display: block; }
+.roster-meta, .agent-entry summary, .roster-comparison small { color: var(--muted); font-size: 12px; }
+.roster-comparison small { display: block; }
 .roster-meta, .roster-current, .agent-entry details { margin-block: 6px; font-size: 12.5px; }
 .agent-entry summary { cursor: pointer; display: list-item; }
 .roster-step { padding-block: 4px; }
