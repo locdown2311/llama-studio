@@ -1,5 +1,8 @@
 /* Traduções da interface por texto de origem. O texto em português é a chave. */
 const STUDIO_MESSAGES = {
+  "Densidade": {"en":"Density","zh-CN":"界面密度"},
+  "Compacta": {"en":"Compact","zh-CN":"紧凑"},
+  "Confortável": {"en":"Comfortable","zh-CN":"舒适"},
   "\n\n# Política\n": { "en": "\n\n# Policy\n", "zh-CN": "\n\n政策\n" },
   "\n\n(Use {0} para isso.)": { "en": "\n\n(Use {0} for this.)", "zh-CN": "\n\n(使用时) {0} (为此. )" },
   "\n\n**Começar por:** {0}": { "en": "\n\n**Start with:** {0}", "zh-CN": "\n\n ** 开始:** {0}" },
