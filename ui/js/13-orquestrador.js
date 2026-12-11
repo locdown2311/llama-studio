@@ -13,6 +13,10 @@
    Fase 2: juiz de progresso por agente (sem atividade há minutos, ou repetindo a mesma chamada: evento "travado",
    mesmo com o orquestrador esperando), disjuntor (o mesmo agente recriado de novo e de novo, ou falhas seguidas:
    pausa e espera você) e o painel na página Coordenação (registro, agentes e linha do tempo).
+   Fase 3: revisão independente antes de juntar a cópia isolada (outro agente, noutra API, lê o que mudou na cópia
+   e dá o veredito; reprovada, as mudanças não entram e o orquestrador decide) e retomar o que o reinício (ou um
+   executor que caiu) interrompeu: agentes que ficaram "rodando" sem ninguém rodando voltam a trabalhar, e o
+   orquestrador parado no meio acorda com "você estava aqui".
    Substitui o /coordenar (o comando antigo agora abre uma orquestração). */
 'use strict';
 /** O que o orquestrador usa: ler, pesquisar, lembrar, o registro e os agentes. Nada que escreva ou rode. */
@@ -59,6 +63,7 @@ function orchCommand(conv, g) {
     orchEvent(conv, 'pause', L('parada por você'));
     for (const a of conv.agents || []) { const c = agentConv(a.id); if (c && AGENT_LIVE.has(agentState(c))) { if (running(c)) stop(c); else api('/api/jobs/answer', { stop: c.id }).catch(() => {}); c.agentOf = { ...c.agentOf, state: 'stopped' }; } }
     if (running(conv)) stop(conv);
+    orchCleanup(conv).catch(() => {});
     saveConvs(); scheduleRender();
     toast(L('Orquestração parada (os agentes também).'));
     return true;
@@ -173,6 +178,7 @@ async function orchFinish(args, tctx) {
     }
   }
   conv.orch.status = 'done'; conv.orch.endedAt = Date.now(); conv.orch.summary = clipText(String(args?.summary || ''), 4000);
+  orchCleanup(conv).catch(() => {});
   orchEvent(conv, 'finish', L('terminou: {0}', conv.orch.summary || L('sem resumo')));
   saveConvs(); scheduleRender();
   return { content: L('Orquestração encerrada. Agora responda ao usuário com o resultado: o que foi feito, como foi conferido e o que ficou de fora.') };
@@ -230,6 +236,7 @@ async function orchMerge(P, a) {
   const tctx = { conv: P, ws: wsOf(P) };
   const c = agentConv(a.id);
   if (agentState(c) !== 'done') { await coordWtClose(tctx, a.iso); a.isoDone = 'discarded'; return L('A cópia isolada de "{0}" foi descartada (o agente não terminou bem).', a.name); }
+  if (a.reviewed && !a.reviewed.ok) return L('A revisão reprovou o trabalho de "{0}": {1}. As mudanças ficaram na cópia isolada (não entraram na pasta). Mande agent_send para "{0}" corrigir (ele continua na mesma cópia) ou agent_stop para descartar.', a.name, a.reviewed.why || L('sem motivo'));
   const m = await coordWtMerge(tctx, { ...a.iso }, {});
   if (!m.ok) { a.isoDone = 'kept'; return m.why || L('As mudanças de "{0}" não encaixaram na pasta.', a.name); }
   await coordWtClose(tctx, a.iso);
@@ -280,8 +287,10 @@ function orchTick(P) {
   // o juiz olha os agentes mesmo com o orquestrador ocupado; o evento sai quando ele ficar livre
   const stuck = orchJudge(P);
   if (P._orchBusy || running(P) || P.bg || P.orch.status !== 'active') return;
+  orchRecoverAgents(P);
   const pending = (P.agents || []).filter((a) => !a.delivered && !AGENT_WAITING.has(a.id));
-  const done = pending.filter((a) => !AGENT_LIVE.has(agentState(agentConv(a.id))));
+  // cópia isolada que terminou bem: só vira evento depois da revisão (ela começa aqui e roda como agente)
+  const done = pending.filter((a) => !AGENT_LIVE.has(agentState(agentConv(a.id))) && orchReviewGate(P, a));
   if (done.length || stuck.length) {
     P._orchBusy = true;
     orchDeliver(P, done, stuck).catch(() => {}).finally(() => { P._orchBusy = false; });
@@ -290,7 +299,8 @@ function orchTick(P) {
   if ((P.agents || []).some((a) => AGENT_LIVE.has(agentState(agentConv(a.id))))) return;
   // nada rodando, o orquestrador parado e sem ter terminado
   const last = P.messages.at(-1);
-  if (!last || last.role === 'user') return;
+  if (!last) return;
+  if (last.role === 'user') { orchRecoverSelf(P); return; }
   if (last.role === 'error') { P.orch.status = 'paused'; P.orch.why = L('a última resposta deu erro'); orchEvent(P, 'pause', P.orch.why); saveConvs(); scheduleRender(); return; }
   if ((P.orch.nudges || 0) >= ORCH_NUDGES) {
     P.orch.status = 'paused'; P.orch.why = L('o orquestrador parou sem terminar e sem agentes rodando');
@@ -384,7 +394,11 @@ function orchPaneData(conv) {
     why: o.status === 'active' ? '' : o.why || '', summary: o.summary ? md(clipText(o.summary, 2000)) : '',
     plan: (o.ledger?.plan || []).map((p) => ({ ...p, icon: icon(p.status) })),
     facts: o.ledger?.facts || [], guesses: o.ledger?.guesses || [],
-    agents: agents.map((a) => { const r = agentCardRow(a.id); return a.iso ? { ...r, task: r.task + ' · ' + L('cópia isolada') } : r; }).filter(Boolean),
+    agents: agents.map((a) => {
+      const r = agentCardRow(a.id);
+      const tags = [a.iso ? L('cópia isolada') : '', a.reviewed ? (a.reviewed.ok ? L('revisão aprovou') : L('revisão reprovou')) : '', a.isoDone === 'merged' ? L('juntado') : ''].filter(Boolean);
+      return tags.length ? { ...r, task: r.task + ' · ' + tags.join(' · ') } : r;
+    }).filter(Boolean),
     agentsNote: agents.length ? L('{0} criados · {1} rodando', agents.length, live) : '',
     events: (o.events || []).slice(-60).reverse().map((e, i) => ({ id: e.at + ':' + i, kind: e.kind, time: t(e.at), text: e.text || e.kind })),
     icons: menuIcons(),
@@ -437,3 +451,103 @@ function orchNewDialog() {
     },
   });
 }
+
+/* ============================================================ revisão antes de juntar a cópia isolada */
+function orchReviewOn() { return S.settings.orchReview !== false; }
+/** true quando o agente já pode virar evento: sem cópia, já juntado, revisão desligada, ou revisão pronta. */
+function orchReviewGate(P, a) {
+  if (!a.iso || a.isoDone || !orchReviewOn() || agentState(agentConv(a.id)) !== 'done' || a.reviewed) return true;
+  if (!a.reviewer) { a.reviewer = 'starting'; orchReviewStart(P, a).catch((e) => { a.reviewed = { ok: true, why: L('a revisão não começou ({0})', String(e.message || e)) }; }); return false; }
+  if (a.reviewer === 'starting') return false;
+  const r = agentConv(a.reviewer);
+  if (r && AGENT_LIVE.has(agentState(r))) return false;
+  const text = String(agentReport(r) || '');
+  const bad = /(?:VEREDITO|VERDICT):\s*(?:REPROVADO|REJECTED)/i.test(text);
+  const good = /(?:VEREDITO|VERDICT):\s*(?:APROVADO|APPROVED)/i.test(text);
+  const why = bad ? clipText((text.split(/(?:VEREDITO|VERDICT):\s*(?:REPROVADO|REJECTED)\s*[-:—]?\s*/i)[1] || '').trim(), 400) : good ? '' : L('revisão sem veredito');
+  a.reviewed = { ok: !bad, why, by: a.reviewer };
+  orchEvent(P, 'review', bad ? L('revisão reprovou "{0}": {1}', a.name, why) : L('revisão aprovou "{0}"', a.name) + (why ? ' (' + why + ')' : ''));
+  saveConvs();
+  return true;
+}
+/** Revisor independente: um agente só de leitura (e comandos, para rodar testes) na cópia, noutra API. */
+async function orchReviewStart(P, a) {
+  const c = agentConv(a.id);
+  const own = String(convModel(c)?.model || '').replace(/^remote:/, '');
+  // nem a API de quem fez (revisão independente) nem a do orquestrador (o modelo forte fica para coordenar)
+  const boss = String(convModel(P)?.model || '').replace(/^remote:/, '');
+  const order = [...new Set([...apiForAll('reviewer'), ...apiForAll('explorer'), apiFor('auditor')].filter(Boolean))];
+  const rid = order.find((id) => id !== own && id !== boss && !apiCooled(id)) || coordReviewerApi(own);
+  const model = rid ? (S.models.models || []).find((m) => m.model === 'remote:' + rid) || null : null;
+  const asked = clipText(String(c?.messages.find((m) => m.role === 'user')?.content || '').split('\n\n(Você é um agente')[0], 4000);
+  const task = [
+    L('Papel: revisor independente. Outro agente fez o trabalho abaixo numa cópia isolada do repositório (esta pasta). Confira se o pedido foi cumprido de verdade: veja o que mudou (git status, git diff), leia os arquivos alterados, rode build e testes se fizer sentido, procure o que ficou faltando ou quebrado. Não altere arquivos.'),
+    L('Objetivo geral: {0}', P.orch.text),
+    L('O pedido que o agente recebeu:\n{0}', asked),
+    L('Relatório de quem fez:\n{0}', clipText(agentReport(c) || '', 6000)),
+    L('Termine o relatório com uma linha exatamente assim: "VEREDITO: APROVADO" ou "VEREDITO: REPROVADO - <o que precisa corrigir>".'),
+  ].join('\n\n');
+  const rev = agentCreate(P, { task, name: L('revisão · {0}', a.name), ws: wsOf(c), groups: ['read', 'shell'], model, delivered: true });
+  rev.agentOf = { ...rev.agentOf, review: a.id };
+  a.reviewer = rev.id;
+  orchEvent(P, 'review', L('revisão de "{0}" começou', a.name) + (model ? ' · ' + model.name : ''));
+  saveConvs();
+  await agentStart(rev);
+}
+/** Fim da orquestração: cópias isoladas que sobraram (reprovadas, ou de agentes parados) são descartadas. */
+async function orchCleanup(P) {
+  for (const a of P.agents || []) {
+    if (!a.iso || a.isoDone) continue;
+    if (AGENT_LIVE.has(agentState(agentConv(a.id)))) continue;
+    await coordWtClose({ conv: P, ws: wsOf(P) }, a.iso).catch(() => {});
+    a.isoDone = 'discarded';
+  }
+  saveConvs();
+}
+
+/* ============================================================ retomar
+   Agente "rodando" que ninguém roda (o studio reiniciou com ele nesta página, ou o executor caiu): depois de um
+   tempo de folga, volta a trabalhar uma vez, na mesma conversa (com todo o contexto); se cair de novo, conta como
+   parado. O orquestrador parado no meio (a última mensagem é um evento ou um lembrete, e nada roda) acorda com uma
+   nota "você estava aqui". */
+const ORCH_ORPHAN = new Map(); // id -> desde quando parece órfão
+function orchOrphanMs() { const v = Number(S.settings.orchOrphanMs); return v > 0 ? v : 15000; }
+function orchOrphan(c) {
+  if (!c || running(c)) return false;
+  if (c.bg?.state === 'running' || c.bg?.state === 'queued') return false;
+  return AGENT_LIVE.has(c.agentOf?.state || 'queued');
+}
+function orchRecoverAgents(P) {
+  const now = Date.now();
+  for (const a of P.agents || []) {
+    const c = agentConv(a.id);
+    if (!orchOrphan(c)) { ORCH_ORPHAN.delete(a.id); continue; }
+    if (!ORCH_ORPHAN.has(a.id)) { ORCH_ORPHAN.set(a.id, now); continue; }
+    if (now - ORCH_ORPHAN.get(a.id) < orchOrphanMs()) continue;
+    ORCH_ORPHAN.delete(a.id);
+    if ((a.restarts || 0) >= 1) {
+      c.agentOf = { ...c.agentOf, state: 'stopped', report: L('(Interrompido duas vezes: o studio reiniciou ou o executor caiu no meio do trabalho.)') + '\n\n' + (agentReport({ ...c, agentOf: null }) || ''), finished: now };
+      orchEvent(P, 'fail', L('"{0}" foi interrompido de novo e ficou parado', a.name));
+      saveConvs();
+      continue;
+    }
+    a.restarts = (a.restarts || 0) + 1;
+    c.messages.push({ role: 'user', hidden: true, note: true, content: L('(Nota do studio: o trabalho foi interrompido no meio (o studio reiniciou). Continue de onde parou, conferindo o que já fez.)'), ts: now });
+    orchEvent(P, 'recover', L('"{0}" foi interrompido e voltou a trabalhar', a.name));
+    agentStart(c).catch(() => {});
+  }
+}
+function orchRecoverSelf(P) {
+  const now = Date.now();
+  const key = 'self:' + P.id;
+  if (!ORCH_ORPHAN.has(key)) { ORCH_ORPHAN.set(key, now); return; }
+  if (now - ORCH_ORPHAN.get(key) < orchOrphanMs()) return;
+  ORCH_ORPHAN.delete(key);
+  const plan = (P.orch.ledger?.plan || []).filter((p) => p.status !== 'done').map((p) => p.text).slice(0, 6);
+  P.messages.push({ role: 'user', hidden: true, note: true, ts: now, content: L('(Nota do studio: a orquestração foi interrompida no meio (o studio reiniciou ou a resposta caiu). Você estava aqui: {0}. Confira os eventos acima e o registro, e continue de onde parou.)', plan.length ? L('faltam {0}', plan.join('; ')) : L('sem passos abertos no plano')) });
+  orchEvent(P, 'recover', L('o orquestrador foi interrompido e voltou'));
+  saveConvs();
+  (bgMode() ? startBg(P) : runAgent(P)).catch(() => {});
+}
+// depois de reiniciar, o vigia volta sozinho para as orquestrações ativas
+if (!EXECUTOR) setInterval(() => { if (S.convs?.some((c) => c.orch?.status === 'active')) agentWatch(); }, 5000);

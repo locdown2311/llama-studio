@@ -2167,7 +2167,7 @@ async function reviewFacts(conv) {
 function agentLooksFinal(text) {
   const t = String(text || '').trim();
   if (!t || healIntentWithoutAction(t)) return false;
-  return t.length >= 400 || /relat[óo]rio|\breport\b|o que fiz|arquivos? alterad|o que falta|conclu[íi]|what i did|files? changed|what'?s left/i.test(t);
+  return t.length >= 400 || /relat[óo]rio|veredito|verdict|\breport\b|o que fiz|arquivos? alterad|o que falta|conclu[íi]|what i did|files? changed|what'?s left/i.test(t);
 }
 const AGENT_GO_NOTE = () => L('(Nota do studio: você é um agente e ninguém está olhando: a conversa que criou você só lê a sua última resposta. Se ainda há trabalho, continue agora chamando a ferramenta. Se acabou, ou travou, escreva o relatório final: o que fez, arquivos alterados, como conferiu e o que falta.)');
 const AGENT_REPORT_NOTE = () => L('(Nota do studio: seu trabalho como agente terminou e as ferramentas não estão mais disponíveis. Escreva agora o relatório final para a conversa que criou você, a partir dos resultados acima: o que fez, arquivos alterados, como conferiu, o que ficou provado e o que falta ou travou. Não diga o que vai fazer: só o que foi feito.)');
