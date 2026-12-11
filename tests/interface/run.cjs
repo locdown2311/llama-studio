@@ -1410,6 +1410,115 @@ async function run() {
     assert.deepEqual({ report: ag2end.report, isError: ag2end.isError, strip: ag2end.strip }, { report: 'Relatório: feito.', isError: false, strip: null });
     console.log('Agentes etapa 2: persona como agente, /coordenar com agente real, faixa de agentes, filhas aninhadas e selo: ok.');
 
+    // Orquestrador: modelo forte, agentes completos da equipe (rodízio), contrato, registro, eventos por agente,
+    // cópia isolada quando os arquivos se cruzam, conferência no fim
+    backend.toolsReply = () => ({ tools: ['read_file', 'write_file', 'run_command', 'orch_ledger', 'orch_finish', 'agent_spawn', 'agent_send', 'agent_stop', 'coord_plan'].map((name) => ({ type: 'function', function: { name, parameters: { type: 'object', properties: {} } } })), meta: { write_file: { source: 'builtin', mutating: true }, run_command: { source: 'builtin', mutating: true } } });
+    const orch = await page.evaluate(async () => {
+      const keep = { streamRaw, api, apis: S.info.apis, models: S.models.models.slice(), approval: S.settings.approval, roles: S.settings.apiRoles, wtOpen: coordWtOpen, wtMerge: coordWtMerge, wtClose: coordWtClose, sh: coordSh, prev: S.curId };
+      S.info.apis = ['O', 'A', 'B'].map((id) => ({ id, ready: true, model: 'm-' + id, name: 'API ' + id, context: 128000 }));
+      S.models.models.push(...['O', 'A', 'B'].map((id) => ({ id: 'api_' + id, model: 'remote:' + id, name: 'API ' + id })));
+      S.settings.apiRoles = { orchestrator: 'O', explorer: ['O', 'A', 'B'] };
+      S.settings.approval = 'never';
+      const out = { orchTools: [], orchNotes: [], agentApis: [], wt: [], merged: [], checks: [] };
+      api = async (path, body) => { if (path === '/api/jobs/start') throw new Error('sem executor'); return keep.api(path, body); };
+      coordWtOpen = async (tctx, t) => { out.wt.push(t.id); return { top: '/repo', dir: '/repo/.git/studio-wt/' + t.id, base: 'abc1234', ws: '/repo/.git/studio-wt/' + t.id }; };
+      coordWtMerge = async (tctx, iso) => { out.merged.push(iso.dir); return { ok: true, files: ['src/a.js'] }; };
+      coordWtClose = async () => {};
+      coordSh = async (tctx, ws, cmd) => { out.checks.push(cmd); return { ok: out.checks.length > 1, out: out.checks.length > 1 ? 'ok' : '1 teste falhou', err: '' }; };
+      const call = (id, name, args) => ({ id, type: 'function', function: { name, arguments: JSON.stringify(args) } });
+      let P;
+      streamRaw = async (msgs, tools, m, signal, onDelta, extra) => {
+        if (!tools?.length) { m.content = 'ok'; return {}; }
+        const sys = String(msgs.find((x) => x.role === 'system')?.content || '');
+        const first = String(msgs.find((x) => x.role === 'user')?.content || '');
+        if (/Você é um agente criado/.test(first)) {
+          out.agentApis.push(extra?._p); if (/Entregável/.test(first) && /Como conferir/.test(first)) out.contract = (out.contract || 0) + 1;
+          await new Promise((ok) => setTimeout(ok, /Porte a\.js/.test(first) ? 300 : 4500));
+          m.content = '## Relatório\n- O que fiz: a parte pedida.\n- Arquivos alterados: src/a.js\n- Como conferi: rodei os testes.\n- O que falta: nada.';
+          return {};
+        }
+        if (!/# Modo orquestrador/.test(sys)) { m.content = 'ok'; return {}; }
+        out.orchTools = tools.map((t) => t.function.name).sort();
+        out.orchApi = extra?._p;
+        out.orchNotes.push(sys.includes('[p1] Ler o jogo') ? 'registro' : 'vazio');
+        const last = msgs.at(-1);
+        if (last.role === 'tool') {
+          const fin = msgs.filter((x) => x.role === 'tool').at(-1);
+          if (/Orquestração encerrada/.test(String(fin.content))) { m.content = 'Pronto: o jogo foi portado e os testes passam.'; return {}; }
+          if (/conferência .* falhou/.test(String(fin.content))) { m.tool_calls = [call('f2', 'orch_finish', { summary: 'Portado e conferido.' })]; return {}; }
+          m.content = 'Agentes criados; aguardo os eventos.'; return {};
+        }
+        if (/Evento:/.test(String(last.content))) {
+          out.events = (out.events || 0) + 1;
+          if (P.agents.every((a) => a.delivered)) { m.tool_calls = [call('f1', 'orch_finish', { summary: 'Portado.' })]; return {}; }
+          m.content = 'Anotado; sigo esperando os outros.'; return {};
+        }
+        m.tool_calls = [
+          call('l1', 'orch_ledger', { facts: ['O jogo usa src/a.js e src/b.js'], plan: [{ id: 'p1', text: 'Ler o jogo', status: 'done' }, { id: 'p2', text: 'Portar a.js e b.js', status: 'running' }] }),
+          call('s0', 'agent_spawn', { task: 'Sem contrato', name: 'vago' }),
+          call('s1', 'agent_spawn', { task: 'Porte a.js', name: 'a', files: ['src/a.js'], deliverable: 'lista do que mudou', check: 'rode npm test' }),
+          call('s2', 'agent_spawn', { task: 'Porte b.js', name: 'b', files: ['src/b.js'], deliverable: 'lista do que mudou', check: 'rode npm test' }),
+          call('s3', 'agent_spawn', { task: 'Otimize a.js', name: 'c', files: ['src/a.js'], deliverable: 'antes e depois', check: 'meça o tempo' }),
+        ];
+        return {};
+      };
+      try {
+        P = newConv(); P.modelId = 'api_A'; P.title = 'Port';
+        const g = parseOrch('/orquestrar Porte o jogo para PC --conferir "npm test"');
+        out.parsed = [g.text, g.check, !!parseOrch('/coordenar x')];
+        await submit(P, orchStart(P, g));
+        out.model = P.modelId;
+        const t0 = Date.now();
+        while (Date.now() - t0 < 25000 && !(P.orch.status === 'done' && !running(P) && P.messages.at(-1)?.role === 'assistant' && /Pronto/.test(P.messages.at(-1).content))) await new Promise((ok) => setTimeout(ok, 200));
+        out.status = P.orch.status;
+        out.final = P.messages.at(-1)?.content;
+        out.vago = P.messages.find((m) => m.role === 'tool' && m.tool_call_id === 's0')?.content || '';
+        out.agents = P.agents.map((a) => ({ name: a.name, model: agentConv(a.id)?.modelId, iso: !!a.iso, done: a.isoDone || '' }));
+        out.isoWs = wsOf(agentConv(P.agents.find((a) => a.name === 'c').id));
+        out.eventMsgs = P.messages.filter((m) => m.orchEvent).length;
+        out.todos = (P.todos || []).map((t) => t.status);
+        out.spawned = P.orch.spawned;
+        // parado sem agentes e sem terminar: dois lembretes e pausa
+        const Q = newConv(); Q.title = 'Q'; Q.messages.push({ role: 'user', content: 'x' }, { role: 'assistant', content: 'pensando' });
+        Q.orch = observeState({ text: 'x', status: 'active', ledger: { facts: [], guesses: [], plan: [] }, events: [], spawned: 0, nudges: 0 });
+        streamRaw = async (msgs, tools, m) => { m.content = 'sigo pensando'; return {}; };
+        agentWatch();
+        const t1 = Date.now();
+        while (Date.now() - t1 < 12000 && Q.orch.status === 'active') await new Promise((ok) => setTimeout(ok, 200));
+        out.nudge = { status: Q.orch.status, notes: Q.messages.filter((m) => m.hidden && /nenhum agente está rodando/.test(m.content)).length };
+        S.convs = S.convs.filter((c) => c !== Q && c !== P && !P.agents.some((a) => a.id === c.id));
+      } finally {
+        Object.assign(window, { streamRaw: keep.streamRaw });
+        streamRaw = keep.streamRaw; api = keep.api; S.info.apis = keep.apis; S.models.models = keep.models; S.settings.approval = keep.approval; S.settings.apiRoles = keep.roles;
+        coordWtOpen = keep.wtOpen; coordWtMerge = keep.wtMerge; coordWtClose = keep.wtClose; coordSh = keep.sh;
+        S.curId = keep.prev; renderChat();
+      }
+      return out;
+    });
+    backend.toolsReply = null;
+    assert.deepEqual(orch.parsed, ['Porte o jogo para PC', 'npm test', true]);
+    assert.equal(orch.model, 'api_O', 'o orquestrador roda no modelo forte');
+    assert.equal(orch.orchApi, 'O');
+    assert.deepEqual(orch.orchTools, ['agent_send', 'agent_spawn', 'agent_stop', 'orch_finish', 'orch_ledger', 'read_file'], 'sem escrever nem rodar comandos');
+    assert.ok(orch.orchNotes.includes('registro'), 'o registro volta no prompt');
+    assert.match(orch.vago, /passe deliverable/);
+    assert.deepEqual(orch.agents.map((a) => a.model), ['api_A', 'api_B', 'api_A'], 'agentes na equipe, em rodízio, fora do modelo forte');
+    assert.ok(!orch.agentApis.includes('O'));
+    assert.equal(orch.contract, 3, 'contrato no pedido de cada agente');
+    assert.deepEqual(orch.agents.map((a) => a.iso), [false, false, true], 'só o que cruza arquivos vai para a cópia isolada');
+    assert.equal(orch.wt.length, 1);
+    assert.match(orch.isoWs, /studio-wt/);
+    assert.equal(orch.merged.length, 1, 'a cópia volta para a pasta ao terminar');
+    assert.equal(orch.agents[2].done, 'merged');
+    assert.ok(orch.eventMsgs >= 2, 'eventos por agente, sem esperar todos: ' + orch.eventMsgs);
+    assert.deepEqual(orch.checks, ['npm test', 'npm test'], 'a conferência falhou uma vez e passou na segunda');
+    assert.equal(orch.status, 'done');
+    assert.match(orch.final, /Pronto/);
+    assert.deepEqual(orch.todos, ['done', 'in_progress']);
+    assert.equal(orch.spawned, 3);
+    assert.deepEqual(orch.nudge, { status: 'paused', notes: 2 });
+    console.log('Orquestrador: modelo forte, agentes da equipe em rodízio com contrato, registro, eventos por agente, cópia isolada, conferência e pausa: ok.');
+
     // Revisor do /coordenar: função própria, nunca a API de quem fez, nem quando a escolhida falha
     const rev = await page.evaluate(async () => {
       const keep = { apis: S.info.apis, roles: S.settings.apiRoles, streamApi };

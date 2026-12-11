@@ -42,13 +42,16 @@ async function send(alt) {
     if (busy || conv.bg) { toast(L('Espere esta resposta terminar.'), 'err'); return; }
     item = specStart(conv, sp.text);
   }
-  // /coordenar: uma meta em que o agente coordena trabalhadores em vez de fazer ele mesmo
-  const co = sp ? null : parseCoord(item.content);
+  // /orquestrar (e o antigo /coordenar): um modelo forte planeja e coordena agentes completos
+  const co = sp ? null : parseOrch(item.content);
   if (co) {
-    if (['parar', 'stop', 'cancelar', 'continuar', 'continue', 'retomar'].includes(co.text.toLowerCase()) || !co.text) { goalCommand(conv, '/meta ' + co.text); return; }
+    if (orchCommand(conv, co)) return;
+    if (!co.text) { toast(L('Escreva o objetivo: /orquestrar portar o jogo para PC')); return; }
     if (busy || conv.bg) { toast(L('Espere esta resposta terminar para começar.'), 'err'); return; }
-    item = coordStart(conv, co);
+    item = orchStart(conv, co);
   }
+  // orquestração pausada (você parou, ou ela parou sem terminar): sua mensagem retoma
+  if (!co && conv.orch?.status === 'paused') { conv.orch.status = 'active'; conv.orch.nudges = 0; delete conv.orch.why; agentWatch(); }
   // /meta (ou /goal): comandos da meta, ou começa uma
   const g = sp || co ? null : parseGoal(item.content);
   if (g) {
@@ -528,11 +531,16 @@ function stopThenSend(c) {
   const i = Math.max(0, q.findIndex((it) => it.now));
   if (q[i]) c.queue = q.map((it, k) => k === i ? { ...it, go: true } : it);
   saveConvs();
+  const orch = c.orch?.status === 'active';
   stop(c);
+  // parou para mandar a sua mensagem: a orquestração segue (não pausa)
+  if (orch && c.orch.status === 'paused') c.orch.status = 'active';
 }
 function stop(c = cur()) {
   const ac = c && S.runs.get(c.id);
   if (!ac) return;
+  // parar o orquestrador pausa a orquestração (senão o vigia o acordaria de novo); mandar mensagem retoma
+  if (c.orch?.status === 'active') c.orch.status = 'paused';
   if (S.stoppingRuns.has(ac)) { forceStop(c); return; }
   S.stoppingRuns.add(ac);
   ac.abort();
