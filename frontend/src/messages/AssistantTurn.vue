@@ -50,6 +50,10 @@ defineProps({
         <AgentGroupCard v-for="g in turn.agentGroups" :key="g.key" :card="g" :icons="icons" />
       </div>
       <div v-if="turn.final" class="tw:contents" data-chat-bubble="assistant"><AssistantBubble :content="turn.final" /></div>
+      <button v-if="turn.review" type="button" class="review-changes btn ghost sm" @click="turn.review.run">
+        <span class="tw:contents" aria-hidden="true" v-html="icons.filePen"></span>{{ turn.review.label }}
+        <span class="tw:contents" aria-hidden="true" v-html="icons.chev"></span>
+      </button>
       <div v-if="turn.interrupted" class="muted">{{ turn.interrupted }}</div>
       <div v-if="turn.foot" class="ai-foot"><span v-for="t in turn.foot" :key="t">{{ t }}</span></div>
     </div>

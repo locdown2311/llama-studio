@@ -10,6 +10,7 @@ import { useCompletionGhost } from './useCompletionGhost.js';
 
 const props = defineProps({
   state: { type: Object, required: true },
+  reasoning: { type: Object, required: true },
   attachments: { type: Object, required: true },
   editorEvents: { type: Object, required: true },
   actions: { type: Object, required: true },
@@ -59,6 +60,7 @@ function keepEditorFocus(e) {
       <button id="pick-model" class="bar-btn" type="button" :title="state.model.title"
         aria-controls="pop-model" :aria-expanded="['pop-model', 'pop-think'].includes(state.menu?.id)" @click="actions.model">
         <span class="dot" :class="state.model.dot"></span><b>{{ state.model.label }}</b>
+        <span class="model-effort" :title="reasoning.label">{{ reasoning.options[reasoning.value] }}</span>
         <span class="tw:contents" aria-hidden="true" v-html="icons.caret"></span>
       </button>
       <ComposerMenu id="pop-model" :menu="menuFor(state, 'pop-model')" :icons="icons" @close="actions.closeMenu" />

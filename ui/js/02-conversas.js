@@ -1692,12 +1692,10 @@ function homeWelcome() {
   ].map(([icon, text]) => ({ icon, text })) : null;
   return {
     key: 'empty', kind: 'empty', starters, use: setEditorText,
-    title: simple ? L('Pergunte o que quiser') : L('O llama studio facilita o seu trabalho.'),
+    title: simple ? L('Pergunte o que quiser') : L('O que vamos fazer hoje?'),
     description: simple
       ? L('Escreva do jeito que você falaria com uma pessoa. Se quiser, toque no microfone e fale.')
-      : S.info?.cloud
-        ? L('Peça do seu jeito. Ele planeja, faz e mostra o resultado, na sua nuvem.')
-        : L('Peça do seu jeito. Ele planeja, faz e mostra o resultado, no seu computador.'),
+      : '',
   };
 }
 
@@ -2466,6 +2464,15 @@ function aiItem(b, conv, isLast) {
     kind: "ai", key: "b" + b.start, start: b.start,
     head: { color: pp?.color || "", initial: pp ? (pp.name[0] || "L").toUpperCase() : "L", name: pp ? pp.name : "llama", stamp: fmtStamp(t0), activity },
     rateLimit: rateLimitWait ? L("Rate limit NIM") : "",
+    review: toolMsgs.some(m => !m.undone && !m.isError && (!m.status || m.status === 'ok') &&
+      (m.cps?.length || FILE_MUT.has(m.name))) ? {
+        label: L('Ver mudanças'),
+        run() {
+          if (cur()?.id !== conv.id) return;
+          if (workspacePanel.inert || workspacePanel.hidden) toggleWs();
+          setWsTab('results');
+        },
+      } : null,
     status, summary, timeline, agentGroups: agentGroupCards(conv, b, assistants, results), final: finalResponse,
     interrupted: interrupted ? L("Execução interrompida.") : "",
     foot,
