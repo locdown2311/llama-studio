@@ -1750,6 +1750,74 @@ function renderHomeExtras() {
 const THINK_PHRASES = () => [L('Pensando...'), L('Entendendo o pedido...'), L('Organizando as ideias...'), L('Pesando as opções...'), L('Quase lá...'), L('Só mais um pouco...')];
 
 /** Linha do cartão de um agente (agent_spawn): estado, o que está fazendo, passos e Abrir. */
+const subStepIcon = (st) => svg(st === "running" ? "loader" : st === "queued" ? "clock" : st === "error" ? "alert" : "check", st === "running" ? "spin" : "");
+/** Linhas dos trabalhadores de um multi_explore / coord_run (para o cartão da ferramenta e o cartão do grupo). */
+function subRows(subs) {
+  const stepList = (list) => list.map((st) => ({ status: st.status, icon: subStepIcon(st.status), name: st.name, summary: (st.spec === "paste" ? "🔮 " : st.spec ? "⚡ " : "") + (st.summary || "") }));
+  return subs.map((s, i) => {
+    const stepsArr = s._sub?.length ? s._sub : s.sub || [];
+    // trabalhador que é um agente real (/coordenar): passos e Abrir vêm da conversa dele
+    const real = s.conv ? agentCardRow(s.conv) : null;
+    return {
+      key: i + ":" + s.task, status: s.status, icon: subStepIcon(s.status), task: s.task,
+      sub: s.status === "queued" ? L("na fila") : real && s.status === "running" ? real.sub : s._sub?.[s._sub.length - 1]?.summary || "",
+      stepText: real ? real.stepText : s.status === "running" && s.steps ? L("passo {0}", s.steps) : s.perf?.length ? fmtMs(s.perf.reduce((t, p) => t + p.ms, 0)) : "",
+      runOn: s.runOn ? runOnData(s) : null,
+      perf: s.perf?.length ? perfData(s.perf, s) : null,
+      steps: real ? real.steps : stepList(stepsArr), open: !!s._open, toggle: (on) => { s._open = on; },
+      ...(real ? { openConv: real.openConv, openLabel: real.openLabel, openTitle: real.openTitle, asking: real.asking } : {}),
+    };
+  });
+}
+
+/* Cartão de grupo de agentes: um por /coordenar (coord_run), pesquisa em paralelo (multi_explore) ou pelos agentes
+   criados na resposta (agent_spawn). Nome, tipo, quantos agentes, tempo e um ponto por agente (cor = estado);
+   abre a lista com os passos e o Abrir de cada um. Fica fora dos passos recolhidos e se atualiza sozinho. */
+const AGENT_GROUP_OPEN = new Set();
+function agentGroupCards(conv, b, assistants, results) {
+  const cards = [];
+  const agentIds = [];
+  let spawnKey = "";
+  const dot = (st) => (st === "ok" ? "ok" : st === "running" ? "running" : st === "queued" || st === "pending" ? "queued" : "error");
+  const make = (key, title, kind, rows, t0, t1) => {
+    const live = rows.some((r) => r.status === "running" || r.status === "queued");
+    const ms = t0 ? (live || !t1 ? Date.now() : t1) - t0 : 0;
+    const done = rows.filter((r) => r.status === "ok").length;
+    const open = AGENT_GROUP_OPEN.has(key);
+    cards.push({
+      key, title, kind, live, open,
+      count: rows.length === 1 ? L("1 agente") : L("{0} agentes", rows.length),
+      time: ms > 1000 ? fmtMs(ms) : "",
+      dots: rows.map((r) => ({ key: r.key, status: dot(r.status), title: r.task + " · " + (r.sub || "") })),
+      progress: L("{0} de {1} concluídos", done, rows.length),
+      rows,
+      toggle: () => { if (AGENT_GROUP_OPEN.has(key)) AGENT_GROUP_OPEN.delete(key); else AGENT_GROUP_OPEN.add(key); renderMessages(false); },
+    });
+  };
+  for (const m of assistants) for (const tc of m.tool_calls || []) {
+    const name = tc.function?.name || "";
+    const res = results.get(tc.id);
+    if (!res) continue;
+    if ((name === "coord_run" || name === "multi_explore") && res.subs?.length) {
+      const t0 = res._t0 || Math.min(...res.subs.map((s) => s.t0 || Infinity));
+      const title = name === "coord_run" ? clipText(String(conv.coord?.text || "").split("\n")[0], 80) || L("Coordenação") : L("Pesquisa em paralelo");
+      make("ag-" + tc.id, title, name === "coord_run" ? L("Fluxo de trabalho") : L("Exploradores"), subRows(res.subs), Number.isFinite(t0) ? t0 : 0, res.ms && Number.isFinite(t0) ? t0 + res.ms : 0);
+    } else if (res.agents?.length) {
+      spawnKey ||= "ag-" + tc.id;
+      for (const id of res.agents) if (!agentIds.includes(id)) agentIds.push(id);
+    }
+  }
+  if (agentIds.length) {
+    const convs = agentIds.map(agentConv);
+    const rows = agentIds.map((id) => agentCardRow(id));
+    const t0 = Math.min(...convs.map((c) => c?.agentOf?.ts || Infinity));
+    const t1 = Math.max(...convs.map((c) => c?.agentOf?.finished || 0));
+    const names = rows.map((r) => r.task);
+    make(spawnKey, names.length === 1 ? names[0] : clipText(names.join(", "), 80), L("Agentes"), rows, Number.isFinite(t0) ? t0 : 0, t1);
+  }
+  return cards.length ? cards : null;
+}
+
 function agentCardRow(id) {
   const c = agentConv(id);
   const st = agentState(c);
@@ -2372,7 +2440,7 @@ function aiItem(b, conv, isLast) {
     kind: "ai", key: "b" + b.start, start: b.start,
     head: { color: pp?.color || "", initial: pp ? (pp.name[0] || "L").toUpperCase() : "L", name: pp ? pp.name : "llama", stamp: fmtStamp(t0), activity },
     rateLimit: rateLimitWait ? L("Rate limit NIM") : "",
-    status, summary, timeline, final: finalResponse,
+    status, summary, timeline, agentGroups: agentGroupCards(conv, b, assistants, results), final: finalResponse,
     interrupted: interrupted ? L("Execução interrompida.") : "",
     foot,
     ab: !live ? abData(conv, b) : null,
@@ -2655,20 +2723,7 @@ function toolItem(tc, res, live) {
     sec({
       cls: "sec-subs",
       label: L("Agentes ({0}/{1} concluídos)", res.subs.filter((s) => s.status === "ok").length, res.subs.length) + (res.phase ? " · " + res.phase : ""),
-      agents: res.subs.map((s, i) => {
-        const stepsArr = s._sub?.length ? s._sub : s.sub || [];
-        // trabalhador que é um agente real (/coordenar): passos e Abrir vêm da conversa dele
-        const real = s.conv ? agentCardRow(s.conv) : null;
-        return {
-          key: i + ":" + s.task, status: s.status, icon: stepIcon(s.status), task: s.task,
-          sub: s.status === "queued" ? L("na fila") : real && s.status === "running" ? real.sub : s._sub?.[s._sub.length - 1]?.summary || "",
-          stepText: real ? real.stepText : s.status === "running" && s.steps ? L("passo {0}", s.steps) : s.perf?.length ? fmtMs(s.perf.reduce((t, p) => t + p.ms, 0)) : "",
-          runOn: s.runOn ? runOnData(s) : null,
-          perf: s.perf?.length ? perfData(s.perf, s) : null,
-          steps: real ? real.steps : stepList(stepsArr), open: !!s._open, toggle: (on) => { s._open = on; },
-          ...(real ? { openConv: real.openConv, openLabel: real.openLabel, openTitle: real.openTitle, asking: real.asking } : {}),
-        };
-      }),
+      agents: subRows(res.subs),
     });
     for (const s of res.subs)
       if (s.content && s.status !== "error" && name !== "video_scenes" && name !== "coord_run")
@@ -2943,7 +2998,7 @@ function groupSteps(items, b, live) {
 setInterval(() => {
   if (document.hidden || S.view !== 'chat') return;
   const c = cur();
-  if (c && running(c) && document.querySelector('#messages .tl-item.now')) scheduleRender();
+  if (c && ((running(c) && document.querySelector('#messages .tl-item.now')) || document.querySelector('#messages .agc.live'))) scheduleRender();
 }, 1000);
 
 /** Pasta encurtada para botões: "…\\projetos\\site". */

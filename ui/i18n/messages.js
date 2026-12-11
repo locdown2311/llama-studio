@@ -4514,4 +4514,9 @@ const STUDIO_MESSAGES = {
   "Vai como \"{0}\". Se o modelo não aceitar, o studio usa o mais próximo e aprende.": { "en": "Sent as \"{0}\". If the model doesn't accept it, the studio uses the closest one and learns.", "zh-CN": "以“{0}”发送。如果模型不接受，studio 会使用最接近的值并记住。" },
   "Vai como \"{0}\". Este modelo aceita: {1}.": { "en": "Sent as \"{0}\". This model accepts: {1}.", "zh-CN": "以“{0}”发送。此模型接受：{1}。" },
   "Este modelo não tem \"{0}\": vai como \"{1}\". Aceita: {2}.": { "en": "This model has no \"{0}\": sent as \"{1}\". Accepts: {2}.", "zh-CN": "此模型没有“{0}”：以“{1}”发送。接受：{2}。" },
+  "1 agente": { "en": "1 agent", "zh-CN": "1 个代理" },
+  "{0} agentes": { "en": "{0} agents", "zh-CN": "{0} 个代理" },
+  "{0} de {1} concluídos": { "en": "{0} of {1} done", "zh-CN": "已完成 {0}/{1}" },
+  "Fluxo de trabalho": { "en": "Workflow", "zh-CN": "工作流" },
+  "Pesquisa em paralelo": { "en": "Parallel research", "zh-CN": "并行研究" },
 };

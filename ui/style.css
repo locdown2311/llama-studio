@@ -1246,6 +1246,27 @@ body.tree-dragging, body.tree-dragging * { cursor: grabbing !important; user-sel
 .think-length-caption { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
 .think-length-caption label { color: var(--text-2); }
 .think-length-value { color: var(--accent-ink); font-weight: 600; white-space: nowrap; }
+.agc-list { display: grid; gap: 8px; margin: 6px 0 10px; }
+.agc { max-width: 520px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); overflow: hidden; }
+.agc-head { display: flex; align-items: center; gap: 12px; width: 100%; padding: 11px 14px 10px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.agc-head:hover { background: var(--hover, rgba(127,127,127,.06)); }
+.agc-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.agc-text { display: grid; gap: 3px; min-width: 0; flex: 1; }
+.agc-title { overflow: hidden; color: var(--text); font-size: 14px; font-weight: 500; white-space: nowrap; text-overflow: ellipsis; }
+.agc-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--text-2); font-size: 12.5px; }
+.agc-time { font-variant-numeric: tabular-nums; }
+.agc-dots { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+.agc-dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--line-strong, var(--text-3, #888)); opacity: .55; }
+.agc-dots i.d-ok { background: var(--text-2); opacity: .9; }
+.agc-dots i.d-running { background: var(--accent); opacity: 1; animation: agc-pulse 1.4s ease-in-out infinite; }
+.agc-dots i.d-error { background: var(--danger, #dc2626); opacity: 1; }
+.agc-dots i.d-queued { background: transparent; box-shadow: inset 0 0 0 1px var(--text-3, var(--text-2)); }
+@keyframes agc-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .agc-dots i.d-running { animation: none; } }
+.agc-chev { display: inline-grid; color: var(--text-2); transition: transform .15s; }
+.agc.open .agc-chev { transform: rotate(90deg); }
+.agc-body { padding: 0 10px 8px; border-top: 1px solid var(--line); }
+.agc-progress { padding: 8px 4px 4px; color: var(--text-2); font-size: 12px; }
 .think-length-note { padding: 0 0 4px; color: var(--text-3, var(--text-2)); font-size: 11px; line-height: 1.35; overflow-wrap: anywhere; }
 .think-length input {
   --think-length-track: linear-gradient(to right, var(--accent) var(--think-length-progress), var(--line-2) var(--think-length-progress));
