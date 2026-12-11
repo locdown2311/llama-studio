@@ -1514,10 +1514,42 @@ function blockSig(b, gsig) {
 }
 
 let renderedConv;
+let previousTail, conversationMotion;
+
+// Só a troca de conversa e a primeira aparição de um bloco animam. Fragmentos do streaming,
+// atualizações de tempo e "Mostrar anteriores" mantêm a posição e a identidade do texto.
+function revealChat(box, tail, previous) {
+  if (!previous || !box.animate || S.view !== 'chat' || prefersReducedMotion() || document.body.classList.contains('vt-home')) return;
+  const easing = 'cubic-bezier(.2,.78,.23,1)';
+  if (previous.conv !== renderedConv) {
+    conversationMotion?.cancel();
+    conversationMotion = box.animate([
+      { opacity: .18, transform: 'translateY(7px)' },
+      { opacity: 1, transform: 'none' },
+    ], { duration: 205, easing, id: 'conversation-switch' });
+    return;
+  }
+  if (tail.start == null || tail.start < previous.start) return;
+  const added = previous.start !== tail.start || previous.kind !== tail.kind;
+  const response = tail.kind === 'ai' && tail.final && (added || !previous.final);
+  if (!response && !added) return;
+  const el = box.lastElementChild;
+  if (!el || el.dataset.kind !== tail.kind) return;
+  const target = response ? el.querySelector('[data-chat-bubble="assistant"] .md')
+    : tail.kind === 'ai' ? el.querySelector('.ai-head') : ['error', 'notice'].includes(tail.kind) ? el : null;
+  target?.animate([
+    { opacity: 0, transform: 'translateY(7px)' },
+    { opacity: 1, transform: 'none' },
+  ], { duration: response ? 265 : 185, easing, id: response ? 'reply-appear' : 'chat-event' });
+}
+
 function drawMessageList(box, items, more) {
   // primeira vez: o que o HTML trouxe sai, a lista passa a ser do Vue
   if (!box._vnode) box.replaceChildren();
   window.StudioChat.renderMessageList(box, { items, more, icons: menuIcons() });
+  const tail = items.at(-1);
+  if (tail) revealChat(box, tail, previousTail);
+  previousTail = { conv: renderedConv, start: tail?.start, kind: tail?.kind, final: !!tail?.final };
 }
 
 // itens prontos dos blocos que não mudaram (pela assinatura): o Vue nem redesenha o componente deles

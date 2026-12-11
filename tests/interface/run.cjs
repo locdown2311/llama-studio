@@ -337,6 +337,12 @@ async function run() {
       return route.fulfill({ contentType: type, body: await readFile(join(ui, file)) });
     });
 
+    const motionTest = require('node:process').argv.includes('--chat-motion');
+    if (motionTest) await page.addInitScript(() => {
+      window.__studioFrameless = true;
+      window.windowCommands = [];
+      window.ipc = { postMessage: cmd => window.windowCommands.push(cmd) };
+    });
     await page.goto('http://studio.test/');
     await page.locator('#chat-header[data-v-app]').waitFor();
     await page.locator('#composer[data-v-app]').waitFor();
@@ -352,6 +358,11 @@ async function run() {
     assert(await page.evaluate(() => !!document.activeElement.closest('[role=dialog]')));
     await dialog.getByRole('button', { name: 'Configurar depois' }).tap();
     await dialog.waitFor({ state: 'hidden' });
+    if (motionTest) {
+      await require('./chat-motion.cjs')(page);
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (require('node:process').argv.includes('--web-research')) {
       await require('./web-research.cjs')(page);
       assert.deepEqual(errors, []);

@@ -822,7 +822,7 @@ code { font-size: .9em; }
 .choose-list small { display: block; font-family: var(--font); color: var(--muted); margin-top: 2px; }
 
 #toasts { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); z-index: 200; display: flex; flex-direction: column; gap: 8px; align-items: center; pointer-events: none; }
-.toast { display: flex; align-items: center; gap: 10px; padding: 9px 15px; border-radius: 10px; font-size: 13.5px; background: #22252d; color: #fff; box-shadow: var(--sh-3); animation: pop .18s ease-out; max-width: 560px; }
+.toast { display: flex; align-items: center; gap: 10px; padding: 9px 15px; border-radius: 10px; font-size: 13.5px; background: #22252d; color: #fff; box-shadow: var(--sh-3); max-width: min(560px, calc(100vw - 24px)); overflow-wrap: anywhere; }
 .toast.err { background: var(--err); }
 .toast svg { width: 15px; height: 15px; flex: none; }
 
@@ -3737,9 +3737,7 @@ body.frameless .ws-head { padding-right: 124px; }
 
 /* ================================================================ o que os robôs aprendem: notificação que some sozinha */
 #bot-notes { position: fixed; top: 16px; right: 16px; z-index: 210; display: flex; flex-direction: column; gap: 8px; width: min(360px, calc(100vw - 24px)); pointer-events: none; }
-.bot-note { position: relative; overflow: hidden; display: flex; align-items: flex-start; gap: 10px; padding: 11px 12px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--text); box-shadow: var(--sh-3, 0 8px 24px rgb(0 0 0 / .18)); font-size: 13px; pointer-events: auto; animation: bn-in .22s ease-out; transition: opacity .25s, transform .25s; }
-.bot-note.out { opacity: 0; transform: translateX(16px); }
-@keyframes bn-in { from { opacity: 0; transform: translateX(16px); } }
+.bot-note { position: relative; overflow: hidden; display: flex; align-items: flex-start; gap: 10px; padding: 11px 12px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--text); box-shadow: var(--sh-3, 0 8px 24px rgb(0 0 0 / .18)); font-size: 13px; pointer-events: auto;  }
 .bn-ico { display: grid; flex: none; margin-top: 1px; color: var(--accent-ink, var(--accent)); }
 .bn-ico svg { width: 16px; height: 16px; }
 .bn-main { flex: 1; min-width: 0; }
@@ -3784,7 +3782,28 @@ body.frameless .ws-head { padding-right: 124px; }
   .home-hero .empty-mark { animation: welcome-mark 420ms var(--motion-ease); }
   .home-hero h2, .view.active > .page > .page-head { animation: studio-enter var(--motion-enter) var(--motion-ease); }
   .home-examples { animation: studio-enter var(--motion-enter) var(--motion-ease); }
-  .message-entering .bubble { animation: studio-enter var(--motion-enter) var(--motion-ease); }
+  .message-entering .bubble {
+    --entry-shift: 10px; --entry-scale: .975; --entry-opacity: .08;
+    transform-origin: bottom right;
+    animation: studio-enter 250ms var(--motion-ease);
+  }
+  .modal-back:not(.closing) > .modal:not(.chat-history-dialog) {
+    animation: dialog-lift 195ms var(--motion-ease);
+  }
+  .modal-back.closing > .modal:not(.chat-history-dialog) {
+    animation: dialog-dismiss 155ms ease-in both;
+  }
+  @keyframes dialog-dismiss {
+    to { opacity: 0; transform: translateY(7px) scale(.985); }
+  }
+  @keyframes dialog-lift {
+    from { opacity: .3; transform: translateY(10px) scale(.983); }
+  }
+  .win-btn { transition: background-color 130ms, color 130ms; }
+  .win-btn svg { transition: transform 140ms var(--motion-ease); }
+  .win-btn:active svg { transform: scale(.78); }
+  .win-btn:nth-child(2) svg { animation: studio-icon 190ms var(--motion-ease); }
+  #side .conv.active .conv-ico { animation: studio-icon 210ms var(--motion-ease); }
   .send-icon { animation: studio-icon 180ms var(--motion-ease); }
   #side .nav-item.active .nav-glyph svg, .ws-tabs [aria-selected="true"] .wt-i svg {
     animation: studio-icon 180ms var(--motion-ease);
@@ -3856,7 +3875,7 @@ body.frameless .ws-head { padding-right: 124px; }
   to { background-position: -80% 0; }
 }
 @keyframes studio-enter {
-  from { opacity: .65; transform: translateY(4px); }
+  from { opacity: var(--entry-opacity, .65); transform: translateY(var(--entry-shift, 4px)) scale(var(--entry-scale, 1)); }
 }
 @keyframes studio-icon {
   from { opacity: .65; transform: scale(.78); }

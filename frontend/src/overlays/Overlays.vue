@@ -1,4 +1,6 @@
 <script setup>
+import { listMotion } from '../listMotion.js';
+const motion = listMotion('bot');
 import BotNote from './BotNote.vue';
 import ImageGallery from './ImageGallery.vue';
 import FloatingMenu from './FloatingMenu.vue';
@@ -10,7 +12,7 @@ const dismiss = (id) => { props.state.notes = props.state.notes.filter((n) => n.
 </script>
 
 <template>
-  <TransitionGroup id="bot-notes" tag="div" aria-live="polite" leave-active-class="out" :duration="{ enter: 0, leave: 250 }">
+  <TransitionGroup id="bot-notes" tag="div" aria-live="polite" v-bind="motion">
     <BotNote v-for="n in state.notes" :key="n.id" :note="n" :icons="icons" :labels="labels" @close="dismiss(n.id)" />
   </TransitionGroup>
   <ImageGallery v-if="state.gallery" :gallery="state.gallery" :icons="icons" :labels="labels.gallery" @close="state.gallery = null" />
