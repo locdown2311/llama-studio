@@ -604,6 +604,13 @@ async function run() {
     assert.equal(await flow.locator('.agc-body > .substeps > .substep').count(), 5);
     assert.match(await flow.locator('.agc-progress').innerText(), /3 de 5 concluídos/);
     assert.equal(await flow.locator('.agc-head').getAttribute('aria-expanded'), 'true');
+    // o relógio anda sozinho (Vue), e o cartão continua aberto depois de redesenhar a conversa
+    const t1 = await flow.locator('.agc-time').innerText();
+    await page.waitForTimeout(1300);
+    assert.notEqual(await flow.locator('.agc-time').innerText(), t1, 'o tempo andou sem redesenhar a conversa');
+    assert.equal(await spawn.locator('.agc-time').innerText(), await spawn.locator('.agc-time').innerText());
+    await page.evaluate(() => renderChat());
+    assert.equal(await page.locator('#messages .agc').first().locator('.agc-head').getAttribute('aria-expanded'), 'true');
     await page.waitForTimeout(450);
     await page.locator('#messages .agc-list').screenshot({ path: '/tmp/agentes-cartao-320.png' });
     await page.setViewportSize({ width: 1100, height: 900 });
@@ -611,7 +618,7 @@ async function run() {
     await page.locator('#messages .msg-ai').last().screenshot({ path: '/tmp/agentes-cartao-pc.png' });
     await page.setViewportSize({ width: 320, height: 740 });
     assert.ok(await page.locator('#messages .agc').first().evaluate((e) => e.scrollWidth <= e.clientWidth + 1), 'cabe em 320 px');
-    await page.evaluate(() => { S.convs = S.convs.filter((c) => !(c.coord?.text === 'oth-postgame-plan' || c.agentOf?.name === 'fault' || c.agentOf?.name === 'janela')); AGENT_GROUP_OPEN.clear(); S.curId = window._agcPrev; renderChat(); });
+    await page.evaluate(() => { S.convs = S.convs.filter((c) => !(c.coord?.text === 'oth-postgame-plan' || c.agentOf?.name === 'fault' || c.agentOf?.name === 'janela')); S.curId = window._agcPrev; renderChat(); });
     console.log('Cartão de grupo de agentes: nome, tipo, quantos, tempo, pontos por estado, abre a lista e cabe em 320 px: ok.');
 
     const home = page.locator('#home-extras');

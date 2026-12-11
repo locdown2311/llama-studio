@@ -1772,8 +1772,8 @@ function subRows(subs) {
 
 /* Cartão de grupo de agentes: um por /coordenar (coord_run), pesquisa em paralelo (multi_explore) ou pelos agentes
    criados na resposta (agent_spawn). Nome, tipo, quantos agentes, tempo e um ponto por agente (cor = estado);
-   abre a lista com os passos e o Abrir de cada um. Fica fora dos passos recolhidos e se atualiza sozinho. */
-const AGENT_GROUP_OPEN = new Set();
+   abre a lista com os passos e o Abrir de cada um. Fica fora dos passos recolhidos. Aqui só os dados; o relógio
+   e o abrir/fechar são estado do componente Vue (AgentGroupCard), sem redesenhar a conversa. */
 function agentGroupCards(conv, b, assistants, results) {
   const cards = [];
   const agentIds = [];
@@ -1781,17 +1781,13 @@ function agentGroupCards(conv, b, assistants, results) {
   const dot = (st) => (st === "ok" ? "ok" : st === "running" ? "running" : st === "queued" || st === "pending" ? "queued" : "error");
   const make = (key, title, kind, rows, t0, t1) => {
     const live = rows.some((r) => r.status === "running" || r.status === "queued");
-    const ms = t0 ? (live || !t1 ? Date.now() : t1) - t0 : 0;
     const done = rows.filter((r) => r.status === "ok").length;
-    const open = AGENT_GROUP_OPEN.has(key);
     cards.push({
-      key, title, kind, live, open,
+      key, title, kind, live, t0: t0 || 0, t1: live ? 0 : t1 || 0, formatTime: fmtMs,
       count: rows.length === 1 ? L("1 agente") : L("{0} agentes", rows.length),
-      time: ms > 1000 ? fmtMs(ms) : "",
       dots: rows.map((r) => ({ key: r.key, status: dot(r.status), title: r.task + " · " + (r.sub || "") })),
       progress: L("{0} de {1} concluídos", done, rows.length),
       rows,
-      toggle: () => { if (AGENT_GROUP_OPEN.has(key)) AGENT_GROUP_OPEN.delete(key); else AGENT_GROUP_OPEN.add(key); renderMessages(false); },
     });
   };
   for (const m of assistants) for (const tc of m.tool_calls || []) {
@@ -2998,7 +2994,7 @@ function groupSteps(items, b, live) {
 setInterval(() => {
   if (document.hidden || S.view !== 'chat') return;
   const c = cur();
-  if (c && ((running(c) && document.querySelector('#messages .tl-item.now')) || document.querySelector('#messages .agc.live'))) scheduleRender();
+  if (c && running(c) && document.querySelector('#messages .tl-item.now')) scheduleRender();
 }, 1000);
 
 /** Pasta encurtada para botões: "…\\projetos\\site". */
