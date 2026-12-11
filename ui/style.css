@@ -2979,6 +2979,13 @@ details.cv-try.live > summary .cv-step-ico { color: var(--accent); }
 .coord-item.is-goal .ci-kind { color: #8b7cf6; }
 .ci-top { display: flex; gap: 6px; align-items: center; min-width: 0; }
 .goal-pane { display: flex; flex-direction: column; gap: 14px; }
+.orch-notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.orch-notes ul { margin: 4px 0 0; padding-left: 1.2em; font-size: 13px; }
+.orch-notes li { margin: 2px 0; }
+.orch-events { margin: 4px 0 0; padding: 0; list-style: none; display: grid; gap: 3px; font-size: 12.5px; }
+.orch-events li { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 8px; align-items: baseline; }
+.orch-events li.k-stuck span:last-child, .orch-events li.k-breaker span:last-child { color: var(--warn); }
+.orch-events li.k-finish span:last-child { color: var(--ok); }
 .goal-todo { display: flex; gap: 8px; align-items: baseline; font-size: 13px; padding: 2px 0; }
 .goal-todo svg { width: 13px; height: 13px; }
 .goal-todo.s-done { color: var(--text-2); }

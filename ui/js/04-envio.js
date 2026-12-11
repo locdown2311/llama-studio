@@ -51,7 +51,7 @@ async function send(alt) {
     item = orchStart(conv, co);
   }
   // orquestração pausada (você parou, ou ela parou sem terminar): sua mensagem retoma
-  if (!co && conv.orch?.status === 'paused') { conv.orch.status = 'active'; conv.orch.nudges = 0; delete conv.orch.why; agentWatch(); }
+  if (!co && conv.orch?.status === 'paused') orchResume(conv);
   // /meta (ou /goal): comandos da meta, ou começa uma
   const g = sp || co ? null : parseGoal(item.content);
   if (g) {

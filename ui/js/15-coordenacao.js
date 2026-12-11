@@ -4,10 +4,10 @@
 
 /* Tela "manager": todas as coordenações e metas, de todos os projetos, num lugar só (as que trabalham primeiro). */
 function coordConvs() {
-  const act = (c) => (c.coord ? c.coord.status === 'active' : c.goal?.status === 'active');
-  const at = (c) => (c.coord?.at || c.goal?.at || 0);
+  const act = (c) => (c.orch ? c.orch.status === 'active' : c.coord ? c.coord.status === 'active' : c.goal?.status === 'active');
+  const at = (c) => (c.orch?.at || c.coord?.at || c.goal?.at || 0);
   const rank = (c) => (act(c) ? (running(c) || c.bg ? 0 : 1) : 2);
-  return S.convs.filter((c) => (c.coord || c.goal) && coordArchived(c) === !!S.coordArch).sort((a, b) => rank(a) - rank(b) || at(b) - at(a));
+  return S.convs.filter((c) => (c.orch || c.coord || c.goal) && !c.agentOf && coordArchived(c) === !!S.coordArch).sort((a, b) => rank(a) - rank(b) || at(b) - at(a));
 }
 
 /** Arquivada: some da lista principal (fica em "Arquivadas"). Voltando a trabalhar, reaparece sozinha. */
@@ -24,7 +24,7 @@ function coordArchive(c, on) {
 }
 
 function coordArchiveToggleData() {
-  const count = S.convs.filter((conv) => (conv.coord || conv.goal) && coordArchived(conv)).length;
+  const count = S.convs.filter((conv) => (conv.orch || conv.coord || conv.goal) && coordArchived(conv)).length;
   if (!count && !S.coordArch) return [];
   return [coordinationAction('archives', S.coordArch ? L('Voltar para as ativas') : L('Arquivadas ({0})', count),
     S.coordArch ? 'x' : 'archive', () => { S.coordArch = !S.coordArch; S.coordSel = null; renderCoordPage(); },
@@ -32,6 +32,7 @@ function coordArchiveToggleData() {
 }
 
 function coordStateOf(c) {
+  if (c.orch) return orchStateOf(c);
   if (!c.coord) {
     const g = c.goal;
     if (g.status !== 'active') return g.status === 'done' ? ['end', L('alcançada')] : ['stop', L({ stopped: 'parada', limit: 'limite de rodadas', stuck: 'sem progresso', review: 'para conferir' }[g.status] || 'parada')];
@@ -45,14 +46,14 @@ function coordStateOf(c) {
 }
 
 function drawCoordBadge() {
-  if (navigation) navigation.badges.coord = S.convs.filter((c) => c.coord?.status === 'active' && (running(c) || c.bg)).length;
+  if (navigation) navigation.badges.coord = S.convs.filter((c) => (c.coord?.status === 'active' || c.orch?.status === 'active') && (running(c) || c.bg || (c.agents || []).some((a) => AGENT_LIVE.has(agentState(agentConv(a.id)))))).length;
 }
 setInterval(drawCoordBadge, 3000);
 
 let coordPageT = 0;
 function coordPageSoon() { if (!coordPageT) coordPageT = setTimeout(() => { coordPageT = 0; renderCoordPage(); }, 400); }
 // relógio dos cartões enquanto a escolhida trabalha
-setInterval(() => { if (S.view === 'coord' && !document.hidden) { const c = S.convs.find((x) => x.id === S.coordSel); if (c && (running(c) || c.bg)) renderCoordPage(); } }, 1000);
+setInterval(() => { if (S.view === 'coord' && !document.hidden) { const c = S.convs.find((x) => x.id === S.coordSel); if (c && (running(c) || c.bg || (c.orch && (c.agents || []).some((a) => AGENT_LIVE.has(agentState(agentConv(a.id))))))) renderCoordPage(); } }, 1000);
 
 let coordinationPage;
 function renderCoordPage() {
@@ -60,22 +61,23 @@ function renderCoordPage() {
   if (!host) return;
   coordinationPage ||= window.StudioChat.mountCoordinationPage(host, {
     labels: liveLabels(() => ({
-      title: L('Equipes e metas'), lead: L('Tudo que trabalha sozinho, de todos os projetos: coordenações (um coordenador divide o objetivo e cada trabalhador faz uma parte, com revisão) e metas (/meta). As que estão rodando aparecem primeiro.'),
-      create: L('Nova coordenação'), noArchive: L('Nenhuma arquivada.'), empty: L('Nenhuma coordenação ainda.'),
-      hint: L('Comece uma aqui ou escreva /coordenar <objetivo> numa conversa.'),
+      title: L('Equipes e metas'), lead: L('Tudo que trabalha sozinho, de todos os projetos: orquestrações (um modelo forte planeja e coordena agentes completos), coordenações antigas e metas (/meta). As que estão rodando aparecem primeiro.'),
+      create: L('Nova orquestração'), noArchive: L('Nenhuma arquivada.'), empty: L('Nenhuma orquestração ainda.'),
+      hint: L('Comece uma aqui ou escreva /orquestrar <objetivo> numa conversa.'),
     })),
     icons: { add: svg('plus'), team: svg('users') },
-    actions: { create: coordNewDialog, select: (id) => { S.coordSel = id; renderCoordPage(); narrowScrollTo('#view-coord .coord-main'); } },
+    actions: { create: orchNewDialog, select: (id) => { S.coordSel = id; renderCoordPage(); narrowScrollTo('#view-coord .coord-main'); } },
   });
   drawCoordBadge();
   const list = coordConvs();
   const selected = list.find((conv) => conv.id === S.coordSel) || list[0];
   S.coordSel = selected?.id || null;
   Object.assign(coordinationPage, {
-    items: list.map(coordinationRow), selected: S.coordSel, archived: !!S.coordArch, archive: coordArchiveToggleData(),
-    selectedActions: selected ? coordinationPageActions(selected) : [],
-    goal: selected && !selected.coord ? goalPaneData(selected) : null,
-    board: selected?.coord ? coordinationData(selected) : null,
+    items: list.map((c) => (c.orch ? orchRow(c) : coordinationRow(c))), selected: S.coordSel, archived: !!S.coordArch, archive: coordArchiveToggleData(),
+    selectedActions: selected ? (selected.orch ? orchPageActions(selected) : coordinationPageActions(selected)) : [],
+    orch: selected?.orch ? orchPaneData(selected) : null,
+    goal: selected && !selected.orch && !selected.coord ? goalPaneData(selected) : null,
+    board: selected?.coord && !selected.orch ? coordinationData(selected) : null,
   });
 }
 

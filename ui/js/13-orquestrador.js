@@ -10,6 +10,9 @@
    - dois agentes nos mesmos arquivos: o segundo trabalha numa cópia isolada (git worktree) e as mudanças voltam
      para a pasta quando ele termina;
    - fim só com orch_finish, sem agente rodando e com o comando de conferência (--conferir) passando.
+   Fase 2: juiz de progresso por agente (sem atividade há minutos, ou repetindo a mesma chamada: evento "travado",
+   mesmo com o orquestrador esperando), disjuntor (o mesmo agente recriado de novo e de novo, ou falhas seguidas:
+   pausa e espera você) e o painel na página Coordenação (registro, agentes e linha do tempo).
    Substitui o /coordenar (o comando antigo agora abre uma orquestração). */
 'use strict';
 /** O que o orquestrador usa: ler, pesquisar, lembrar, o registro e os agentes. Nada que escreva ou rode. */
@@ -21,6 +24,25 @@ const ORCH_NUDGES = 2;
 function orchMaxLive() { const v = Number(S.settings.orchMaxLive); return v > 0 ? Math.min(32, v) : 6; }
 function orchMaxAgents() { const v = Number(S.settings.orchMaxAgents); return v > 0 ? Math.min(200, v) : 24; }
 function orchOn(conv) { return conv?.orch?.status === 'active'; }
+/** Minutos sem nenhuma atividade para o juiz dizer que um agente travou. */
+function orchStallMs() { const v = Number(S.settings.orchStallMin); return (v > 0 ? v : 8) * 60000; }
+/** Quantas vezes a mesma chamada (ferramenta e argumentos) seguida conta como laço. */
+const ORCH_LOOP = 4;
+/** Disjuntor: agentes com o mesmo nome criados mais que isto, ou falhas seguidas, pausam a orquestração. */
+const ORCH_BREAKER = 3;
+/** Linha do tempo da orquestração (painel): criou, terminou, travou, disjuntor, pausa, retomada, fim. */
+function orchEvent(P, kind, text) {
+  const ev = P.orch.events ||= [];
+  ev.push({ at: Date.now(), kind, text: clipText(String(text || ''), 300) });
+  if (ev.length > 200) ev.splice(0, ev.length - 200);
+}
+/** Disjuntor: pausa e avisa. A sua próxima mensagem (ou /orquestrar continuar) retoma. */
+function orchTrip(P, why) {
+  P.orch.status = 'paused'; P.orch.why = L('disjuntor: {0}', why); P.orch.fails = 0;
+  orchEvent(P, 'breaker', P.orch.why);
+  saveConvs(); scheduleRender();
+  if (P.id === S.curId) toast(L('Orquestração pausada pelo disjuntor: {0}. Mande uma mensagem com a sua decisão para retomar.', why), 'err');
+}
 
 /** "/orquestrar <objetivo>" (também /orq, /orchestrate e o antigo /coordenar): as opções da meta (--conferir). */
 function parseOrch(raw) {
@@ -34,6 +56,7 @@ function orchCommand(conv, g) {
   if (['parar', 'stop', 'cancelar'].includes(w)) {
     if (!conv?.orch) return true;
     conv.orch.status = 'stopped'; conv.orch.endedAt = Date.now();
+    orchEvent(conv, 'pause', L('parada por você'));
     for (const a of conv.agents || []) { const c = agentConv(a.id); if (c && AGENT_LIVE.has(agentState(c))) { if (running(c)) stop(c); else api('/api/jobs/answer', { stop: c.id }).catch(() => {}); c.agentOf = { ...c.agentOf, state: 'stopped' }; } }
     if (running(conv)) stop(conv);
     saveConvs(); scheduleRender();
@@ -42,17 +65,25 @@ function orchCommand(conv, g) {
   }
   if (['continuar', 'continue', 'retomar'].includes(w)) {
     if (!conv?.orch) return true;
-    conv.orch.status = 'active'; conv.orch.nudges = 0; delete conv.orch.why;
-    saveConvs(); agentWatch();
+    orchResume(conv);
     toast(L('Orquestração retomada.'));
     return true;
   }
   return false;
 }
 
+/** Volta a orquestrar (mensagem sua, ou /orquestrar continuar): zera lembretes e o disjuntor. */
+function orchResume(conv) {
+  if (!conv?.orch || conv.orch.status === 'active') return;
+  conv.orch.status = 'active'; conv.orch.nudges = 0; conv.orch.fails = 0; delete conv.orch.why; delete conv.orch.endedAt;
+  orchEvent(conv, 'resume', L('retomada'));
+  saveConvs(); agentWatch();
+}
+
 function orchStart(conv, g) {
   api('/api/nivel/sinal', { sinal: 'coordenacao' }).catch(() => {});
   conv.orch = observeState({ text: g.text, check: g.check || '', at: Date.now(), status: 'active', ledger: { facts: [], guesses: [], plan: [] }, events: [], spawned: 0, nudges: 0 });
+  orchEvent(conv, 'start', L('começou: {0}', g.text));
   // o orquestrador é o modelo forte: o escolhido em "Orquestrador" (Configurações › API externa), senão o da conversa
   const strong = apiFor('orchestrator');
   const sm = strong ? (S.models.models || []).find((m) => m.model === 'remote:' + strong) : null;
@@ -137,11 +168,12 @@ async function orchFinish(args, tctx) {
     const r = await coordSh({ ...tctx, conv }, wsOf(conv), conv.orch.check);
     if (!r.ok) {
       conv.orch.checkFails = (conv.orch.checkFails || 0) + 1;
+      orchEvent(conv, 'check', L('a conferência `{0}` falhou', conv.orch.check));
       return { content: L('A conferência `{0}` falhou. Saída:\n{1}\n\nCrie um agente para corrigir e tente terminar de novo.', conv.orch.check, clipText((r.out + '\n' + r.err).trim(), 3000)), isError: true };
     }
   }
   conv.orch.status = 'done'; conv.orch.endedAt = Date.now(); conv.orch.summary = clipText(String(args?.summary || ''), 4000);
-  (conv.orch.events ||= []).push({ at: Date.now(), kind: 'finish' });
+  orchEvent(conv, 'finish', L('terminou: {0}', conv.orch.summary || L('sem resumo')));
   saveConvs(); scheduleRender();
   return { content: L('Orquestração encerrada. Agora responda ao usuário com o resultado: o que foi feito, como foi conferido e o que ficou de fora.') };
 }
@@ -173,6 +205,12 @@ function orchTaskText(P, args, files) {
  *  cruzam com os de um agente ainda rodando. Devolve { err } ou { task, model, ws, iso, extra }. */
 async function orchSpawnPrep(P, args, tctx, files, live) {
   if (!String(args.deliverable || '').trim()) return { err: L('No modo orquestrador, passe deliverable: o que o agente devolve no relatório (e em que formato). Diga também como conferir (check).') };
+  const key = (s) => String(s || '').trim().toLowerCase();
+  const again = (P.agents || []).filter((a) => key(a.name) === key(args.name)).length;
+  if (args.name && again >= ORCH_BREAKER) {
+    orchTrip(P, L('o agente "{0}" já foi criado {1} vezes', args.name, again));
+    return { err: L('Disjuntor: "{0}" já foi criado {1} vezes e o trabalho não fechou. A orquestração foi pausada para o usuário decidir; termine a vez explicando o que travou e o que você sugere.', args.name, again) };
+  }
   if ((P.orch.spawned || 0) >= orchMaxAgents()) return { err: L('Orçamento esgotado: {0} agentes já criados nesta orquestração. Termine com o que tem (orch_finish) ou peça ao usuário para aumentar o limite.', orchMaxAgents()) };
   const out = { task: orchTaskText(P, args, files), model: null, ws: null, iso: null, extra: '' };
   if (!args.model) out.model = orchWorkerModel(P);
@@ -199,21 +237,36 @@ async function orchMerge(P, a) {
   return m.files?.length ? L('Mudanças de "{0}" trazidas da cópia isolada: {1}.', a.name, m.files.join(', ')) : '';
 }
 
-/** Evento: agentes que terminaram. O relatório de cada um volta numa mensagem nova e o orquestrador continua. */
-async function orchDeliver(P, done) {
+/** Evento: agentes que terminaram (e os que o juiz achou travados). O relatório de cada um volta numa mensagem
+ *  nova e o orquestrador continua. Falhas seguidas demais: o disjuntor pausa em vez de acordar o orquestrador. */
+async function orchDeliver(P, done, stuck = []) {
   const notes = [];
   for (const a of done) { const n = await orchMerge(P, a).catch((e) => String(e.message || e)); if (n) notes.push(n); }
-  for (const a of done) a.delivered = true;
+  for (const a of done) {
+    a.delivered = true;
+    const st = agentState(agentConv(a.id));
+    P.orch.fails = st === 'done' ? 0 : (P.orch.fails || 0) + 1;
+    orchEvent(P, st === 'done' ? 'done' : 'fail', L('"{0}" {1}', a.name, agentStateLabel(st)));
+  }
+  for (const s of stuck) s.a.stuckSent = s.sig;
+  if ((P.orch.fails || 0) >= ORCH_BREAKER) {
+    saveConvs();
+    orchTrip(P, L('{0} agentes seguidos terminaram com erro ou parados', P.orch.fails));
+    return;
+  }
   const still = (P.agents || []).filter((a) => AGENT_LIVE.has(agentState(agentConv(a.id))));
-  const body = (done.length === 1 ? L('Evento: o agente "{0}" terminou.', done[0].name) : L('Evento: {0} agentes terminaram.', done.length)) + '\n\n'
+  const head = done.length
+    ? (done.length === 1 ? L('Evento: o agente "{0}" terminou.', done[0].name) : L('Evento: {0} agentes terminaram.', done.length))
+    : (stuck.length === 1 ? L('Evento: o agente "{0}" parece travado.', stuck[0].a.name) : L('Evento: {0} agentes parecem travados.', stuck.length));
+  const body = head + '\n\n'
     + done.map((a) => {
       const c = agentConv(a.id);
       return `## ${a.name} (${a.id}) — ${agentStateLabel(agentState(c))}\n\n` + clipText(agentReport(c) || L('(terminou sem relatório)'), 12000);
     }).join('\n\n')
+    + (stuck.length ? (done.length ? '\n\n' : '') + stuck.map((s) => `## ${s.a.name} (${s.a.id}) — ` + L('parece travado: {0}', s.why) + '\n\n' + L('Ainda rodando. Decida: agent_send com uma orientação concreta, agent_stop e criar outro com um pedido melhor, ou deixar seguir.')).join('\n\n') : '')
     + (notes.length ? '\n\n' + notes.join('\n') : '')
     + '\n\n' + (still.length ? L('Ainda rodando: {0}.', still.map((a) => a.name).join(', ')) : L('Nenhum agente rodando agora.'))
     + '\n\n' + L('(Mensagem automática do studio. Confira o relatório, atualize o registro (orch_ledger) e decida o próximo passo. Os próximos eventos chegam sozinhos.)');
-  (P.orch.events ||= []).push({ at: Date.now(), kind: 'done', agents: done.map((a) => a.name) });
   P.orch.nudges = 0;
   P.messages.push({ role: 'user', content: body, parts: [{ t: 'text', v: body }], refs: [], ts: Date.now(), agentReports: done.map((a) => a.id), orchEvent: true });
   P.updatedAt = Date.now();
@@ -224,21 +277,24 @@ async function orchDeliver(P, done) {
 
 /** Um passo do vigia para uma conversa que orquestra (chamado pelo agentWatch a cada 2 s). */
 function orchTick(P) {
-  if (P._orchBusy || running(P) || P.bg) return;
+  // o juiz olha os agentes mesmo com o orquestrador ocupado; o evento sai quando ele ficar livre
+  const stuck = orchJudge(P);
+  if (P._orchBusy || running(P) || P.bg || P.orch.status !== 'active') return;
   const pending = (P.agents || []).filter((a) => !a.delivered && !AGENT_WAITING.has(a.id));
   const done = pending.filter((a) => !AGENT_LIVE.has(agentState(agentConv(a.id))));
-  if (done.length) {
+  if (done.length || stuck.length) {
     P._orchBusy = true;
-    orchDeliver(P, done).catch(() => {}).finally(() => { P._orchBusy = false; });
+    orchDeliver(P, done, stuck).catch(() => {}).finally(() => { P._orchBusy = false; });
     return;
   }
   if ((P.agents || []).some((a) => AGENT_LIVE.has(agentState(agentConv(a.id))))) return;
   // nada rodando, o orquestrador parado e sem ter terminado
   const last = P.messages.at(-1);
   if (!last || last.role === 'user') return;
-  if (last.role === 'error') { P.orch.status = 'paused'; P.orch.why = L('a última resposta deu erro'); saveConvs(); scheduleRender(); return; }
+  if (last.role === 'error') { P.orch.status = 'paused'; P.orch.why = L('a última resposta deu erro'); orchEvent(P, 'pause', P.orch.why); saveConvs(); scheduleRender(); return; }
   if ((P.orch.nudges || 0) >= ORCH_NUDGES) {
     P.orch.status = 'paused'; P.orch.why = L('o orquestrador parou sem terminar e sem agentes rodando');
+    orchEvent(P, 'pause', P.orch.why);
     saveConvs(); scheduleRender();
     if (P.id === S.curId) toast(L('Orquestração pausada: {0}. Mande uma mensagem ou /orquestrar continuar.', P.orch.why), 'err');
     return;
@@ -253,4 +309,131 @@ function orchTick(P) {
 function orchItems(f) {
   if (f && !['orquestrar', 'coordenar', 'orq'].some((w) => w.startsWith(f))) return [];
   return [{ kind: 'prompt', id: 'orquestrar', name: L('Orquestrar: um modelo forte coordena agentes'), desc: L('Planeja, cria agentes completos para cada parte, acompanha os relatórios e confere o resultado'), prompt: { id: 'orquestrar', title: 'orquestrar', text: '/orquestrar ' } }];
+}
+
+/* ============================================================ juiz de progresso por agente
+   Olha cada agente que ainda roda: sem nenhuma atividade (mensagem nova ou texto crescendo) há orchStallMin minutos,
+   ou repetindo a mesma chamada (ferramenta e argumentos) ORCH_LOOP vezes seguidas, ele está travado. Vira evento
+   uma vez por travada (se o agente voltar a andar e travar de novo, vira outro). */
+const ORCH_SEEN = new Map(); // id do agente -> { sig, at }
+function orchAgentSig(c) {
+  const last = c.messages.at(-1);
+  return c.messages.length + ':' + String(last?.content || '').length + ':' + (last?.tool_calls?.length || 0);
+}
+function orchLoopOf(c) {
+  const calls = [];
+  for (const m of c.messages) for (const tc of m.role === 'assistant' ? m.tool_calls || [] : []) calls.push((tc.function?.name || '') + ' ' + (tc.function?.arguments || ''));
+  if (calls.length < ORCH_LOOP) return '';
+  const tail = calls.slice(-ORCH_LOOP);
+  return tail.every((x) => x === tail[0]) ? tail[0].split(' ')[0] : '';
+}
+/** Devolve [{ a, sig, why }] dos agentes travados que ainda não viraram evento. */
+function orchJudge(P) {
+  const out = [];
+  const now = Date.now();
+  for (const a of P.agents || []) {
+    const c = agentConv(a.id);
+    if (!c || !AGENT_LIVE.has(agentState(c)) || agentState(c) === 'queued') continue;
+    const sig = orchAgentSig(c);
+    const seen = ORCH_SEEN.get(a.id);
+    if (!seen || seen.sig !== sig) { ORCH_SEEN.set(a.id, { sig, at: now }); }
+    const loop = orchLoopOf(c);
+    const idle = now - (ORCH_SEEN.get(a.id).at) >= orchStallMs();
+    if (!loop && !idle) continue;
+    if (a.stuckSent === sig) continue;
+    const why = loop ? L('repetiu a mesma chamada ({0}) {1} vezes seguidas', loop, ORCH_LOOP) : L('sem nenhuma atividade há {0}', fmtMs(now - ORCH_SEEN.get(a.id).at));
+    if (a.stuckSig !== sig) { a.stuckSig = sig; orchEvent(P, 'stuck', L('"{0}" parece travado: {1}', a.name, why)); }
+    out.push({ a, sig, why });
+  }
+  return out;
+}
+
+/* ============================================================ painel (página Coordenação) */
+function orchStateOf(c) {
+  const o = c.orch;
+  if (o.status === 'done') return ['end', L('concluída')];
+  if (o.status === 'stopped') return ['stop', L('parada')];
+  if (o.status === 'paused') return ['stop', L('pausada')];
+  const live = (c.agents || []).some((a) => AGENT_LIVE.has(agentState(agentConv(a.id))));
+  return running(c) || c.bg || live ? ['run', L('trabalhando')] : ['idle', L('esperando')];
+}
+function orchRow(conv) {
+  const o = conv.orch;
+  const plan = o.ledger?.plan || [];
+  const done = plan.filter((p) => p.status === 'done').length;
+  const live = (conv.agents || []).filter((a) => AGENT_LIVE.has(agentState(agentConv(a.id)))).length;
+  const [status, statusLabel] = orchStateOf(conv);
+  return {
+    id: conv.id, status, statusLabel, goal: false, title: o.text || conv.title, kind: L('Orquestração'), icon: svg('users'),
+    progress: (plan.length ? Math.round(done * 100 / plan.length) : 0) + '%',
+    description: [plan.length ? L('{0} de {1} passos', done, plan.length) : L('montando o plano'), L('{0} agentes', (conv.agents || []).length), live ? L('{0} rodando', live) : '', basename(wsOf(conv) || ''), fmtStamp(o.at)].filter(Boolean).join(' · '),
+  };
+}
+function orchPaneData(conv) {
+  const o = conv.orch;
+  const [status, statusLabel] = orchStateOf(conv);
+  const other = 'circle' in ICONS ? 'circle' : 'dot' in ICONS ? 'dot' : 'check';
+  const icon = (st) => svg(st === 'done' ? 'check' : st === 'running' ? 'loader' : st === 'failed' ? 'alert' : other, st === 'running' ? 'spin' : '');
+  const agents = conv.agents || [];
+  const live = agents.filter((a) => AGENT_LIVE.has(agentState(agentConv(a.id)))).length;
+  const t = (at) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  return {
+    title: o.text, status, statusLabel, icon: svg('users'),
+    stats: [L('{0} de {1} agentes', o.spawned || 0, orchMaxAgents()), live ? L('{0} rodando', live) : '', o.check ? L('conferência: {0}', o.check) : '', convModel(conv)?.name || '', basename(wsOf(conv) || '')].filter(Boolean),
+    duration: coordDur((o.endedAt || Date.now()) - o.at),
+    why: o.status === 'active' ? '' : o.why || '', summary: o.summary ? md(clipText(o.summary, 2000)) : '',
+    plan: (o.ledger?.plan || []).map((p) => ({ ...p, icon: icon(p.status) })),
+    facts: o.ledger?.facts || [], guesses: o.ledger?.guesses || [],
+    agents: agents.map((a) => { const r = agentCardRow(a.id); return a.iso ? { ...r, task: r.task + ' · ' + L('cópia isolada') } : r; }).filter(Boolean),
+    agentsNote: agents.length ? L('{0} criados · {1} rodando', agents.length, live) : '',
+    events: (o.events || []).slice(-60).reverse().map((e, i) => ({ id: e.at + ':' + i, kind: e.kind, time: t(e.at), text: e.text || e.kind })),
+    icons: menuIcons(),
+    labels: { summary: L('Resumo'), plan: L('Plano'), noPlan: L('O orquestrador ainda não montou o plano.'), facts: L('Fatos'), guesses: L('Palpites'), agents: L('Agentes'), noAgents: L('Nenhum agente ainda.'), events: L('Linha do tempo') },
+  };
+}
+function orchPageActions(conv) {
+  const o = conv.orch;
+  const actions = [coordinationAction('open', L('Abrir a conversa'), 'chat', () => { selectConv(conv.id); setView('chat'); })];
+  if (o.status === 'active') actions.push(coordinationAction('stop', L('Parar'), 'stop', () => { orchCommand(conv, { text: 'parar' }); setTimeout(renderCoordPage, 300); }));
+  else if (o.status !== 'done') actions.push(coordinationAction('resume', L('Continuar'), 'play', () => {
+    orchResume(conv);
+    if (!running(conv) && !conv.bg) orchTick(conv);
+    setTimeout(renderCoordPage, 300);
+  }));
+  if (!running(conv) && !conv.bg) {
+    const archived = !!conv.coordArchived;
+    actions.push(coordinationAction('archive', archived ? L('Desarquivar') : L('Arquivar'), 'archive', () => coordArchive(conv, !archived)));
+  }
+  return actions;
+}
+/** Começar uma orquestração sem decorar a sintaxe (botão da página Coordenação). */
+function orchNewDialog() {
+  const models = S.models.models;
+  const strong = apiFor('orchestrator');
+  const strongModel = strong ? models.find((m) => m.model === 'remote:' + strong) : null;
+  const current = strongModel?.id || convModel(null)?.id;
+  const modelId = models.some((model) => model.id === current) ? current : models[0]?.id || '';
+  formDialog({
+    title: L('Nova orquestração'), submit: L('Começar'),
+    values: { goal: '', modelId, check: '' },
+    fields: [
+      { key: 'goal', label: L('Objetivo'), type: 'textarea', hint: L('O orquestrador planeja, cria um agente para cada parte e confere; quanto mais claro o critério de pronto, melhor.'),
+        attrs: { rows: 4, required: true, placeholder: L('Ex.: portar o jogo para PC, com os testes passando') } },
+      { key: 'modelId', label: L('Modelo do orquestrador'), type: 'select', options: models.map((model) => [model.id, model.name || model.model]),
+        hint: L('Ele só planeja, delega e lê relatórios: vale o seu modelo mais forte. Os agentes usam a equipe de exploradores.') },
+      { key: 'check', label: L('Comando de conferência'), hint: L('Precisa terminar sem erro para a orquestração terminar.'), attrs: { placeholder: L('Opcional, ex.: cargo test') } },
+    ],
+    hint: L('Pasta: {0} · agentes: a equipe de exploradores, em rodízio.', S.ws?.path || ''),
+    async save(values, close) {
+      const text = values.goal.trim();
+      if (!text) return false;
+      close();
+      const conversation = newConv();
+      setView('chat'); selectConv(conversation.id);
+      const item = orchStart(conversation, { text, check: values.check.trim() });
+      if (values.modelId) conversation.modelId = values.modelId;
+      await submit(conversation, item);
+      return true;
+    },
+  });
 }
