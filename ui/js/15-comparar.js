@@ -173,25 +173,37 @@ function maybeVerify(conv, { autoFix } = {}) {
   verifyClaims(conv, b, { autoFix: !!autoFix && !prevUser?.verifyFix });
 }
 
+// Use a evidência que chegou ao modelo, mesmo se a página mudou ou saiu do cache.
+function verificationEvidence(conv, b) {
+  const user = conv.messages.slice(0, b.start ?? conv.messages.length).findLast(m => m.role === 'user' && !m.hidden);
+  const pages = webToolsOf(b).filter(m => m.name === 'web_fetch' && m.data?.url && !m.data.suspicious);
+  const excerpts = pages.filter(m => m.content?.trim()).map(m => ({ url: m.data.url, text: m.content }));
+  const missing = [...new Set(pages.filter(m => !m.content?.trim()).map(m => m.data.url))];
+  return { deepNote: user?.pesquisaNote, excerpts, missing };
+}
+
 async function verifyClaims(conv, b, { autoFix } = {}) {
   const last = abLastAssistant(b);
   if (!last || VERIFY_RUNS.has(last)) return;
   const web = webToolsOf(b);
-  const urls = [...new Set(web.filter((m) => m.name === 'web_fetch').map((m) => m.data?.url).filter(Boolean))];
+  const { deepNote, excerpts, missing } = verificationEvidence(conv, b);
   const snippets = web.filter((m) => m.name === 'web_search').flatMap((m) => m.data?.results || []).map((r) => `- ${r.title} (${r.url}): ${r.snippet}`);
   const ac = new AbortController();
   VERIFY_RUNS.set(last, ac);
   last.verify = { status: 'running' };
   scheduleRender();
   try {
-    const { sources } = await api('/api/web/sources', { urls }, { signal: ac.signal });
-    let budget = 60000;
     const docs = [];
-    sources.forEach((s, i) => { const t = s.text.slice(0, Math.max(0, Math.min(14000, budget))); budget -= t.length; if (t) docs.push(`[F${i + 1}] ${s.url}\n${t}`); });
+    if (deepNote) docs.push(L('[Pesquisa profunda — páginas lidas antes da resposta]\n') + String(deepNote).slice(0, 25000));
+    const cached = missing.length ? (await api('/api/web/sources', { urls: missing }, { signal: ac.signal })).sources : [];
+    const sources = [...excerpts, ...cached];
+    let budget = 60000 - docs.join('').length;
+    sources.forEach((s, i) => {
+      const t = s.text.slice(0, Math.min(14000, Math.floor(budget / (sources.length - i))));
+      budget -= t.length;
+      if (t) docs.push('[F' + (i + 1) + '] ' + s.url + '\n' + t);
+    });
     if (snippets.length) docs.push(L('[Trechos dos resultados de busca]\n') + snippets.slice(0, 30).join('\n'));
-    // pesquisa profunda: o material lido no loop também vale como fonte (já está no texto da nota)
-    const deepNote = [...conv.messages].reverse().find((m) => m.role === 'user' && m.pesquisaNote)?.pesquisaNote;
-    if (deepNote) docs.push(L('[Pesquisa profunda — páginas lidas antes da resposta]\n') + String(deepNote).slice(0, 20000));
     if (!docs.length) throw new Error(L('nenhuma página lida para conferir'));
     const answer = splitThink(last.content || '').text;
     const sys = L('Você confere respostas contra fontes. Liste as afirmações factuais verificáveis da RESPOSTA (números, datas, nomes, versões, comportamentos; ignore opiniões e conselhos). Para cada uma, diga se as FONTES apoiam: "ok" (apoiada), "parcial" (só em parte), "sem_fonte" (as fontes não falam disso) ou "contradiz" (as fontes dizem outra coisa). Use só as fontes dadas, nunca o seu conhecimento. Responda só JSON: {"claims":[{"claim":"...","status":"ok|parcial|sem_fonte|contradiz","source":"URL ou vazio","note":"curto, só quando não for ok"}]}. No máximo 15 afirmações, as mais importantes.');

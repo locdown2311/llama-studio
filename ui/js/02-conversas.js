@@ -1541,6 +1541,17 @@ function errorItem(b, conv, isLast) {
 function noticeItem(b, conv) {
   const nm = b.msgs[0];
   const item = { kind: "notice", key: "n" + b.start, start: b.start, icon: nm.icon || (nm.skill ? "sparkles" : "arrowUp"), text: nm.content, actions: [], note: "" };
+  if (nm.research) {
+    const r = nm.research;
+    item.research = {
+      active: r.stage !== 'done',
+      status: r.stage === 'search' ? L('Pesquisando {0}', r.current) : r.stage === 'read' ? L('Lendo {0}', r.current) : nm.content,
+      count: L('{0} resultados · {1} fontes', r.found, r.sources.length),
+      summary: L('{0} caracteres analisados · {1} selecionados', r.analyzed.toLocaleString(LOCALE), r.kept.toLocaleString(LOCALE)),
+      warning: r.conflicts.length ? L('Confira as diferenças entre fontes sobre {0}.', r.conflicts.join(', ')) : '',
+      web: webData('web_search', { data: { results: r.sources.filter(s => researchUrl(s.url)) } }),
+    };
+  }
   if (nm.skill) {
     const draft = conv.skillDraft;
     item.actions.push({ label: L("Revisar"), run: () => { if (draft) editSkill(null, draft); } });

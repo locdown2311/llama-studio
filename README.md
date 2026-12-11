@@ -80,6 +80,20 @@ Choose **English**, **Português (Brasil)**, or **简体中文** in the welcome 
 
 Host `studio-hub` on an ARM64 or x86_64 server and open Studio in a mobile or desktop browser. When your PC is online, the hub can route work to your local models, files, and tools. When the PC is offline, your synchronized chats remain available with cloud-hosted workspaces and configured APIs. See the [cloud setup guide](cloud/README.md).
 
+## Reading web sources
+
+Use `web_fetch` with a URL and a question to find relevant passages locally. The reader supports HTML, plain text, JSON and PDFs with a text layer. It can retry dynamic pages in a background browser. Scanned PDFs require OCR.
+
+```json
+{"url":"https://docs.example.org/guide","query":"CUDA configuration","mode":"relevant","max_chars":6000}
+```
+
+- **auto** uses the query when provided and keeps JSON intact. **full** reads the extracted document in order. **relevant** ranks passages using BM25 and includes offsets into the full text.
+- **outline**, **links**, **code** and **tables** select specific parts of the page. Continue with the same query and mode using the returned offset. Set **refresh** to true to bypass a cached copy.
+- Deep research shares its context budget across questions. Expand the research card to review sources and character counts. Differences between numeric fields are prompts to verify the source.
+
+After building the desktop binary, run `node tests/web-reader.cjs` for a local retrieval comparison using synthetic pages and a PDF. Run `node tests/interface/run.cjs --web-research` for the research flow in Chromium.
+
 ## How it saves tokens
 
 | Feature | How it works |

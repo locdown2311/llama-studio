@@ -380,13 +380,16 @@ impl Browser {
     async fn wait_text(&self, http: &reqwest::Client) -> (String, String) {
         let mut title = String::new();
         let mut text = String::new();
+        let mut stable = 0;
         for _ in 0..16 {
             tokio::time::sleep(Duration::from_millis(500)).await;
             if let Ok(v) = self.eval(http, "JSON.stringify({t: document.title, x: document.body ? document.body.innerText : '', r: document.readyState})").await {
                 if let Ok(d) = serde_json::from_str::<Value>(v.as_str().unwrap_or("{}")) {
                     title = d["t"].as_str().unwrap_or("").to_string();
-                    text = d["x"].as_str().unwrap_or("").to_string();
-                    if d["r"] == "complete" && text.chars().count() >= 200 {
+                    let next = d["x"].as_str().unwrap_or("");
+                    stable = if next == text && !next.trim().is_empty() { stable + 1 } else { 0 };
+                    text = next.to_string();
+                    if d["r"] == "complete" && (text.chars().count() >= 200 || stable >= 3) {
                         break;
                     }
                 }
@@ -398,17 +401,20 @@ impl Browser {
     /// Segunda tentativa do web_fetch: abre a URL no Edge sem janela
     /// (instância própria) e devolve (título, texto visível). Para o modelo,
     /// é transparente — o formato de volta é o mesmo da leitura direta.
-    pub async fn fetch_text(&self, http: &reqwest::Client, url: &str) -> Result<(String, String), String> {
+    pub async fn fetch_text(&self, http: &reqwest::Client, url: &str) -> Result<(String, String, Option<String>), String> {
         let _op = self.op.lock().await;
         let r = self.cmd(http, "Page.navigate", json!({"url": url})).await?;
         if let Some(e) = r.get("errorText").and_then(Value::as_str) {
             return Err(LF!("Não consegui abrir {url} no navegador: {e}", "Could not open {url} in the browser: {e}"));
         }
         let (title, text) = self.wait_text(http).await;
-        if text.trim().chars().count() < 200 {
+        if text.trim().is_empty() {
             return Err(L!("O navegador abriu a página, mas o texto visível veio quase vazio.", "The browser opened the page, but the visible text came almost empty.").into());
         }
-        Ok((title, text))
+        // A aba é compartilhada. Capture o DOM ainda sob o mesmo bloqueio da navegação.
+        let html = self.eval(http, "document.body && document.body.innerText.trim() ? document.documentElement.outerHTML.slice(0, 2000000) : ''").await
+            .ok().and_then(|v| v.as_str().filter(|s| s.ends_with("</html>")).map(str::to_owned));
+        Ok((title, text, html))
     }
 
     /// O navegador já está rodando (sessão aberta ou porta respondendo), sem
