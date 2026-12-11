@@ -3859,3 +3859,50 @@ body.frameless .ws-head { padding-right: 124px; }
   65% { opacity: 1; transform: translateY(-2px) rotate(3deg) scale(1.05); }
   to { opacity: 1; transform: none; }
 }
+
+/* ================================================================ paleta Cobalto (Configurações › Aparência)
+   Adaptada do OpenWorker (github.com/andrewyng/openworker, MIT; surfaces/gui/src/styles.css): azul-cobalto,
+   leitura em branco puro com a moldura (barra lateral) num cinza quase branco, Inter para o texto e JetBrains Mono
+   para o que a máquina escreve, código e tabelas sem caixa (o preenchimento é a borda), linhas finas nas tabelas.
+   As fontes vêm em ui/vendor/fonts (OFL; veja o LEIAME de lá) e só baixam com a paleta ligada. */
+@font-face { font-family: "Inter"; font-style: normal; font-weight: 400; font-display: swap; src: url("/vendor/fonts/inter-400.woff2") format("woff2"); }
+@font-face { font-family: "Inter"; font-style: normal; font-weight: 500; font-display: swap; src: url("/vendor/fonts/inter-500.woff2") format("woff2"); }
+@font-face { font-family: "Inter"; font-style: normal; font-weight: 600 700; font-display: swap; src: url("/vendor/fonts/inter-600.woff2") format("woff2"); }
+@font-face { font-family: "JetBrains Mono"; font-style: normal; font-weight: 400; font-display: swap; src: url("/vendor/fonts/jetbrains-mono-400.woff2") format("woff2"); }
+@font-face { font-family: "JetBrains Mono"; font-style: normal; font-weight: 500 700; font-display: swap; src: url("/vendor/fonts/jetbrains-mono-500.woff2") format("woff2"); }
+
+:root[data-palette="cobalt"] {
+  --font: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --mono: "JetBrains Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
+  --bg: #ffffff; --side: #fafafa; --card: #ffffff; --hover: #eef0f3; --field: #f3f4f6;
+  --line: #e8eaed; --line-2: #d8dce1; --text: #17191c; --text-2: #4d535c; --muted: #6f7680;
+  --accent: #2563eb; --accent-2: #1d4ed8; --accent-soft: #e9f0fd; --accent-line: #c7d8fb; --accent-ink: #1d4ed8;
+  --user-bg: #f0f1f4; --user-line: transparent;
+  --ok: #2f7d57; --ok-soft: #eef6f0; --warn: #b45309; --warn-soft: #fef3c7; --err: #b91c1c; --err-soft: #f9e7e5;
+  --code-bg: #f3f4f6;
+  --accent-btn: #2563eb; --accent-btn-2: #1d4ed8;
+}
+:root[data-palette="cobalt"][data-theme="dark"] {
+  --bg: #191b1f; --side: #16171b; --card: #1c1e22; --hover: #212329; --field: #131417;
+  --line: #2a2d33; --line-2: #3a3e46; --text: #e6e8eb; --text-2: #9aa1ab; --muted: #7c838d;
+  --accent: #4c8dff; --accent-2: #6aa1ff; --accent-soft: #1c2a44; --accent-line: #2a4270; --accent-ink: #8fb6ff;
+  --user-bg: #2e3138; --user-line: transparent;
+  --ok: #58b07f; --ok-soft: #1a2b21; --warn: #e8b04b; --warn-soft: #36280f; --err: #f07067; --err-soft: #3d2422;
+  --code-bg: #131417;
+  --accent-btn: #2f6fe4; --accent-btn-2: #4c8dff;
+}
+/* moldura e leitura: a barra lateral recua, a conversa é a folha */
+:root[data-palette="cobalt"] #side { border-right: 1px solid var(--line); }
+/* texto: títulos com aperto leve; listas com mais ar */
+:root[data-palette="cobalt"] .md h1, :root[data-palette="cobalt"] .md h2, :root[data-palette="cobalt"] .md h3 { letter-spacing: -0.01em; margin-top: 1.5em; }
+:root[data-palette="cobalt"] .md li { margin: .35em 0; }
+:root[data-palette="cobalt"] .md li::marker { color: var(--muted); }
+/* código: sem caixa, o preenchimento é a borda */
+:root[data-palette="cobalt"] .md :not(pre) > code { border: 0; color: inherit; background: var(--field); border-radius: 4px; }
+:root[data-palette="cobalt"] .code { border: 0; border-radius: 12px; background: var(--code-bg); }
+:root[data-palette="cobalt"] .code-head { background: transparent; border-bottom-color: color-mix(in srgb, var(--line) 70%, transparent); }
+/* tabelas: só linhas finas entre as linhas; cabeçalho discreto */
+:root[data-palette="cobalt"] .md table { border: 0; border-radius: 0; font-size: 13px; }
+:root[data-palette="cobalt"] .md th { background: transparent; color: var(--text-2); font-weight: 500; white-space: nowrap; }
+:root[data-palette="cobalt"] .md th, :root[data-palette="cobalt"] .md td { padding: 8px 12px; vertical-align: top; }
+:root[data-palette="cobalt"] .md blockquote { border-left-color: var(--line-2); color: var(--text-2); }

@@ -724,6 +724,8 @@ function applyTheme() {
   let t = S.settings.theme;
   if (t === 'auto') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
   document.documentElement.setAttribute('data-theme', t);
+  // paleta (cores, fontes e estilos): a de sempre (verde-petróleo) ou Cobalto, adaptada do OpenWorker
+  if (S.settings.palette === 'cobalt') document.documentElement.dataset.palette = 'cobalt'; else delete document.documentElement.dataset.palette;
   document.documentElement.classList.toggle('clean', S.settings.cleanUI !== false);
 }
 

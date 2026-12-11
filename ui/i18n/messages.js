@@ -4519,4 +4519,8 @@ const STUDIO_MESSAGES = {
   "{0} de {1} concluídos": { "en": "{0} of {1} done", "zh-CN": "已完成 {0}/{1}" },
   "Fluxo de trabalho": { "en": "Workflow", "zh-CN": "工作流" },
   "Pesquisa em paralelo": { "en": "Parallel research", "zh-CN": "并行研究" },
+  "Paleta": { "en": "Palette", "zh-CN": "配色" },
+  "Verde-petróleo": { "en": "Teal", "zh-CN": "青绿" },
+  "Cobalto": { "en": "Cobalt", "zh-CN": "钴蓝" },
+  "Cobalto: azul, leitura em branco, fonte Inter e código sem caixa (inspirada no OpenWorker).": { "en": "Cobalt: blue, white reading area, Inter font and borderless code (inspired by OpenWorker).", "zh-CN": "钴蓝：蓝色、白色阅读区、Inter 字体和无边框代码（灵感来自 OpenWorker）。" },
 };
