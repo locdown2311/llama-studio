@@ -599,6 +599,8 @@ async function runAgent(conv) {
         if (!visionOn(conv) && !visionQueue(mainApiForChat(conv)?.id).length) r.tools = (r.tools || []).filter((t) => t.function?.name !== 'analyze_image');
         if (coordOn(conv)) r.tools = (r.tools || []).filter((t) => COORD_TOOLS.has(t.function?.name));
         if (orchOn(conv)) r.tools = (r.tools || []).filter((t) => ORCH_TOOLS.has(t.function?.name));
+        // agente de uma orquestração: as ferramentas da equipe (lista compartilhada e recados)
+        if (conv.agentOf?.team) { r.tools = [...(r.tools || []).filter((t) => !TEAM_TOOL_NAMES.has(t.function?.name)), ...teamToolDefs()]; r.meta = { ...(r.meta || {}), ...Object.fromEntries([...TEAM_TOOL_NAMES].map((n) => [n, { source: 'builtin', mutating: false }])) }; }
         if (hmode === 'bash') r.tools = (r.tools || []).filter((t) => BASH_ONLY.has(t.function?.name));
         if (codeMode) r.tools = (r.tools || []).filter((t) => !String(t.function?.name || '').includes('__') && t.function?.name !== 'search_tools');
         return applyPrune(conv, r);
@@ -685,6 +687,8 @@ async function runAgent(conv) {
       if (ac.signal.aborted) throw new DOMException('abort', 'AbortError');
       // ganchos assíncronos (asyncRewake) que terminaram: o retorno entra antes do próximo passo
       for (const n of await plugPending(conv)) conv.messages.splice(conv.messages.length - 1, 0, { role: 'user', hidden: true, note: true, content: n });
+      // agente de uma orquestração: recados da equipe entram antes do próximo passo
+      if (conv.agentOf?.team) for (const n of await teamInbox(conv)) conv.messages.splice(conv.messages.length - 1, 0, { role: 'user', hidden: true, note: true, content: n });
       await maybeCompact(conv, system, tools, ac.signal);
       // medidor: o último resultado do passo anterior leva a linha (gravada nele, para o pedido seguinte ser igual)
       if (step > 0 && (modelMeterOn() || hmode)) {

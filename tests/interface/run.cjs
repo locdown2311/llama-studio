@@ -1703,6 +1703,125 @@ async function run() {
     assert.deepEqual(orch3.recover, { restarts: 1, note: true, state: 'done', events: 1, self: true });
     console.log('Orquestrador fase 3: revisão antes de juntar (reprova, corrige, aprova, junta) e retomar agente órfão e o orquestrador: ok.');
 
+    // Orquestrador, fase 4: lista compartilhada (pegar com trava, dependências, arquivos), recados entre agentes e
+    // para o orquestrador, agentes em modo lista; e o juiz por modelo (desvio)
+    backend.toolsReply = () => ({ tools: ['read_file', 'orch_ledger', 'orch_tasks', 'orch_finish', 'agent_spawn', 'agent_send', 'agent_stop'].map((name) => ({ type: 'function', function: { name, parameters: { type: 'object', properties: {} } } })), meta: {} });
+    const orch4 = await page.evaluate(async () => {
+      const keep = { streamRaw, api, apis: S.info.apis, models: S.models.models.slice(), approval: S.settings.approval, roles: S.settings.apiRoles, side: sideAsk, judge: S.settings.orchJudgeMin, prev: S.curId };
+      S.info.apis = ['O', 'A', 'B'].map((id) => ({ id, ready: true, model: 'm-' + id, name: 'API ' + id, context: 128000 }));
+      S.models.models.push(...['O', 'A', 'B'].map((id) => ({ id: 'api_' + id, model: 'remote:' + id, name: 'API ' + id })));
+      S.settings.apiRoles = { orchestrator: 'O', explorer: ['O', 'A', 'B'] };
+      S.settings.approval = 'never';
+      // a equipe do servidor, em miniatura (as mesmas regras de team.rs)
+      const teams = {};
+      const hit = (a, b) => { const n = (p) => String(p).toLowerCase(); return n(a) === n(b) || n(a).startsWith(n(b) + '/') || n(b).startsWith(n(a) + '/'); };
+      const teamOp = (b) => {
+        const t = teams[b.team] ||= { tasks: [], mail: [], next: 0 };
+        const ok = (x) => x.status === 'open' && (x.deps || []).every((d) => t.tasks.find((y) => y.id === d)?.status === 'done') && !t.tasks.some((o) => o.status === 'claimed' && (x.files || []).some((f) => (o.files || []).some((g) => hit(f, g))));
+        if (b.op === 'list') return { tasks: t.tasks };
+        if (b.op === 'upsert') { for (const x of b.tasks) { const i = t.tasks.findIndex((y) => y.id === x.id); const n = { status: 'open', owner: '', deps: [], files: [], ...(i >= 0 ? t.tasks[i] : {}), ...x }; if (i >= 0) t.tasks[i] = n; else t.tasks.push(n); } return { tasks: t.tasks }; }
+        if (b.op === 'claim') { const x = t.tasks.find(ok); if (!x) return { none: 'não há tarefas livres' }; x.status = 'claimed'; x.owner = b.who; return { task: x }; }
+        if (b.op === 'done') { const x = t.tasks.find((y) => y.id === b.id); if (x.owner !== b.who) throw new Error('não é sua'); x.status = b.status || 'done'; x.result = b.result; return { task: x }; }
+        if (b.op === 'send') { const m = { id: ++t.next, at: Date.now(), from: b.from, to: b.to, text: b.text }; t.mail.push(m); return { mail: m }; }
+        if (b.op === 'inbox') return { mail: t.mail.filter((m) => m.id > (b.since || 0) && m.from !== b.to && (m.to === b.to || m.to === 'todos')), last: t.next };
+        if (b.op === 'log') return { mail: t.mail, last: t.next };
+      };
+      const out = { claims: [], notes: {}, orchMail: false };
+      api = async (path, body) => {
+        if (path === '/api/jobs/start') throw new Error('sem executor');
+        if (path === '/api/team') return teamOp(body);
+        return keep.api(path, body);
+      };
+      const call = (id, name, args) => ({ id: id + Math.random().toString(36).slice(2, 6), type: 'function', function: { name, arguments: JSON.stringify(args) } });
+      let P;
+      streamRaw = async (msgs, tools, m) => {
+        if (!tools?.length) { m.content = 'ok'; return {}; }
+        const sys = String(msgs.find((x) => x.role === 'system')?.content || '');
+        const first = String(msgs.find((x) => x.role === 'user')?.content || '');
+        const last = msgs.at(-1);
+        if (/# Modo orquestrador/.test(sys)) {
+          if (last.role === 'user' && /Mensagens para você[\s\S]*achei o formato/.test(String(last.content))) out.orchMail = true;
+          if (last.role === 'tool' && /Orquestração encerrada/.test(String(last.content))) { m.content = 'Pronto.'; return {}; }
+          if (last.role === 'user' && /Evento:/.test(String(last.content))) {
+            if (P.agents.every((a) => a.delivered)) { m.tool_calls = [call('f', 'orch_finish', { summary: 'Lista feita.' })]; return {}; }
+            m.content = 'Anotado.'; return {};
+          }
+          if (last.role === 'tool') { m.content = 'Lista montada e agentes criados; aguardo.'; return {}; }
+          m.tool_calls = [
+            call('t', 'orch_tasks', { add: [{ id: 't1', title: 'Portar a.js', detail: 'porte a.js', files: ['src/a.js'] }, { id: 't2', title: 'Testar a.js', detail: 'teste', deps: ['t1'] }, { id: 't3', title: 'Otimizar a.js', detail: 'otimize', files: ['src/a.js'] }, { id: 't4', title: 'Portar b.js', detail: 'b', files: ['src/b.js'] }] }),
+            call('w', 'agent_spawn', { task: 'Trabalhe na lista', name: 'w1', pool: true, deliverable: 'as tarefas feitas' }),
+            call('x', 'agent_spawn', { task: 'Trabalhe na lista', name: 'w2', pool: true, deliverable: 'as tarefas feitas' }),
+          ];
+          return {};
+        }
+        // agentes (modo lista)
+        const me = S.convs.find((c) => c.messages.includes(m))?.agentOf?.name || '?';
+        const notes = msgs.filter((x) => x.role === 'user' && /Recado de/.test(String(x.content))).map((x) => String(x.content));
+        if (notes.length) out.notes[me] = notes;
+        if (!/Modo lista/.test(first)) { m.content = 'ok'; return {}; }
+        // o recado da equipe entra como nota depois do resultado: o que vale é o último resultado de ferramenta
+        const kind = String((last.role === 'tool' ? last : /Recado de/.test(String(last.content)) ? msgs.findLast((x) => x.role === 'tool') : null)?.content || '');
+        await new Promise((ok) => setTimeout(ok, 120));
+        if (!kind) {
+          m.tool_calls = me === 'w1' ? [call('m', 'team_message', { to: 'orquestrador', text: 'achei o formato do pacote' }), call('m', 'team_message', { to: 'w2', text: 'o pacote usa LE' })] : [call('c', 'team_claim', {})];
+          return {};
+        }
+        let mine = kind.match(/Tarefa \[(\w+)\] .* é sua/);
+        if (mine) { out.claims.push(me + ':' + mine[1]); m.tool_calls = [call('d', 'team_done', { id: mine[1], result: 'feito por ' + me })]; return {}; }
+        if (/Recado entregue|marcada/.test(kind)) { m.tool_calls = [call('c', 'team_claim', {})]; return {}; }
+        if (/Nada para pegar/.test(kind)) {
+          const ts = teams[P.id].tasks;
+          if (ts.some((t) => t.status !== 'done')) { await new Promise((ok) => setTimeout(ok, 300)); m.tool_calls = [call('c', 'team_claim', {})]; return {}; }
+          m.content = '## Relatório\n- O que fiz: as tarefas da lista.\n- Arquivos alterados: src/a.js\n- O que falta: nada.'; return {};
+        }
+        m.content = '## Relatório\n- O que fiz: nada.'; return {};
+      };
+      try {
+        P = newConv(); P.modelId = 'api_O'; P.title = 'Lista';
+        await submit(P, orchStart(P, { text: 'Portar e testar' }));
+        const t0 = Date.now();
+        while (Date.now() - t0 < 30000 && !(P.orch.status === 'done' && !running(P) && /Pronto/.test(P.messages.at(-1)?.content || ''))) await new Promise((ok) => setTimeout(ok, 200));
+        out.status = P.orch.status;
+        out.board = teams[P.id].tasks.map((t) => t.id + ':' + t.status);
+        out.boardCache = (P.orch.board || []).length;
+        out.teamAgents = P.agents.map((a) => agentConv(a.id)?.agentOf?.team === P.id);
+        out.pane = (() => { const d = orchPaneData(P); return { board: d.board.length, mail: d.mail.length }; })();
+        P.orch.status = 'stopped';
+        // juiz por modelo: o agente anda, mas o juiz acha que desviou
+        S.settings.orchJudgeMin = 0.001;
+        sideAsk = async () => 'DESVIO: está mexendo no arquivo errado (b.js em vez de a.js)';
+        const Q = newConv(); Q.title = 'Juiz'; Q.messages.push({ role: 'user', content: 'x' }, { role: 'assistant', content: 'criei' });
+        Q.orch = observeState({ text: 'Juiz', status: 'active', at: Date.now(), ledger: { facts: [], guesses: [], plan: [] }, events: [], spawned: 1, nudges: 0 });
+        const steps = [];
+        for (let i = 0; i < 7; i++) steps.push({ role: 'assistant', content: '', tool_calls: [{ id: 'q' + i, type: 'function', function: { name: 'read_file', arguments: JSON.stringify({ path: 'b' + i + '.js' }) } }] }, { role: 'tool', tool_call_id: 'q' + i, name: 'read_file', content: 'conteúdo ' + i });
+        const k = observeConversation({ id: uid(), title: 'k', messages: [{ role: 'user', content: 'Objetivo: portar a.js' }, ...steps], bg: { state: 'running' }, agentOf: { parent: Q.id, name: 'k', state: 'running', ts: Date.now() - 60000 } });
+        S.convs.push(k); Q.agents = [{ id: k.id, name: 'k', files: [], ts: Date.now() - 60000 }];
+        const seen = [];
+        streamRaw = async (msgs, tools, m) => { const l = String(msgs.at(-1)?.content || ''); if (/Evento:/.test(l)) seen.push(l); m.content = 'Anotado.'; return {}; };
+        const t1 = Date.now();
+        while (Date.now() - t1 < 8000 && !seen.length) { orchTick(Q); await new Promise((ok) => setTimeout(ok, 150)); }
+        out.drift = seen[0] || '';
+        Q.orch.status = 'stopped'; k.bg = null;
+      } finally {
+        streamRaw = keep.streamRaw; api = keep.api; S.info.apis = keep.apis; S.models.models = keep.models; S.settings.approval = keep.approval; S.settings.apiRoles = keep.roles; sideAsk = keep.side;
+        if (keep.judge === undefined) delete S.settings.orchJudgeMin; else S.settings.orchJudgeMin = keep.judge;
+        S.curId = keep.prev; renderChat();
+      }
+      return out;
+    });
+    backend.toolsReply = null;
+    assert.equal(orch4.status, 'done', JSON.stringify(orch4));
+    assert.deepEqual(orch4.board, ['t1:done', 't2:done', 't3:done', 't4:done']);
+    assert.equal(new Set(orch4.claims.map((c) => c.split(':')[1])).size, 4, 'cada tarefa pega uma vez só');
+    assert.ok(orch4.claims.some((c) => c.startsWith('w1')) && orch4.claims.some((c) => c.startsWith('w2')), 'os dois agentes trabalharam na lista');
+    assert.ok(orch4.notes.w2?.some((n) => /Recado de w1 pela equipe: o pacote usa LE/.test(n)), 'o recado de w1 chegou a w2 entre os passos');
+    assert.equal(orch4.orchMail, true, 'o recado para o orquestrador chegou como evento');
+    assert.deepEqual(orch4.teamAgents, [true, true]);
+    assert.equal(orch4.boardCache, 4);
+    assert.deepEqual(orch4.pane, { board: 4, mail: 2 });
+    assert.match(orch4.drift, /parece travado[\s\S]*o juiz acha que desviou: está mexendo no arquivo errado/);
+    console.log('Orquestrador fase 4: lista compartilhada com trava e dependências, recados entre agentes e para o orquestrador, modo lista e juiz por modelo: ok.');
+
     // Revisor do /coordenar: função própria, nunca a API de quem fez, nem quando a escolhida falha
     const rev = await page.evaluate(async () => {
       const keep = { apis: S.info.apis, roles: S.settings.apiRoles, streamApi };

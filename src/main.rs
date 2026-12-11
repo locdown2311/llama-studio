@@ -11,6 +11,7 @@ mod app;
 mod arrumar;
 mod bench;
 mod canal;
+mod team;
 mod bins;
 mod checkpoint;
 mod cloud;
