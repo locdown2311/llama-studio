@@ -259,7 +259,7 @@ function testBackend() {
         case '/api/checkpoints/diff': return { before: { text: 'Antes' }, after: { text: 'Depois' } };
         case '/api/checkpoints/undo': reverted = true; return { errors: [] };
         case '/api/ws/git': return this.gitAvailable ? { state: 'ready', branch: 'main', files: this.gitFiles, root: true, stagedVersion: this.gitFiles.some((file) => ![' ', '?'].includes(file.code[0])) ? 'indice-teste' : null } : { state: 'no-repo' };
-        case '/api/ws/git/diff': return { text: query.get('staged') === '1' ? '@@\n-base\n+preparado\n' : '@@\n-preparado\n+local\n' };
+        case '/api/ws/git/diff': return { text: query.get('staged') === '1' ? '@@ -7 +9 @@\n-base\n+preparado\n' : '@@\n-preparado\n+local\n' };
         case '/api/ws/git/action': {
           this.gitActions.push(request);
           if (request.action === 'stage') this.gitFiles.find((file) => file.path === request.path).code = 'A ';
@@ -2409,7 +2409,8 @@ async function run() {
     await page.locator('#toggle-ws').tap();
     const workspace = page.locator('#ws');
     await workspace.locator('#ws-tree').getByText('relatorio.md', { exact: true }).waitFor();
-    await workspace.getByRole('button', { name: 'Mudanças', exact: true }).tap();
+    await page.locator('#ws-close').tap();
+    await page.locator('#messages .review-changes').last().tap();
     assert.equal(await workspace.getByRole('tab', { name: 'Resultados', exact: true }).count(), 0);
     assert.equal(await workspace.getByRole('tab', { name: 'Arquivos', exact: true }).getAttribute('aria-selected'), 'true');
     const changes = workspace.locator('#ws-changes');
@@ -2446,6 +2447,8 @@ async function run() {
     const staged = git.locator('.git-section').filter({ hasText: 'Preparados para commit' });
     await staged.locator('summary').tap();
     await staged.getByText('+preparado', { exact: true }).waitFor();
+    assert.equal(await staged.locator('.diff .del').getAttribute('data-before'), '7');
+    assert.equal(await staged.locator('.diff .add').getAttribute('data-after'), '9');
     assert(await staged.locator('.git-file').evaluate((row) => {
       const diff = row.querySelector('.diff.unified');
       const action = row.querySelector('.git-index-action');

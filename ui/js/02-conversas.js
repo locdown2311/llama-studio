@@ -2464,6 +2464,15 @@ function aiItem(b, conv, isLast) {
     kind: "ai", key: "b" + b.start, start: b.start,
     head: { color: pp?.color || "", initial: pp ? (pp.name[0] || "L").toUpperCase() : "L", name: pp ? pp.name : "llama", stamp: fmtStamp(t0), activity },
     rateLimit: rateLimitWait ? L("Rate limit NIM") : "",
+    review: toolMsgs.some(m => !m.undone && !m.isError && (!m.status || m.status === 'ok') &&
+      (m.cps?.length || FILE_MUT.has(m.name))) ? {
+        label: L('Ver mudanças'),
+        run() {
+          if (cur()?.id !== conv.id) return;
+          if (workspacePanel.inert || workspacePanel.hidden) toggleWs();
+          setWsTab('results');
+        },
+      } : null,
     status, summary, timeline, agentGroups: agentGroupCards(conv, b, assistants, results), final: finalResponse,
     interrupted: interrupted ? L("Execução interrompida.") : "",
     foot,

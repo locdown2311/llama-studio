@@ -3965,3 +3965,31 @@ body.frameless .ws-head { padding-right: 124px; }
 @media (prefers-reduced-motion: no-preference) {
   .agc-body, .orch-pane .substeps-nested { animation: studio-enter var(--motion-fast) var(--motion-ease); }
 }
+
+.review-changes { display: inline-flex; align-items: center; gap: 7px; margin-top: 9px; color: var(--accent-ink); }
+.review-changes svg { width: 15px; height: 15px; }
+#ws-tree .node { min-height: calc(var(--row-height) - 5px); border-radius: 7px; }
+#ws-tree .node.sel { background-color: var(--accent-soft); box-shadow: inset 2px 0 var(--accent); }
+#ws-tree .node.dir { font-weight: 500; }
+#ws-tree .node .mk { order: 2; margin-inline-start: auto; }
+.ws-made .seg { background: var(--hover); padding: 3px; }
+.ws-git .git-branch { position: sticky; top: 0; z-index: 1; background: var(--side); }
+.git-file:has(details[open]) { background: var(--card); border-radius: 9px; }
+.git-file details[open] summary { background: var(--hover); border-radius: 9px 9px 0 0; }
+.diff.unified > div:is([data-before],[data-after]) { padding-inline-start: 6.5em; }
+.diff.unified > div:is([data-before],[data-after])::before,
+.diff.unified > div[data-after]::after {
+  position: absolute; top: 0; left: 0; width: 2.8em; text-align: right; font-size: .9em;
+  color: var(--muted); content: attr(data-before); user-select: none;
+}
+.diff.unified > div[data-after]::after { left: 3.1em; content: attr(data-after); }
+@container ws (min-width: 480px) { .ws-tabs button[data-tab] .wt-l { display: inline; } }
+@media (max-width: 640px) {
+  #ws-tree .node, .review-changes { min-height: 42px; }
+  .chg-name small { display: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .git-file details[open] .chg-body, #ws-git:not([hidden]), #ws-changes:not([hidden]) {
+    animation: studio-enter var(--motion-fast) var(--motion-ease);
+  }
+}
