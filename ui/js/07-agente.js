@@ -745,6 +745,7 @@ async function runAgent(conv) {
 
     const predictions = new Map(); // nunca reutilizar entre pedidos
     for (let step = 0; step < g.limit; step++) {
+      if (enforceTeamBudget(conv)) { ac.abort(); break; }
       if (ac.dead) return; // parada forçada: o resto chega tarde e é ignorado
       const msg = { role: 'assistant', content: '', reasoning: '', tool_calls: [], t0: step === 0 ? t0 : Date.now() };
       conv._step = step;
@@ -1140,6 +1141,7 @@ async function runAgent(conv) {
       }
       if (urgent.length) { saveConvs(); scheduleRender(); g.stop = ''; g.seen.clear(); g.errs.clear(); g.warned.clear(); }
       if (g.stop) { conv.messages.push({ role: 'error', loop: true, content: L('Parei: {0}. Diga como prefere seguir, ou continue mesmo assim.', g.stop) }); await finalAnswer(conv, system, ac.signal); break; }
+      if (S.view === 'coord' && (conv.agentOf || conv.orch || conv.goal)) coordPageSoon();
       guardBudget(conv, msg, g, step);
       if (refetch) { ({ tools, meta } = await fetchTools()); conv.ctxParts = ctxBreakdown(system, ctx.text, catalogSys, tools, meta, conv); }
       if (step === g.limit - 1) {
@@ -1984,7 +1986,16 @@ function execTick() {
         if (run && c) { run.stopped = true; stop(c); }
       } else if (x.say) execSay(x.say, x.item);
       else if (x.mail) coordMailIn(x.mail);
-      else if (x.coordAct) coordActIn(x.coordAct);
+      else if (x.coordAct?.action === 'stopTeam') {
+        const target = agentConv(x.coordAct.conv);
+        if (target && EXEC.running.has(target.id)) orchCommand(target, { text: 'parar' });
+      } else if (x.coordAct?.action === 'pauseTeam') {
+        const target = agentConv(x.coordAct.conv);
+        if (target && EXEC.running.has(target.id)) pauseTeam(target, x.coordAct.why);
+      } else if (x.coordAct?.action === 'pauseGoal') {
+        const target = agentConv(x.coordAct.conv);
+        if (target && EXEC.running.has(target.id)) pauseGoal(target);
+      } else if (x.coordAct) coordActIn(x.coordAct);
       else if (x.id) { const fn = S.approvals.get(x.id); if (fn) { S.approvals.delete(x.id); fn(x.a); } }
     }
   }, 1500);

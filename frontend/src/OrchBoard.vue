@@ -1,9 +1,14 @@
 <script setup>
-import SubagentList from './timeline/tool/SubagentList.vue';
+import TeamClock from './TeamClock.vue';
+import { computed } from 'vue';
+import CoordinationActions from './CoordinationActions.vue';
+import AgentRoster from './AgentRoster.vue';
 
 // Painel de uma orquestração: o registro do orquestrador (plano, fatos, palpites), os agentes (linha de cada um,
 // com os passos e Abrir) e a linha do tempo dos eventos (criou, terminou, travou, disjuntor, pausa, fim).
-defineProps({ model: Object });
+const props = defineProps({ model: Object });
+const changed = computed(() => [...new Set(props.model.agents.flatMap(a => a.files))]);
+const remaining = computed(() => [...props.model.plan, ...props.model.board].filter(t => t.status !== 'done'));
 </script>
 
 <template>
@@ -12,10 +17,28 @@ defineProps({ model: Object });
       <div class="cv-title"><span class="cv-ico" aria-hidden="true" v-html="model.icon"></span><b :title="model.title">{{ model.title }}</b></div>
       <div class="cv-stats">
         <span class="cv-state" :class="model.status">{{ model.statusLabel }}</span>
-        <span v-for="item in model.stats" :key="item">{{ item }}</span><span class="spacer"></span><span class="muted">{{ model.duration }}</span>
+        <span v-for="item in model.stats" :key="item">{{ item }}</span><span class="spacer"></span><TeamClock class="muted" :clock="model.clock" :fallback="model.duration" />
       </div>
     </div>
+    <div v-if="model.budget" class="muted small">{{ model.budget }}</div>
+    <section v-if="model.approvals.length" class="team-approvals">
+      <strong>{{ model.labels.approvals }}</strong>
+      <div v-for="request in model.approvals" :key="request.key">
+        <p>{{ request.name }} · {{ request.tool }}</p>
+        <small>{{ request.workspace }}</small>
+        <pre>{{ request.args }}</pre>
+        <p v-if="request.risk">{{ request.risk }}</p>
+        <CoordinationActions :actions="request.actions" />
+      </div>
+    </section>
     <div v-if="model.why" class="cv-end-why">{{ model.why }}</div>
+    <div v-if="model.finished" class="goal-verdict">
+      <b>{{ model.labels.delivery }}</b>
+      <p v-if="model.check">{{ model.labels.checked }} · {{ model.check }}</p>
+      <p v-if="changed.length">{{ model.labels.files }} · {{ changed.join(', ') }}</p>
+      <p>{{ model.labels.pending }} · {{ remaining.length }}</p>
+      <ul v-if="remaining.length"><li v-for="(task,i) in remaining" :key="i">{{ task.text || task.title }}</li></ul>
+    </div>
     <div v-if="model.summary" class="cv-sec"><div class="cv-sec-label">{{ model.labels.summary }}</div><div class="md" v-html="model.summary"></div></div>
     <div class="cv-sec">
       <div class="cv-sec-label">{{ model.labels.plan }}</div>
@@ -31,7 +54,11 @@ defineProps({ model: Object });
     <div class="cv-sec">
       <div class="cv-sec-label">{{ model.labels.agents }} <span class="muted">{{ model.agentsNote }}</span></div>
       <p v-if="!model.agents.length" class="muted small">{{ model.labels.noAgents }}</p>
-      <SubagentList v-else :agents="model.agents" :icons="model.icons" />
+      <AgentRoster v-else :agents="model.agents" :root="model.root" :labels="model.labels" :icons="model.icons">
+        <template #controls="{ agent }">
+          <div v-if="agent.controls.length" class="tw:flex tw:flex-wrap tw:gap-[8px]"><CoordinationActions :actions="agent.controls" /></div>
+        </template>
+      </AgentRoster>
     </div>
     <div v-if="model.board.length" class="cv-sec">
       <div class="cv-sec-label">{{ model.labels.board }}</div>

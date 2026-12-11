@@ -38,5 +38,7 @@ jobs:
         run: node run.cjs --web-research
       - working-directory: tests/interface
         run: node run.cjs --chat-motion
+      - working-directory: tests/interface
+        run: node run.cjs --teams
       - run: cargo check --locked
       - run: 'cargo test --locked web::'

@@ -3,19 +3,24 @@
 'use strict';
 
 /* Tela "manager": todas as coordenações e metas, de todos os projetos, num lugar só (as que trabalham primeiro). */
+function teamBusy(c) {
+  return !!(running(c) || c.bg || c.goal?.checking || (c.agents || []).some(a => AGENT_LIVE.has(agentState(agentConv(a.id)))));
+}
+
 function coordConvs() {
   const act = (c) => (c.orch ? c.orch.status === 'active' : c.coord ? c.coord.status === 'active' : c.goal?.status === 'active');
   const at = (c) => (c.orch?.at || c.coord?.at || c.goal?.at || 0);
-  const rank = (c) => (act(c) ? (running(c) || c.bg ? 0 : 1) : 2);
+  const rank = (c) => (act(c) ? (teamBusy(c) ? 0 : 1) : 2);
   return S.convs.filter((c) => (c.orch || c.coord || c.goal) && !c.agentOf && coordArchived(c) === !!S.coordArch).sort((a, b) => rank(a) - rank(b) || at(b) - at(a));
 }
 
 /** Arquivada: some da lista principal (fica em "Arquivadas"). Voltando a trabalhar, reaparece sozinha. */
 function coordArchived(c) {
-  return !!c.coordArchived && !running(c) && !c.bg;
+  return !!c.coordArchived && !teamBusy(c);
 }
 
 function coordArchive(c, on) {
+  if (on && teamBusy(c)) return;
   if (on) c.coordArchived = Date.now(); else delete c.coordArchived;
   saveConvs();
   S.coordSel = null;
@@ -35,7 +40,7 @@ function coordStateOf(c) {
   if (c.orch) return orchStateOf(c);
   if (!c.coord) {
     const g = c.goal;
-    if (g.status !== 'active') return g.status === 'done' ? ['end', L('alcançada')] : ['stop', L({ stopped: 'parada', limit: 'limite de rodadas', stuck: 'sem progresso', review: 'para conferir' }[g.status] || 'parada')];
+    if (g.status !== 'active') return g.status === 'done' ? ['end', L('alcançada')] : ['stop', L({ paused: 'pausada', stopped: 'parada', limit: 'limite de rodadas', stuck: 'sem progresso', review: 'para conferir' }[g.status] || 'parada')];
     return running(c) || c.bg ? ['run', L('trabalhando')] : ['idle', L('parada')];
   }
   if (c.coord.status !== 'active') {
@@ -46,34 +51,59 @@ function coordStateOf(c) {
 }
 
 function drawCoordBadge() {
-  if (navigation) navigation.badges.coord = S.convs.filter((c) => (c.coord?.status === 'active' || c.orch?.status === 'active') && (running(c) || c.bg || (c.agents || []).some((a) => AGENT_LIVE.has(agentState(agentConv(a.id)))))).length;
+  if (navigation) navigation.badges.coord = S.convs.filter(c => !c.agentOf && (c.coord || c.orch || c.goal) && teamBusy(c)).length;
 }
 setInterval(drawCoordBadge, 3000);
 
 let coordPageT = 0;
 function coordPageSoon() { if (!coordPageT) coordPageT = setTimeout(() => { coordPageT = 0; renderCoordPage(); }, 400); }
-// relógio dos cartões enquanto a escolhida trabalha
-setInterval(() => { if (S.view === 'coord' && !document.hidden) { const c = S.convs.find((x) => x.id === S.coordSel); if (c && (running(c) || c.bg || (c.orch && (c.agents || []).some((a) => AGENT_LIVE.has(agentState(agentConv(a.id))))))) renderCoordPage(); } }, 1000);
+function teamClock(task) {
+  return task.at && task.status === 'active' ? { start: task.at + (task.pausedMs || 0), format: coordDur } : null;
+}
+
+// Os relógios são locais. Só reconstruir o painel quando o estado de trabalho mudar.
+// Mensagens são rasas, por isso as transições de ferramenta também notificam explicitamente.
+window.StudioChat.watchState(() => {
+  if (S.view !== 'coord') return null;
+  return S.convs.filter(c => c.goal || c.orch || c.coord || c.agentOf).map(c => [
+    c.id, c.goal?.status, c.goal?.checking, c.goal?.round, c.orch?.status, c.orch?.ledger,
+    c.orch?.board, c.orch?.mailLog, c.agents, c.agentOf, c.todos, c.bg?.state,
+    running(c), S.waiting.has(c.id), c.messages.length, c.coordArchived,
+  ]);
+}, value => { if (value) coordPageSoon(); });
+// O quadro legado calcula tempos na própria projeção.
+setInterval(() => {
+  if (S.view !== 'coord' || document.hidden) return;
+  const selected = agentConv(S.coordSel);
+  if (selected?.coord && !selected.orch && teamBusy(selected)) coordPageSoon();
+}, 1000);
 
 let coordinationPage;
 function renderCoordPage() {
   const host = $('#view-coord .page');
-  if (!host) return;
+  if (!host || S.view !== 'coord') return;
   coordinationPage ||= window.StudioChat.mountCoordinationPage(host, {
     labels: liveLabels(() => ({
-      title: L('Equipes e metas'), lead: L('Tudo que trabalha sozinho, de todos os projetos: orquestrações (um modelo forte planeja e coordena agentes completos), coordenações antigas e metas (/meta). As que estão rodando aparecem primeiro.'),
-      create: L('Nova orquestração'), noArchive: L('Nenhuma arquivada.'), empty: L('Nenhuma orquestração ainda.'),
-      hint: L('Comece uma aqui ou escreva /orquestrar <objetivo> numa conversa.'),
+      title: L('Equipes e metas'), lead: '',
+      newGoal: L('Nova meta'), search: L('Buscar objetivo ou projeto'), waiting: L('Aguardando'), noMatch: L('Nenhum resultado para este filtro.'),
+      filters: [['all', L('Todas')], ['run', L('Executando')], ['wait', L('Aguardando')], ['end', L('Concluídas')], ['stop', L('Interrompidas')]],
+      create: L('Nova orquestração'), noArchive: L('Nenhuma arquivada.'), empty: L('Nenhuma equipe ou meta ainda.'),
+      hint: L('Use uma meta para trabalhar em rodadas ou uma orquestração para dividir o trabalho entre agentes.'),
     })),
     icons: { add: svg('plus'), team: svg('users') },
-    actions: { create: orchNewDialog, select: (id) => { S.coordSel = id; renderCoordPage(); narrowScrollTo('#view-coord .coord-main'); } },
+    actions: { create: orchNewDialog, goal: () => goalDialog(true), select: (id, scroll = true) => { S.coordSel = id; renderCoordPage(); if (scroll) narrowScrollTo('#view-coord .coord-main'); } },
   });
   drawCoordBadge();
   const list = coordConvs();
   const selected = list.find((conv) => conv.id === S.coordSel) || list[0];
   S.coordSel = selected?.id || null;
   Object.assign(coordinationPage, {
-    items: list.map((c) => (c.orch ? orchRow(c) : coordinationRow(c))), selected: S.coordSel, archived: !!S.coordArch, archive: coordArchiveToggleData(),
+    items: list.map(c => {
+      const row = c.orch ? orchRow(c) : coordinationRow(c);
+      const waiting = [c, ...(c.agents || []).map(a => agentConv(a.id))].some(x => x && (S.waiting.has(x.id) || (x.bg || running(x)) && x.messages.some(m => m.status === 'approval')));
+      const project = S.projects.find(p => p.id === c.projectId)?.name || '';
+      return { ...row, project, waiting, filter: waiting || row.status === 'idle' ? 'wait' : row.status };
+    }), selected: S.coordSel, archived: !!S.coordArch, archive: coordArchiveToggleData(),
     selectedActions: selected ? (selected.orch ? orchPageActions(selected) : coordinationPageActions(selected)) : [],
     orch: selected?.orch ? orchPaneData(selected) : null,
     goal: selected && !selected.orch && !selected.coord ? goalPaneData(selected) : null,
@@ -81,9 +111,13 @@ function renderCoordPage() {
   });
 }
 
+function teamFolder(conv) {
+  return conv.privateWorkspace ? '' : basename(wsOf(conv) || '');
+}
+
 function coordinationRow(conv) {
   const { coord, goal } = conv;
-  const folder = basename(wsOf(conv) || '');
+  const folder = teamFolder(conv);
   const [status, statusLabel] = coordStateOf(conv);
   const tasks = coord?.tasks || conv.todos || [];
   const done = tasks.filter((item) => item.status === (coord ? 'feita' : 'done')).length;
@@ -103,18 +137,24 @@ function coordinationRow(conv) {
 
 function coordinationPageActions(conv) {
   const active = conv.coord ? conv.coord.status === 'active' : conv.goal.status === 'active';
-  const idle = !running(conv) && !conv.bg;
+  const idle = !teamBusy(conv);
   const goalActive = conv.goal?.status === 'active';
   const actions = [coordinationAction('open', L('Abrir a conversa'), 'chat', () => {
     selectConv(conv.id);
     if (conv.coord) S.coordView = null;
     setView('chat');
   })];
+  if (active && goalActive && !conv.coord && conv.bg?.state !== 'queued') {
+    actions.push(coordinationAction('pause', L('Pausar'), 'clock', () => pauseGoal(conv)));
+  }
+  if (!active && idle && !conv.coord && conv.goal.status !== 'done') {
+    actions.push(coordinationAction('adjust', L('Ajustar meta'), 'edit', () => adjustGoal(conv)));
+  }
   if (active && goalActive) actions.push(coordinationAction('stop', L('Parar'), 'stop', () => {
     goalStopBtn(conv);
     if (!conv.coord) setTimeout(renderCoordPage, 600);
   }));
-  if (!active && conv.goal && idle) actions.push(coordinationAction('resume', L('Continuar'), 'play', () => {
+  if (!active && conv.goal && idle && conv.goal.status !== 'done') actions.push(coordinationAction('resume', conv.goal.max && conv.goal.round >= conv.goal.max ? L('Continuar por mais uma rodada') : L('Continuar'), 'play', () => {
     if (conv.coord) coordResume(conv);
     else { goalCommand(conv, '/meta continuar'); setTimeout(renderCoordPage, 500); }
   }));
@@ -176,20 +216,145 @@ function goalPaneData(conv) {
   const goal = conv.goal;
   const [status, statusLabel] = coordStateOf(conv);
   const word = coordLastWord(conv);
-  const otherIcon = 'circle' in ICONS ? 'circle' : 'dot' in ICONS ? 'dot' : 'check';
+  const otherIcon = 'clock';
   return {
-    title: goal.text, status, statusLabel, icon: svg('target' in ICONS ? 'target' : 'flag' in ICONS ? 'flag' : 'check'),
-    stats: [goalRound(goal), goal.check ? L('conferência: {0}', goal.check) : '', basename(wsOf(conv) || '')].filter(Boolean),
-    duration: coordDur((goal.endedAt || Date.now()) - goal.at),
+    budget: budgetLabel(conv), title: goal.text, status, statusLabel, icon: svg('target' in ICONS ? 'target' : 'flag' in ICONS ? 'flag' : 'check'),
+    stats: [goalRound(goal), goal.check ? L('conferência: {0}', goal.check) : '', teamFolder(conv)].filter(Boolean),
+    clock: teamClock(goal),
+    duration: coordDur(Math.max(0, (goal.endedAt || Date.now()) - goal.at - (goal.pausedMs || 0))),
+    progress: L('{0} de {1} etapas concluídas', (conv.todos || []).filter(t => t.status === 'done').length, (conv.todos || []).length),
+    checking: goal.checking ? L('Conferindo a meta...') : '',
+    latest: goal.log?.at(-1)?.reason || '', verdict: L('Última avaliação'),
     why: goal.status === 'active' ? '' : goal.why, word: word ? md(clipText(word, 1200)) : '',
     wordTitle: L('Última fala'), tasksTitle: L('Etapas'), roundsTitle: L('Rodadas'),
     tasks: (conv.todos || []).map((task, index) => ({
       id: task.id ?? index, status: task.status, text: task.text,
-      icon: svg(task.status === 'done' ? 'check' : task.status === 'in_progress' ? 'loader' : otherIcon, task.status === 'in_progress' ? 'spin' : ''),
+      icon: svg(task.status === 'done' ? 'check' : goal.status === 'active' && task.status === 'in_progress' ? 'loader' : otherIcon, goal.status === 'active' && task.status === 'in_progress' ? 'spin' : ''),
     })),
-    rounds: (goal.log || []).slice(-8).reverse().map((round) => ({
-      id: round.round, title: L('rodada {0}', round.round), status: round.done ? L('pronto') : round.unclear ? L('sem avaliação') : L('falta'),
+    rounds: (goal.log || []).slice(-8).reverse().map((round, index) => ({
+      id: round.t || index, title: L('rodada {0}', round.round), status: round.done && round.check !== false ? L('pronto') : round.unclear ? L('sem avaliação') : L('falta'),
       check: round.check == null ? '' : round.check ? L('conferência passou') : L('conferência falhou'), reason: round.reason,
     })),
   };
+}
+
+
+// Limites cumulativos por tarefa. O uso informado pelo modelo chega ao fim de cada pedido.
+function taskBudget(values) {
+  return { minutes: Math.max(0, Math.floor(+values.minutes || 0)), tokens: Math.max(0, Math.floor(+values.tokens || 0)),
+    agentLimit: Math.min(200, Math.max(0, Math.floor(+values.agentLimit || 0))) };
+}
+function budgetFields(team) {
+  return [
+    { key: 'minutes', label: L('Tempo máximo em minutos'), type: 'number', attrs: { min: 0 }, hint: L('0 = sem limite') },
+    { key: 'tokens', label: L('Limite de tokens'), type: 'number', attrs: { min: 0 },
+      hint: L('Conferido entre pedidos com o uso informado pelos modelos. Use 0 para não limitar.') },
+    ...(team ? [{ key: 'agentLimit', label: L('Máximo de agentes de trabalho'), type: 'number', attrs: { min: 1, max: 200 } }] : []),
+  ];
+}
+function teamBudgetDialog(conv) {
+  const o = conv.orch;
+  formDialog({ title: L('Limites'), values: { ...taskBudget(o), agentLimit: orchMaxAgents(conv) }, fields: budgetFields(true),
+    save(values, close) {
+      if (conv.orch !== o || conv.bg || running(conv)) return false;
+      Object.assign(o, taskBudget(values)); saveConvs(); close(); renderCoordPage(); return true;
+    } });
+}
+function teamUsage(c) {
+  const task = c.orch && c.goal?.status !== 'active' ? c.orch : c.goal || c.orch;
+  const elapsed = Math.max(0, (task.endedAt || Date.now()) - task.at - (task.pausedMs || 0));
+  const tokens = task.tokens ? teamTokens(c, task.startIndex || 0) + (c.agents || []).reduce((sum, a) => sum + teamTokens(agentConv(a.id)), 0) : 0;
+  return { elapsed, tokens };
+}
+function budgetLabel(c) {
+  const task = c.orch || c.goal;
+  const usage = teamUsage(c);
+  return [task.minutes ? L('Limite de {0} min', task.minutes) : '', task.tokens ? L('{0} de {1} tokens', usage.tokens, task.tokens) : ''].filter(Boolean).join(' · ');
+}
+function enforceTeamBudget(c) {
+  const task = c.orch?.status === 'active' ? c.orch : c.goal;
+  if (task?.status !== 'active' || (!task.minutes && !task.tokens)) return false;
+  const { elapsed, tokens } = teamUsage(c);
+  if (!(task.minutes && elapsed >= task.minutes * 60000) && !(task.tokens && tokens >= task.tokens)) return false;
+  const why = L('Limite de execução atingido. Ajuste os limites para continuar.');
+  if (task === c.orch) pauseTeam(c, why);
+  else goalEnd(c, 'paused', why);
+  return true;
+}
+function pauseTeam(c, why = L('Pausada por você.')) {
+  if (c.orch?.status !== 'active') return;
+  if (c.bg && !EXECUTOR) return api('/api/jobs/answer', { coordAct: { conv: c.id, action: 'pauseTeam', why } }).catch(e => toast(e.message, 'err'));
+  Object.assign(c.orch, { status: 'paused', endedAt: Date.now(), why });
+  orchEvent(c, 'pause', why);
+  if (running(c)) stop(c);
+  const job = EXEC.running.get(c.id);
+  if (job) job.stopped = true;
+  runAgentStop({ conv: c }, {}).catch(e => toast(e.message, 'err'));
+  saveConvs(); coordPageSoon();
+}
+
+function agentControls(parent, a) {
+  const child = agentConv(a.id);
+  if (!child || parent.orch.status !== 'active' || a.isoDone || (a.reviewer && !a.reviewed) || child.agentOf?.review) return [];
+  const state = agentState(child);
+  const live = AGENT_LIVE.has(state);
+  const actions = [];
+  if (state !== 'queued') actions.push(coordinationAction('send', live ? L('Orientar') : L('Repetir'), 'chat', () => {
+    const models = S.models.models || [];
+    formDialog({
+      title: a.name, submit: live ? L('Enviar') : L('Repetir'),
+      values: { message: live ? '' : L('Repita a tarefa original, confira o resultado e entregue um novo relatório.'), model: child.modelId || '' },
+      fields: [
+        { key: 'message', label: L('Orientação'), type: 'textarea', attrs: { required: true, rows: 3 } },
+        ...(!live ? [{ key: 'model', label: L('Modelo'), type: 'select', options: [['', L('Padrão')], ...models.map(m => [m.id, m.name || m.model])] }] : []),
+      ],
+      async save(values, close) {
+        if (!values.message.trim() || agentConv(a.id) !== child || parent.orch.status !== 'active' || agentState(child) !== state || a.isoDone) throw new Error(L('O estado mudou. Abra o agente novamente.'));
+        if (!live) {
+          const busy = (parent.agents || []).filter(other => AGENT_LIVE.has(agentState(agentConv(other.id))));
+          if (busy.length >= orchMaxLive() || (!a.iso && busy.some(other => !other.iso && (a.files || []).some(path => other.files?.some(f => agentPathHit(path, f)))))) {
+            throw new Error(L('Espere os agentes que estão usando os mesmos recursos.'));
+          }
+        }
+        if (!live) child.modelId = values.model || null;
+        const r = await runAgentSend({ conv: parent }, { id: a.id, message: values.message.trim() });
+        if (r.isError) throw new Error(r.content);
+        close(); toast(r.content); coordPageSoon(); return true;
+      },
+    });
+  }));
+  if (live) actions.push(coordinationAction('stop', L('Parar'), 'stop', async () => {
+    await runAgentStop({ conv: parent }, { id: a.id }); coordPageSoon();
+  }));
+  return actions;
+}
+
+function approvalQueue(parent) {
+  const requests = [];
+  for (const child of [parent, ...(parent.agents || []).map(a => agentConv(a.id))]) {
+    if (!child || (!child.bg && !S.approvals.size)) continue;
+    for (const m of child.messages) {
+      if (m.role !== 'tool' || m.status !== 'approval') continue;
+      const id = m.tool_call_id;
+      const tc = child.messages.findLast(x => x.tool_calls?.some(t => t.id === id))?.tool_calls.find(t => t.id === id);
+      if (!tc || !id || (!S.approvals.has(id) && !child.bg)) continue;
+      const local = S.approvals.get(id);
+      if (local && S.convs.some(other => other !== child && other.messages.some(t => t.status === 'approval' && t.tool_call_id === id))) continue;
+      const args = tc.function.arguments;
+      const answer = async decision => {
+        if (tc.function.arguments !== args || S.approvals.get(id) !== local) return;
+        if (agentConv(child.id) !== child || m.status !== 'approval' || !child.messages.includes(m)) return;
+        const fn = S.approvals.get(id);
+        if (fn) { S.approvals.delete(id); fn(decision); }
+        else if (child.bg) await api('/api/jobs/answer', { id, a: decision });
+        coordPageSoon();
+      };
+      requests.push({ key: child.id + ':' + id, name: child.agentOf?.name || child.title, tool: tc.function.name,
+        args: tc.function.arguments, workspace: wsOf(child), risk: m.audit?.reason || '', actions: [
+          coordinationAction('deny', L('Negar'), 'x', () => answer('deny')),
+          coordinationAction('allow', L('Permitir uma vez'), 'check', () => answer('allow')),
+        ] });
+    }
+  }
+  return requests;
 }

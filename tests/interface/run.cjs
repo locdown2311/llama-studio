@@ -358,6 +358,11 @@ async function run() {
     assert(await page.evaluate(() => !!document.activeElement.closest('[role=dialog]')));
     await dialog.getByRole('button', { name: 'Configurar depois' }).tap();
     await dialog.waitFor({ state: 'hidden' });
+    if (require('node:process').argv.includes('--teams')) {
+      await require('./teams.cjs')(page);
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (motionTest) {
       await require('./chat-motion.cjs')(page);
       assert.deepEqual(errors, []);
@@ -1371,7 +1376,7 @@ async function run() {
     assert.match(ag2.out.note, /Revisor: revisar código e apontar bugs/);
     assert.deepEqual(ag2.out.coord, { has: true, ws: 'C:/iso/f1', model: 'api_B', files: ['src/loader.rs'], delivered: true });
     assert.deepEqual(ag2.out.strip, { groups: 1, agents: 2, live: true });
-    assert.equal(ag2.out.state, '2 agente(s)');
+    assert.equal(ag2.out.state, '2 agentes');
     assert.equal(ag2.out.kidGroups, true, 'o agente sob medida só recebeu as ferramentas dele');
     // indicadores: faixa de agentes, filhas aninhadas na barra lateral com robô, selo "Agente de" (computador e celular)
     for (const vp of [{ width: 1280, height: 800, name: 'desk' }, { width: 390, height: 800, name: 'cel' }]) {

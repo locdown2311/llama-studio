@@ -545,7 +545,7 @@ function convState(c) {
   if (running(c) || c.bg) return w("run", c.goal?.status === "active" ? L("meta {0}", c.goal.round + 1) : L("rodando"));
   // agentes da conversa ainda trabalhando (ela mesma parada)
   const liveAgents = (c.agents || []).filter((a) => { const k = S.convs.find((x) => x.id === a.id); return k && (running(k) || k.bg || ["queued", "running"].includes(k.agentOf?.state)); }).length;
-  if (liveAgents) return w("run", L("{0} agente(s)", liveAgents), L("Agentes desta conversa trabalhando"));
+  if (liveAgents) return w("run", liveAgents === 1 ? L("1 agente") : L("{0} agentes", liveAgents), L("Agentes desta conversa trabalhando"));
   if (c.goal?.status === "review" || c.goal?.status === "stuck") return w("wait", L("conferir"), c.goal.why || "");
   const last = [...c.messages].reverse().find((m) => m.role !== "notice");
   if (last?.role === "error" && !last.limit) return w("err", L("erro"), String(last.content || "").slice(0, 200));
@@ -1915,8 +1915,8 @@ function agentsSig(b) {
 function agentCardRow(id) {
   const c = agentConv(id);
   const st = agentState(c);
-  const status = st === "running" ? "running" : st === "queued" ? "queued" : st === "done" ? "ok" : "error";
-  const icon = svg(status === "running" ? "loader" : status === "queued" ? "clock" : status === "error" ? "alert" : "check", status === "running" ? "spin" : "");
+  const status = st === "running" ? "running" : st === "queued" ? "queued" : st === "done" ? "ok" : st === "stopped" ? "stopped" : "error";
+  const icon = svg(status === "running" ? "loader" : status === "queued" ? "clock" : status === "stopped" ? "stop" : status === "error" ? "alert" : "check", status === "running" ? "spin" : "");
   const name = c?.agentOf?.name || id;
   if (!c) return { key: id, status: "error", icon, task: name, sub: L("a conversa do agente foi apagada"), stepText: "", steps: [], open: false, toggle() {} };
   const calls = new Map();
@@ -1931,7 +1931,7 @@ function agentCardRow(id) {
   const lastStep = steps.at(-1);
   const sub = asking ? L("esperando sua aprovação") : st === "queued" ? L("na fila") : st === "running" ? (lastStep ? lastStep.name + (lastStep.summary ? " · " + lastStep.summary : "") : L("começando")) : st === "done" ? L("concluído") : st === "stopped" ? L("parado") : L("deu erro");
   return {
-    key: id, status, icon, task: name, sub, stepText: tools.length ? L("{0} passos", tools.length) : "",
+    key: id, status, icon, task: name, sub, stepText: tools.length === 1 ? L("1 passo") : tools.length ? L("{0} passos", tools.length) : "",
     steps, open: !!c.agentOf?._open, toggle: (on) => { c.agentOf._open = on; },
     openLabel: L("Abrir"), openTitle: L("Abrir a conversa do agente"), openConv: () => selectConv(id), asking,
   };
