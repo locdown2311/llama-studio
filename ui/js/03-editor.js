@@ -213,7 +213,6 @@ function initComposerNotices() {
       agents: L('Agentes'), agentsRunning: L('{0} trabalhando'), agentsAsk: L('um precisa da sua aprovação'), agentsBack: L('Voltar à conversa-mãe'),
     })),
     actions: {
-      agentsToggle: (id, open) => { if (active(id)) AGENTS_OPEN[id] = open; },
       planToggle: (id, open) => {
         if (!active(id)) return;
         const m = { ...planPreferences.collapsed, [id]: !open };

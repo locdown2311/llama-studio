@@ -443,10 +443,13 @@ function activePlan() {
 }
 
 /* ============================================================ agentes da conversa (agent_spawn e /coordenar)
-   Faixa acima da caixa enquanto há agente trabalhando (ou relatório ainda não entregue): quantos terminaram, o que
-   cada um faz agora, quem espera aprovação e Abrir. Some quando todos terminaram e foram entregues. */
-const AGENTS_OPEN = observeState({});
+   Acima da caixa, enquanto há grupo de agentes trabalhando: o mesmo cartão da resposta (nome, tipo, quantos, tempo,
+   pontos, o que acontece agora), preso ali para não se perder na rolagem. Some quando todos terminam; o cartão da
+   resposta fica como registro. O andamento dos agentes mora em objetos comuns (mensagens, conversas filhas): cada
+   redesenho da conversa avisa por AGENTS_TICK, e o cartão preso acompanha. */
+const AGENTS_TICK = observeState({ n: 0 });
 function activeAgents() {
+  void AGENTS_TICK.n;
   const c = cur();
   // conversa de um agente: de quem ele é, como está e voltar à conversa-mãe (no celular o cabeçalho não mostra o selo)
   if (c?.agentOf && typeof agentState === 'function') {
@@ -459,21 +462,9 @@ function activeAgents() {
       back: mother ? () => selectConv(mother.id) : null,
     };
   }
-  const list = c?.agents || [];
-  if (!list.length || typeof agentCardRow !== 'function') return null;
-  const rows = list.map((a) => ({ a, row: agentCardRow(a.id) }));
-  const live = rows.filter(({ row }) => row.status === 'running' || row.status === 'queued');
-  if (!live.length && list.every((a) => a.delivered)) return null;
-  const done = rows.filter(({ row }) => row.status === 'ok').length;
-  const asking = rows.some(({ row }) => row.asking);
-  const now = live.find(({ row }) => row.status === 'running');
-  return {
-    conversationId: c.id, total: rows.length, done, live: live.length, asking,
-    open: AGENTS_OPEN[c.id] ?? (asking || rows.length <= 4),
-    now: now ? now.row.task + ' · ' + now.row.sub : live.length ? L('na fila') : L('concluído'),
-    icon: svg('robots'),
-    items: rows.map(({ row }) => row),
-  };
+  if (!c || typeof convAgentGroups !== 'function') return null;
+  const groups = convAgentGroups(c);
+  return groups.length ? { conversationId: c.id, groups } : null;
 }
 
 /* ============================================================ fila de mensagens */
