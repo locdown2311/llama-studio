@@ -53,7 +53,14 @@ function scroll(direction) {
       <span class="home-chip static" :title="state.data.locationTitle">
         <span class="tw:contents" aria-hidden="true" v-html="icons[state.data.locationIcon]"></span><span>{{ state.data.location }}</span>
       </span>
-      <MenuSlider :block="reasoning" />
+      <details class="home-reasoning">
+        <summary class="home-chip" :title="reasoning.label" @pointerdown="holdEditor">
+          <span class="tw:contents" aria-hidden="true" v-html="icons.brain"></span>
+          <span>{{ reasoning.options[reasoning.value] }}</span>
+          <span class="tw:contents" aria-hidden="true" v-html="icons.down"></span>
+        </summary>
+        <MenuSlider :block="reasoning" />
+      </details>
     </div>
     <div class="home-cats-row tw:flex tw:items-center">
       <button type="button" class="home-arrow" :aria-label="labels.back" @click="scroll(-1)" v-html="icons.chev"></button>

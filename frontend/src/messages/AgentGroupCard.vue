@@ -8,6 +8,7 @@ import { agentGroupOpen, useNow } from './agentGroupState.js';
 // Abrir de cada agente. Abrir/fechar e o relógio são estado do Vue: nada redesenha a conversa.
 // dock: preso acima da caixa (abre e fecha à parte do cartão da resposta, e mostra o que acontece agora).
 const props = defineProps({ card: { type: Object, required: true }, icons: { type: Object, required: true }, dock: Boolean });
+const completed = computed(() => props.card.rows.filter(row => row.status === 'ok').length);
 const openKey = computed(() => (props.dock ? 'dock:' : '') + props.card.key);
 const open = computed(() => agentGroupOpen.has(openKey.value));
 function toggle() { if (open.value) agentGroupOpen.delete(openKey.value); else agentGroupOpen.add(openKey.value); }
@@ -41,10 +42,14 @@ const time = computed(() => {
           <i v-for="d in card.dots" :key="d.key" :class="'d-' + d.status" :title="d.title"></i>
         </span>
       </span>
+      <span v-if="!dock" class="agent-count" aria-hidden="true">{{ completed }}/{{ card.rows.length }}</span>
       <span class="agc-chev" aria-hidden="true" v-html="icons.chev"></span>
     </button>
     <div v-if="open" class="agc-body">
-      <div class="agc-progress">{{ card.progress }}</div>
+      <div class="agc-progress">
+        <progress :value="completed" :max="card.rows.length" :aria-label="card.progress"></progress>
+        {{ card.progress }}
+      </div>
       <SubagentList :agents="card.rows" :icons="icons" />
     </div>
   </div>

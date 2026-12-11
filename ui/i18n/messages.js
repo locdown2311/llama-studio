@@ -1,5 +1,7 @@
 /* Traduções da interface por texto de origem. O texto em português é a chave. */
 const STUDIO_MESSAGES = {
+  "Personalizar atalhos": {"en":"Customize shortcuts","zh-CN":"自定义快捷方式"},
+  "Pesquisar tarefas e comandos": {"en":"Search tasks and commands","zh-CN":"搜索任务和命令"},
   "Densidade": {"en":"Density","zh-CN":"界面密度"},
   "Compacta": {"en":"Compact","zh-CN":"紧凑"},
   "Confortável": {"en":"Comfortable","zh-CN":"舒适"},

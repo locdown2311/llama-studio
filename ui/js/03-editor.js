@@ -271,6 +271,7 @@ function initChatComposer() {
   initComposerNotices();
   initBackgroundNotices();
   chatComposer = window.StudioChat.mountChatComposer($('#composer'), {
+    reasoning: thinkLengthBlock('composer'),
     controls: { send: composerSend, requests: requestMeter, context: contextMeter },
     labels: liveLabels(() => ({
       editor: L('Mensagem'), placeholder: L('Pergunte algo ou peça uma tarefa'), insert: L('Inserir'),
