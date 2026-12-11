@@ -450,7 +450,7 @@ function orchPaneData(conv) {
   return {
     approvals,
     finished: o.status === 'done', check: o.check,
-    title: o.text, status, statusLabel, icon: svg('users'),
+    ...teamObjective(conv, o.text), status, statusLabel, icon: svg('users'),
     stats: [L('{0} de {1} agentes', o.spawned || 0, orchMaxAgents(conv)), live ? L('{0} rodando', live) : '', o.check ? L('conferência: {0}', o.check) : '', convModel(conv)?.name || '', teamFolder(conv)].filter(Boolean),
     clock: teamClock(o),
     duration: coordDur((o.endedAt || Date.now()) - o.at - (o.pausedMs || 0)),

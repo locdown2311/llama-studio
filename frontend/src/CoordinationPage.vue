@@ -13,7 +13,7 @@ const normalize = value => value.normalize('NFD').replace(/\p{M}/gu, '').toLower
 const visible = computed(() => {
   const q = normalize(query.value.trim());
   return props.state.items.filter(item => (filter.value === 'all' || item.filter === filter.value) &&
-    (!q || normalize([item.title, item.description, item.project].join(' ')).includes(q)));
+    (!q || normalize([item.shortTitle, item.title, item.description, item.project].join(' ')).includes(q)));
 });
 watch(() => props.state.archived, () => { query.value = ''; filter.value = 'all'; });
 watch(visible, rows => {
@@ -55,10 +55,11 @@ watch(visible, rows => {
           :aria-pressed="item.id === state.selected" @click="actions.select(item.id)">
           <div class="ci-top">
             <span class="ci-kind" :title="item.kind" aria-hidden="true" v-html="item.icon"></span>
-            <b :title="item.title">{{ item.title }}</b><span class="cv-state" :class="item.waiting ? 'stop' : item.status">{{ item.waiting ? labels.waiting : item.statusLabel }}</span>
+            <span class="ci-label">{{ item.kind }}</span><span class="cv-state" :class="item.waiting ? 'stop' : item.status">{{ item.waiting ? labels.waiting : item.statusLabel }}</span>
           </div>
+          <b class="ci-title" :title="item.shortTitle">{{ item.shortTitle }}</b>
           <div class="cv-bar"><i :style="{ width: item.progress }"></i></div>
-          <div class="ci-sub">{{ item.description }}</div>
+          <div class="ci-sub" :title="item.description">{{ item.description }}</div>
         </button>
       </div>
       <div class="coord-main">

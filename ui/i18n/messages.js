@@ -1,5 +1,9 @@
 /* Traduções da interface por texto de origem. O texto em português é a chave. */
 const STUDIO_MESSAGES = {
+  "Ver objetivo completo": {"en":"View full objective","zh-CN":"查看完整目标"},
+  "Ocultar objetivo": {"en":"Hide objective","zh-CN":"收起目标"},
+  "Texto original": {"en":"Original text","zh-CN":"原文"},
+  "Formatado": {"en":"Formatted","zh-CN":"格式化"},
   "Orquestração pausada.": {"en":"Orchestration paused.","zh-CN":"编排已暂停。"},
   "Balanço da entrega": {"en":"Delivery overview","zh-CN":"交付概览"},
   "Conferência aprovada": {"en":"Check passed","zh-CN":"检查通过"},
