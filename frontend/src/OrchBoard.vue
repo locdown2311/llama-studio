@@ -1,5 +1,5 @@
 <script setup>
-import SubagentList from './timeline/tool/SubagentList.vue';
+import AgentRoster from './AgentRoster.vue';
 
 // Painel de uma orquestração: o registro do orquestrador (plano, fatos, palpites), os agentes (linha de cada um,
 // com os passos e Abrir) e a linha do tempo dos eventos (criou, terminou, travou, disjuntor, pausa, fim).
@@ -31,7 +31,7 @@ defineProps({ model: Object });
     <div class="cv-sec">
       <div class="cv-sec-label">{{ model.labels.agents }} <span class="muted">{{ model.agentsNote }}</span></div>
       <p v-if="!model.agents.length" class="muted small">{{ model.labels.noAgents }}</p>
-      <SubagentList v-else :agents="model.agents" :icons="model.icons" />
+      <AgentRoster v-else :agents="model.agents" :root="model.root" :labels="model.labels" :icons="model.icons" />
     </div>
     <div v-if="model.board.length" class="cv-sec">
       <div class="cv-sec-label">{{ model.labels.board }}</div>

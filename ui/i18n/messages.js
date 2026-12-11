@@ -1,5 +1,11 @@
 /* Traduções da interface por texto de origem. O texto em português é a chave. */
 const STUDIO_MESSAGES = {
+  "Aguardando aprovação": {"en":"Awaiting approval","zh-CN":"等待批准"},
+  "Cartões": {"en":"Cards","zh-CN":"卡片"},
+  "Hierarquia": {"en":"Hierarchy","zh-CN":"层级"},
+  "Passos e relatório": {"en":"Steps and report","zh-CN":"步骤和报告"},
+  "Arquivos alterados": {"en":"Changed files","zh-CN":"已更改文件"},
+  "Agente": {"en":"Agent","zh-CN":"智能体"},
   "Buscar objetivo ou projeto": {"en":"Search goals or projects","zh-CN":"搜索目标或项目"},
   "Nenhum resultado para este filtro.": {"en":"No results for this filter.","zh-CN":"此筛选条件下无结果。"},
   "Todas": {"en":"All","zh-CN":"全部"},

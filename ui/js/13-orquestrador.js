@@ -400,6 +400,33 @@ function orchRow(conv) {
     description: [plan.length ? L('{0} de {1} passos', done, plan.length) : L('montando o plano'), L('{0} agentes', (conv.agents || []).length), live ? L('{0} rodando', live) : '', teamFolder(conv), fmtStamp(o.at)].filter(Boolean).join(' · '),
   };
 }
+function teamTokens(conv) {
+  return (conv?.messages || []).reduce((sum, m) => sum + (m.role === 'assistant'
+    ? (m.usage?.total_tokens || ((m.usage?.input_tokens ?? m.promptN ?? 0) + (m.usage?.output_tokens ?? m.tokens ?? 0)))
+    : (m.apiTokens || 0)), 0);
+}
+
+function rosterAgent(a) {
+  const child = agentConv(a.id);
+  const row = agentCardRow(a.id);
+  const info = child?.agentOf;
+  const state = agentState(child);
+  const tokens = teamTokens(child);
+  const calls = new Map();
+  const files = new Set();
+  for (const m of child?.messages || []) {
+    if (m.role === 'assistant') for (const call of m.tool_calls || []) calls.set(call.id, call.function);
+    if (m.role !== 'tool' || m.status !== 'ok' || !FILE_MUT.has(m.name)) continue;
+    const path = parseArgs(calls.get(m.tool_call_id)?.arguments || '{}')?.path;
+    if (path) files.add(path);
+  }
+  return { ...row, model: child ? convModel(child)?.name || '' : '', tokens, files: [...files],
+    tokensLabel: tokens ? L('{0} tokens', tokens) : '',
+    duration: info?.ts && (info.finished || AGENT_LIVE.has(state)) ? coordDur((info.finished || Date.now()) - info.ts) : '',
+    stateLabel: row.asking ? L('Aguardando aprovação') : state === 'running' ? L('Executando') : agentStateLabel(state),
+    report: info?.report || '' };
+}
+
 function orchPaneData(conv) {
   const o = conv.orch;
   const [status, statusLabel] = orchStateOf(conv);
@@ -415,8 +442,9 @@ function orchPaneData(conv) {
     why: o.status === 'active' ? '' : o.why || '', summary: o.summary ? md(clipText(o.summary, 2000)) : '',
     plan: (o.ledger?.plan || []).map((p) => ({ ...p, icon: icon(p.status) })),
     facts: o.ledger?.facts || [], guesses: o.ledger?.guesses || [],
+    root: convModel(conv)?.name || conv.title,
     agents: agents.map((a) => {
-      const r = agentCardRow(a.id);
+      const r = rosterAgent(a);
       const tags = [a.iso ? L('cópia isolada') : '', a.reviewed ? (a.reviewed.ok ? L('revisão aprovou') : L('revisão reprovou')) : '', a.isoDone === 'merged' ? L('juntado') : ''].filter(Boolean);
       return tags.length ? { ...r, task: r.task + ' · ' + tags.join(' · ') } : r;
     }).filter(Boolean),
@@ -425,7 +453,10 @@ function orchPaneData(conv) {
     board: (o.board || []).map((b) => ({ id: b.id, title: b.title, status: b.status === 'done' ? 'done' : b.status === 'claimed' ? 'running' : b.status === 'blocked' ? 'failed' : 'pending', icon: icon(b.status === 'done' ? 'done' : b.status === 'claimed' ? 'running' : b.status === 'blocked' ? 'failed' : 'pending'), owner: b.owner || '', deps: b.deps?.length ? L('depois de {0}', b.deps.join(', ')) : '' })),
     mail: (o.mailLog || []).slice(-20).reverse().map((m) => ({ id: m.id, time: t(m.at), from: m.from, to: m.to, text: m.text })),
     icons: menuIcons(),
-    labels: { board: L('Tarefas da equipe'), mail: L('Recados'), summary: L('Resumo'), plan: L('Plano'), noPlan: L('O orquestrador ainda não montou o plano.'), facts: L('Fatos'), guesses: L('Palpites'), agents: L('Agentes'), noAgents: L('Nenhum agente ainda.'), events: L('Linha do tempo') },
+    labels: {
+      root: L('Orquestrador'), cards: L('Cartões'), tree: L('Hierarquia'), compare: L('Comparar'), details: L('Passos e relatório'), files: L('Arquivos alterados'),
+      columns: [L('Agente'), L('Modelo'), L('Tempo'), L('Tokens'), L('Arquivos')],
+      board: L('Tarefas da equipe'), mail: L('Recados'), summary: L('Resumo'), plan: L('Plano'), noPlan: L('O orquestrador ainda não montou o plano.'), facts: L('Fatos'), guesses: L('Palpites'), agents: L('Agentes'), noAgents: L('Nenhum agente ainda.'), events: L('Linha do tempo') },
   };
 }
 function orchPageActions(conv) {
