@@ -661,6 +661,7 @@ async function runAgent(conv) {
     tctx.plan = planTurn;
     const esc = { fails: 0, sigs: new Set(), repeat: '', done: false };
 
+    const predictions = new Map(); // nunca reutilizar entre pedidos
     for (let step = 0; step < g.limit; step++) {
       if (ac.dead) return; // parada forçada: o resto chega tarde e é ignorado
       const msg = { role: 'assistant', content: '', reasoning: '', tool_calls: [], t0: step === 0 ? t0 : Date.now() };
@@ -705,16 +706,17 @@ async function runAgent(conv) {
       // procurar, buscar na web) fica completo no streaming, ela já roda, sem esperar o modelo terminar a resposta
       // (que pode ter mais chamadas). Quando o passo executa as ferramentas, usa o resultado se a chamada for a mesma.
       const spec = new Map();
-      if (pasteOn()) pasteSweep(conv, step);
-      const specT = specToolsOn() ? setInterval(() => {
+      const canPrefetch = !plugHas('PreToolUse') && !plugHas('PostToolUse') && !plugHas('PostToolUseFailure');
+      for (const [k, v] of predictions) if (!canPrefetch || !pasteOn() || v.step < step - 1) predictions.delete(k);
+      const specT = canPrefetch && specToolsOn() ? setInterval(() => {
         for (const tc of msg.tool_calls || []) {
           const name = tc?.function?.name;
-          if (!PARALLEL_READS.has(name)) continue;
+          const info = meta[name];
+          if (!PARALLEL_READS.has(name) || !info || info.mutating) break;
           const args = parseArgs(tc.function.arguments);
-          if (!args || Array.isArray(args) || typeof args !== 'object') continue;
+          if (!tc.function.arguments || !args || Array.isArray(args) || typeof args !== 'object') continue;
           const key = name + ' ' + normArgs(tc.function.arguments);
-          if (spec.has(key)) continue;
-          const info = meta[name] || { source: 'builtin', mutating: false };
+          if (spec.has(key) || predictions.has(key)) continue;
           if (needsApproval(info, conv) || shouldAudit(info, conv)) continue;
           spec.set(key, { at: Date.now(), p: execTool(name, args, info, tctx, {}).catch((e) => ({ content: String(e?.message || e), isError: true })) });
         }
@@ -731,7 +733,7 @@ async function runAgent(conv) {
           // raciocínio em loop: corta o trecho repetido, avisa o modelo e segue no próximo passo (duas vezes no máximo)
           if (e.code !== 'LOOP' || ac.signal.aborted || (g.loops = (g.loops || 0) + 1) > 2) throw e;
           msg.reasoning = msg.reasoning.slice(0, 1500) + L('\n\n[... repetição cortada pelo studio]');
-          msg.content = ''; msg.tool_calls = []; msg.looped = true;
+          msg.looped = true;
           conv.messages.push({ role: 'user', hidden: true, note: true, content: L('(Nota do studio: seu raciocínio entrou em repetição e foi interrompido. Não repita o que já pensou: decida o próximo passo e aja direto, com uma ferramenta ou com a resposta.)') });
           toast(L('O modelo entrou em repetição; cortei e pedi para seguir direto.'));
         }
@@ -856,6 +858,7 @@ async function runAgent(conv) {
 
       const parallel = [];
       const explores = [];
+      const predictNext = canPrefetch && pasteOn() && msg.tool_calls.every(tc => PARALLEL_READS.has(tc.function.name) && !meta[tc.function.name]?.mutating);
       const reads = [];
       const images = [];
       let refetch = false;
@@ -898,21 +901,25 @@ async function runAgent(conv) {
         }
         const hookAsk = ph?.permission === 'ask', hookAllow = ph?.permission === 'allow';
         // leituras vão para a mesma fila paralela dos exploradores; o que altera algo espera elas terminarem
-        if (PARALLEL_READS.has(tc.function.name) && !needsApproval(info, conv) && !shouldAudit(info, conv) && !hookAsk) {
+        if (PARALLEL_READS.has(tc.function.name) && !info.mutating && !needsApproval(info, conv) && !shouldAudit(info, conv) && !hookAsk) {
           await flushWave();
           tmsg.status = 'running'; tmsg._t0 = Date.now(); scheduleRender();
           const ts = performance.now();
           const readKey = tc.function.name + ' ' + normArgs(tc.function.arguments);
-          const predicted = !spec.get(readKey) && pasteOn() ? pasteTake(conv, readKey) : null;
+          const predicted = predictions.get(readKey);
+          if (predicted) { predictions.delete(readKey); conv._pasteStats.hit++; }
           const early = spec.get(readKey) || predicted;
           if (early) { tmsg.spec = predicted ? 'paste' : true; tmsg._t0 = early.at; }
           reads.push((early ? early.p : execTool(tc.function.name, parseArgs(tc.function.arguments) ?? tc.function.arguments, info, tctx, tmsg)).then((r) => {
             if (ac.dead) return; tmsg.ms = early ? Date.now() - early.at : performance.now() - ts;
             // a leitura que costuma vir depois já começa (enquanto o modelo lê este resultado)
-            if (pasteOn() && !r.isError) pasteLaunch(conv, pastePredict(tc.function.name, r.content), meta, tctx, step); tmsg.content = r.content; tmsg.isError = r.isError; if (r.data) tmsg.data = r.data; tmsg.status = r.isError ? 'error' : 'ok'; saveConvs(); scheduleRender();
+            if (predictNext && !r.isError) pasteLaunch(conv, pastePredict(tc.function.name, r.content), meta, tctx, step, predictions);
+            tmsg.content = r.content; tmsg.isError = r.isError; if (r.data) tmsg.data = r.data; tmsg.status = r.isError ? 'error' : 'ok'; saveConvs(); scheduleRender();
           }));
           continue;
         }
+        // Uma escrita ou comando pode mudar qualquer resultado anterior.
+        spec.clear(); predictions.clear();
         if (tc.function.name === 'explore') {
           // vários explore no mesmo passo: rodam juntos no fim do passo, espalhados pela equipe (teamRun)
           tmsg.status = 'running'; tmsg._t0 = Date.now(); scheduleRender();
@@ -1023,7 +1030,7 @@ async function runAgent(conv) {
         if (r.stop) g.stop = r.stopReason || L('um plugin pediu para parar');
       }));
       conv._thinkNext = hookNoted || stepResults.some((m) => m.status === 'error' || m.status === 'denied');
-      dedupeResults(conv, stepResults);
+      if (!preferQuality()) dedupeResults(conv, stepResults);
       if (guardStep(conv, msg, meta, g, step)) conv._thinkNext = true;
       if (g.judge) await loopJudge(conv, g, ac.signal);
       pruneUsed(conv, (msg.tool_calls || []).map((t) => t.function.name));
@@ -1251,15 +1258,21 @@ function factIndex(msgs, from, cut, max = 60) {
    Zona de Testes (só em conversas numa API): "enxuto" (instruções curtas, sem compactação automática) e
    "só o terminal" (run_command e os jobs, mais o forget). */
 function selfPruneOn() { return S.settings.selfPrune !== false; }
-/** Zona de Testes: leituras adiantadas (rodam enquanto o modelo ainda escreve a resposta). */
-function specToolsOn() { return !!(S.settings.advanced && S.settings.specTools === true); }
+function performanceProfile() { return S.settings.performanceProfile || 'balanced'; }
+function compactThreshold() {
+  const at = Number(S.settings.compactAt) || 75;
+  return performanceProfile() === 'speed' ? Math.min(at, 60) : at;
+}
+function preferQuality() { return performanceProfile() === 'quality'; }
+/** Zona de Testes: leituras adiantadas enquanto o modelo escreve. */
+function specToolsOn() { return !preferQuality() && !!(S.settings.advanced && S.settings.specTools === true); }
 /* ---- zona de Testes: prever a próxima leitura (versão leve do PASTE, "Act While Thinking") ----
    Quando uma ferramenta termina, o studio já roda a leitura que costuma vir depois, enquanto o modelo ainda lê
    o resultado e pensa: depois de web_search, abre as primeiras páginas; depois de search_files, lê os primeiros
    arquivos. Só leituras que não pedem aprovação nem auditoria, no máximo 3 por resultado. O resultado fica
    guardado e só é usado se o modelo pedir exatamente aquela chamada (o que ele vê não muda); o resto é
    descartado depois de dois passos. */
-function pasteOn() { return !!(S.settings.advanced && S.settings.pasteSpec === true); }
+function pasteOn() { return !preferQuality() && !!(S.settings.advanced && S.settings.pasteSpec === true); }
 const PASTE_MAX = 3;
 /** As leituras que costumam vir depois deste resultado. */
 function pastePredict(name, content) {
@@ -1277,29 +1290,16 @@ function pastePredict(name, content) {
   return [];
 }
 /** Roda as previsões em segundo plano (só leituras liberadas e que existem nesta conversa). */
-function pasteLaunch(conv, preds, meta, tctx, step) {
-  const box = (conv._paste ||= new Map());
+function pasteLaunch(conv, preds, meta, tctx, step, box) {
   const stats = (conv._pasteStats ||= { tried: 0, hit: 0 });
   for (const pr of preds) {
     const info = meta[pr.name];
-    if (!info || needsApproval(info, conv) || shouldAudit(info, conv)) continue;
+    if (!info || info.mutating || needsApproval(info, conv) || shouldAudit(info, conv)) continue;
     const key = pr.name + ' ' + normArgs(JSON.stringify(pr.args));
     if (box.has(key)) continue;
     stats.tried++;
     box.set(key, { step, at: Date.now(), p: execTool(pr.name, pr.args, info, tctx, {}).catch((e) => ({ content: String(e?.message || e), isError: true })) });
   }
-}
-/** O resultado previsto para esta chamada, se houver (sai da caixa: vale uma vez). */
-function pasteTake(conv, key) {
-  const hit = conv._paste?.get(key);
-  if (!hit) return null;
-  conv._paste.delete(key);
-  conv._pasteStats.hit++;
-  return hit;
-}
-/** Previsões de dois passos atrás que ninguém pediu: descarta. */
-function pasteSweep(conv, step) {
-  for (const [k, v] of conv._paste || []) if (v.step < step - 1) conv._paste.delete(k);
 }
 /** Zona de Testes: conectores só pelo código. */
 function codeModeOn() { return !!(S.settings.advanced && S.settings.codeMode === true); }
@@ -1326,7 +1326,7 @@ function meterLine(conv, system, tools, prev, step, t0) {
   const cached = u ? cachedTokens(u) : prev?.cacheN || 0;
   const sent = u ? u.prompt_tokens || u.input_tokens || 0 : (prev?.promptN || 0) + (prev?.cacheN || 0);
   const secs = Math.round((Date.now() - t0) / 1000);
-  const auto = harnessMode(conv) || !S.settings.autoCompact ? L('sem compactação automática') : L('compactação automática em {0}%', Number(S.settings.compactAt) || 75);
+  const auto = harnessMode(conv) || !S.settings.autoCompact ? L('sem compactação automática') : L('compactação automática em {0}%', compactThreshold());
   const bits = [
     max ? L('contexto ~{0} de {1} tokens ({2}%)', fmtK(tok), fmtK(max), Math.round((tok / max) * 100)) : L('contexto ~{0} tokens', fmtK(tok)),
     auto,
@@ -1436,15 +1436,20 @@ async function registrarEpisodios(conv, msgs, from, cut) {
 async function maybeCompact(conv, system, tools, signal, force = false, opts = {}) {
   const nCtx = ctxLimit(conv) || 32768;
   // modos enxuto e só o terminal: quem cuida do contexto é o modelo (forget); o studio só compacta à beira do limite
-  const limit = nCtx * (harnessMode(conv) ? 95 : Number(S.settings.compactAt) || 75) / 100;
+  const limit = nCtx * (harnessMode(conv) ? 95 : compactThreshold()) / 100;
   if (!force && ((!S.settings.autoCompact && !harnessMode(conv)) || estimateTokens(conv, system, tools) < limit)) return false;
   const msgs = conv.messages;
   let lastUser = msgs.length - 1;
   while (lastUser > 0 && !(msgs[lastUser].role === 'user' && !msgs[lastUser].hidden)) lastUser--;
-  // etapa 1: resultados de ferramenta antigos ficam curtos
-  let shortened = 0;
-  msgs.forEach((m, i) => { if (m.role === 'tool' && i < lastUser && !m.short && (m.content || '').length > 1500) { m.short = true; shortened++; } });
-  if (!force && estimateTokens(conv, system, tools) < limit) { if (shortened) saveConvs(); return true; }
+  // Só grava os cortes se bastarem. Uma tentativa de resumo pode falhar.
+  if (!force && !preferQuality()) {
+    const projected = msgs.map((m, i) => m.role === 'tool' && i < lastUser && !m.short && (m.content || '').length > 1500 ? { ...m, short: true } : m);
+    if (estimateTokens({ ...conv, messages: projected }, system, tools) < limit) {
+      projected.forEach((m, i) => { if (m !== msgs[i]) msgs[i].short = true; });
+      saveConvs();
+      return true;
+    }
+  }
   const handoff = !!opts.handoff;
 
   // etapa 2: resume e guarda só o final (cerca de 35% do limite).
@@ -1465,8 +1470,14 @@ async function maybeCompact(conv, system, tools, signal, force = false, opts = {
   // passagem de bastão (entre rodadas de uma meta): resume TUDO; a próxima rodada começa só com o resumo
   if (handoff) cut = msgs.length;
   if (!handoff && cut >= msgs.length - 1) {
-    // o final sozinho já é grande: guarda pelo menos o último passo
-    for (let i = msgs.length - 1; i > from; i--) if (msgs[i].role === 'assistant' || (msgs[i].role === 'user' && !msgs[i].hidden)) { cut = i; break; }
+    // O balão vazio criado antes do streaming ainda não é um passo.
+    const last = msgs.at(-1);
+    const pending = last?.role === 'assistant' && !last.content && !last.tool_calls?.length;
+    const end = msgs.length - (pending ? 2 : 1);
+    cut = from;
+    for (let i = end; i >= from; i--) {
+      if (msgs[i].role === 'assistant' || (msgs[i].role === 'user' && !msgs[i].hidden)) { cut = i; break; }
+    }
   }
   if (cut <= from) return false;
 
@@ -1489,18 +1500,32 @@ async function maybeCompact(conv, system, tools, signal, force = false, opts = {
   toast(L('Compactando a conversa para caber no contexto...'));
   conv._compacting = true; scheduleRender();
   try {
-    let m = { content: '', reasoning: '', tool_calls: [] };
-    const sm = [{ role: 'system', content: handoff ? HANDOFF_PROMPT : SUMMARY_PROMPT }, { role: 'user', content: transcript }];
-    let done = false;
-    // passagem de bastão: sem API de compactação, usa a de fundo ou a da própria conversa (sem modelo local carregado)
-    const compactApi = apiFor('compact') || (handoff ? apiFor('background') || mainApiForChat(conv)?.id : null);
-    if (compactApi) {
-      try { await streamApi(sm, [], m, signal, null, { _p: compactApi }); done = true; }
-      catch (e) { if (signal?.aborted) throw e; m = { content: '', reasoning: '', tool_calls: [] }; }
+    const snapshot = msgs.slice();
+    const previous = conv.summary;
+    const prompt = (handoff ? HANDOFF_PROMPT : SUMMARY_PROMPT) + '\n\n' + L('Termine o resumo com a linha [END_SUMMARY].');
+    const sm = [{ role: 'system', content: prompt }, { role: 'user', content: transcript }];
+    let compactApi = apiFor('compact') || (handoff ? apiFor('background') || mainApiForChat(conv)?.id : null);
+    let summary = '';
+    for (let attempt = 0; attempt < 2; attempt++) {
+      signal?.throwIfAborted();
+      const m = { content: '', reasoning: '', tool_calls: [] };
+      if (compactApi) {
+        try { await streamApi(sm, [], m, signal, null, { _p: compactApi }); }
+        catch (e) {
+          if (signal?.aborted || attempt) throw e;
+          compactApi = null; // mantém a alternativa local se a API falhar
+          continue;
+        }
+      } else await streamRaw(sm, [], m, signal, null);
+      signal?.throwIfAborted();
+      const text = splitThink(m.content).text.trim();
+      if (m.tool_calls.length || (m.finish ? !['stop', 'end_turn', 'eos'].includes(m.finish) : !text.endsWith('[END_SUMMARY]'))) continue;
+      summary = text.replace(/\[END_SUMMARY\]$/, '').trim();
+      if (summary) break;
     }
-    if (!done) await streamRaw(sm, [], m, signal, null);
-    let summary = splitThink(m.content).text.trim();
-    if (!summary) return false;
+    if (!summary || previous !== conv.summary || msgs !== conv.messages || msgs.length !== snapshot.length || snapshot.some((m, i) => m !== msgs[i])) {
+      throw new Error(L('Não foi possível confirmar o resumo completo. O histórico foi preservado.'));
+    }
     // o arquivo: as mensagens antigas continuam na conversa (só saem do contexto); o índice de fatos exatos e o
     // aviso de como recuperar vão junto do resumo
     // compactação anterior: os fatos do índice dela continuam (o resumo novo pode não repeti-los)
@@ -1998,7 +2023,7 @@ function teSet(st) {
 
 /* ---- 1. corte de ferramentas ---- */
 function pruneList(conv) {
-  if (!teOn('toolPrune')) return [];
+  if (preferQuality() || !teOn('toolPrune')) return [];
   const p = teGet().prune[teKey(conv)];
   if (!p || p.n < TE.pruneMin) return [];
   return Object.entries(p.tools).filter(([n, e]) => !TE_CORE.has(n) && ((e.p >= TE.pruneP && e.s.length >= TE.pruneM) || e.s.length >= TE.pruneS)).map(([n]) => n);

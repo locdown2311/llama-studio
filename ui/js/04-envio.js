@@ -602,6 +602,11 @@ function validArgs(a, onBroken) {
   return '{}';
 }
 
+function shortenOldResult(c) {
+  if (c.length <= 1500) return c;
+  return c.slice(0, 1000) + L('\n[... resultado antigo encurtado pela compactação]') + '\n' + c.slice(-500);
+}
+
 function apiMessages(conv, system) {
   const keepThink = !!mainApiForChat(conv)?.preserveThinking;
   const out = [];
@@ -663,7 +668,7 @@ function apiMessages(conv, system) {
         const r = msgs.find((x) => x.role === 'tool' && x.tool_call_id === t.id);
         let c = r && (r.apiContent || r.content) ? (r.apiContent || r.content) : L('Execução cancelada pelo usuário.');
         if (broken.has(t.id)) c = L('A chamada foi interrompida antes de os argumentos terminarem de ser gerados (JSON incompleto) e não foi executada.') + (r?.content ? '\n' + r.content : '');
-        if (r?.short && c.length > 1500) c = c.slice(0, 1500) + L('\n[... resultado antigo encurtado pela compactação]');
+        if (!preferQuality() && r?.short) c = shortenOldResult(c);
         if (r?.studioNote) c += '\n\n' + r.studioNote;
         if (nums && r) {
           const n = nums.get(r);
@@ -770,7 +775,7 @@ async function streamCompletion(conv, system, tools, msg, signal) {
     // se a própria API já tem um limite de raciocínio configurado (thinking_budget, reasoning_tokens...), quem
     // corta é ela: o corte do studio ficaria por cima e interromperia antes do limite que você escolheu
     const n = THINK_LEN[thinkLen(conv)];
-    if (n && extra._think === 'on' && !apiThinkBudget(mainApi)) extra._thinkCap = Math.round(n * (conv._step ? 0.5 : 1) * 3.5);
+    if (n && extra._think === 'on' && !apiThinkBudget(mainApi)) extra._thinkCap = Math.round(n * 3.5);
   }
   // a conexão caiu (rede, API ou llama-server reiniciando): tenta de novo do começo, até 2 vezes, sem
   // mostrar o erro; a parte que já tinha chegado é descartada (o pedido é o mesmo)

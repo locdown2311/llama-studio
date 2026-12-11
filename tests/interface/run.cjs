@@ -352,6 +352,10 @@ async function run() {
     assert(await page.evaluate(() => !!document.activeElement.closest('[role=dialog]')));
     await dialog.getByRole('button', { name: 'Configurar depois' }).tap();
     await dialog.waitFor({ state: 'hidden' });
+    if (require('node:process').argv.includes('--benchmark-optimizations')) {
+      await require('./optimizations.cjs')(page, backend);
+      return;
+    }
 
     await page.locator('#side-btn').tap();
     const initialGuide = page.getByRole('region', { name: 'Primeiros passos' });
@@ -376,7 +380,7 @@ async function run() {
       const initial = requestExtras({ think: 'on' });
       const later = requestExtras({ think: 'on', _step: 1 });
       return [store.get('settings', {}).thinkLen, initial.reasoning_budget_tokens, initial._effort, later.reasoning_budget_tokens];
-    }), ['xhigh', 16384, 'xhigh', 8192]);
+    }), ['xhigh', 16384, 'xhigh', 16384]);
     await page.evaluate(() => { closePops(); openSettings('model'); });
     const reasoning = page.getByRole('group', { name: 'Tamanho do raciocínio', exact: true });
     assert.equal(await reasoning.getByRole('button', { name: 'Muito alto', exact: true }).getAttribute('aria-pressed'), 'true');
@@ -693,10 +697,10 @@ async function run() {
       })]));
     });
     assert.deepEqual(localThinking, {
-      eco: [[true, 1024], [false, 0], [true, 512]],
-      sand: [[true, 1024], [true, 341], [true, 512]],
-      auto: [[null, 1024], [null, 512], [null, 512]],
-      on: [[true, 1024], [true, 512], [true, 512]],
+      eco: [[true, 1024], [false, 0], [true, 1024]],
+      sand: [[true, 1024], [true, 341], [true, 1024]],
+      auto: [[null, 1024], [null, 1024], [null, 1024]],
+      on: [[true, 1024], [true, 1024], [true, 1024]],
       off: [[false, 0], [false, 0], [false, 0]],
     });
     console.log('Modos de raciocínio local no início, na execução e na retomada: ok.');

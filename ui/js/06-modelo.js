@@ -163,6 +163,8 @@ async function effortLearn(apiId) {
 const THINK_STOP_MSG = '\n\nOkay, I have thought about this enough. Now I will write the complete answer for the user.\n';
 /** Tamanho do raciocínio da conversa (sem argumento: a aberta, ou o rascunho): o dela, senão o último usado no
  *  modelo dela, senão o padrão. */
+function lightThinkBudget(n) { return Math.min(THINK_LEN.short, Math.floor((n || THINK_LEN.med) / 3)); }
+
 function thinkLen(c) {
   if (c === undefined) c = typeof cur === 'function' ? cur() : null;
   for (const v of [c ? c.thinkLen : S.draftThinkLen, thinkByModel(c).len, S.settings.thinkLen]) if (Object.hasOwn(THINK_LEN, v || '')) return v;
@@ -209,11 +211,10 @@ function requestExtras(conv) {
     const len = thinkLen(conv), n = THINK_LEN[len];
     if (localLight) {
       // Sanduíche mantém um teto curto na execução, mesmo com o slider em Sem limite.
-      x.reasoning_budget_tokens = Math.min(THINK_LEN.short, Math.floor((n || THINK_LEN.med) / 3));
+      x.reasoning_budget_tokens = lightThinkBudget(n);
       x.reasoning_budget_message = '\n\nI have thought enough for this step. I will use a tool if needed, or answer the user.\n';
     } else if (n) {
-      // depois de um erro no meio da tarefa, metade do limite basta para corrigir o rumo
-      x.reasoning_budget_tokens = conv._step ? Math.max(512, Math.round(n / 2)) : n;
+      x.reasoning_budget_tokens = n;
       x.reasoning_budget_message = THINK_STOP_MSG;
     }
     if (t === 'on') x._effort = THINK_EFFORT[len];
@@ -337,7 +338,7 @@ function fmtK(n) { return n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1).rep
 function contextMeter() {
   const c = cur();
   const { used, nCtx, exact } = ctxUsage(c);
-  const at = Number(S.settings.compactAt) || 75;
+  const at = compactThreshold();
   const pct = nCtx ? Math.min(100, used / nCtx * 100) : 0;
   const lvl = pct >= at ? 'hi' : pct >= at * 0.75 ? 'mid' : 'lo';
   return nCtx ? {
@@ -352,7 +353,7 @@ function contextMeter() {
 function ctxMenu() {
   const c = cur();
   const { used, nCtx, exact } = ctxUsage(c);
-  const at = Number(S.settings.compactAt) || 75;
+  const at = compactThreshold();
   const pct = nCtx ? used / nCtx * 100 : 0;
   const sys = c?.ctxSys || 0;
   const n = (x) => x.toLocaleString(LOCALE);
@@ -617,15 +618,13 @@ function streamGateNext() {
 /** O texto está repetindo? O mesmo trecho final (300 caracteres) aparece 3 vezes ou mais. */
 function looping(t) {
   if (!t || t.length < 3000) return false;
-  const tail = t.slice(-300);
-  if (tail.trim().length < 120) return false;
-  let n = 0, i = -1;
-  while ((i = t.indexOf(tail, i + 1)) !== -1) if (++n >= 3) return true;
-  // também pega repetição de parágrafo com uma variação no fim: compara um trecho um pouco antes
-  const mid = t.slice(-900, -600);
-  if (mid.trim().length < 120) return false;
-  n = 0; i = -1;
-  while ((i = t.indexOf(mid, i + 1)) !== -1) if (++n >= 3) return true;
+  // Exige pelo menos quatro ciclos contíguos sem progresso no fim do raciocínio.
+  const tail = t.slice(-3000);
+  if (!tail.trim()) return false;
+  const prefix = tail.slice(0, 100);
+  for (let p = tail.indexOf(prefix, 1); p > 0 && p <= 750; p = tail.indexOf(prefix, p + 1)) {
+    if (tail.slice(p) === tail.slice(0, -p)) return true;
+  }
   return false;
 }
 
@@ -757,11 +756,11 @@ async function streamRawGo(messages, tools, msg, signal, onDelta, extra = {}) {
           e.code = 'THINKCAP';
           throw e;
         }
-        // raciocínio (ou texto) repetindo o mesmo trecho: corta já, em vez de deixar girar até o limite
+        // Não interrompa código, respostas visíveis ou chamadas de ferramentas.
         const grow = msg.reasoning.length + msg.content.length;
         if (grow - (msg._loopAt || 0) > 1200) {
           msg._loopAt = grow;
-          if (looping(msg.reasoning) || looping(msg.content)) {
+          if (!msg.content && !msg.tool_calls.length && !d.tool_calls && looping(msg.reasoning)) {
             try { reader.cancel(); } catch { /* já fechado */ }
             const e = new Error(L('O raciocínio entrou em repetição.'));
             e.code = 'LOOP';

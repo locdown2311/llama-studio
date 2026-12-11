@@ -414,3 +414,43 @@ function runParTest() {
     },
   } });
 }
+
+// Teste isolado: nenhum histórico, arquivo ou ferramenta do usuário entra no pedido.
+function runContextTest() {
+  const model = convModel(cur());
+  const provider = mainApiForChat(cur());
+  if (!provider && (model?.model?.startsWith('remote:') || (model && model.id !== S.models.active))) {
+    toast(L('Ative o modelo escolhido antes do teste.'), 'err');
+    return;
+  }
+  const codes = Array.from({ length: 3 }, () => crypto.getRandomValues(new Uint32Array(1))[0].toString(16).padStart(8, '0'));
+  const filler = 'status=ok\n'.repeat(120);
+  const log = codes.map(code => 'ID=' + code).join('\n' + filler);
+  const variants = [[L('Completo'), log], [L('Encurtado'), shortenOldResult(log)]];
+  const row = (id, cells) => ({ id, cells: [statsCell(id), ...cells] });
+  modal({ title: L('Teste A/B de contexto'), wide: true, editor: {
+    type: 'modelStats', wide: true, closeLabel: L('Fechar'),
+    description: L('Modelo: {0}. Três códigos fictícios ficam no início, meio e fim de um resultado. O corte remove o do meio. Compare quantos chegaram ao modelo e quantos ele devolveu. O cache pode afetar o tempo.', provider ? apiLabel(provider) : model?.name || L('Modelo local')),
+    headers: [[L('Contexto')], [L('Códigos enviados')], [L('Códigos recuperados')], [L('Tempo')]],
+    rows: variants.map(([id]) => row(id, [statsCell(L('testando...'), { span: 3 })])),
+    async load(update, signal) {
+      for (const [id, text] of variants) {
+        if (signal.aborted) return;
+        const messages = [{ role: 'user', content: L('Liste apenas os valores de ID encontrados no registro abaixo, um por linha.') + '\n\n' + text }];
+        const m = { content: '', reasoning: '', tool_calls: [] };
+        const start = performance.now();
+        const options = { _fixed: true, max_tokens: 1024 };
+        try {
+          if (provider) await streamApi(messages, [], m, signal, null, { ...options, _p: provider.id });
+          else await streamRaw(messages, [], m, signal, null, options);
+          const answer = splitThink(m.content).text.toLowerCase();
+          const sent = codes.filter(code => text.includes(code));
+          const found = sent.filter(code => answer.includes(code));
+          update(row(id, [statsCell(sent.length + '/3'), statsCell(found.length + '/3'), statsCell(fmtMs(performance.now() - start))]));
+        } catch (e) {
+          update(row(id, [statsCell(e.message || String(e), { span: 3, class: 'bad' })]));
+        }
+      }
+    },
+  } });
+}
