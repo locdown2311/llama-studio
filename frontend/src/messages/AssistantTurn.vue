@@ -2,6 +2,7 @@
 import AssistantBubble from '../AssistantBubble.vue';
 import MessageActions from '../MessageActions.vue';
 import Timeline from '../timeline/Timeline.vue';
+import AgentGroupCard from './AgentGroupCard.vue';
 import AbPanel from './panels/AbPanel.vue';
 import VerifyPanel from './panels/VerifyPanel.vue';
 
@@ -45,6 +46,9 @@ defineProps({
       <Transition name="activity-reveal">
         <div v-if="turn.timeline" class="tl-host"><Timeline :timeline="turn.timeline" :icons="icons" /></div>
       </Transition>
+      <div v-if="turn.agentGroups" class="agc-list">
+        <AgentGroupCard v-for="g in turn.agentGroups" :key="g.key" :card="g" :icons="icons" />
+      </div>
       <div v-if="turn.final" class="tw:contents" data-chat-bubble="assistant"><AssistantBubble :content="turn.final" /></div>
       <div v-if="turn.interrupted" class="muted">{{ turn.interrupted }}</div>
       <div v-if="turn.foot" class="ai-foot"><span v-for="t in turn.foot" :key="t">{{ t }}</span></div>

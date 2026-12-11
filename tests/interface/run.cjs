@@ -559,6 +559,61 @@ async function run() {
     await page.evaluate(() => { delete S.settings.canal; CANAL.down = Date.now() + 3600000; });
     console.log('Canal único: 16 respostas ao mesmo tempo sem vagas, cancelar avisa o servidor e a queda volta ao HTTP: ok.');
 
+    // Cartão de grupo de agentes: nome, tipo, quantos, tempo e um ponto por agente; abre a lista; fica visível
+    // com os passos recolhidos
+    await page.evaluate(() => {
+      const prev = S.curId;
+      window._agcPrev = prev;
+      const c = newConv(); c.title = 'Jogo de corrida';
+      c.coord = { text: 'oth-postgame-plan', tasks: [], status: 'active' };
+      c.messages.push({ role: 'user', content: 'Planeje e execute' });
+      const now = Date.now();
+      const kids = ['fault', 'janela'].map((name, i) => {
+        const k = newConv(); k.title = name; k.agentOf = { parent: c.id, name, state: i ? 'done' : 'running', ts: now - 90000, ...(i ? { finished: now - 30000 } : {}) };
+        k.messages.push({ role: 'user', content: 'tarefa' });
+        return k;
+      });
+      S.curId = c.id;
+      c.messages.push(
+        { role: 'assistant', content: '', tool_calls: [
+          { id: 'cr1', type: 'function', function: { name: 'coord_run', arguments: '{}' } },
+          { id: 'sp1', type: 'function', function: { name: 'agent_spawn', arguments: '{"task":"x","name":"fault"}' } },
+        ] },
+        { role: 'tool', tool_call_id: 'cr1', name: 'coord_run', status: 'ok', content: 'feito', ms: 351000, _t0: now - 351000, subs: [
+          { task: 'Pesquisar referência', status: 'ok' }, { task: 'Implementar arena', status: 'ok' }, { task: 'Carros e IA', status: 'ok' },
+          { task: 'Testar', status: 'running', t0: now - 20000 }, { task: 'Revisar', status: 'queued' },
+        ] },
+        { role: 'tool', tool_call_id: 'sp1', name: 'agent_spawn', status: 'ok', content: 'criado', agents: kids.map((k) => k.id) },
+        { role: 'assistant', content: 'O planejamento já começou, ao mesmo tempo que o agente de testes.' },
+      );
+      renderChat();
+    });
+    const cards = page.locator('#messages .agc');
+    await cards.first().waitFor();
+    assert.equal(await cards.count(), 2, 'um cartão para o /coordenar, um para os agentes');
+    const flow = cards.nth(0);
+    assert.equal(await flow.locator('.agc-title').innerText(), 'oth-postgame-plan');
+    assert.match(await flow.locator('.agc-meta').innerText(), /Fluxo de trabalho\s+5 agentes\s+\d+ min/);
+    assert.deepEqual(await flow.locator('.agc-dots i').evaluateAll((l) => l.map((i) => i.className)), ['d-ok', 'd-ok', 'd-ok', 'd-running', 'd-queued']);
+    assert.ok(await flow.evaluate((e) => e.classList.contains('live')));
+    const spawn = cards.nth(1);
+    assert.equal(await spawn.locator('.agc-title').innerText(), 'fault, janela');
+    assert.match(await spawn.locator('.agc-meta').innerText(), /Agentes\s+2 agentes/);
+    await flow.locator('.agc-head').click();
+    await flow.locator('.agc-body .substep').first().waitFor();
+    assert.equal(await flow.locator('.agc-body > .substeps > .substep').count(), 5);
+    assert.match(await flow.locator('.agc-progress').innerText(), /3 de 5 concluídos/);
+    assert.equal(await flow.locator('.agc-head').getAttribute('aria-expanded'), 'true');
+    await page.waitForTimeout(450);
+    await page.locator('#messages .agc-list').screenshot({ path: '/tmp/agentes-cartao-320.png' });
+    await page.setViewportSize({ width: 1100, height: 900 });
+    await page.waitForTimeout(450);
+    await page.locator('#messages .msg-ai').last().screenshot({ path: '/tmp/agentes-cartao-pc.png' });
+    await page.setViewportSize({ width: 320, height: 740 });
+    assert.ok(await page.locator('#messages .agc').first().evaluate((e) => e.scrollWidth <= e.clientWidth + 1), 'cabe em 320 px');
+    await page.evaluate(() => { S.convs = S.convs.filter((c) => !(c.coord?.text === 'oth-postgame-plan' || c.agentOf?.name === 'fault' || c.agentOf?.name === 'janela')); AGENT_GROUP_OPEN.clear(); S.curId = window._agcPrev; renderChat(); });
+    console.log('Cartão de grupo de agentes: nome, tipo, quantos, tempo, pontos por estado, abre a lista e cabe em 320 px: ok.');
+
     const home = page.locator('#home-extras');
     const documents = home.getByRole('button', { name: 'Documentos', exact: true });
     await page.locator('#input').focus();
