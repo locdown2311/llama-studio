@@ -1,9 +1,21 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
+import { listMotion } from './listMotion.js';
 import ConversationRow from './ConversationRow.vue';
 import GettingStarted from './GettingStarted.vue';
 
 const props = defineProps({ state: Object, labels: Object, icons: Object, items: Object, actions: Object });
+// Filtrar ou restaurar uma lista grande não deve animar centenas de linhas.
+let animateRows = false;
+watch(() => props.state.rows, (rows, previous) => {
+  animateRows = false;
+  if (props.state.query || !previous?.length || Math.abs(rows.length - previous.length) > 12) return;
+  const keys = new Set(previous.map(row => row.key));
+  let added = 0;
+  for (const row of rows) if (!keys.delete(row.key) && ++added > 12) return;
+  animateRows = keys.size + added <= 12;
+});
+const rowMotion = listMotion('conversation', () => animateRows && !props.state.query);
 const settingsButton = ref(null);
 const favorites = ref(props.actions.favorites());
 const customizing = ref(false);
@@ -100,7 +112,7 @@ function dismissGettingStarted() {
       </div>
     </template>
   </nav>
-  <div id="conv-list" class="side-scroll">
+  <TransitionGroup id="conv-list" tag="div" class="side-scroll" v-bind="rowMotion">
     <template v-for="row in state.rows" :key="row.key">
       <ConversationRow v-if="row.kind === 'conversation'" :item="row" />
       <div v-else-if="row.kind === 'tags'" class="tag-bar">
@@ -136,7 +148,7 @@ function dismissGettingStarted() {
       <button v-else-if="row.run" type="button" :class="row.classes" @click="row.run">{{ row.label }}</button>
       <div v-else :class="row.classes">{{ row.label }}</div>
     </template>
-  </div>
+  </TransitionGroup>
   <div class="side-foot">
     <GettingStarted v-if="state.gettingStarted" :steps="state.gettingStarted" :labels="labels.gettingStarted"
       :check-icon="icons.check" @dismiss="dismissGettingStarted" />

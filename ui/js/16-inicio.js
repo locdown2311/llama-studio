@@ -257,7 +257,29 @@ if (document.readyState === 'loading') {
    faixas de cabeçalho e redimensiona pelas bordas. Tudo chega ao programa por window.ipc. */
 (function frameless() {
   if (!window.__studioFrameless || !window.ipc) return;
-  const send = (c) => { try { window.ipc.postMessage('win:' + c); } catch {} };
+  const dispatch = (c) => { try { window.ipc.postMessage('win:' + c); } catch {} };
+  const app = document.getElementById('app');
+  let motion, pendingMin = 0, minimized = false;
+  function animateWindow(id, frames, duration) {
+    motion?.cancel();
+    if (!app?.animate || prefersReducedMotion() || document.hidden) return;
+    motion = app.animate(frames, { id, duration, easing: 'cubic-bezier(.2,.75,.3,1)' });
+  }
+  function send(c) {
+    if (pendingMin) {
+      if (c === 'min') return;
+      clearTimeout(pendingMin);
+      pendingMin = 0;
+      motion?.cancel();
+    }
+    if (c !== 'min' || prefersReducedMotion() || !app?.animate || document.hidden) return dispatch(c);
+    animateWindow('studio-minimize', [
+      { transform: 'none', opacity: 1 },
+      { transform: 'translateY(2.5%) scale(.95)', opacity: .42 },
+    ], 120);
+    // O comando nativo independe dos frames da WebView, que pode ser suspensa ao minimizar.
+    pendingMin = setTimeout(() => { pendingMin = 0; dispatch('min'); }, 105);
+  }
   document.body.classList.add('frameless');
   const host = document.createElement('div');
   host.className = 'tw:contents';
@@ -266,9 +288,18 @@ if (document.readyState === 'loading') {
     labels: liveLabels(() => ({ min: L('Minimizar'), max: L('Maximizar'), restore: L('Restaurar'), close: L('Fechar') })),
     actions: { send },
   });
-  window.studioWinMax = (m) => {
+  window.studioWinMax = (m, hidden = false) => {
+    if (hidden) { minimized = true; return; }
+    const restored = minimized;
+    minimized = false;
+    const changed = win.max !== !!m;
     document.body.classList.toggle('win-max', !!m);
     win.max = !!m;
+    if (!changed && !restored) return;
+    animateWindow(restored ? 'studio-restore' : m ? 'studio-maximize' : 'studio-unmaximize', [
+      { opacity: restored ? .5 : .8, transform: restored ? 'translateY(12px) scale(.968)' : m ? 'scale(.985)' : 'scale(1.012)' },
+      { opacity: 1, transform: 'none' },
+    ], restored ? 235 : 190);
   };
   // arrastar pelos cabeçalhos (fora de botões e campos); duplo clique maximiza
   const DRAG = '.side-top, .chat-head, .ws-head, .page-head, #win-drag';
