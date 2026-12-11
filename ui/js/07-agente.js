@@ -490,6 +490,8 @@ async function runAgent(conv) {
     // coordenador: os trabalhadores usam todos os grupos; ele mesmo fica só com ler, pesquisar e o quadro
     const allGroups = [...groups];
     if (coordOn(conv)) { for (let i = groups.length - 1; i >= 0; i--) if (!COORD_KEEP_GROUPS.includes(groups[i])) groups.splice(i, 1); if (!groups.includes('coord')) groups.push('coord'); }
+    // orquestrador: ler, pesquisar, o registro e os agentes (que usam todos os grupos)
+    if (orchOn(conv)) { for (let i = groups.length - 1; i >= 0; i--) if (!ORCH_KEEP_GROUPS.includes(groups[i])) groups.splice(i, 1); for (const g of ['coord', 'explore']) if (!groups.includes(g)) groups.push(g); }
     // base de conhecimento: vale quando o projeto ligou; outras conversas: só em projeto com mais de uma
     for (const [g, on] of bot ? [] : [['kb', kbOn(conv)], ['peers', peersOn(conv) && S.settings.tools.peers !== false], ['memory', memOn()]]) {
       const at = groups.indexOf(g);
@@ -596,6 +598,7 @@ async function runAgent(conv) {
         // analyze_image só com alguém que enxergue (o modelo da conversa ou uma API com visão)
         if (!visionOn(conv) && !visionQueue(mainApiForChat(conv)?.id).length) r.tools = (r.tools || []).filter((t) => t.function?.name !== 'analyze_image');
         if (coordOn(conv)) r.tools = (r.tools || []).filter((t) => COORD_TOOLS.has(t.function?.name));
+        if (orchOn(conv)) r.tools = (r.tools || []).filter((t) => ORCH_TOOLS.has(t.function?.name));
         if (hmode === 'bash') r.tools = (r.tools || []).filter((t) => BASH_ONLY.has(t.function?.name));
         if (codeMode) r.tools = (r.tools || []).filter((t) => !String(t.function?.name || '').includes('__') && t.function?.name !== 'search_tools');
         return applyPrune(conv, r);
@@ -639,7 +642,7 @@ async function runAgent(conv) {
       conv.hookStart || '',
       askLevelNote(conv),
       groups.includes('memory') ? memNote(conv) : '',
-      coordOn(conv) ? coordNote(conv) : offGroupsNote(groups, conv),
+      orchOn(conv) ? orchNote(conv) : coordOn(conv) ? coordNote(conv) : offGroupsNote(groups, conv),
       conv.factsNote || '',
       conv.manualNote || '',
       ctx.text,
@@ -771,7 +774,10 @@ async function runAgent(conv) {
         }
         // disse o que ia fazer ("vou pesquisar…") e parou sem chamar nada: pede para agir (até 3 vezes, e não se
         // ele repetir a mesma frase)
-        if (tools?.length && healIntentWithoutAction(said) && (g.reprompts || 0) < HEAL_MAX_REPROMPTS && healNormRepeat(said) !== g.lastReprompt) {
+        // orquestrador com agentes rodando: encerrar a vez é o certo (os relatórios chegam como evento); ele tem o
+        // próprio lembrete quando nada mais roda (orchTick), então os lembretes daqui ficam de fora
+        const orchWaits = !!conv.orch && (conv.orch.status !== 'active' || (conv.agents || []).some((a) => AGENT_LIVE.has(agentState(agentConv(a.id)))));
+        if (tools?.length && !orchWaits && healIntentWithoutAction(said) && (g.reprompts || 0) < HEAL_MAX_REPROMPTS && healNormRepeat(said) !== g.lastReprompt) {
           g.reprompts = (g.reprompts || 0) + 1;
           g.lastReprompt = healNormRepeat(said);
           conv.messages.push({ role: 'user', hidden: true, note: true, content: L('(Nota do studio: você tem ferramentas ativas. Se uma ferramenta for necessária para atender o pedido ou para fazer o que você acabou de descrever, chame-a agora. Se nenhuma for necessária, dê a resposta final no formato pedido.)') });
@@ -780,7 +786,7 @@ async function runAgent(conv) {
         }
         // parou com a lista de passos aberta (e sem perguntar nada ao usuário): lembra do que falta (até 2 vezes)
         const open = (conv.todos || []).filter((t) => t.status === 'in_progress' || t.status === 'pending');
-        if (tools?.length && open.length && !conv.plan && !/\?\s*$/.test(said.trim()) && (g.todoNudges || 0) < 2) {
+        if (tools?.length && open.length && !conv.plan && !conv.orch && !/\?\s*$/.test(said.trim()) && (g.todoNudges || 0) < 2) {
           g.todoNudges = (g.todoNudges || 0) + 1;
           const now = open.find((t) => t.status === 'in_progress') || open[0];
           conv.messages.push({ role: 'user', hidden: true, note: true, content: L('(Nota do studio: sua lista ainda tem {0} passo(s) aberto(s); o atual é "{1}". Continue agora, chamando a ferramenta do próximo passo. Se estiver bloqueado ou precisar do usuário, diga o bloqueio com clareza e atualize a lista com update_todos.)', open.length, now.text) });
@@ -1625,6 +1631,7 @@ const DEV_ID = (() => { try { let d = localStorage.getItem('llamaDevId'); if (!d
 async function bgStop(c0, btn) {
   // a sincronização troca os objetos das conversas: usa o atual
   const c = S.convs.find((x) => x.id === c0.id) || c0;
+  if (c.orch?.status === 'active') c.orch.status = 'paused';
   if (btn) btn.disabled = true;
   await api('/api/jobs/answer', { stop: c.id }).catch(() => {});
   if (c.bg?.state === 'queued') { c.bg = null; saveConvsNow(true); renderConvList(); renderComposer(); }

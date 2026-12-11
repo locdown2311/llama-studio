@@ -177,6 +177,8 @@ async function execTool(name, args, info, tctx, tmsg) {
     if (name === 'forget') return forgetResults(tctx.conv, args);
     if (name === 'coord_plan') return coordPlan(tctx.conv, args || {});
     if (name === 'coord_run') return await coordRun(args || {}, tctx, tmsg);
+    if (name === 'orch_ledger') return orchLedger(args || {}, tctx);
+    if (name === 'orch_finish') return await orchFinish(args || {}, tctx);
     if (name === 'ask_user') return await askUser(tctx, tmsg, args);
     if (name === 'memory') return runMemory(tctx, args || {});
     if (name === 'schedule') return runScheduleTool(tctx, args || {});
@@ -1179,6 +1181,7 @@ function agentCreate(P, opts) {
   const model = opts.model || (spec?.modelId ? (S.models.models || []).find((m) => m.id === spec.modelId) : null);
   const note = L('(Você é um agente criado pela conversa "{0}" para esta tarefa. Ninguém está olhando agora e ninguém responde perguntas no meio: decida sozinho e trabalhe até terminar.', P.title)
     + (files.length ? ' ' + L('Só altere estes arquivos: {0}.', files.join(', ')) : '')
+    + (opts.extra ? ' ' + opts.extra : '')
     + ' ' + L('Termine com um relatório curto: o que fez, arquivos alterados, como conferiu e o que falta.)');
   const content = opts.task + '\n\n' + note;
   const id = uid();
@@ -1190,7 +1193,7 @@ function agentCreate(P, opts) {
     agentOf: { parent: P.id, name: opts.name, files, ...(groups.length ? { groups } : {}), state: 'queued', ts: Date.now() },
   });
   S.convs.unshift(c);
-  P.agents = [...(P.agents || []), { id, name: opts.name, files, ts: Date.now(), ...(opts.delivered ? { delivered: true } : {}) }];
+  P.agents = [...(P.agents || []), { id, name: opts.name, files, ts: Date.now(), ...(opts.delivered ? { delivered: true } : {}), ...(opts.iso ? { iso: opts.iso } : {}) }];
   return c;
 }
 /** Espera um agente terminar (ou o sinal parar: aí para o agente também). Devolve { state, report }. */
@@ -1227,9 +1230,12 @@ async function runAgentSpawn(tctx, args, tmsg) {
   if (!task) return agentErr('Passe task: o pedido completo (o agente não vê esta conversa).');
   const kids = (P.agents || []).map((a) => ({ a, c: agentConv(a.id) }));
   const live = kids.filter((k) => AGENT_LIVE.has(agentState(k.c)));
-  if (live.length >= AGENT_MAX) return agentErr('Já há {0} agentes rodando nesta conversa (o máximo). Espere algum terminar (agent_wait) antes de criar outro.', live.length);
+  const orch = orchOn(P);
+  const max = orch ? orchMaxLive() : AGENT_MAX;
+  if (live.length >= max) return agentErr('Já há {0} agentes rodando nesta conversa (o máximo). Espere algum terminar (agent_wait) antes de criar outro.', live.length);
   const files = (Array.isArray(args.files) ? args.files : []).map((f) => String(f).trim()).filter(Boolean).slice(0, 40);
-  for (const k of live) for (const f of files) {
+  // orquestrador: arquivos que se cruzam não barram; o agente novo vai para uma cópia isolada (orchSpawnPrep)
+  if (!orch) for (const k of live) for (const f of files) {
     const g = (k.a.files || []).find((x) => agentPathHit(x, f));
     if (g) return agentErr('"{0}" já é do agente "{1}", que ainda está rodando. Dê outros arquivos, ou espere ele terminar.', f, k.a.name);
   }
@@ -1246,11 +1252,18 @@ async function runAgentSpawn(tctx, args, tmsg) {
   }
   if (P._dry) return { content: L('(Teste) Criaria o agente para: {0}', clipText(task, 200)) };
   const name = String(args.name || '').trim().slice(0, 40) || (persona?.agent?.on ? persona.name : '') || L('agente {0}', kids.length + 1);
-  const c = agentCreate(P, { task, name, files, persona, model });
+  let prep = null;
+  if (orch) {
+    prep = await orchSpawnPrep(P, args, tctx, files, live);
+    if (prep.err) return agentErr(prep.err);
+    P.orch.spawned = (P.orch.spawned || 0) + 1;
+  }
+  const c = agentCreate(P, { task: prep ? prep.task : task, name, files, persona, model: model || prep?.model || null, ws: prep?.ws || undefined, iso: prep?.iso || undefined, extra: prep?.extra || '' });
   if (tmsg) tmsg.agents = [c.id];
   await agentStart(c);
   agentWatch();
   const id = c.id;
+  if (orch) return { content: L('Agente "{0}" criado (id {1}){2} e trabalhando. Crie os outros independentes agora e encerre a vez: o relatório chega sozinho, como evento.', name, id, (c.modelId ? ' · ' + (convModel(c)?.name || '') : '') + (prep?.iso ? ' · ' + L('cópia isolada') : '')) };
   if (args.wait) return runAgentWait(tctx, { ids: [id], timeout: args.timeout }, tmsg);
   return { content: L('Agente "{0}" criado (id {1}) e trabalhando em segundo plano, na mesma pasta. Siga com outra coisa; o relatório vem com agent_wait (ou sozinho, numa mensagem nova, se você terminar antes). Para corrigir o rumo dele: agent_send.', name, id) };
 }
@@ -1342,6 +1355,8 @@ function agentWatch() {
   AGENT_WATCH = setInterval(() => {
     let any = false;
     for (const P of S.convs) {
+      // orquestrador: um evento por agente que termina (não espera todos) e lembrete quando nada mais roda
+      if (P.orch?.status === 'active') { any = true; if (P.id === S.curId && (P.agents || []).some((a) => !a.delivered)) scheduleRender(); orchTick(P); continue; }
       const list = (P.agents || []).filter((a) => !a.delivered && !AGENT_WAITING.has(a.id));
       if (!list.length) continue;
       any = true;
