@@ -130,7 +130,7 @@ async function carregarMeta(conv) {
 /** Começa uma meta: a primeira rodada é a própria mensagem (com o objetivo dito de forma explícita). */
 function goalStart(conv, g) {
   api("/api/nivel/sinal", { sinal: "meta" }).catch(() => {});
-  conv.goal = observeState({ text: g.text, check: g.check, max: g.max, round: 0, status: 'active', at: Date.now(), log: [] });
+  conv.goal = observeState({ text: g.text, check: g.check, ...taskBudget(g), startIndex: conv.messages.length, max: g.max, round: 0, status: 'active', at: Date.now(), log: [] });
   criarMeta(conv, g);
   saveConvs();
   const text = L('Objetivo (trabalhe até alcançar): {0}', g.text)
@@ -151,6 +151,7 @@ async function goalContinue(conv, aborted) {
 async function goalAfterTurn(conv, aborted) {
   const g = conv.goal;
   if (!g || g.status !== 'active') return null;
+  if (!aborted && enforceTeamBudget(conv)) return null;
   if (aborted) { goalEnd(conv, 'stopped', L('Parada pelo botão Parar. Para seguir: /meta continuar')); return null; }
   const last = conv.messages.at(-1);
   if (last?.role === 'error' && !last.limit && !last.loop) { goalEnd(conv, 'stopped', L('A resposta terminou com erro: {0}', clipText(last.content, 200))); return null; }
@@ -303,11 +304,12 @@ function goalDialog(fresh = false) {
     title: L('Nova meta'), submit: L('Começar'), icon: svg('play'), submitShortcut: true,
     description: L('O agente trabalha sozinho, em rodadas: monta um plano, faz, confere e continua até alcançar o objetivo. Roda em segundo plano (dá para fechar o app) e avisa quando terminar.'),
     hint: conv0 && !running(conv0) && conv0.messages.length ? L('Começa nesta conversa, com o que ela já tem.') : '',
-    values: { goal: '', check: '', rounds: S.settings.goalMax ?? GOAL_MAX, here: false },
+    values: { goal: '', check: '', minutes: 0, tokens: 0, rounds: S.settings.goalMax ?? GOAL_MAX, here: false },
     fields: [
       { key: 'goal', label: L('Objetivo'), type: 'textarea', attrs: { rows: 4, placeholder: L('Ex.: Deixar o site responsivo no celular e sem erros no console') }, hint: L('Quanto mais concreto, melhor: diga como saber que está pronto.') },
       { key: 'check', label: L('Comando de conferência'), attrs: { placeholder: L('Ex.: npm test   (opcional)'), autocomplete: 'off', spellcheck: false }, hint: L('Opcional. Roda no fim de cada rodada na pasta da conversa; a meta só termina quando ele passar (código 0). Ex.: npm test, cargo build, pytest.') },
       { key: 'rounds', label: L('Máximo de rodadas'), type: 'number', attrs: { min: 0, max: 1000 }, hint: L('0 = sem limite') },
+      ...budgetFields(false),
       { key: 'here', label: L('Rodar nesta tela (em vez de segundo plano)'), type: 'checkbox' },
     ],
     async save(values, close) {
@@ -317,7 +319,7 @@ function goalDialog(fresh = false) {
       if (running(conv) || conv.bg) throw new Error(L('Espere esta resposta terminar para começar uma meta.'));
       close();
       if (fresh === true) selectConv(conv.id);
-      const item = goalStart(conv, { text, check: values.check.trim(), here: values.here, max: goalClamp(values.rounds === '' ? GOAL_MAX : Number(values.rounds)) });
+      const item = goalStart(conv, { ...taskBudget(values), text, check: values.check.trim(), here: values.here, max: goalClamp(values.rounds === '' ? GOAL_MAX : Number(values.rounds)) });
       await submit(conv, item);
       return true;
     },
@@ -356,18 +358,19 @@ function adjustGoal(c) {
   const g = c.goal;
   formDialog({
     title: L('Ajustar meta'), submit: L('Salvar'),
-    values: { goal: g.text, check: g.check || '', rounds: g.max || 0 },
+    values: { ...taskBudget(g), goal: g.text, check: g.check || '', rounds: g.max || 0 },
     fields: [
       { key: 'goal', label: L('Objetivo'), type: 'textarea', attrs: { required: true, rows: 4 } },
       { key: 'check', label: L('Comando de conferência'), type: 'text' },
       { key: 'rounds', label: L('Máximo de rodadas'), type: 'number', attrs: { min: 0, max: 1000 }, hint: L('0 = sem limite') },
+      ...budgetFields(false),
     ],
     save(values, close) {
       const max = goalClamp(values.rounds);
       if (!values.goal.trim()) throw new Error(L('Escreva o objetivo.'));
       if (max && max <= g.round) throw new Error(L('Reserve pelo menos mais uma rodada ou use 0.'));
       if (c.goal !== g || teamBusy(c) || g.status === 'active') return false;
-      Object.assign(g, { text: values.goal.trim(), check: values.check.trim(), max });
+      Object.assign(g, { ...taskBudget(values), text: values.goal.trim(), check: values.check.trim(), max });
       saveConvs(); salvarMeta(c); close(); renderCoordPage(); return true;
     },
   });

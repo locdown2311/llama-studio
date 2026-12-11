@@ -200,7 +200,7 @@ function goalPaneData(conv) {
   const word = coordLastWord(conv);
   const otherIcon = 'clock';
   return {
-    title: goal.text, status, statusLabel, icon: svg('target' in ICONS ? 'target' : 'flag' in ICONS ? 'flag' : 'check'),
+    budget: budgetLabel(conv), title: goal.text, status, statusLabel, icon: svg('target' in ICONS ? 'target' : 'flag' in ICONS ? 'flag' : 'check'),
     stats: [goalRound(goal), goal.check ? L('conferência: {0}', goal.check) : '', teamFolder(conv)].filter(Boolean),
     duration: coordDur(Math.max(0, (goal.endedAt || Date.now()) - goal.at - (goal.pausedMs || 0))),
     progress: L('{0} de {1} etapas concluídas', (conv.todos || []).filter(t => t.status === 'done').length, (conv.todos || []).length),
@@ -217,4 +217,124 @@ function goalPaneData(conv) {
       check: round.check == null ? '' : round.check ? L('conferência passou') : L('conferência falhou'), reason: round.reason,
     })),
   };
+}
+
+
+// Limites cumulativos por tarefa. O uso informado pelo modelo chega ao fim de cada pedido.
+function taskBudget(values) {
+  return { minutes: Math.max(0, Math.floor(+values.minutes || 0)), tokens: Math.max(0, Math.floor(+values.tokens || 0)),
+    agentLimit: Math.min(200, Math.max(0, Math.floor(+values.agentLimit || 0))) };
+}
+function budgetFields(team) {
+  return [
+    { key: 'minutes', label: L('Tempo máximo em minutos'), type: 'number', attrs: { min: 0 }, hint: L('0 = sem limite') },
+    { key: 'tokens', label: L('Limite de tokens'), type: 'number', attrs: { min: 0 },
+      hint: L('Conferido entre pedidos com o uso informado pelos modelos. Use 0 para não limitar.') },
+    ...(team ? [{ key: 'agentLimit', label: L('Máximo de agentes de trabalho'), type: 'number', attrs: { min: 1, max: 200 } }] : []),
+  ];
+}
+function teamBudgetDialog(conv) {
+  const o = conv.orch;
+  formDialog({ title: L('Limites'), values: { ...taskBudget(o), agentLimit: orchMaxAgents(conv) }, fields: budgetFields(true),
+    save(values, close) {
+      if (conv.orch !== o || conv.bg || running(conv)) return false;
+      Object.assign(o, taskBudget(values)); saveConvs(); close(); renderCoordPage(); return true;
+    } });
+}
+function teamUsage(c) {
+  const task = c.orch || c.goal;
+  const elapsed = Math.max(0, (task.endedAt || Date.now()) - task.at - (task.pausedMs || 0));
+  const tokens = task.tokens ? teamTokens(c, task.startIndex || 0) + (c.agents || []).reduce((sum, a) => sum + teamTokens(agentConv(a.id)), 0) : 0;
+  return { elapsed, tokens };
+}
+function budgetLabel(c) {
+  const task = c.orch || c.goal;
+  const usage = teamUsage(c);
+  return [task.minutes ? L('Limite de {0} min', task.minutes) : '', task.tokens ? L('{0} de {1} tokens', usage.tokens, task.tokens) : ''].filter(Boolean).join(' · ');
+}
+function enforceTeamBudget(c) {
+  const task = c.orch || c.goal;
+  if (task?.status !== 'active' || (!task.minutes && !task.tokens)) return false;
+  const { elapsed, tokens } = teamUsage(c);
+  if (!(task.minutes && elapsed >= task.minutes * 60000) && !(task.tokens && tokens >= task.tokens)) return false;
+  const why = L('Limite de execução atingido. Ajuste os limites para continuar.');
+  if (c.orch) pauseTeam(c, why);
+  else goalEnd(c, 'paused', why);
+  return true;
+}
+function pauseTeam(c, why = L('Pausada por você.')) {
+  if (c.orch?.status !== 'active') return;
+  if (c.bg && !EXECUTOR) return api('/api/jobs/answer', { coordAct: { conv: c.id, action: 'pauseTeam' } }).catch(e => toast(e.message, 'err'));
+  Object.assign(c.orch, { status: 'paused', endedAt: Date.now(), why });
+  orchEvent(c, 'pause', why);
+  if (running(c)) stop(c);
+  const job = EXEC.running.get(c.id);
+  if (job) job.stopped = true;
+  runAgentStop({ conv: c }, {}).catch(e => toast(e.message, 'err'));
+  saveConvs(); coordPageSoon();
+}
+
+function agentControls(parent, a) {
+  const child = agentConv(a.id);
+  if (!child || parent.orch.status !== 'active' || a.isoDone || a.reviewer || child.agentOf?.review) return [];
+  const state = agentState(child);
+  const live = AGENT_LIVE.has(state);
+  const actions = [];
+  if (state !== 'queued') actions.push(coordinationAction('send', live ? L('Orientar') : L('Repetir'), 'chat', () => {
+    const models = S.models.models || [];
+    formDialog({
+      title: a.name, submit: live ? L('Enviar') : L('Repetir'),
+      values: { message: live ? '' : L('Repita a tarefa original, confira o resultado e entregue um novo relatório.'), model: child.modelId || '' },
+      fields: [
+        { key: 'message', label: L('Orientação'), type: 'textarea', attrs: { required: true, rows: 3 } },
+        ...(!live ? [{ key: 'model', label: L('Modelo'), type: 'select', options: [['', L('Padrão')], ...models.map(m => [m.id, m.name || m.model])] }] : []),
+      ],
+      async save(values, close) {
+        if (!values.message.trim() || agentConv(a.id) !== child || parent.orch.status !== 'active' || agentState(child) !== state || a.isoDone) throw new Error(L('O estado mudou. Abra o agente novamente.'));
+        if (!live) {
+          const busy = (parent.agents || []).filter(other => AGENT_LIVE.has(agentState(agentConv(other.id))));
+          if (busy.length >= orchMaxLive() || (!a.iso && busy.some(other => !other.iso && (a.files || []).some(path => other.files?.some(f => agentPathHit(path, f)))))) {
+            throw new Error(L('Espere os agentes que estão usando os mesmos recursos.'));
+          }
+        }
+        if (!live) child.modelId = values.model || null;
+        const r = await runAgentSend({ conv: parent }, { id: a.id, message: values.message.trim() });
+        if (r.isError) throw new Error(r.content);
+        close(); toast(r.content); coordPageSoon(); return true;
+      },
+    });
+  }));
+  if (live) actions.push(coordinationAction('stop', L('Parar'), 'stop', async () => {
+    await runAgentStop({ conv: parent }, { id: a.id }); coordPageSoon();
+  }));
+  return actions;
+}
+
+function approvalQueue(parent) {
+  const requests = [];
+  for (const child of [parent, ...(parent.agents || []).map(a => agentConv(a.id))]) {
+    if (!child) continue;
+    for (const m of child.messages) {
+      if (m.role !== 'tool' || m.status !== 'approval') continue;
+      const id = m.tool_call_id;
+      const tc = child.messages.findLast(x => x.tool_calls?.some(t => t.id === id))?.tool_calls.find(t => t.id === id);
+      if (!tc || !id || (!S.approvals.has(id) && !child.bg)) continue;
+      const local = S.approvals.get(id);
+      const args = tc.function.arguments;
+      const answer = async decision => {
+        if (tc.function.arguments !== args || S.approvals.get(id) !== local) return;
+        if (agentConv(child.id) !== child || m.status !== 'approval' || !child.messages.includes(m)) return;
+        const fn = S.approvals.get(id);
+        if (fn) { S.approvals.delete(id); fn(decision); }
+        else if (child.bg) await api('/api/jobs/answer', { id, a: decision });
+        coordPageSoon();
+      };
+      requests.push({ key: child.id + ':' + id, name: child.agentOf?.name || child.title, tool: tc.function.name,
+        args: tc.function.arguments, workspace: wsOf(child), risk: m.audit?.reason || '', actions: [
+          coordinationAction('deny', L('Negar'), 'x', () => answer('deny')),
+          coordinationAction('allow', L('Permitir uma vez'), 'check', () => answer('allow')),
+        ] });
+    }
+  }
+  return requests;
 }

@@ -31,7 +31,7 @@ const ORCH_PLAN_STATUS = { pending: 'a fazer', running: 'em andamento', done: 'f
 /** Lembretes quando o orquestrador para sem agentes rodando e sem terminar; depois disso, a orquestração pausa. */
 const ORCH_NUDGES = 2;
 function orchMaxLive() { const v = Number(S.settings.orchMaxLive); return v > 0 ? Math.min(32, v) : 6; }
-function orchMaxAgents() { const v = Number(S.settings.orchMaxAgents); return v > 0 ? Math.min(200, v) : 24; }
+function orchMaxAgents(conv) { const v = Number(conv?.orch?.agentLimit || S.settings.orchMaxAgents); return v > 0 ? Math.min(200, v) : 24; }
 function orchOn(conv) { return conv?.orch?.status === 'active'; }
 /** Minutos sem nenhuma atividade para o juiz dizer que um agente travou. */
 function orchStallMs() { const v = Number(S.settings.orchStallMin); return (v > 0 ? v : 8) * 60000; }
@@ -66,7 +66,8 @@ function orchCommand(conv, g) {
     if (!conv?.orch) return true;
     conv.orch.status = 'stopped'; conv.orch.endedAt = Date.now();
     orchEvent(conv, 'pause', L('parada por você'));
-    for (const a of conv.agents || []) { const c = agentConv(a.id); if (c && AGENT_LIVE.has(agentState(c))) { if (running(c)) stop(c); else api('/api/jobs/answer', { stop: c.id }).catch(() => {}); c.agentOf = { ...c.agentOf, state: 'stopped' }; } }
+    for (const a of conv.agents || []) { const c = agentConv(a.id); if (c && AGENT_LIVE.has(agentState(c))) { if (running(c)) stop(c); else { api('/api/jobs/answer', { stop: c.id }).catch(() => {}); if (c.bg?.state === 'queued') c.bg = null; } c.agentOf = { ...c.agentOf, state: 'stopped' }; } }
+    if (EXEC.running.has(conv.id)) EXEC.running.get(conv.id).stopped = true;
     if (running(conv)) stop(conv);
     orchCleanup(conv).catch(() => {});
     saveConvs(); scheduleRender();
@@ -85,6 +86,7 @@ function orchCommand(conv, g) {
 /** Volta a orquestrar (mensagem sua, ou /orquestrar continuar): zera lembretes e o disjuntor. */
 function orchResume(conv, retry = true) {
   if (!conv?.orch || conv.orch.status === 'active') return;
+  if (conv.orch.endedAt) conv.orch.pausedMs = (conv.orch.pausedMs || 0) + Date.now() - conv.orch.endedAt;
   conv.orch.status = 'active'; conv.orch.nudges = 0; conv.orch.fails = 0; delete conv.orch.why; delete conv.orch.endedAt;
   if (retry && conv.messages.at(-1)?.role === 'error') {
     conv.messages.push({ role: 'user', hidden: true, note: true, content: L('Retome a orquestração após o erro e confira o que falta.'), ts: Date.now() });
@@ -96,7 +98,7 @@ function orchResume(conv, retry = true) {
 
 function orchStart(conv, g) {
   api('/api/nivel/sinal', { sinal: 'coordenacao' }).catch(() => {});
-  conv.orch = observeState({ text: g.text, check: g.check || '', at: Date.now(), status: 'active', ledger: { facts: [], guesses: [], plan: [] }, events: [], spawned: 0, nudges: 0 });
+  conv.orch = observeState({ text: g.text, check: g.check || '', ...taskBudget(g), startIndex: conv.messages.length, at: Date.now(), status: 'active', ledger: { facts: [], guesses: [], plan: [] }, events: [], spawned: 0, nudges: 0 });
   orchEvent(conv, 'start', L('começou: {0}', g.text));
   // o orquestrador é o modelo forte: o escolhido em "Orquestrador" (Configurações › API externa), senão o da conversa
   const strong = apiFor('orchestrator');
@@ -144,7 +146,7 @@ function orchNote(conv) {
     + '\n\n' + L('## Registro') + '\n' + orchLedgerText(conv)
     + '\n\n' + L('## Agentes') + '\n' + orchAgentsText(conv)
     + (conv.orch.board?.length ? '\n\n' + L('## Tarefas da equipe') + '\n' + teamBoardText(conv.orch.board) : '')
-    + '\n\n' + L('Orçamento: {0} de {1} agentes criados; {2} rodando (até {3} ao mesmo tempo).', conv.orch.spawned || 0, orchMaxAgents(), live, orchMaxLive())
+    + '\n\n' + L('Orçamento: {0} de {1} agentes criados; {2} rodando (até {3} ao mesmo tempo).', conv.orch.spawned || 0, orchMaxAgents(conv), live, orchMaxLive())
     + '\n' + L('Você só tem ferramentas de leitura, o registro e os agentes. Crie os agentes e encerre a vez; os relatórios chegam sozinhos.');
 }
 
@@ -228,7 +230,7 @@ async function orchSpawnPrep(P, args, tctx, files, live) {
     orchTrip(P, L('o agente "{0}" já foi criado {1} vezes', args.name, again));
     return { err: L('Disjuntor: "{0}" já foi criado {1} vezes e o trabalho não fechou. A orquestração foi pausada para o usuário decidir; termine a vez explicando o que travou e o que você sugere.', args.name, again) };
   }
-  if ((P.orch.spawned || 0) >= orchMaxAgents()) return { err: L('Orçamento esgotado: {0} agentes já criados nesta orquestração. Termine com o que tem (orch_finish) ou peça ao usuário para aumentar o limite.', orchMaxAgents()) };
+  if ((P.orch.spawned || 0) >= orchMaxAgents(P)) return { err: L('Orçamento esgotado: {0} agentes já criados nesta orquestração. Termine com o que tem (orch_finish) ou peça ao usuário para aumentar o limite.', orchMaxAgents(P)) };
   const out = { task: orchTaskText(P, args, files), model: null, ws: null, iso: null, extra: teamNote(args.pool), team: P.id };
   if (args.pool) out.task += '\n\n' + L('Modo lista: trabalhe na lista de tarefas da equipe. Pegue uma com team_claim, faça, confira e marque com team_done (com o resultado, ou status blocked e o motivo); repita até team_claim dizer que não há mais nada para você. Então termine com o relatório de todas as que fez.');
   if (!args.model) out.model = orchWorkerModel(P);
@@ -274,6 +276,7 @@ async function orchDeliver(P, done, stuck = [], mail = []) {
     orchTrip(P, L('{0} agentes seguidos terminaram com erro ou parados', P.orch.fails));
     return;
   }
+  if (P.orch.status !== 'active') return;
   const still = (P.agents || []).filter((a) => AGENT_LIVE.has(agentState(agentConv(a.id))));
   const head = done.length
     ? (done.length === 1 ? L('Evento: o agente "{0}" terminou.', done[0].name) : L('Evento: {0} agentes terminaram.', done.length))
@@ -300,6 +303,7 @@ async function orchDeliver(P, done, stuck = [], mail = []) {
 /** Um passo do vigia para uma conversa que orquestra (chamado pelo agentWatch a cada 2 s). */
 function orchTick(P) {
   // o juiz olha os agentes mesmo com o orquestrador ocupado; o evento sai quando ele ficar livre
+  if (enforceTeamBudget(P)) return;
   const stuck = orchJudge(P);
   if (P._orchBusy || running(P) || P.bg || P.orch.status !== 'active') return;
   orchRecoverAgents(P);
@@ -400,8 +404,8 @@ function orchRow(conv) {
     description: [plan.length ? L('{0} de {1} passos', done, plan.length) : L('montando o plano'), L('{0} agentes', (conv.agents || []).length), live ? L('{0} rodando', live) : '', teamFolder(conv), fmtStamp(o.at)].filter(Boolean).join(' · '),
   };
 }
-function teamTokens(conv) {
-  return (conv?.messages || []).reduce((sum, m) => sum + (m.role === 'assistant'
+function teamTokens(conv, start = 0) {
+  return (conv?.messages || []).slice(start).reduce((sum, m) => sum + (m.role === 'assistant'
     ? (m.usage?.total_tokens || ((m.usage?.input_tokens ?? m.promptN ?? 0) + (m.usage?.output_tokens ?? m.tokens ?? 0)))
     : (m.apiTokens || 0)), 0);
 }
@@ -436,15 +440,19 @@ function orchPaneData(conv) {
   const live = agents.filter((a) => AGENT_LIVE.has(agentState(agentConv(a.id)))).length;
   const t = (at) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   return {
+    approvals: approvalQueue(conv),
+    finished: o.status === 'done', check: o.check,
     title: o.text, status, statusLabel, icon: svg('users'),
-    stats: [L('{0} de {1} agentes', o.spawned || 0, orchMaxAgents()), live ? L('{0} rodando', live) : '', o.check ? L('conferência: {0}', o.check) : '', convModel(conv)?.name || '', teamFolder(conv)].filter(Boolean),
-    duration: coordDur((o.endedAt || Date.now()) - o.at),
+    stats: [L('{0} de {1} agentes', o.spawned || 0, orchMaxAgents(conv)), live ? L('{0} rodando', live) : '', o.check ? L('conferência: {0}', o.check) : '', convModel(conv)?.name || '', teamFolder(conv)].filter(Boolean),
+    duration: coordDur((o.endedAt || Date.now()) - o.at - (o.pausedMs || 0)),
     why: o.status === 'active' ? '' : o.why || '', summary: o.summary ? md(clipText(o.summary, 2000)) : '',
     plan: (o.ledger?.plan || []).map((p) => ({ ...p, icon: icon(p.status) })),
     facts: o.ledger?.facts || [], guesses: o.ledger?.guesses || [],
+    budget: budgetLabel(conv),
     root: convModel(conv)?.name || conv.title,
     agents: agents.map((a) => {
       const r = rosterAgent(a);
+      r.controls = agentControls(conv, a);
       const tags = [a.iso ? L('cópia isolada') : '', a.reviewed ? (a.reviewed.ok ? L('revisão aprovou') : L('revisão reprovou')) : '', a.isoDone === 'merged' ? L('juntado') : ''].filter(Boolean);
       return tags.length ? { ...r, task: r.task + ' · ' + tags.join(' · ') } : r;
     }).filter(Boolean),
@@ -454,7 +462,7 @@ function orchPaneData(conv) {
     mail: (o.mailLog || []).slice(-20).reverse().map((m) => ({ id: m.id, time: t(m.at), from: m.from, to: m.to, text: m.text })),
     icons: menuIcons(),
     labels: {
-      root: L('Orquestrador'), cards: L('Cartões'), tree: L('Hierarquia'), compare: L('Comparar'), details: L('Passos e relatório'), files: L('Arquivos alterados'),
+      delivery: L('Balanço da entrega'), checked: L('Conferência aprovada'), pending: L('Etapas em aberto'), approvals: L('Aprovações pendentes'), root: L('Orquestrador'), cards: L('Cartões'), tree: L('Hierarquia'), compare: L('Comparar'), details: L('Passos e relatório'), files: L('Arquivos alterados'),
       columns: [L('Agente'), L('Modelo'), L('Tempo'), L('Tokens'), L('Arquivos')],
       board: L('Tarefas da equipe'), mail: L('Recados'), summary: L('Resumo'), plan: L('Plano'), noPlan: L('O orquestrador ainda não montou o plano.'), facts: L('Fatos'), guesses: L('Palpites'), agents: L('Agentes'), noAgents: L('Nenhum agente ainda.'), events: L('Linha do tempo') },
   };
@@ -462,8 +470,10 @@ function orchPaneData(conv) {
 function orchPageActions(conv) {
   const o = conv.orch;
   const actions = [coordinationAction('open', L('Abrir a conversa'), 'chat', () => { selectConv(conv.id); setView('chat'); })];
-  if (o.status === 'active') actions.push(coordinationAction('stop', L('Parar'), 'stop', () => { orchCommand(conv, { text: 'parar' }); setTimeout(renderCoordPage, 300); }));
-  else if (o.status !== 'done') actions.push(coordinationAction('resume', L('Continuar'), 'play', () => {
+  if (o.status !== 'done' && !running(conv) && !conv.bg) actions.push(coordinationAction('budget', L('Limites'), 'clock', () => teamBudgetDialog(conv)));
+  if (o.status === 'active') actions.push(coordinationAction('pause', L('Pausar'), 'clock', () => pauseTeam(conv)));
+  if (o.status === 'active') actions.push(coordinationAction('stop', L('Parar'), 'stop', () => { if (conv.bg && !EXECUTOR) return api('/api/jobs/answer', { coordAct: { conv: conv.id, action: 'stopTeam' } }); orchCommand(conv, { text: 'parar' }); setTimeout(renderCoordPage, 300); }));
+  else if (o.status !== 'done' && !teamBusy(conv)) actions.push(coordinationAction('resume', L('Continuar'), 'play', () => {
     orchResume(conv);
     if (!running(conv) && !conv.bg) orchTick(conv);
     setTimeout(renderCoordPage, 300);
@@ -483,13 +493,14 @@ function orchNewDialog() {
   const modelId = models.some((model) => model.id === current) ? current : models[0]?.id || '';
   formDialog({
     title: L('Nova orquestração'), submit: L('Começar'),
-    values: { goal: '', modelId, check: '' },
+    values: { goal: '', modelId, check: '', minutes: 0, tokens: 0, agentLimit: orchMaxAgents() },
     fields: [
       { key: 'goal', label: L('Objetivo'), type: 'textarea', hint: L('O orquestrador planeja, cria um agente para cada parte e confere; quanto mais claro o critério de pronto, melhor.'),
         attrs: { rows: 4, required: true, placeholder: L('Ex.: portar o jogo para PC, com os testes passando') } },
       { key: 'modelId', label: L('Modelo do orquestrador'), type: 'select', options: models.map((model) => [model.id, model.name || model.model]),
         hint: L('Ele só planeja, delega e lê relatórios: vale o seu modelo mais forte. Os agentes usam a equipe de exploradores.') },
       { key: 'check', label: L('Comando de conferência'), hint: L('Precisa terminar sem erro para a orquestração terminar.'), attrs: { placeholder: L('Opcional, ex.: cargo test') } },
+      ...budgetFields(true),
     ],
     hint: L('Pasta: {0} · agentes: a equipe de exploradores, em rodízio.', S.ws?.path || ''),
     async save(values, close) {
@@ -498,7 +509,7 @@ function orchNewDialog() {
       close();
       const conversation = newConv();
       setView('chat'); selectConv(conversation.id);
-      const item = orchStart(conversation, { text, check: values.check.trim() });
+      const item = orchStart(conversation, { ...taskBudget(values), text, check: values.check.trim() });
       if (values.modelId) conversation.modelId = values.modelId;
       await submit(conversation, item);
       return true;

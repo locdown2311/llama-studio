@@ -4132,3 +4132,6 @@ body.frameless .ws-head { padding-right: 124px; }
 .goal-pane summary { cursor: pointer; color: var(--muted); }
 .goal-pane .goal-log { display: flex; flex-wrap: wrap; gap: 5px 12px; padding-block: 8px; }
 .goal-log > :last-child { flex-basis: 100%; }
+
+.team-approvals { margin: 12px 0; padding: 14px; border: 1px solid var(--warn); background: var(--warn-soft); border-radius: 12px; }
+.team-approvals pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; }

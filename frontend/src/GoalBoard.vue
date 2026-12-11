@@ -15,6 +15,7 @@ defineProps({ model: Object });
       <progress :aria-label="model.progress" :value="model.tasks.filter(t => t.status === 'done').length" :max="model.tasks.length"></progress>
       <span>{{ model.progress }}</span>
     </div>
+    <div v-if="model.budget" class="muted small">{{ model.budget }}</div>
     <div v-if="model.checking" role="status" class="muted">{{ model.checking }}</div>
     <div v-if="model.why" class="cv-end-why">{{ model.why }}</div>
     <div v-if="model.latest" class="goal-verdict">

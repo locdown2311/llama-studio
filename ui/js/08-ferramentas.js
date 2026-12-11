@@ -1317,11 +1317,11 @@ async function runAgentSend(tctx, args, tmsg) {
   const st = agentState(c);
   const item = { content: text, parts: [{ t: 'text', v: text }], refs: [], qid: uid() };
   if (running(c)) { c.queue = [...(c.queue || []), { ...item, id: uid(), ts: Date.now(), now: true }]; saveConvs(); return { content: L('Mensagem entregue a "{0}": entra no próximo passo dele.', a.name) }; }
-  if (st === 'running') { await api('/api/jobs/answer', { say: c.id, item }).catch(() => {}); return { content: L('Mensagem entregue a "{0}": entra no próximo passo dele.', a.name) }; }
+  if (st === 'running') { await api('/api/jobs/answer', { say: c.id, item }); return { content: L('Mensagem entregue a "{0}": entra no próximo passo dele.', a.name) }; }
   if (st === 'queued') return agentErr('"{0}" ainda não começou. Mande de novo daqui a pouco.', a.name);
   // terminou: continua com todo o contexto que já tinha
   c.messages.push({ role: 'user', ...item, ts: Date.now() });
-  c.agentOf = { ...c.agentOf, state: 'queued', report: '' };
+  c.agentOf = { ...c.agentOf, state: 'queued', report: '', ts: Date.now(), finished: null };
   a.delivered = false;
   // orquestrador: trabalho novo na cópia isolada precisa de revisão nova
   delete a.reviewed; delete a.reviewer;
