@@ -1265,6 +1265,19 @@ body.tree-dragging, body.tree-dragging * { cursor: grabbing !important; user-sel
 @media (prefers-reduced-motion: reduce) { .agc-dots i.d-running { animation: none; } }
 .agc-chev { display: inline-grid; color: var(--text-2); transition: transform .15s; }
 .agc.open .agc-chev { transform: rotate(90deg); }
+.agents-dock { display: grid; gap: 6px; }
+.agc-dock { max-width: none; }
+/* preso acima da caixa: duas linhas (nome e pontos; quantos, tempo e o que acontece agora) */
+.agc-dock .agc-head { padding: 7px 12px; }
+.agc-dock .agc-text { grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px; align-items: center; }
+.agc-dock .agc-title { grid-column: 1; grid-row: 1; font-size: 13px; }
+.agc-dock .agc-dots { grid-column: 2; grid-row: 1; flex-wrap: nowrap; max-width: 40vw; margin-top: 0; overflow: hidden; }
+.agc-dock .agc-meta { grid-column: 1 / -1; grid-row: 2; flex-wrap: nowrap; gap: 10px; font-size: 12px; }
+.agc-dock .agc-meta > span { flex: none; }
+.agc-dock .agc-meta > .agc-now { flex: 1; min-width: 0; }
+.agc-dock .agc-body { max-height: 40vh; overflow: auto; }
+.agc-now { overflow: hidden; color: var(--text-2); font-size: 12px; white-space: nowrap; text-overflow: ellipsis; }
+.agc-now.ask { color: var(--accent); font-weight: 500; }
 .agc-body { padding: 0 10px 8px; border-top: 1px solid var(--line); }
 .agc-progress { padding: 8px 4px 4px; color: var(--text-2); font-size: 12px; }
 .think-length-note { padding: 0 0 4px; color: var(--text-3, var(--text-2)); font-size: 11px; line-height: 1.35; overflow-wrap: anywhere; }

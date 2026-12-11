@@ -573,7 +573,6 @@ async function run() {
         k.messages.push({ role: 'user', content: 'tarefa' });
         return k;
       });
-      S.curId = c.id;
       c.messages.push(
         { role: 'assistant', content: '', tool_calls: [
           { id: 'cr1', type: 'function', function: { name: 'coord_run', arguments: '{}' } },
@@ -586,7 +585,7 @@ async function run() {
         { role: 'tool', tool_call_id: 'sp1', name: 'agent_spawn', status: 'ok', content: 'criado', agents: kids.map((k) => k.id) },
         { role: 'assistant', content: 'O planejamento já começou, ao mesmo tempo que o agente de testes.' },
       );
-      renderChat();
+      selectConv(c.id); renderChat();
     });
     const cards = page.locator('#messages .agc');
     await cards.first().waitFor();
@@ -604,6 +603,33 @@ async function run() {
     assert.equal(await flow.locator('.agc-body > .substeps > .substep').count(), 5);
     assert.match(await flow.locator('.agc-progress').innerText(), /3 de 5 concluídos/);
     assert.equal(await flow.locator('.agc-head').getAttribute('aria-expanded'), 'true');
+    // o relógio anda sozinho (Vue), e o cartão continua aberto depois de redesenhar a conversa
+    const t1 = await flow.locator('.agc-time').innerText();
+    await page.waitForTimeout(1300);
+    assert.notEqual(await flow.locator('.agc-time').innerText(), t1, 'o tempo andou sem redesenhar a conversa');
+    assert.equal(await spawn.locator('.agc-time').innerText(), await spawn.locator('.agc-time').innerText());
+    await page.evaluate(() => renderChat());
+    assert.equal(await page.locator('#messages .agc').first().locator('.agc-head').getAttribute('aria-expanded'), 'true');
+    // presos acima da caixa enquanto trabalham, e o cartão da resposta antiga acompanha o agente
+    const dock = page.locator('#agents-strip.agents-dock .agc');
+    await dock.first().waitFor();
+    assert.equal(await dock.count(), 2);
+    assert.match(await dock.nth(1).locator('.agc-now').innerText(), /fault/);
+    await page.evaluate(() => {
+      const k = S.convs.find((x) => x.agentOf?.name === 'fault');
+      k.messages.push({ role: 'assistant', content: '', tool_calls: [{ id: 'rf1', type: 'function', function: { name: 'read_file', arguments: '{"path":"docs/pontes.md"}' } }] },
+        { role: 'tool', tool_call_id: 'rf1', name: 'read_file', status: 'running', content: '' });
+      renderChat();
+    });
+    await page.locator('#messages .agc').nth(1).locator('.agc-head').click();
+    assert.match(await page.locator('#messages .agc').nth(1).locator('.agc-body .substep').first().innerText(), /read_file/, 'sem cartão parado em "começando"');
+    assert.match(await dock.nth(1).locator('.agc-now').innerText(), /read_file/);
+    await page.setViewportSize({ width: 1100, height: 900 });
+    await page.waitForTimeout(450);
+    await page.locator('#composer-notices, #agents-strip').first().screenshot({ path: '/tmp/agentes-preso-pc.png' }).catch(() => page.locator('#agents-strip').screenshot({ path: '/tmp/agentes-preso-pc.png' }));
+    await page.setViewportSize({ width: 320, height: 740 });
+    await page.waitForTimeout(450);
+    await page.locator('#agents-strip').screenshot({ path: '/tmp/agentes-preso-320.png' });
     await page.waitForTimeout(450);
     await page.locator('#messages .agc-list').screenshot({ path: '/tmp/agentes-cartao-320.png' });
     await page.setViewportSize({ width: 1100, height: 900 });
@@ -611,7 +637,7 @@ async function run() {
     await page.locator('#messages .msg-ai').last().screenshot({ path: '/tmp/agentes-cartao-pc.png' });
     await page.setViewportSize({ width: 320, height: 740 });
     assert.ok(await page.locator('#messages .agc').first().evaluate((e) => e.scrollWidth <= e.clientWidth + 1), 'cabe em 320 px');
-    await page.evaluate(() => { S.convs = S.convs.filter((c) => !(c.coord?.text === 'oth-postgame-plan' || c.agentOf?.name === 'fault' || c.agentOf?.name === 'janela')); AGENT_GROUP_OPEN.clear(); S.curId = window._agcPrev; renderChat(); });
+    await page.evaluate(() => { S.convs = S.convs.filter((c) => !(c.coord?.text === 'oth-postgame-plan' || c.agentOf?.name === 'fault' || c.agentOf?.name === 'janela')); S.curId = window._agcPrev; renderChat(); });
     console.log('Cartão de grupo de agentes: nome, tipo, quantos, tempo, pontos por estado, abre a lista e cabe em 320 px: ok.');
 
     const home = page.locator('#home-extras');
@@ -1311,7 +1337,7 @@ async function run() {
       const w = agentConv(s.conv);
       out.coord = { has: !!w, ws: w?.workspace, model: w?.modelId, files: w?.agentOf.files, delivered: P.agents.find((a) => a.id === s.conv)?.delivered };
       const st = activeAgents();
-      out.strip = { total: st?.total, live: st?.live, done: st?.done };
+      out.strip = { groups: st?.groups?.length, agents: st?.groups?.reduce((n, g) => n + g.dots.length, 0), live: st?.groups?.every((g) => g.live) };
       out.state = convState(P)?.text;
       out.kidGroups = window.__groups.some((g) => g.length === 1 && g[0] === 'read');
       renderChat(); renderConvList();
@@ -1321,7 +1347,7 @@ async function run() {
     assert.deepEqual(ag2.out.kid, { persona: 'rev', model: 'api_B', groups: ['read'], name: 'Revisor' });
     assert.match(ag2.out.note, /Revisor: revisar código e apontar bugs/);
     assert.deepEqual(ag2.out.coord, { has: true, ws: 'C:/iso/f1', model: 'api_B', files: ['src/loader.rs'], delivered: true });
-    assert.deepEqual(ag2.out.strip, { total: 2, live: 2, done: 0 });
+    assert.deepEqual(ag2.out.strip, { groups: 1, agents: 2, live: true });
     assert.equal(ag2.out.state, '2 agente(s)');
     assert.equal(ag2.out.kidGroups, true, 'o agente sob medida só recebeu as ferramentas dele');
     // indicadores: faixa de agentes, filhas aninhadas na barra lateral com robô, selo "Agente de" (computador e celular)
@@ -1331,7 +1357,9 @@ async function run() {
       await page.evaluate((id) => { selectConv(id); renderChat(); }, ag2.parentId);
       const strip = page.locator('#agents-strip');
       await strip.waitFor();
-      assert.match(await strip.textContent(), /Agentes.*2 trabalhando.*0\/2/s);
+      // preso acima da caixa: o mesmo cartão da resposta (fechado; abre com a lista e o Abrir de cada agente)
+      assert.match(await strip.textContent(), /agente/);
+      for (const h of await strip.locator('.agc-head[aria-expanded="false"]').all()) await h.click();
       assert.equal(await strip.locator('.substep').count(), 2);
       await page.waitForTimeout(450);
       await page.screenshot({ path: '/tmp/agentes-faixa-' + vp.name + '.png' });

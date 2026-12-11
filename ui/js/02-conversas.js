@@ -1504,6 +1504,7 @@ function blockSig(b, gsig) {
     for (const t of m.tool_calls || []) { ids.add(t.id); s += `|${t.id}:${(t.function?.arguments || "").length}`; }
     if (m.tool_call_id) ids.add(m.tool_call_id);
   }
+  s += "@" + agentsSig(b);
   // o que você abriu ou fechou dentro dele
   const tag = "-" + b.start;
   for (const set of [S.openTools, S.closedThink]) {
@@ -1647,6 +1648,7 @@ function renderMessages() {
 
   drawMessageList(box, items, more);
   if (ITEM_CACHE.size > 400) ITEM_CACHE.clear();
+  if (typeof AGENTS_TICK !== "undefined") AGENTS_TICK.n++;
 
   const tail = lastAiTurn(box);
   if (tail) for (const e of $$(".think-body", tail)) if (inner.get(e.dataset.key) !== false) e.scrollTop = e.scrollHeight;
@@ -1772,26 +1774,25 @@ function subRows(subs) {
 
 /* Cartão de grupo de agentes: um por /coordenar (coord_run), pesquisa em paralelo (multi_explore) ou pelos agentes
    criados na resposta (agent_spawn). Nome, tipo, quantos agentes, tempo e um ponto por agente (cor = estado);
-   abre a lista com os passos e o Abrir de cada um. Fica fora dos passos recolhidos e se atualiza sozinho. */
-const AGENT_GROUP_OPEN = new Set();
-function agentGroupCards(conv, b, assistants, results) {
+   abre a lista com os passos e o Abrir de cada um. Fica fora dos passos recolhidos. Aqui só os dados; o relógio
+   e o abrir/fechar são estado do componente Vue (AgentGroupCard), sem redesenhar a conversa. */
+function agentGroupCards(conv, b, assistants, results, extraIds = []) {
   const cards = [];
-  const agentIds = [];
-  let spawnKey = "";
+  const agentIds = [...extraIds];
+  let spawnKey = extraIds.length ? "ag-extra-" + conv.id : "";
   const dot = (st) => (st === "ok" ? "ok" : st === "running" ? "running" : st === "queued" || st === "pending" ? "queued" : "error");
   const make = (key, title, kind, rows, t0, t1) => {
     const live = rows.some((r) => r.status === "running" || r.status === "queued");
-    const ms = t0 ? (live || !t1 ? Date.now() : t1) - t0 : 0;
     const done = rows.filter((r) => r.status === "ok").length;
-    const open = AGENT_GROUP_OPEN.has(key);
+    const nowRow = rows.find((r) => r.asking) || rows.find((r) => r.status === "running");
     cards.push({
-      key, title, kind, live, open,
+      key, title, kind, live, t0: t0 || 0, t1: live ? 0 : t1 || 0, formatTime: fmtMs,
+      asking: rows.some((r) => r.asking) ? L("esperando sua aprovação") : "",
+      now: nowRow ? nowRow.task + (nowRow.sub ? " · " + nowRow.sub : "") : "",
       count: rows.length === 1 ? L("1 agente") : L("{0} agentes", rows.length),
-      time: ms > 1000 ? fmtMs(ms) : "",
       dots: rows.map((r) => ({ key: r.key, status: dot(r.status), title: r.task + " · " + (r.sub || "") })),
       progress: L("{0} de {1} concluídos", done, rows.length),
       rows,
-      toggle: () => { if (AGENT_GROUP_OPEN.has(key)) AGENT_GROUP_OPEN.delete(key); else AGENT_GROUP_OPEN.add(key); renderMessages(false); },
     });
   };
   for (const m of assistants) for (const tc of m.tool_calls || []) {
@@ -1816,6 +1817,32 @@ function agentGroupCards(conv, b, assistants, results) {
     make(spawnKey, names.length === 1 ? names[0] : clipText(names.join(", "), 80), L("Agentes"), rows, Number.isFinite(t0) ? t0 : 0, t1);
   }
   return cards.length ? cards : null;
+}
+
+/** Grupos de agentes ao vivo da conversa inteira: ficam presos acima da caixa (o cartão da resposta sobe com a
+    rolagem e se perdia). */
+function convAgentGroups(conv) {
+  const assistants = conv.messages.filter((m) => m.role === "assistant" && m.tool_calls?.length);
+  const results = new Map(conv.messages.filter((m) => m.role === "tool").map((m) => [m.tool_call_id, m]));
+  // agentes da conversa que nenhuma ferramenta mostra (trabalhador lançado por fora, conversa antiga): num cartão
+  const shown = new Set();
+  for (const m of results.values()) { for (const id of m.agents || []) shown.add(id); for (const x of m.subs || []) if (x.conv) shown.add(x.conv); }
+  const extra = (conv.agents || []).map((a) => a.id).filter((id) => !shown.has(id));
+  return (agentGroupCards(conv, null, assistants, results, extra) || []).filter((g) => g.live);
+}
+/** Assinatura do andamento dos agentes de um bloco: sem ela, a resposta antiga guardada em cache mostrava o cartão
+    parado ("começando") enquanto o agente seguia na conversa dele. */
+function agentsSig(b) {
+  let s = "";
+  for (const m of b.msgs) {
+    if (m.role !== "tool") continue;
+    for (const x of m.subs || []) s += (x.status?.[0] || "-") + (x.conv ? agentConv(x.conv)?.messages.length || 0 : "");
+    for (const id of m.agents || []) {
+      const c = agentConv(id);
+      s += id + agentState(c) + (c ? c.messages.length : 0) + (c?.messages.at(-1)?.status || "") + ",";
+    }
+  }
+  return s;
 }
 
 function agentCardRow(id) {
@@ -2998,7 +3025,7 @@ function groupSteps(items, b, live) {
 setInterval(() => {
   if (document.hidden || S.view !== 'chat') return;
   const c = cur();
-  if (c && ((running(c) && document.querySelector('#messages .tl-item.now')) || document.querySelector('#messages .agc.live'))) scheduleRender();
+  if (c && running(c) && document.querySelector('#messages .tl-item.now')) scheduleRender();
 }, 1000);
 
 /** Pasta encurtada para botões: "…\\projetos\\site". */
