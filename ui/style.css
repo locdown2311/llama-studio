@@ -3866,3 +3866,27 @@ body.frameless .ws-head { padding-right: 124px; }
   65% { opacity: 1; transform: translateY(-2px) rotate(3deg) scale(1.05); }
   to { opacity: 1; transform: none; }
 }
+
+/* Superfícies do studio e densidade de leitura */
+:root {
+  --font: Inter, Geist, 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  --row-height: 37px;
+  --turn-gap: 26px;
+}
+:root[data-density="compact"] { --row-height: 32px; --turn-gap: 16px; }
+:root:not([data-theme="dark"]) {
+  --bg: #fdfdfb; --side: #f4f4f1; --field: #fff; --hover: #e9eae5;
+  --text: #242622; --text-2: #464b46; --muted: #636961; --line: #e2e4df; --line-2: #d4d7d1;
+}
+:root[data-theme="dark"] {
+  --bg: #17181a; --side: #111214; --field: #202124; --card: #202124; --hover: #292b2f;
+  --line: #323337; --line-2: #424449; --text: #eeeef0; --muted: #a2a4aa; --user-bg: #2b2d31;
+}
+#messages > .msg { margin-bottom: var(--turn-gap); }
+#side .nav-item, #side .conv, #side .proj { min-height: var(--row-height); }
+#side .nav-item { font-size: 14px; }
+#side .sec-head { font-size: 12px; font-weight: 600; }
+.page-head h1, .page-head h2, #chat-title { letter-spacing: -.02em; }
+@media (pointer: coarse) {
+  #side .nav-item, #side .conv, #side .proj { min-height: 40px; }
+}

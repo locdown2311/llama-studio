@@ -721,6 +721,7 @@ function applyKit(id, announce) {
 }
 
 function applyTheme() {
+  document.documentElement.dataset.density = S.settings.density || 'comfortable';
   let t = S.settings.theme;
   if (t === 'auto') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
   document.documentElement.setAttribute('data-theme', t);
