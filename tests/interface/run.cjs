@@ -3870,6 +3870,17 @@ async function run() {
     await page.locator('#side-btn').tap();
     const sidebar = page.locator('#side[data-v-app]');
     const search = sidebar.locator('#search');
+    await page.keyboard.press('Control+k');
+    await search.fill('Robôs');
+    await sidebar.locator('#command-0').getByText('Robôs').waitFor();
+    await search.press('Escape');
+    await sidebar.locator('#nav-more').click();
+    await sidebar.getByRole('button', { name: 'Personalizar atalhos' }).click();
+    const calendarShortcut = sidebar.getByRole('checkbox', { name: 'Calendário' });
+    await calendarShortcut.check();
+    await sidebar.locator('.nav > [data-view="calendar"]').waitFor();
+    await calendarShortcut.uncheck();
+    await sidebar.locator('#nav-more').click();
     await search.fill('navegação vue');
     const matching = sidebar.locator('.conv').filter({ hasText: 'Conversa de navegação Vue' });
     await matching.waitFor();

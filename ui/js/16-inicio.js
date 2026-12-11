@@ -36,7 +36,7 @@ function initNavigation() {
   navigation = window.StudioChat.mountNavigation($('#side'), {
     initialMore: store.get('navMore', false),
     labels: liveLabels(() => ({
-      menu: L('Menu'), more: L('Mais'), settings: L('Configurações'), search: L('Pesquisar tarefas'),
+      menu: L('Menu'), more: L('Mais'), settings: L('Configurações'), search: L('Pesquisar tarefas e comandos'), customize: L('Personalizar atalhos'),
       closeMenu: L('Fechar o menu'), collapse: L('Recolher a barra'), resize: L('Arraste para mudar a largura'),
       gettingStarted: { title: L('Primeiros passos'), progress: (done, total) => L('{0} de {1}', done, total),
         done: L('Concluído'), dismiss: L('Dispensar') },
@@ -50,6 +50,8 @@ function initNavigation() {
         ['videos', 'film', L('Vídeos')]].map(makeItem),
     })),
     actions: {
+      favorites: () => store.get('navFavorites', ['bots', 'coord', 'artifacts', 'addons']),
+      saveFavorites: (ids) => store.set('navFavorites', ids),
       update: openUpdate,
       startServer: startLlama,
       collapse: () => MQ_SIDE.matches ? toggleSide(false) : setSideCollapsed(true),
@@ -190,6 +192,8 @@ async function init() {
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault(); if (MQ_SIDE.matches && !S.sideDrawer) toggleSide(true);
+      if (document.body.classList.contains('side-collapsed')) setSideCollapsed(false);
+      navigation.commands = !simpleMode();
       $('#search').focus(); $('#search').select();
     }
   });
