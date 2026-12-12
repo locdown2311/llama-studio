@@ -5,6 +5,7 @@ module.exports = async function botPrompts(page) {
     setView('bots');
     window.plans = [];
     sideAsk = async (_, system, user, options) => {
+      window.progress = options.onProgress;
       window.request = JSON.parse(user);
       if (!plans.length) return new Promise(resolve => options.signal.addEventListener('abort', () => resolve({ text: '{}' })));
       return { text: JSON.stringify(plans.shift()) };
@@ -20,7 +21,16 @@ module.exports = async function botPrompts(page) {
   await panel.getByText('Notícias de IA', { exact: true }).click();
   assert.match(await input.inputValue(), /8h/);
   await send.click();
+  const log = panel.getByRole('log');
+  await log.getByRole('progressbar', { name: 'Aguardando o modelo…' }).waitFor();
+  assert.match(await log.innerText(), /notícias/);
+  await page.evaluate(() => progress('receiving', 87));
+  await log.getByText(/87 caracteres recebidos/).waitFor();
+  await log.getByText(/1 s · 87/).waitFor();
   await panel.getByText('Parar', { exact: true }).click();
+  assert.match(await input.inputValue(), /8h/);
+  await log.getByText('Geração interrompida. Seu texto foi mantido.').waitFor();
+  assert.equal(await log.getByRole('progressbar').count(), 0);
   await page.evaluate(data => plans.push(
     { ...data, approve: 'none' }, { ...data, groups: ['unknown'] },
     { ...data, when: { kind: 'daily', time: '33:00' } },
@@ -28,7 +38,7 @@ module.exports = async function botPrompts(page) {
   ), plan);
   for (let i = 0; i < 2; i++) {
     await send.click();
-    await panel.getByRole('alert').waitFor();
+    await panel.getByRole('alert').nth(i).waitFor();
     assert.equal(await preview.count(), 0);
   }
   await send.click();
@@ -36,6 +46,7 @@ module.exports = async function botPrompts(page) {
   await input.fill('08:00');
   await send.click();
   await preview.waitFor();
+  assert.match(await log.innerText(), /Qual horário devo usar.*08:00.*Prévia pronta/s);
   assert.match(await page.evaluate(() => request.request), /notícias.*8h|8h.*notícias/);
   assert.equal(await preview.locator('.primary').isDisabled(), true);
   assert.deepEqual(await page.evaluate(() => [S.bots.length, S.schedules.filter(s => s.botId).length]), [0, 0]);

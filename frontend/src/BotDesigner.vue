@@ -9,16 +9,73 @@ const question = ref('');
 const error = ref('');
 const accepted = ref(false);
 const pending = shallowRef(null);
+const stage = ref('');
+const seconds = ref(0);
+const characters = ref(0);
+const local = ref(false);
+const slow = ref(false);
+let timer;
+const history = ref([]);
+const log = ref(null);
+let submitted = '';
 let thread = '';
 
-function stop() {
-  pending.value?.abort();
-  pending.value = null;
+function append(entry) {
+  history.value.push({ ...entry, local: local.value });
+  nextTick(() => {
+    if (!log.value) return;
+    log.value.scrollTop = log.value.scrollHeight;
+    if (entry.user) log.value.nextElementSibling?.scrollIntoView({ block: 'nearest' });
+  });
 }
-onBeforeUnmount(stop);
+
+function track(controller) {
+  const start = performance.now();
+  let last = start;
+  stage.value = 'waiting';
+  local.value = slow.value = false;
+  seconds.value = characters.value = 0;
+  timer = setInterval(() => {
+    const now = performance.now();
+    seconds.value = Math.floor((now - start) / 1000);
+    slow.value = now - last >= 15000;
+    if (now - last >= 90000) {
+      stop('timeout');
+      error.value = props.labels.timeout;
+    }
+  }, 1000);
+  return (phase, size) => {
+    if (controller.signal.aborted) return;
+    last = performance.now();
+    slow.value = false;
+    if (phase === 'fallback') local.value = true;
+    if (size != null) characters.value = size;
+    if (phase !== 'receiving' || size) stage.value = phase;
+  };
+}
+
+function finish() {
+  clearInterval(timer);
+  pending.value = null;
+  stage.value = '';
+}
+
+function stop(reason = 'stopped') {
+  if (!pending.value) return;
+  message.value = submitted;
+  append({ label: reason, seconds: seconds.value, failed: reason === 'timeout' });
+  pending.value.abort();
+  finish();
+}
+onBeforeUnmount(() => {
+  clearInterval(timer);
+  pending.value?.abort();
+});
 
 function restart() {
   stop();
+  stage.value = '';
+  history.value = [];
   thread = message.value = error.value = question.value = '';
   preview.value = null;
   accepted.value = false;
@@ -26,6 +83,7 @@ function restart() {
 }
 
 function example(key) {
+  error.value = '';
   message.value = props.labels[key + 'Text'];
   input.value.focus();
 }
@@ -36,21 +94,32 @@ async function generate() {
   accepted.value = false;
   const controller = new AbortController();
   pending.value = controller;
-  const request = thread + message.value.trim();
+  submitted = message.value;
+  const request = thread + submitted.trim();
+  message.value = '';
+  append({ user: true, text: submitted.trim() });
   try {
-    const answer = await props.model.plan(request, preview.value, controller.signal);
+    const answer = await props.model.plan(request, preview.value, controller.signal, track(controller));
     if (controller.signal.aborted) return;
     question.value = answer.question || '';
     thread = question.value ? request + '\n' + question.value + '\n' : '';
+    append(question.value ? { text: question.value, seconds: seconds.value } : {
+      label: preview.value ? 'updated' : 'ready', text: answer.name, seconds: seconds.value,
+    });
     if (!question.value) preview.value = answer;
     message.value = '';
+    finish();
     await nextTick();
-    if (question.value) input.value.focus();
-    else input.value.closest('.bot-designer').querySelector('.robot-preview')?.scrollIntoView({ block: 'nearest' });
+    if (question.value) input.value?.focus();
+    else input.value?.closest('.bot-designer').querySelector('.robot-preview')?.scrollIntoView({ block: 'nearest' });
   } catch (e) {
-    if (!controller.signal.aborted) error.value = e.message;
+    if (!controller.signal.aborted) {
+      message.value = submitted;
+      error.value = e.message;
+      append({ text: e.message, failed: true });
+    }
   } finally {
-    if (pending.value === controller) pending.value = null;
+    if (pending.value === controller) finish();
   }
 }
 
@@ -64,10 +133,27 @@ function save(test) {
 <template>
   <section class="bot-designer tw:mx-auto tw:flex tw:flex-col tw:gap-4">
     <div class="tw:text-center">
-      <span class="robot-symbol" aria-hidden="true" v-html="icons.bot"></span>
+      <span class="robot-symbol" :class="{ working: pending }" aria-hidden="true" v-html="icons.bot"></span>
       <h2>{{ model.name || labels.title }}</h2>
     </div>
-    <article v-if="preview && !question" class="robot-preview">
+    <div v-if="history.length" ref="log" class="robot-log" role="log" :aria-label="labels.history">
+      <div v-for="(entry, index) in history" :key="index" class="robot-turn" :class="{ user: entry.user, failed: entry.failed }">
+        <small class="muted">{{ entry.user ? labels.you : entry.local ? labels.local : model.provider }}<template v-if="entry.seconds"> · {{ entry.seconds }} s</template></small>
+        <div :role="entry.failed ? 'alert' : undefined"><strong v-if="entry.label">{{ labels[entry.label] }} </strong>{{ entry.text }}</div>
+      </div>
+      <div v-if="pending" class="robot-progress" role="status">
+          <div class="robot-live">
+            <i aria-hidden="true"></i>
+            <div class="tw:min-w-0">
+              <strong>{{ labels[stage] }}</strong>
+              <small class="muted tw:block">{{ local ? labels.local : model.provider }} · {{ seconds }} s<span v-if="characters"> · {{ characters }} {{ labels.chars }}</span></small>
+            </div>
+          </div>
+        <div class="robot-track" role="progressbar" :aria-label="labels[stage]"></div>
+        <small v-if="slow">{{ labels.slow }}</small>
+      </div>
+    </div>
+    <article v-if="preview && !question && !pending" class="robot-preview">
       <strong>{{ labels.review }}</strong>
       <dl>
         <div v-for="row in model.rows(preview)" :key="row.label">
@@ -82,26 +168,29 @@ function save(test) {
       </div>
       <small v-if="model.canTest" class="muted">{{ labels.warn }}</small>
     </article>
-    <p v-if="question" role="status" class="robot-question">{{ question }}</p>
-    <form class="robot-compose" @submit.prevent="generate">
-      <textarea ref="input" v-model="message" rows="3" maxlength="6000" :readonly="!!pending"
-        :placeholder="question ? labels.answer : model.name || preview ? labels.change : labels.hint" :aria-label="question || labels.hint"
-        @input="accepted = false" @keydown.enter.exact="!$event.isComposing && ($event.preventDefault(), generate())"></textarea>
+    <form class="robot-compose" :class="{ working: pending }" :aria-busy="!!pending" @submit.prevent="generate">
+      <textarea ref="input" v-model="message" :rows="pending ? 1 : 3" maxlength="6000" :readonly="!!pending"
+        :placeholder="pending ? labels[stage] : question ? labels.answer : model.name || preview ? labels.change : labels.hint" :aria-label="question || labels.hint"
+        @input="accepted = false; error = ''" @keydown.enter.exact="!$event.isComposing && ($event.preventDefault(), generate())"></textarea>
       <div class="tw:flex tw:items-center tw:justify-between tw:gap-2 tw:flex-wrap">
-        <small class="muted tw:truncate">{{ model.provider }} · {{ labels.privacy }}</small>
-        <button v-if="pending" class="btn" type="button" @click="stop">{{ labels.stop }}</button>
-        <button v-else type="submit" class="btn primary" :disabled="!message.trim()">{{ preview ? labels.refine : labels.plan }}<span v-html="icons.send"></span></button>
+        <template v-if="pending">
+          <small class="muted">{{ labels.privacy }}</small>
+          <button class="btn robot-stop" type="button" @click="stop()"><span aria-hidden="true"></span>{{ labels.stop }}</button>
+        </template>
+        <template v-else>
+          <small class="muted tw:truncate">{{ model.provider }} · {{ labels.privacy }}</small>
+          <button type="submit" class="btn primary" :disabled="!message.trim()">{{ error ? labels.retry : preview ? labels.refine : labels.plan }}<span v-html="icons.send"></span></button>
+        </template>
       </div>
     </form>
-    <div v-if="pending" class="muted tw:text-center" role="status">{{ labels.busy }}</div>
-    <div v-if="error" role="alert">{{ error }}</div>
-    <div v-if="!model.name && !preview && !question && !pending" class="robot-examples tw:flex tw:flex-wrap tw:justify-center tw:gap-2">
+    <div v-if="error && !history.at(-1)?.failed" class="robot-error" role="alert">{{ error }}</div>
+    <div v-if="!model.name && !history.length" class="robot-examples tw:flex tw:flex-wrap tw:justify-center tw:gap-2">
       <button v-for="key in ['news','files','week']" :key="key" class="btn sm" @click="example(key)">{{ labels[key] }}</button>
     </div>
-    <div class="tw:flex tw:flex-wrap tw:justify-center tw:gap-2">
-      <button v-if="!model.name" class="btn ghost sm" :disabled="!!pending" @click="model.templates">{{ labels.templates }}</button>
-      <button class="btn ghost sm" :disabled="!!pending" @click="model.manual(preview, message)">{{ labels.manual }}</button>
-      <button v-if="(question || preview || error) && !pending" class="btn ghost sm" @click="restart">{{ labels.restart }}</button>
+    <div v-if="!pending" class="tw:flex tw:flex-wrap tw:justify-center tw:gap-2">
+      <button v-if="!model.name" class="btn ghost sm" @click="model.templates">{{ labels.templates }}</button>
+      <button class="btn ghost sm" @click="model.manual(preview, message)">{{ labels.manual }}</button>
+      <button v-if="history.length" class="btn ghost sm" @click="restart">{{ labels.restart }}</button>
       <button v-if="cancellable" class="btn ghost sm" @click="model.close">{{ labels.cancel }}</button>
     </div>
   </section>
