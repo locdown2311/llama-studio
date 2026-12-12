@@ -845,14 +845,30 @@ async function runAgent(conv) {
       }, 250) : null;
       try {
         try {
-          await streamCompletion(conv, system, tools, msg, ac.signal);
+          const recoverLight = g.recoverLight;
+          g.recoverLight = false;
+          await streamCompletion(conv, system, tools, msg, ac.signal, recoverLight);
         } catch (e) {
-          // raciocínio em loop: corta o trecho repetido, avisa o modelo e segue no próximo passo (duas vezes no máximo)
-          if (e.code !== 'LOOP' || ac.signal.aborted || (g.loops = (g.loops || 0) + 1) > 2) throw e;
-          msg.reasoning = msg.reasoning.slice(0, 1500) + L('\n\n[... repetição cortada pelo studio]');
+          if (e.code !== 'LOOP' || ac.signal.aborted) throw e;
+          // O leitor já retirou o ciclo. Preserve a parte útil sem recolocar o ciclo no contexto.
           msg.looped = true;
-          conv.messages.push({ role: 'user', hidden: true, note: true, content: L('(Nota do studio: seu raciocínio entrou em repetição e foi interrompido. Não repita o que já pensou: decida o próximo passo e aja direto, com uma ferramenta ou com a resposta.)') });
-          toast(L('O modelo entrou em repetição; cortei e pedi para seguir direto.'));
+          msg.reasoning += L('\n\n[... repetição cortada pelo studio]');
+          g.loops = (g.loops || 0) + 1;
+          if (g.loops >= 3) {
+            conv.messages.push({ role: 'error', reasoningLoop: true, content: L('O raciocínio se repetiu três vezes. A geração foi pausada. Você pode continuar ou trocar de modelo antes de seguir.') });
+          } else {
+            g.recoverLight = g.loops === 2;
+            const guidance = g.recoverLight
+              ? L('(Nota do studio: já houve duas repetições. Decida agora com os dados disponíveis. Faça uma ação concreta ou responda de forma direta. Se faltar algo indispensável, faça uma pergunta específica.)')
+              : L('(Nota do studio: seu raciocínio entrou em repetição e foi interrompido. Não repita o que já pensou: decida o próximo passo e aja direto, com uma ferramenta ou com a resposta.)');
+            conv.messages.push({ role: 'user', hidden: true, note: true, content: guidance });
+            conv.messages.push({ role: 'notice', icon: 'refresh', content: g.recoverLight
+              ? L('O raciocínio voltou a se repetir. Tentando uma decisão com esforço reduzido.')
+              : L('Repetição detectada. Pedi ao modelo que avance para a próxima ação.') });
+            // Uma geração cortada não consumiu um passo de ferramentas.
+            g.limit++;
+            g.cap++;
+          }
         }
       } finally {
         if (warmT) clearInterval(warmT);
@@ -882,6 +898,7 @@ async function runAgent(conv) {
         conv.updatedAt = Date.now(); saveConvs();
       }
       if (ac.dead) return;
+      if (msg.looped && g.loops >= 3) break;
       if (msg.looped) continue;
       if (!msg.tool_calls?.length && S.settings.healCalls !== false && step < g.limit - 1 && !ac.signal.aborted) {
         const said = splitThink(msg.content || '').text;

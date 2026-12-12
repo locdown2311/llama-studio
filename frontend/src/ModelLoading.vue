@@ -1,4 +1,5 @@
 <script setup>
+import LlamaMark from './LlamaMark.vue';
 defineProps({ state: Object, labels: Object, actions: Object });
 </script>
 
@@ -6,8 +7,8 @@ defineProps({ state: Object, labels: Object, actions: Object });
   <Transition name="splash">
     <div v-if="state.visible" id="splash" :class="{ indet: state.progress === null && !state.error }">
       <div class="sp-card">
-        <div class="sp-mark" aria-hidden="true">L</div>
-        <div class="sp-title">llama studio</div>
+        <LlamaMark class="sp-mark" />
+        <div class="sp-title">Llama Studio</div>
         <div id="sp-model" class="sp-model" :title="state.model">{{ state.model }}</div>
         <div v-if="!state.error" class="sp-bar" role="progressbar" :aria-label="state.stage"
           :aria-valuenow="state.progress === null ? undefined : Math.round(state.progress)">

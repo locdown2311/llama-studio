@@ -199,10 +199,11 @@ function thinkLengthBlock(place) {
   }));
 }
 
-function requestExtras(conv) {
+function requestExtras(conv, recoverLight = false) {
   // sessão estável por conversa (APIs como o OpenCode Go exigem; o servidor só repassa para elas)
   const x = { _session: conv.id };
-  const t = thinkNow(conv);
+  const mode = thinkNow(conv);
+  const t = recoverLight && mode !== 'off' ? 'eco' : mode;
   x._think = t;
   const localLight = t === 'eco' && !mainApiForChat(conv);
   if (t !== 'auto') x.chat_template_kwargs = { enable_thinking: t === 'on' || localLight };
@@ -615,18 +616,85 @@ function streamGateNext() {
   }
 }
 
-/** O texto está repetindo? O mesmo trecho final (300 caracteres) aparece 3 vezes ou mais. */
-function looping(t) {
-  if (!t || t.length < 3000) return false;
-  // Exige pelo menos quatro ciclos contíguos sem progresso no fim do raciocínio.
-  const tail = t.slice(-3000);
-  if (!tail.trim()) return false;
-  const prefix = tail.slice(0, 100);
-  for (let p = tail.indexOf(prefix, 1); p > 0 && p <= 750; p = tail.indexOf(prefix, p + 1)) {
-    if (tail.slice(p) === tail.slice(0, -p)) return true;
+// Busca o maior sufixo periódico. A tabela de prefixos (KMP) é calculada
+// de trás para frente para obter o início da repetição em tempo linear.
+function repeatedSuffix(text) {
+  const n = text.length;
+  const prefix = new Uint16Array(n);
+  let start = -1;
+  for (let i = 1, matched = 0; i < n; i++) {
+    const ch = text[n - 1 - i];
+    while (matched && ch !== text[n - 1 - matched]) matched = prefix[matched - 1];
+    if (ch === text[n - 1 - matched]) matched++;
+    prefix[i] = matched;
+    const size = i + 1, period = size - matched;
+    if (size >= 640 && period <= 4096 && size >= 4 * period) start = n - size;
   }
-  return false;
+  return start < 0 ? null : { start, period: n - start - prefix[n - start - 1] };
 }
+
+// Seis frases quase iguais, com no máximo uma palavra alternando na
+// mesma posição. Números, unidades em fórmulas e listas distintas não contam.
+function similarReasoning(tail) {
+  const end = tail.search(/[.!?。！？\n][^.!?。！？\n]{0,240}$/u);
+  if (end < 0) return -1;
+  const lines = tail.slice(0, end + 1).split(/[.!?。！？\n]/u);
+  const variants = new Set();
+  let reference, slot = -1, count = 0, pos = end + 1, start = -1;
+  for (let i = lines.length - 2; i >= 0; i--) {
+    pos -= lines[i].length + 1;
+    const line = lines[i].trim();
+    if (!line) continue;
+    if (/[\d{}=<>]/u.test(line)) break;
+    const words = line.toLowerCase().split(/\s+/);
+    if (words.length < 12) break;
+    reference ||= words;
+    if (words.length !== reference.length) break;
+    const diff = words.findIndex((word, k) => word !== reference[k]);
+    if (diff >= 0) {
+      if (slot !== -1 && slot !== diff) break;
+      if (words.some((word, k) => k !== diff && word !== reference[k])) break;
+      slot = diff;
+      variants.add(reference[slot]).add(words[slot]);
+      if (variants.size > 3) break;
+    }
+    if (++count >= 6 && end - pos >= 880) start = pos;
+  }
+  return start;
+}
+
+function reasoningLoopStart(text) {
+  if (!text || text.length < 640) return -1;
+  const tail = text.slice(-16384);
+  const offset = text.length - tail.length;
+  // A pontuação final de uma frase útil pode coincidir com o fim do ciclo.
+  const cut = i => i > 0 ? i + (text.slice(i).match(/^[.!?。！？]?\s*/u)?.[0].length || 0) : 0;
+  const exact = repeatedSuffix(tail);
+  if (exact && tail.slice(exact.start).trim()) {
+    // Uma API pode entregar o ciclo inteiro de uma vez, maior que a janela.
+    let i = offset + exact.start;
+    while (i > 0 && text[i - 1] === text[i - 1 + exact.period]) i--;
+    return cut(i);
+  }
+  if (tail.length < 960) return -1;
+  // Normalize só pontuação, caixa, espaços e contadores de tentativas.
+  // Conserve as posições originais para cortar sem reescrever o texto útil.
+  const pattern = /\b(tentativa|attempt|retry|intento)\s*#?\d+\b|[\s.,!?;:。！？、，…]+/giu;
+  const clean = tail.replace(pattern, (_, attempt) => attempt || ' ').toLowerCase();
+  const fuzzy = repeatedSuffix(clean);
+  if (fuzzy && clean.slice(fuzzy.start).trim()) {
+    let i = fuzzy.start;
+    for (const match of tail.matchAll(pattern)) {
+      if (match.index >= i) break;
+      i += match[0].length - (match[1]?.length || 1);
+    }
+    return cut(offset + i);
+  }
+  const similar = similarReasoning(tail);
+  return similar < 0 ? -1 : cut(offset + similar);
+}
+
+function looping(t) { return reasoningLoopStart(t) >= 0; }
 
 /** O servidor local voltou? Testa a cada 2 s por até 90 s. */
 let studioDownAt = 0;
@@ -725,6 +793,33 @@ async function streamRawGo(messages, tools, msg, signal, onDelta, extra = {}) {
   const fbModel = res.headers?.get('x-studio-fallback-model');
   if (fbModel) msg._fallbackModel = fbModel;
   const reader = res.body.getReader();
+  // Estado da leitura pertence a esta conexão. Uma reconexão ou retomada
+  // pode reutilizar a mensagem, mas não os contadores nem o texto anterior.
+  msg.tool_calls ??= [];
+  msg.reasoning ??= '';
+  msg.content ??= '';
+  const baseReasoning = msg.reasoning.length;
+  let nextCheck = 640, lastCheck = 0;
+  function checkReasoning(force = false) {
+    if (msg.tool_calls.length || signal?.aborted) return;
+    const visible = msg.content || '';
+    const inline = /^\s*<think>/.test(visible);
+    if (!inline && visible.trim()) return;
+    const size = msg.reasoning.length - baseReasoning + (inline ? visible.length : 0);
+    if (size < 640 || size === lastCheck || (!force && size < nextCheck)) return;
+    lastCheck = size;
+    nextCheck = size + (size < 4096 ? 192 : size < 16384 ? 384 : 768);
+    if (inline && visible.includes('</think>')) return;
+    const thought = msg.reasoning.slice(baseReasoning) + (inline ? visible.replace(/^\s*<think>/, '') : '');
+    const start = reasoningLoopStart(thought);
+    if (start < 0) return;
+    msg.reasoning = msg.reasoning.slice(0, baseReasoning) + thought.slice(0, start).trimEnd();
+    msg.content = '';
+    reader.cancel().catch(() => {});
+    const e = new Error(L('O raciocínio entrou em repetição.'));
+    e.code = 'LOOP';
+    throw e;
+  }
   const dec = new TextDecoder();
   let buf = '';
   for (;;) {
@@ -749,21 +844,13 @@ async function streamRawGo(messages, tools, msg, signal, onDelta, extra = {}) {
         if (d.reasoning_content) msg.reasoning += d.reasoning_content;
         else if (typeof d.reasoning === 'string') msg.reasoning += d.reasoning; // OpenRouter, Groq
         if (d.content) msg.content += d.content;
-        // pensou além do tamanho escolhido sem escrever nada: corta e o chamador pede a resposta direto
-        if (_thinkCap && !msg.content && !d.tool_calls && msg.reasoning.length > _thinkCap && !msg.tool_calls.length) {
-          try { reader.cancel(); } catch { /* já fechado */ }
-          const e = new Error(L('O raciocínio passou do tamanho escolhido.'));
-          e.code = 'THINKCAP';
-          throw e;
-        }
-        // Não interrompa código, respostas visíveis ou chamadas de ferramentas.
-        const grow = msg.reasoning.length + msg.content.length;
-        if (grow - (msg._loopAt || 0) > 1200) {
-          msg._loopAt = grow;
-          if (!msg.content && !msg.tool_calls.length && !d.tool_calls && looping(msg.reasoning)) {
-            try { reader.cancel(); } catch { /* já fechado */ }
-            const e = new Error(L('O raciocínio entrou em repetição.'));
-            e.code = 'LOOP';
+        if (!d.tool_calls?.length && !msg.tool_calls.length) {
+          checkReasoning();
+          // O limite explícito continua valendo mesmo quando o provedor envia espaços.
+          if (_thinkCap && !msg.content.trim() && msg.reasoning.length - baseReasoning > _thinkCap) {
+            reader.cancel().catch(() => {});
+            const e = new Error(L('O raciocínio passou do tamanho escolhido.'));
+            e.code = 'THINKCAP';
             throw e;
           }
         }
@@ -780,6 +867,7 @@ async function streamRawGo(messages, tools, msg, signal, onDelta, extra = {}) {
       onDelta?.();
     }
   }
+  checkReasoning(true);
 }
 
 // o navegador interno é do próprio studio (painel ao lado, perfil separado do seu navegador):

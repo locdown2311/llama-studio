@@ -13,6 +13,7 @@ function describeWhen(w) {
   if (w.kind === 'email') return w.filter ? L('Quando chegar email ({0})', w.filter) : L('Quando chegar email');
   if (w.kind === 'taskdone') return w.project ? L('Ao terminar uma tarefa no projeto {0}', (S.projects || []).find((p) => p.id === w.project)?.name || '?') : L('Ao terminar uma tarefa no chat');
   if (w.kind === 'boot') return w.daily ? L('Ao ligar o PC (uma vez por dia)') : L('Ao ligar o PC');
+  if (w.kind === 'minutes') return L('A cada {0} min', w.every);
   if (w.kind === 'hours') return Number(w.every) === 1 ? L('A cada hora') : L('A cada {0} horas', w.every);
   if (w.kind === 'once') return L('Uma vez, em {0}', w.at ? fmtStamp(w.at) : '?');
   if (w.kind === 'weekly') return L('{0} às {1}', (w.days || []).slice().sort().map((d) => WEEKDAYS()[d]).join(', ') || L('nenhum dia'), w.time || '08:00');

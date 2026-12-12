@@ -70,9 +70,11 @@ function drop(event, bot) {
         @dragover="over($event, bot.id)" @dragleave="hover = null" @drop="drop($event, bot)">
         <BotAvatar :avatar="bot.avatar" />
         <span class="bot-item-main">
-          <span class="bot-item-top"><b>{{ bot.name }}</b><span class="bot-state" :class="bot.status">{{ bot.statusLabel }}</span></span>
-          <span class="bot-item-sub">{{ bot.description }}</span>
-          <span v-if="bot.trigger" class="bot-trigger tw:truncate">{{ bot.trigger }}</span>
+          <span class="bot-item-top"><b>{{ bot.name }}</b></span>
+          <span class="bot-item-sub" :title="bot.description">
+            <span v-if="bot.status !== 'idle'" class="bot-state" :class="bot.status">{{ bot.statusLabel }}</span>
+            <template v-else>{{ bot.trigger || bot.statusLabel }}</template>
+          </span>
         </span>
         <span v-if="bot.unread" class="bot-unread">{{ bot.unread }}</span>
         <span class="bot-card-drop" aria-hidden="true"><span class="tw:contents" v-html="icons.download"></span>{{ bot.dropLabel }}</span>

@@ -62,7 +62,7 @@ async function botToolsByGroup() {
       (byGroup[g] ||= []).push({ name, desc: botFirstSentence(t.function.description) });
     }
     botToolsCache = byGroup;
-  } catch { botToolsCache = {}; }
+  } catch { return {}; }
   return botToolsCache;
 }
 const BOT_APPROVE = () => [['sensitive', L('Perguntar antes do que muda algo'), L('Ler e pesquisar passam direto; criar, editar, apagar, enviar e rodar comandos esperam você.')], ['all', L('Perguntar antes de tudo'), L('Toda ação espera você.')], ['none', L('Nunca perguntar'), L('Ele faz tudo sozinho. Só para tarefas sem risco.')]];
@@ -132,7 +132,7 @@ function botSyncSchedule(b) {
   S.schedules = S.schedules.filter((x) => x.id !== id);
   if (b.when && b.on !== false && b.task?.trim()) {
     const c = ensureBotConv(b);
-    S.schedules.push({ id, name: b.name, prompt: b.task, on: true, created: b.created || Date.now(), when: { ...b.when, tz: new Date().getTimezoneOffset(), ...(b.when.kind === 'hours' ? { from: b.when.from || Date.now() } : {}) }, projectId: null, modelId: b.modelId || null, reuse: true, convId: c.id, botId: b.id });
+    S.schedules.push({ id, ...(botProbeAllowed(b) ? { probe: b.probe } : {}), name: b.name, prompt: b.task, on: true, created: b.created || Date.now(), when: { ...b.when, tz: new Date().getTimezoneOffset(), ...(['hours','minutes'].includes(b.when.kind) ? { from: b.when.from || Date.now() } : {}) }, projectId: null, modelId: b.modelId || null, reuse: true, convId: c.id, botId: b.id });
   }
   // chefe de gabinete: resumo da manhã e faxina semanal do caderno (sem o resumo dos pedidos: esse é da tarefa de sempre)
   S.schedules = S.schedules.filter((x) => x.id !== id + '-brief' && x.id !== id + '-tidy');
@@ -180,6 +180,7 @@ function botBudget(conv, b, msg) {
   const max = Number(b.perDay) || 0;
   if (max && conv.botRuns.n >= max) { conv.botStop = 'runs'; return false; }
   if (Number(b.tokDay) > 0 && (conv.botRuns.tok || 0) >= Number(b.tokDay)) { conv.botStop = 'tok'; return false; }
+  delete conv.botStop;
   conv.botRuns.n++;
   msg.botCounted = true;
   return true;
@@ -700,6 +701,7 @@ function botAfterRun(conv) {
   if (conv.botRuns?.day === day) conv.botRuns.tok = (conv.botRuns.tok || 0) + tokens;
   const via = trig?.dry ? 'test' : trig?.via === 'telegram' ? 'telegram' : trig?.sched ? 'auto' : 'manual';
   (conv.botLog ||= []).push({ at: Date.now(), ms: trig?.ts ? Date.now() - trig.ts : 0, ok: last.role !== 'error', via, tokens, steps: run.filter((m) => m.role === 'tool').length, api: mainApiForChat(conv)?.name || (convModel(conv)?.name || '') });
+  if (trig?.probeKey && via === 'auto' && last.role !== 'error' && !conv.botStop) conv.botProbeAck = trig.probeKey;
   if (conv.botLog.length > 60) conv.botLog.splice(0, conv.botLog.length - 60);
   saveConvs();
   // teste: nada vai para fora; "só com novidade": "Nada novo." fica só na conversa
@@ -713,6 +715,12 @@ function botAfterRun(conv) {
   }
   if (last.role !== 'error') botChain(conv, b, trig, text).catch(() => {});
   if (b.onlyNews && botNoNews(text)) return;
+  if (b.onlyNews && via === 'auto' && last.role !== 'error' && botProbeAllowed(b)) {
+    const key = b.probe.url + ' ' + text.trim().replace(/\s+/g, ' ');
+    if (conv.botLastAlert === key) return;
+    conv.botLastAlert = key.length <= 4096 ? key : null;
+    saveConvs();
+  }
   const looking = !EXECUTOR && document.hasFocus() && ((S.view === 'bots' && S.botSel === b.id) || (S.view === 'chat' && S.curId === conv.id));
   if (b.notify !== false && !looking && trig?.via !== 'telegram' && !quietNow()) api('/api/os-notify', { title: b.name, body: botPlain(text) }).catch(() => {});
   // artefatos desta execução (o último de cada um) vão junto para o Telegram
@@ -827,7 +835,7 @@ async function botProposalGo(c, q) {
 
 /** Erro que vale tentar de novo: não é trava, limite de passos, plugin, nem falta de pedido. */
 function botTransient(last) {
-  return last?.role === 'error' && !last.loop && !last.limit && !/plugin|não tem pedido|has no request/i.test(String(last.content || ''));
+  return last?.role === 'error' && !last.loop && !last.reasoningLoop && !last.limit && !/plugin|não tem pedido|has no request/i.test(String(last.content || ''));
 }
 /** Outra API pronta (e não esfriando) para a próxima tentativa: o perfil de modelo "remote:<id>" dela. */
 function botAltModel(conv) {
@@ -1284,6 +1292,26 @@ async function botFileNote(conv) {
 let botsPage;
 let botTemplateFilter;
 
+let botCheckRequest = false;
+async function updateBotChecks() {
+  if (botCheckRequest || S.view !== 'bots' || !botsPage || !S.bots.some(b => b.on !== false && b.when)) return;
+  botCheckRequest = true;
+  try {
+    const data = await api('/api/schedules/state');
+    if (!data || S.view !== 'bots') return;
+    scheduleResults = data;
+    botsPage.bots = S.bots.map(botRow);
+    const selected = S.bots.find(b => b.id === botsPage.selected?.id);
+    if (selected) botsPage.selected = botDetails(selected);
+  } catch { /* mantém a leitura anterior enquanto reconecta */ }
+  finally { botCheckRequest = false; }
+}
+if (!EXECUTOR) setInterval(updateBotChecks, 15000);
+
+function botChecks(bot) {
+  return bot.on !== false && bot.when ? scheduleResults['bot-' + bot.id] || {} : {};
+}
+
 function renderBotsPage() {
   const host = $('#view-bots .bots-page');
   if (!host) return;
@@ -1297,6 +1325,11 @@ function renderBotsPage() {
         templates: L('Modelos prontos'),
         plan: L('Gerar prévia'),
         history: L('Conversa de criação e edição'), ready: L('Prévia pronta para revisão.'), updated: L('Prévia atualizada.'), you: L('Você'),
+        pageFilter: L('Consultar o modelo só quando o texto da página mudar'),
+        intervals: [5, 15, 30, 60].map(n => ({ kind: n === 60 ? 'hours' : 'minutes', every: n === 60 ? 1 : n,
+          label: n === 60 ? '1 h' : n + ' min', value: n === 60 ? '1 h' : n + ' min' })),
+        checkPage: L('Testar acesso à página'), simulate: L('Simular sem salvar'), checking: L('Verificando a proposta…'),
+        repairing: L('Corrigindo a configuração…'),
         waiting: L('Aguardando o modelo…'),
         receiving: L('Recebendo a configuração…'),
         validating: L('Conferindo a configuração…'),
@@ -1317,7 +1350,7 @@ function renderBotsPage() {
         test: L('Salvar e simular'),
         more: L('Preferências dos robôs'),
         refine: L('Atualizar prévia'),
-        warn: L('A simulação salva o robô e mantém a programação indicada.'),
+        warn: L('Ao salvar, o robô fica ativo mesmo se você escolher simular.'),
         privacy: L('Evite senhas e chaves de API.'),
         restart: L('Recomeçar'), answer: L('Responda à pergunta acima'),
         create: L('Criar robô'), save: L('Salvar'), cancel: L('Cancelar'), stop: L('Parar'),
@@ -1327,6 +1360,7 @@ function renderBotsPage() {
       quietHelp: L('De madrugada os robôs trabalham, mas não tocam notificação. O resultado fica na conversa deles.'),
       yes: L('Sim'), no: L('Não'),
       details: {
+        actionsMenu: L('Mais opções'),
         send: L('Enviar pedido ao robô'), upload: L('Mandar arquivos'), drop: L('Arraste arquivos para cá ou clique para escolher'),
         choose: L('Escolher arquivos'), results: L('Últimos resultados'), more: L('Mostrar tudo'), less: L('Mostrar menos'),
         noResults: L('Ainda não trabalhou. Clique em Rodar agora para ver como ele se sai.'),
@@ -1341,7 +1375,7 @@ function renderBotsPage() {
         },
       },
     })),
-    icons: { bot: svg('bot' in ICONS ? 'bot' : 'users'), send: svg('send'), download: svg('download'), close: svg('x'), add: svg('plus') },
+    icons: { more: svg('more'), bot: svg('bot' in ICONS ? 'bot' : 'users'), send: svg('send'), download: svg('download'), close: svg('x'), add: svg('plus') },
     actions: {
       quiet(key, value) {
         S.settings[key] = value || (key === 'quietFrom' ? '23:00' : '07:30');
@@ -1368,6 +1402,7 @@ function renderBotsPage() {
     notices: botNotices(), bots: S.bots.map(botRow), selected: selected ? botDetails(selected) : null,
     starter: selected ? null : (botsPage.starter?.source === botDesignerProvider() ? botsPage.starter : botDesigner(null)),
   });
+  void updateBotChecks();
 }
 
 function botPageAction(id, label, icon, run, extra) {
@@ -1390,7 +1425,9 @@ function botTemplateData(pick) {
 }
 
 function botAvatar(bot) {
-  return { color: bot.color || '#5b5bd6', initial: String(bot.name || '?').trim().charAt(0).toUpperCase() };
+  const symbols = { email: 'mail', news: 'globe', review: 'code', downloads: 'folder', pc: 'cpu', site: 'globe', imgedit: 'image', planner: 'calendar', expenses: 'dollar', backup: 'archive', weekly: 'calendar', reader: 'book', models: 'layers', cloud: 'cloud', chief: 'users', price: 'tag' };
+  const symbol = symbols[bot.key || botKind(bot)];
+  return { icon: symbol ? svg(symbol) : '', color: bot.color || '#5b5bd6', initial: String(bot.name || '?').trim().charAt(0).toUpperCase() };
 }
 
 function botStatus(b) {
@@ -1398,6 +1435,9 @@ function botStatus(b) {
   if (b.on === false) return ['off', L('desligado')];
   if (botCloudOff(b)) return ['off', L('desligado na versão cloud')];
   if (c && (running(c) || c.bg)) return ['run', L('trabalhando')];
+  if (botsPaused()) return ['off', L('Pausado')];
+  if (c?.botStop && c.botRuns?.day === new Date().toDateString()) return ['off', L('Limite diário')];
+  if (botChecks(b).lastError || c?.botLog?.at(-1)?.ok === false) return ['error', L('Atenção')];
   return ['idle', b.when?.kind === 'email' ? L('vigiando o email') : b.when?.kind === 'watch' ? L('vigiando') : b.when?.kind === 'taskdone' ? L('esperando uma tarefa terminar') : b.when?.kind === 'boot' ? L('roda ao ligar o PC') : b.when ? L('esperando') : L('manual')];
 }
 
@@ -1424,13 +1464,14 @@ function botRow(bot) {
   return {
     id: bot.id, name: bot.name, status, statusLabel, avatar: botAvatar(bot), unread: botUnread(bot),
     description: last ? clipText(splitThink(String(last.content)).text.replace(/\s+/g, ' '), 90) : bot.role || L('ainda não trabalhou'),
-    trigger: bot.on !== false && bot.when ? describeWhen(bot.when) : '',
+    trigger: botChecks(bot).next ? L('próxima: {0}', fmtStamp(botChecks(bot).next)) : bot.on !== false && bot.when ? describeWhen(bot.when) : '',
     dropLabel: L('Solte os arquivos para {0}', bot.name), select: () => selectBot(bot.id, true),
     bindDrop: (element) => botDropZone(element, bot.id), moveFrom: (id) => moveBot(id, bot.id),
   };
 }
 
 function botDetails(bot) {
+  const state = botChecks(bot);
   const conv = botConv(bot);
   const [status, statusLabel] = botStatus(bot);
   const today = conv?.botRuns?.day === new Date().toDateString() ? conv.botRuns : null;
@@ -1467,6 +1508,11 @@ function botDetails(bot) {
       at: fmtStamp(r.at), changes: r.fields.map(k => k === 'created' ? L('Criado') : botFields()[k]).join(', ') || L('Mais opções'),
     })),
     facts: [
+      state.lastError && { label: L('Falhas seguidas') + ' · ' + (state.failures || 1), value: state.lastError },
+      state.checked && { label: L('Última verificação'), value: fmtStamp(state.checked) + ' · ' + L('{0} verificações', state.checks) },
+      state.success && { label: L('Última consulta bem-sucedida'), value: fmtStamp(state.success) },
+      state.outcome && !state.lastError && { label: L('Resultado'), value: state.outcome === 'quiet' ? L('Sem novidades') : state.outcome === 'browser' ? L('Conferir no navegador') : L('Mudança detectada') },
+      state.next && !botsPaused() && { label: L('Próxima verificação'), value: fmtStamp(state.next) },
       conv?.botLog?.length && { label: L('Última execução'), value: fmtStamp(conv.botLog.at(-1).at) },
       { label: bot.on !== false && bot.when ? L('Próximo gatilho') : L('Quando'), value: bot.when ? describeWhen(bot.when) : L('Só quando você chama') },
       { label: L('Hoje'), value: [bot.perDay ? L('{0} de {1} execuções', runs, bot.perDay) : L('{0} execuções', runs),
@@ -1511,6 +1557,112 @@ function botDesignerProvider() {
   return apiFor('background') || mainApiForChat(null)?.id || null;
 }
 
+// Uma transmissão não é uma queda de site. Monte uma proposta revisável
+// para pedidos simples e deixe restrições adicionais para o planejador.
+function youtubeLiveDraft(request) {
+  const match = request.match(/https?:\/\/(?:(?:www|m)\.)?youtube\.com\/(@[\p{L}\p{N}_.-]*[\p{L}\p{N}_-]|channel\/UC[\w-]+)(?:\/(?:live|streams)?)?(?=$|[\s,!]|\.(?:\s|$))/iu);
+  if (!match || match[1].length > 65) return null;
+  const intent = request.replace(match[0], '').toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
+  if (!/(?:\blives?\b|\blivestreams?\b|ao vivo|直播)/.test(intent) ||
+      !/(?:\b(?:avise|avisar|alerta|notifique|notify|alert|tell me)\b|提醒|通知)/.test(intent)) return null;
+  const extra = intent.replace(/\b(?:quero|criar|um|uma|o|a|robo|bot|que|me|avise|avisar|alerta|notifique|de|das?|dos?|quando|estiver|entrar|em|fizer|canal|lives?|ao vivo|youtube|use|usar|navegador|talvez|por favor|please|create|notify|alert|tell|when|this|the|channel|goes|is|livestreams?|on|using|browser)\b/gu, '')
+    .replace(/(?:请|提醒|通知|我|频道|开始|直播|时|这个)/g, '');
+  if (/[^\s,!.?]/u.test(extra)) return null;
+  const url = 'https://www.youtube.com/' + match[1] + '/live';
+  return {
+    name: L('Ao vivo · {0}', match[1]),
+    role: L('Verificar se o canal está ao vivo. Lives curtas podem passar entre verificações.'),
+    probe: { mode: 'live', url },
+    task: L('Abra {0} no navegador. Confirme que a transmissão está ao vivo agora, não agendada ou gravada. Se for nova, avise na conversa com título e link e anote o ID no caderno. Se estiver offline ou já tiver avisado desse ID, responda apenas “Nada novo.” Se não conseguir verificar, explique o erro.', url),
+    groups: ['browser'], onlyNews: true,
+    when: robotEditorWhen(null, { kind: 'hours', every: 1 }, new Set()),
+  };
+}
+
+// A prévia não executa ferramentas do agente. Sondagens só usam alvos fornecidos pelo usuário.
+function botPublicUrl(text) {
+  const links = text.match(/https:\/\/[^\s<>"']+/gi) || [];
+  if (links.length !== 1) return '';
+  try {
+    const u = new URL(links[0].replace(/[.,!)]+$/, ''));
+    return u.username || u.password || u.port || u.hash ? '' : u.href;
+  } catch { return ''; }
+}
+
+function botInterval(text) {
+  const m = text.trim().match(/^(?:(?:a cada|cada|every|de|每)\s*)?(\d+)\s*(min(?:uto[s]?|ute[s]?)?|分钟|h(?:oras?|ours?)?|小时)[.!]?$/i);
+  if (!m) return null;
+  const kind = /^(?:h|小时)/i.test(m[2]) ? 'hours' : 'minutes';
+  return robotEditorWhen(null, { kind, every: Number(m[1]) }, new Set());
+}
+
+function botCapabilityPlan(request) {
+  const url = botPublicUrl(request);
+  if (!url) return null;
+  const live = youtubeLiveDraft(request);
+  if (live) return live;
+  const intent = request.replace(/https:\/\/\S+/i, '').trim();
+  if (!/^(?:(?:me )?(?:avise|alerte|notifique) (?:quando|se) (?:a |o |esta |este )?(?:página|site|link)?\s*(?:mudar|for alterad[ao])|(?:monitorar|monitore|acompanhe) (?:as )?(?:mudanças|alterações)(?: n[ao] (?:site|página))?|notify me (?:when|if) (?:this page |the page |it )?changes|monitor (?:page )?changes|网页变化时通知我)[.!]?$/i.test(intent)) return null;
+  return {
+    name: L('Mudanças · {0}', new URL(url).hostname.slice(0, 65)),
+    role: L('Acompanhar mudanças no texto da página.'),
+    task: L('Leia {0} e compare com o último registro do caderno. Na primeira leitura, guarde uma referência. Depois, resuma apenas mudanças relevantes e atualize o registro. Se não houver novidades, responda “Nada novo.”', url),
+    groups: ['web'], onlyNews: true, pageUrl: url, when: robotEditorWhen(null, { kind: 'hours', every: 1 }, new Set()),
+    probe: { mode: 'page', url },
+  };
+}
+
+function normalizeBotPlan(result) {
+  if (!result || typeof result !== 'object' || Array.isArray(result)) return result;
+  const aliases = { tools: 'groups', schedule: 'when', instructions: 'task', description: 'role' };
+  for (const [key, field] of Object.entries(aliases)) {
+    if (key in result && !(field in result)) { result[field] = result[key]; delete result[key]; }
+  }
+  const groups = { web_fetch: 'web', web_search: 'web', browser_navigate: 'browser', browser_screenshot: 'browser', read_file: 'read', list_directory: 'read' };
+  if (typeof result.groups === 'string') result.groups = result.groups.split(',');
+  if (Array.isArray(result.groups)) result.groups = result.groups.map(group => {
+    if (typeof group !== 'string') return group;
+    const key = group.trim().toLowerCase();
+    return Object.hasOwn(groups, key) ? groups[key] : key;
+  });
+  const w = result.when;
+  if (typeof w === 'string' && ['manual','boot','taskdone'].includes(w)) result.when = { kind: w };
+  if (w && typeof w === 'object') {
+    if (w.kind === 'hourly') { w.kind = 'hours'; w.every ??= 1; }
+    if (w.kind === 'interval' && ['minutes', 'hours'].includes(w.unit)) w.kind = w.unit;
+    if (typeof w.every === 'string' && /^\d+$/.test(w.every)) w.every = Number(w.every);
+    if (typeof w.time === 'string' && /^\d:\d\d$/.test(w.time)) w.time = '0' + w.time;
+  }
+  return result;
+}
+
+function botProbeAllowed(bot) {
+  const probe = bot.probe;
+  const group = probe?.mode === 'live' ? 'browser' : 'web';
+  return probe?.url && bot.task.includes(probe.url) && bot.groups.includes(group) &&
+    bot.approve !== 'all' && (!bot.rules?.[group] || bot.rules[group] === 'auto') &&
+    ['minutes','hours'].includes(bot.when?.kind);
+}
+
+async function simulateBotPlan(next, provider, signal) {
+  const catalog = await botToolsByGroup();
+  const missing = next.groups.filter(id => !catalog[id]?.length);
+  if (missing.length) throw new Error(L('Ferramentas indisponíveis: {0}', missing.join(', ')));
+  if (signal.aborted) return;
+  if (next.probe) {
+    const { status } = await api('/api/schedules/probe', next.probe, { signal });
+    if (status === 'browser') return L('Página acessível. O navegador ainda precisa confirmar a transmissão.');
+    if (status === 'offline') return L('Canal acessível. Nenhuma live identificada agora.');
+    if (status !== 'ok') throw new Error(L('Não foi possível verificar a página.'));
+    return L('Página lida. Verificação concluída sem enviar avisos.');
+  }
+  const { text } = await sideAsk(null, 'Simulate this automation in the user language. Describe the expected steps and missing prerequisites in at most 3 short sentences. No tools are executed. Never claim you accessed data or completed any step.',
+    JSON.stringify({ task: next.task, groups: next.groups, schedule: next.when?.kind || 'manual' }),
+    { provider, signal, timeout: 30000, maxTokens: 600, withFinish: true });
+  if (!text?.trim()) throw new Error(L('O modelo não respondeu.'));
+  return L('Simulação sem executar ferramentas: {0}', text.trim().slice(0, 800));
+}
+
 function botDesigner(original) {
   const provider = botDesignerProvider();
   const base = original || { groups: [], when: null, approve: 'sensitive', on: true };
@@ -1528,26 +1680,83 @@ function botDesigner(original) {
       const seed = draft || (!original && message.trim() ? { ...BOT_TEMPLATES().at(-1), task: message.trim() } : null);
       botEditDialog(original, seed);
     },
+    pageOption(next) {
+      if (next.probe?.mode === 'live' || !next.pageUrl) return false;
+      return botProbeAllowed({ ...base, ...next, probe: { mode: 'page', url: next.pageUrl } });
+    },
+    choices(question) {
+      if (/interval|frequ[eê]ncia|quanto tempo|how often|frequency|频率|间隔/i.test(question)) return ['5 min','15 min','30 min','1 h'];
+      if (/horário|what time|几点|时刻/i.test(question)) return ['08:00','12:00','18:00'];
+      return [];
+    },
+    simulate: (draft, signal) => simulateBotPlan(draft, provider, signal),
     async plan(request, draft, signal, onProgress) {
       current();
-      const previous = draft || initial;
+      const previous = draft || { ...initial, probe: base.probe, pageUrl: base.pageUrl, telegram: original ? base.telegram !== false : false };
+      // O modelo não decide canais externos. Só o pedido explícito pode ativar o Telegram.
+      const delivery = request.match(/(?:^|,?\s+)(?:e |and )?(?:me avise (?:pelo|no|via)|avise pelo|notify me (?:on|via)|via) telegram[.!]?$/i);
+      if (delivery && !/\b(?:no|not|never|sem|não|nao|don.t)\s*$/i.test(request.slice(0, delivery.index))) {
+        const status = await api('/api/telegram', undefined, { signal });
+        if (!status.paired) throw new Error(L('Conecte o Telegram nas preferências dos robôs e tente novamente.'));
+        const rest = request.slice(0, delivery.index).trim();
+        const simple = rest.replace(/^(?:agora )?(?:verifique|confira|check)\s+/i, '');
+        const schedule = botInterval(simple);
+        if (previous.task && (!rest || (schedule && ['minutes','hours'].includes(previous.when?.kind)))) return { ...previous, telegram: true, when: schedule || previous.when };
+        if (!rest) return { question: L('O que seu robô vai fazer?') };
+        const proposal = await this.plan(rest, draft, signal, onProgress);
+        return proposal.question ? proposal : { ...proposal, telegram: true };
+      }
+      const interval = botInterval(request);
+      if (interval && previous.task && (!original || draft || ['hours', 'minutes'].includes(previous.when?.kind))) return { ...previous, when: interval };
+      if (!original && !draft) {
+        const parts = request.match(/^(.*?)(?:\s+(?:a cada|every|每)\s*(\d+\s*(?:minutos?|minutes?|min|horas?|hours?|h|分钟|小时)))[.!]?$/i);
+        const preset = botCapabilityPlan(parts ? parts[1] : request);
+        if (preset) {
+          preset.telegram = false;
+          if (parts) preset.when = botInterval(parts[2]);
+          return preset;
+        }
+      }
       const system = 'Design a Llama Studio bot. Return ONLY JSON in the user language. Ask one concrete question as {"question":"..."} if necessary details are missing, a schedule lacks a time or a capability is unsupported. Never request secrets. Otherwise return {"name":"short","role":"one sentence","task":"complete standalone instructions","groups":[],"when":{"kind":"manual"}}. For edits return only changed fields. Use minimal groups from ' +
-        BOT_GROUPS().map(([id]) => id).join(', ') +
-        '. Schedule only if explicitly requested. Supported kinds: manual (default), daily (time HH:MM), weekly (time HH:MM and days array 0 Sunday to 6 Saturday), hours (every integer 1-720), boot (bootDaily boolean), taskdone (all projects), email (filter string, default account), watch (type folder for new file or site for outage, target absolute path or URL supplied by user). No external delivery, only post in bot chat. Never invent targets.';
-      const context = { ...previous };
+        BOT_GROUPS().map(([id, label]) => id + ' (' + label + ')').join(', ') +
+        '. Schedule only if explicitly requested. Supported kinds: manual (default), daily (time HH:MM), weekly (time HH:MM and days array 0 Sunday to 6 Saturday), minutes (every integer 1-1440), hours (every integer 1-720), boot (bootDaily boolean), taskdone (all projects), email (filter string, default account), watch (type folder for new file or site for outage, target absolute path or URL supplied by user). No external delivery, only post in bot chat. Never invent targets. Prefer web for static pages, feeds and prices, browser for interactive pages and live status, read for local files, email for mail, monitor for PC health. Never use a site outage watch for content changes. Ask for a missing URL or interval. Never add permissions just to fix formatting.';
+      const context = Object.fromEntries(fields.map(k => [k, previous[k]]));
       // Nunca envie identificadores internos, filtros de email ou caminhos de monitoramento ao gerador.
       if (['watch', 'email', 'taskdone'].includes(context.when?.kind)) context.when = { kind: context.when.kind };
-      const { text, finish } = await sideAsk(null, system, JSON.stringify({ current: context, request }), {
-        provider, signal, onProgress, maxTokens: 1100, timeout: 60000, withFinish: true,
+      const ask = (instructions, maxTokens) => sideAsk(null, instructions, JSON.stringify({ current: context, request }), {
+        provider, signal, onProgress, maxTokens, timeout: 60000, withFinish: true,
       }).catch(() => { throw new Error(L('Não foi possível gerar a prévia. Confira o modelo ou use o editor manual.')); });
       const invalid = () => { throw new Error(L('Prévia inválida. Reformule o pedido ou use o editor manual.')); };
-      onProgress?.('validating');
-      if (finish === 'length') invalid();
-      let result;
-      try { result = JSON.parse(text.replace(/^\s*```(?:json)?\s*|\s*```\s*$/gi, '')); } catch { invalid(); }
+      let result, correction = 'Incomplete or malformed JSON. Return one short JSON object.';
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const { text, finish } = await ask(attempt ? system + ' Correct the previous proposal. ' + correction : system, attempt ? 2200 : 1100);
+        if (signal?.aborted) return;
+        onProgress?.('validating');
+        if (finish === 'length' || typeof text !== 'string') continue;
+        try {
+          result = JSON.parse(text.replace(/^\s*```(?:json)?\s*|\s*```\s*$/gi, ''));
+          result = normalizeBotPlan(result);
+          if (!result || typeof result !== 'object' || Array.isArray(result)) continue;
+          if (result.question || Object.keys(result).some(k => !fields.includes(k))) break;
+          const proposal = { ...previous, ...result };
+          const missing = ['name','role','task'].filter(k => !(k === 'role' && original) && !String(proposal[k] || '').trim());
+          const invalidInterval = ['minutes','hours'].includes(proposal.when?.kind) &&
+            (!Number.isInteger(proposal.when.every) || proposal.when.every < 1 || proposal.when.every > (proposal.when.kind === 'minutes' ? 1440 : 720));
+          const unknownTool = result.groups !== undefined && (!Array.isArray(result.groups) ||
+            result.groups.some(g => !BOT_GROUPS().some(([id]) => id === g)));
+          if (unknownTool) correction = 'Unavailable tool group. Use only the listed capability IDs, or ask a question. Do not substitute shell or computer.';
+          else if (missing.length) correction = 'Missing mandatory fields: ' + missing.join(', ');
+          else if (invalidInterval) correction = 'Invalid interval. Use integer minutes or hours within range, or ask a question.';
+          else if (proposal.when?.kind && !['minutes','hours','daily','weekly','manual','boot','watch','taskdone','email'].includes(proposal.when.kind)) correction = 'Unsupported schedule kind. Use a listed kind or ask for clarification.';
+          else break;
+          if (!attempt) { onProgress?.('repairing'); result = null; }
+        } catch { /* Repete uma vez sem reenviar a saída inválida. */ }
+      }
       if (!result || typeof result !== 'object' || Array.isArray(result)) invalid();
       if (typeof result.question === 'string' && result.question.trim()) return { question: result.question.slice(0, 400) };
-      if (Object.keys(result).some(k => !fields.includes(k))) invalid();
+      if (Object.keys(result).some(k => !fields.includes(k))) {
+        throw new Error(L('A proposta inclui configurações que exigem o editor manual. Nenhuma alteração foi salva.'));
+      }
       const next = { ...previous, ...result };
       const changedWhen = 'when' in result && JSON.stringify(result.when) !== JSON.stringify(context.when);
       if (!changedWhen) next.when = previous.when;
@@ -1558,8 +1767,14 @@ function botDesigner(original) {
         if (typeof next[key] !== 'string' || !next[key].trim() || (key === 'name' && next[key].length > 90)) invalid();
         next[key] = next[key].trim();
       }
-      if (!Array.isArray(next.groups) || next.groups.some(k => !BOT_GROUPS().some(([id]) => id === k))) invalid();
+      if (!Array.isArray(next.groups) || next.groups.some(k => !BOT_GROUPS().some(([id]) => id === k))) {
+        throw new Error(L('O modelo sugeriu uma ferramenta indisponível. Tente novamente ou escolha as ferramentas no editor manual.'));
+      }
       const groups = new Set(next.groups);
+      if (!original && !draft && !groups.size) {
+        if (/\b(browser|navegador)\b|浏览器/i.test(request)) groups.add('browser');
+        else if (botPublicUrl(request)) groups.add('web');
+      }
       if (changedWhen) {
         const w = result.when ?? { kind: 'manual' };
         const schedule = { kind: w.kind };
@@ -1572,6 +1787,10 @@ function botDesigner(original) {
           case 'daily':
             if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(w.time) || typeof w.time !== 'string') return { question: L('Qual horário devo usar?') };
             schedule.time = w.time;
+            break;
+          case 'minutes':
+            if (!Number.isInteger(w.every) || w.every < 1 || w.every > 1440) return { question: L('Escolha um intervalo de 1 a 1440 minutos.') };
+            schedule.every = w.every;
             break;
           case 'hours':
             if (!Number.isInteger(w.every) || w.every < 1 || w.every > 720) invalid();
@@ -1603,6 +1822,10 @@ function botDesigner(original) {
       if (next.when?.checks?.some(x => x.type === 'folder')) groups.add('read');
       if (next.when?.checks?.some(x => !['folder', 'site'].includes(x.type))) groups.add('monitor');
       next.groups = [...groups];
+      const link = botPublicUrl(request);
+      if (link && next.task.includes(link)) next.pageUrl = link;
+      else if (!next.pageUrl || !next.task.includes(next.pageUrl)) delete next.pageUrl;
+      if (next.probe && (!botProbeAllowed({ ...base, ...next }) || next.task !== previous.task)) next.probe = undefined;
       if (original && fields.every(k => JSON.stringify(next[k]) === JSON.stringify(base[k]))) throw new Error(L('Nenhuma alteração encontrada.'));
       return next;
     },
@@ -1615,8 +1838,12 @@ function botDesigner(original) {
       };
       const overrides = next.groups.filter(k => base.rules?.[k]).map(k =>
         BOT_GROUPS().find(([id]) => id === k)?.[1] + ' · ' + (base.rules[k] === 'auto' ? L('Pode sozinho') : L('Pergunta antes')));
+      const limit = original ? base.perDay : 24;
+      const extra = [{ label: L('Avisos'), value: (base.notify === false ? L('Só na conversa') : 'Llama Studio') + (next.telegram ? ' · Telegram' : '') }];
+      if (next.probe) extra.push({ label: L('Verificação leve'), value: next.probe.url + ' · ' + L('Só chama o modelo se houver mudança ou dúvida.') });
+      if (next.when?.kind === 'minutes') extra.push({ label: L('Limite diário'), value: L('Até {0} verificações por dia.', Math.ceil(1440 / next.when.every)) + (limit ? ' ' + L('Limite de {0} execuções com modelo.', limit) : '') });
       return fields.map(k => ({ label: labels[k], value: show(k, next[k]), before: original && show(k, base[k]) !== show(k, next[k]) ? show(k, base[k]) : '' }))
-        .concat({ label: labels.approve, value: BOT_APPROVE().find(([id]) => id === (base.approve || 'sensitive'))?.[1] })
+        .concat(extra).concat({ label: labels.approve, value: BOT_APPROVE().find(([id]) => id === (base.approve || 'sensitive'))?.[1] })
         .concat(overrides.length ? [{ label: L('Exceções de aprovação'), value: overrides.join(', ') }] : []);
     },
     confirm(next, accepted, test) {
@@ -1645,6 +1872,7 @@ function robotScheduleEditor() {
       ['manual', 'hand', L('Só quando eu chamar'), L('Você aperta Rodar ou pede pelo Telegram')],
       ['daily', 'clock', L('Todo dia'), L('Num horário fixo')],
       ['weekly', 'calendar', L('Dias da semana'), L('Ex.: segunda a sexta às 8h')],
+      ['minutes', 'clock', L('A cada N minutos'), L('Ex.: a cada 15 minutos')],
       ['hours', 'refresh', L('A cada N horas'), L('Ex.: de 6 em 6 horas')],
       ['email', 'mail', L('Quando chegar email'), L('Só com email novo')],
       ['watch', 'eye', L('Quando algo acontecer'), L('Arquivo numa pasta, programa, disco, site')],
@@ -1717,6 +1945,11 @@ function robotEditorWhen(initial, schedule, groups) {
   if (kind === 'weekly') {
     if (!schedule.days.length) throw new Error(L('Escolha pelo menos um dia.'));
     return { kind, time: schedule.time || '08:00', days: [...schedule.days].sort() };
+  }
+  if (kind === 'minutes') {
+    const every = Number(schedule.every);
+    if (!Number.isInteger(every) || every < 1 || every > 1440) throw new Error(L('Escolha um intervalo de 1 a 1440 minutos.'));
+    return { kind, every, from: initial?.kind === kind && initial.every === every ? initial.from : Date.now() };
   }
   if (kind === 'hours') return { kind, every: Math.max(1, Math.min(720, Number(schedule.every) || 6)), from: initial?.kind === 'hours' ? initial.from : Date.now() };
   if (kind === 'email') {
@@ -1823,6 +2056,7 @@ function botEditDialog(b0, tpl) {
           tgTag: draft.tgTag.trim().split(/[,\s]+/).filter(Boolean).map((s) => (s.startsWith('#') ? s : '#' + s).toLowerCase()).join(', ') || undefined,
           imageAi: enabled.has('image') ? { ...image } : undefined, when,
         });
+        if (b.probe && (!botProbeAllowed(b) || b.task !== (tpl || b0)?.task)) delete b.probe;
         close();
         saveBotDefinition(b, b0);
       },

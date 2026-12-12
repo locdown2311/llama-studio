@@ -51,7 +51,7 @@ function keepEditorFocus(e) {
 <template>
   <AttachmentTray @pointerdown="keepEditorFocus" :items="attachmentItems" :icons="icons" :labels="labels.attachments" :actions="attachments" />
   <!-- O navegador mantém o DOM editável. As funções de edição usam Range e etiquetas inline. -->
-  <div id="input" ref="editor" class="editor tw:min-h-[76px] tw:max-h-[300px] tw:overflow-y-auto tw:px-[20px] tw:pt-[16px] tw:pb-[8px] tw:leading-[1.9]
+  <div id="input" ref="editor" class="editor tw:min-h-[54px] tw:max-h-[300px] tw:overflow-y-auto tw:px-[20px] tw:pt-[16px] tw:pb-[8px] tw:leading-[1.9]
     tw:mobile:min-h-[38px] tw:mobile:max-h-[38px] tw:mobile:px-[12px] tw:mobile:py-[8px] tw:mobile:leading-[22px]
     tw:mobile:not-focus:overflow-y-hidden tw:mobile:focus:min-h-[76px] tw:mobile:focus:max-h-[max(76px,min(200px,30dvh))]
     tw:mobile:motion-safe:not-focus:transition-[min-height,max-height] tw:mobile:motion-safe:not-focus:duration-180

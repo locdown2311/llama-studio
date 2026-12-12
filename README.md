@@ -34,19 +34,23 @@ Choose **English**, **Português (Brasil)**, or **简体中文** in the welcome 
 
 <table>
   <tr>
-    <td width="50%"><img src="assets/screenshots/primeiro-uso.png" alt="The first-run model setup and language picker"><br><sub>First-run setup and language selection.</sub></td>
-    <td width="50%"><img src="assets/screenshots/motor-e-modelos.png" alt="The Server page with engine and model controls"><br><sub>Engines, models, and server controls.</sub></td>
+    <td width="50%"><img src="assets/screenshots/home.png" alt="New task in the light theme"><br><sub>Start a conversation in the light theme.</sub></td>
+    <td width="50%"><img src="assets/screenshots/settings.png" alt="Appearance and language controls"><br><sub>Customize the interface and language.</sub></td>
   </tr>
   <tr>
-    <td colspan="2"><img src="assets/screenshots/escuro.png" alt="The dark interface with the workspace explorer and Git controls"><br><sub>Dark theme and the workspace explorer.</sub></td>
+    <td colspan="2"><img src="assets/screenshots/bots.png" alt="Bot list with a selected bot, its schedule, tools, approvals and request field"><br><sub>Review a bot’s schedule and permissions, run it, or adjust it in plain language.</sub></td>
   </tr>
 </table>
+
+Screenshots show the Vue interface with sample conversations and bot data.
 
 ## Features
 
 ### Chat and workspace
 
+- **Flat interface.** Light and dark themes share a compact sidebar, icon actions and a workspace panel you can hide to focus on the conversation.
 - **Responsive chat.** The composer collapses when it loses focus on narrow screens. The history rail and history dialog let you jump to messages, inspect tool activity, and review changes from the conversation.
+- **Reasoning loop recovery.** If the model keeps repeating itself, Studio asks it to move forward, then temporarily reduces reasoning effort. After a third loop, you can continue or switch models without losing the conversation.
 - **Workspace per conversation.** Start without choosing a project folder. Studio creates a conversation workspace under `dados\cadernos`. You can switch to an existing folder or group conversations in a project with shared instructions.
 - **Files and Git.** The workspace panel combines the file tree, agent changes, previews, and diffs. Git repositories show added (`A`), modified (`M`), and deleted (`D`) files. You can stage or unstage files and create a commit from the panel.
 - **Message queue and background replies.** Write or queue another request while a reply is running. Use the composer to change the model, reasoning mode and budget, connectors, or skills. Context and request meters stay visible.
@@ -60,7 +64,10 @@ Choose **English**, **Português (Brasil)**, or **简体中文** in the welcome 
 - **Skills and plugins.** Import `SKILL.md` skills, select them in chat, or turn a completed conversation into a draft skill. Plugin settings show executable hooks and connectors before you enable them.
 - **Approvals and isolation.** Control which actions ask for permission. Use the optional auditor, convert a correction into a reusable rule, or isolate workspace commands with WSL2.
 - **Plans, goals, and teams.** Start in plan mode, use `/goal` for multi-round work, or create a coordination team. Follow tasks and review their results, logs, and proposed changes.
-- **Bots and scheduled tasks.** Create bots from templates, give them files to work on, and see when requests are queued or running. Run work on demand or schedule it, with optional email and Telegram integration.
+- **Bots and scheduled tasks.** Describe a bot in plain language, answer follow-up questions and review its tools, schedule and permissions before saving. You can simulate a run, attach files or refine the bot by chat. Email and Telegram integrations are optional.
+- **YouTube live alerts.** Try “Notify me when this channel goes live https://www.youtube.com/@example”. Choose an interval in the preview and test page access before saving. Studio checks public video metadata and asks the model to verify new or ambiguous streams with the browser. Streams that start and end between checks can be missed.
+- **Page monitoring.** Try “Notify me when this page changes https://example.org/news every 15 minutes”. For public HTTPS pages, Studio can compare a fingerprint of the page text before calling a model. The first reading establishes a baseline. Pages that require JavaScript or sign-in may need the browser instead.
+- **Schedules and diagnostics.** Keep Studio running for automatic checks. Review the next check, the last successful check and consecutive failures in Bots. Minute intervals are separate from daily model budgets. Simulation describes a plan without running its tools. The page access test makes a real read-only request to the selected URL.
 - **Project knowledge and memory.** Index project documents and sites, keep notes in the project notebook, share work between project conversations, and review the preferences or rules Studio remembers.
 
 ### Models and APIs

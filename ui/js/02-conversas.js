@@ -1588,9 +1588,12 @@ function errorItem(b, conv, isLast) {
   const m = b.msgs[0];
   return {
     kind: "error", key: "e" + b.start, start: b.start, text: m.content,
+    switchModel: m.reasoningLoop && isLast && !running(conv) ? {
+      label: L("Trocar de modelo"), run: () => togglePop('#pop-model', () => ({ ...modelMenu(), focus: true })),
+    } : null,
     action: isLast && !running(conv) ? {
-      icon: m.limit || m.loop ? "play" : "refresh",
-      label: m.loop ? L("Continuar mesmo assim") : m.limit ? L("Continuar") : L("Tentar de novo"),
+      icon: m.limit || m.loop || m.reasoningLoop ? "play" : "refresh",
+      label: m.loop ? L("Continuar mesmo assim") : m.limit || m.reasoningLoop ? L("Continuar") : L("Tentar de novo"),
       run: () => { conv.messages.splice(b.start, 1); runAgent(conv); },
     } : null,
   };
@@ -2508,7 +2511,7 @@ function aiItem(b, conv, isLast) {
     };
   }
 
-  const interrupted = !live && !assistants.some((m) => splitThink(m.content).text.trim() || m.tool_calls?.length);
+  const interrupted = !live && !assistants.some((m) => m.looped || splitThink(m.content).text.trim() || m.tool_calls?.length);
 
   // o rastro de ferramentas já mostra cada chamada: o rodapé só aparece quando arquivos mudaram
   const foot = !live && toolCount && writes && !collapsed ? [
@@ -2532,7 +2535,7 @@ function aiItem(b, conv, isLast) {
   const pp = personaOf(conv);
   return {
     kind: "ai", key: "b" + b.start, start: b.start,
-    head: { color: pp?.color || "", initial: pp ? (pp.name[0] || "L").toUpperCase() : "L", name: pp ? pp.name : "llama", stamp: fmtStamp(t0), activity },
+    head: { studio: !pp, color: pp?.color || "", initial: pp ? (pp.name[0] || "L").toUpperCase() : "L", name: pp ? pp.name : "Llama", stamp: fmtStamp(t0), activity },
     rateLimit: rateLimitWait ? L("Rate limit NIM") : "",
     review: toolMsgs.some(m => !m.undone && !m.isError && (!m.status || m.status === 'ok') &&
       (m.cps?.length || FILE_MUT.has(m.name))) ? {

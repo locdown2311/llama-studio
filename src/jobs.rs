@@ -180,6 +180,10 @@ fn ensure_runner(app: &App) -> Result<(), String> {
     Ok(())
 }
 
+pub fn active(conv: &str) -> bool {
+    st().lock().unwrap().jobs.iter().any(|j| j.conv == conv && matches!(j.state, "queued" | "running"))
+}
+
 pub fn start(app: &App, conv: &str, title: &str, origin: &str) -> Result<Value, String> {
     if !crate::uistate::valid_key(&format!("c-{conv}")) {
         return Err("conversa".into());

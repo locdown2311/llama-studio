@@ -38,7 +38,7 @@ function add() {
     <button type="button" class="btn sm" @click="model.identity.edit">{{ model.identity.editLabel }}</button>
   </details>
   <div class="cv-sec">
-    <div class="cv-sec-label">{{ labels.memory }}</div><span class="muted"> · {{ labels.memoryHint }}</span>
+    <div class="cv-sec-label">{{ labels.memory }} <span class="muted small tw:font-normal">· {{ labels.memoryHint }}</span></div>
     <ol v-if="model.items.length" class="bot-mem">
       <li v-for="item in model.items" :key="item.id">
         <div class="bot-mem-main">

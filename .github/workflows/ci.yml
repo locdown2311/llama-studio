@@ -42,5 +42,8 @@ jobs:
         run: node run.cjs --teams
       - working-directory: tests/interface
         run: node run.cjs --bot-prompts
+      - working-directory: tests/interface
+        run: node run.cjs --reasoning-loops
       - run: cargo check --locked
       - run: 'cargo test --locked web::'
+      - run: 'cargo test --locked agenda::'
