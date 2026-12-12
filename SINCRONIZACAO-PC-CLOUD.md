@@ -22,9 +22,13 @@ Para validar a implantação, siga o [guia](cloud/README.md#sincronizar-pastas) 
 
 ## 3. Conversas incrementais
 
-- [ ] Atribuir IDs estáveis a mensagens e revisões, com migração dos históricos antigos.
-- [ ] Replicar alterações e exclusões por cursor, sem perder mensagens simultâneas.
-- [ ] Testar repetição de lotes, edições offline e ramificações.
+- [x] Atribuir IDs estáveis a mensagens e revisões, com migração dos históricos antigos.
+- [x] Replicar alterações e exclusões por cursor, sem perder mensagens simultâneas.
+- [x] Testar repetição de lotes, edições offline e ramificações.
+
+- [ ] Validar migração e reconexão em uma conta real, inclusive com dois dispositivos offline.
+
+A etapa 3 está em ramo próprio. Testes locais em [chat_delta.rs](src/chat_delta.rs), [sync.rs](hub/src/sync.rs) e na suíte de interface com `--chat-sync`. Divergências incompatíveis na mesma mensagem ficam pendentes. A comparação visual está prevista na etapa 7.
 
 ## 4. Dados portáteis
 

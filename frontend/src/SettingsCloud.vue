@@ -68,6 +68,7 @@ const { data, error, busy, act } = useSettingsPane(() => props.model, (value, pr
         <button type="button" class="btn" :disabled="busy" @click="act(model.unlink)">{{ model.labels.unlink }}</button>
         <small v-if="data.syncText" class="muted">{{ data.syncText }}</small>
       </div>
+      <p v-if="data.pendingText" class="small" role="status" style="color:var(--err)">{{ data.pendingText }}</p>
       <section class="tw:flex tw:flex-col tw:gap-3 tw:min-w-0" data-setting="cloud-folders">
         <h3>{{ model.labels.folders }}</h3>
         <p v-if="!data.hasFolder" class="muted small">{{ model.labels.folderHint }}</p>

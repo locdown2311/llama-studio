@@ -395,6 +395,27 @@ async function run() {
       assert.deepEqual(errors, []);
       return;
     }
+    if (require('node:process').argv.includes('--chat-sync')) {
+      const ids=await page.evaluate(()=>{
+        const c=newConv();
+        c.messages.push({role:'user',content:'Olá'}, {role:'assistant',content:'Em andamento',streaming:true});
+        saveConvsNow(true);
+        const before=c.messages.map(m=>m.syncId);
+        c.messages[1].content='Resposta';
+        delete c.messages[1].streaming;
+        saveConvsNow(true);
+        return {before,after:store.get('c-'+c.id).messages.map(m=>m.syncId)};
+      });
+      assert(ids.before.every(Boolean));
+      assert.equal(new Set(ids.before).size,ids.before.length);
+      assert.deepEqual(ids.before,ids.after);
+      Object.assign(backend.cloud,{linked:true,pendingChats:2});
+      await page.evaluate(()=>{setView('settings');showSetPage('cloud')});
+      await page.locator('#set-cloud').getByText(/Conversas com sincronização pendente: 2/).waitFor({timeout:5000});
+      assert.deepEqual(errors, []);
+      console.log('IDs persistentes durante a resposta e aviso de sincronização pendente: ok.');
+      return;
+    }
     if (require('node:process').argv.includes('--workspace-sync')) {
       await require('./workspace-sync.cjs')(page,backend);
       assert.deepEqual(errors, []);

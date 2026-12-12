@@ -77,6 +77,7 @@ struct St {
     error: String,
     last_sync: Option<Instant>,
     synced: (usize, usize),
+    pending_chats: usize,
     requests: u64,
 }
 
@@ -102,6 +103,7 @@ pub fn status(app: &App) -> Value {
         "connected": s.connected,
         "secs": s.since.map(|t| t.elapsed().as_secs()),
         "error": s.error,
+        "pendingChats":s.pending_chats,
         "syncAgo": s.last_sync.map(|t| t.elapsed().as_secs()),
         "pulled": s.synced.0,
         "pushed": s.synced.1,
@@ -153,6 +155,7 @@ pub async fn link(app: &App, url: &str, email: &str, password: &str, code: &str,
         c.cloud.url = b;
         c.cloud.folders.clear();
         crate::workspace_sync::clear();
+        st().lock().unwrap().pending_chats=0;
         c.cloud.token = tok;
         c.cloud.device = device;
         c.cloud.email = email.trim().to_lowercase();
@@ -174,6 +177,7 @@ pub fn unlink(app: &App) {
         let mut c = app.config.write().unwrap();
         c.cloud.folders.clear();
         crate::workspace_sync::clear();
+        st().lock().unwrap().pending_chats=0;
         c.cloud.token.clear();
         c.cloud.enabled = false;
     }
@@ -433,12 +437,16 @@ pub async fn push_apis(app: &App) -> Result<Value, String> {
     Ok(v)
 }
 
-/// Acerta as duas cópias: a mais nova de cada chave vence; lápides apagam do outro lado.
+/// Conversas negociam revisões com o Hub. As demais chaves usam o horário da última alteração.
 /// Devolve (trazidas, enviadas).
 pub async fn sync(app: &App, url: &str, token: &str, passive: bool) -> Result<(usize, usize), String> {
+    static SYNC:tokio::sync::Mutex<()>=tokio::sync::Mutex::const_new(());
+    let _guard=SYNC.lock().await;
     let b = base(url);
     let auth = format!("Bearer {token}");
     let remote: Value = web().get(format!("{b}/hub/sync/index")).header("authorization", &auth).send().await.map_err(|e| e.to_string())?.bytes().await.ok().and_then(|b| serde_json::from_slice(&b).ok()).ok_or("índice")?;
+    let incremental = remote["chatDelta"] == 1;
+    let mut pending = 0;
     let r_items: HashMap<String, u64> = remote["items"].as_object().map(|o| o.iter().filter_map(|(k, v)| Some((k.clone(), v.as_u64()?))).collect()).unwrap_or_default();
     let r_tombs: HashMap<String, u64> = remote["tombs"].as_object().map(|o| o.iter().filter_map(|(k, v)| Some((k.clone(), v.as_u64()?))).collect()).unwrap_or_default();
     let l_items = crate::uistate::index(app);
@@ -454,6 +462,20 @@ pub async fn sync(app: &App, url: &str, token: &str, passive: bool) -> Result<(u
         let (li, lt) = (l_items.get(k).copied().unwrap_or(0), l_tombs.get(k).copied().unwrap_or(0));
         let (ri, rt) = (r_items.get(k).copied().unwrap_or(0), r_tombs.get(k).copied().unwrap_or(0));
         let (local, remote) = (li.max(lt), ri.max(rt));
+        // Uma exclusão total não deve eliminar edições offline posteriores ao cursor comum.
+        if incremental && k.starts_with("c-") && ((lt>0 && ri>0) || (rt>0 && li>0)) &&
+            crate::chat_sync::deletion_conflict(app,token,k,li.max(ri)) {
+            pending+=1;
+            continue;
+        }
+        if incremental && k.starts_with("c-") && lt==0 && rt==0 {
+            match crate::chat_sync::exchange(app,&b,token,k,li,ri).await {
+                Ok((received,sent))=>{pulled+=received;pushed+=sent;},
+                Err(_) => pending+=1,
+            }
+            // Em caso de conflito ou resposta incompleta, preservar ambos os lados.
+            continue;
+        }
         if local > remote {
             let body = if li >= lt {
                 let Some(v) = crate::uistate::get(app, k) else { continue };
@@ -482,6 +504,7 @@ pub async fn sync(app: &App, url: &str, token: &str, passive: bool) -> Result<(u
             }
         }
     }
+    st().lock().unwrap().pending_chats=pending;
     crate::workspace_sync::sync(app, &b, token, passive).await;
     Ok((pulled, pushed))
 }

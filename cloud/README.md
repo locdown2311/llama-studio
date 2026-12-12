@@ -102,6 +102,12 @@ No studio do PC, vá em **Configurações → Nuvem** e preencha o endereço, o 
 
 No celular, uma etiqueta no topo mostra onde o studio está rodando (**PC** ou **Nuvem**). Se o PC conecta ou cai, aparece um aviso para trocar.
 
+## Sincronizar conversas
+
+Com o PC e o Hub atualizados, cada mensagem tem uma identidade estável e uma revisão. O primeiro ciclo estabelece a base comum e pode transferir o histórico completo. Nos ciclos seguintes de uma conversa alterada, o Studio envia o índice de revisões, os metadados e o conteúdo das mensagens novas ou modificadas. As mensagens removidas deixam de constar no índice.
+
+Mensagens adicionadas em dispositivos diferentes podem coexistir. Uma edição incompatível da mesma mensagem ou uma edição concorrente com exclusão deixam a conversa pendente em **Configurações → Nuvem**. O Studio tenta novamente nos próximos ciclos. A resolução visual de conflitos ainda não está disponível. Durante uma resposta em andamento, a sincronização pode aguardar o fim da geração.
+
 ## Sincronizar pastas
 
 Atualize o Studio do PC, o Hub e a imagem do Studio na nuvem. O PC precisa do executável Git disponível para o Studio. O recurso usa históricos privados, sem conta no GitHub.
@@ -167,4 +173,4 @@ docker ps --filter label=studio-hub=1                 # studios ligados agora
 - O Ghidra vem na imagem (`ghidra-decompile`, com uma habilidade pronta para os agentes) e precisa de memória: use `HUB_MEM=2g`.
 - Na nuvem não há modelo local, navegador do studio nem controle do computador. Executar binários x86 num servidor ARM precisa de emulação, então a análise estática funciona e a dinâmica fica para o PC.
 - As pastas do PC só ficam disponíveis no Cloud após ativar a sincronização da pasta e concluir a primeira transferência.
-- Se a mesma conversa for editada nos dois lados antes de sincronizar, vale a versão mais recente.
+- Metadados da conversa ainda seguem a gravação mais recente. Com um Hub antigo, vale a cópia mais recente da conversa inteira.

@@ -20,6 +20,7 @@ const STUDIO_MESSAGES = {
   "Sincronizar {0} nos dois sentidos? Código, documentos e imagens de até 2 MiB poderão ser enviados e substituídos. Revise dados privados antes de continuar. O histórico Git será mantido.": {"en":"Sync {0} both ways? Code, documents and images up to 2 MiB can be uploaded and replaced. Check for private data before continuing. Git history will be retained.","zh-CN":"双向同步 {0}？最多 2 MiB 的代码、文档和图片可能会被上传和替换。继续前请检查隐私数据。Git 历史将保留。"},
   "Confira as pendências em Pastas sincronizadas.": {"en":"Check pending issues in Synced folders.","zh-CN":"请在已同步的文件夹中查看待处理的问题。"},
   "Nuvem em repouso. Sincronize agora para verificar.": {"en":"Cloud sleeping. Sync now to check for changes.","zh-CN":"云端正在休眠。立即同步以检查更改。"},
+  "Conversas com sincronização pendente: {0}. As cópias foram preservadas.": {"en":"Chats pending sync: {0}. Both copies were kept.","zh-CN":"待同步对话：{0}。已保留两端副本。"},
   "Pausado": {"en":"Paused","zh-CN":"已暂停"},
   "Atenção": {"en":"Needs attention","zh-CN":"需要注意"},
   "Falhas seguidas": {"en":"Consecutive failures","zh-CN":"连续失败"},

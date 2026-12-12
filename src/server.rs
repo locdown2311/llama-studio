@@ -966,7 +966,7 @@ async fn cloud_sync(State(app): S) -> Res {
         return Err(bad(L!("Este PC não está vinculado.", "This PC isn't linked.")));
     }
     let (pulled, pushed) = crate::cloud::sync(&app, &c.url, &c.token, false).await.map_err(bad)?;
-    ok(json!({ "pulled": pulled, "pushed": pushed, "workspaceReport": crate::workspace_sync::status() }))
+    ok(json!({ "pulled": pulled, "pushed": pushed, "pendingChats":crate::cloud::status(&app)["pendingChats"], "workspaceReport": crate::workspace_sync::status() }))
 }
 
 async fn set_config(State(app): S, b: Bytes) -> Res {

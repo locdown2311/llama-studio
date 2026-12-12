@@ -1031,6 +1031,7 @@ function cloudSettings() {
       const currentFolder = id && !r.folders?.[id] ? { id, path:wsOf(cur()) } : null;
       return { ...r, folders, currentFolder, hasFolder:!!id, status, deviceText: L('Este PC: {0}', r.device || '-'), poll: r.linked ? 5000 : 0,
         requestsText: r.connected ? L('{0} pedidos pelo túnel', r.requests) : '',
+        pendingText: r.pendingChats ? L('Conversas com sincronização pendente: {0}. As cópias foram preservadas.', r.pendingChats) : '',
         syncText: r.syncAgo != null ? L('Última sincronização há {0}', cloudAgo(r.syncAgo)) : '',
       };
     },
@@ -1050,6 +1051,10 @@ function cloudSettings() {
     enable: (on) => api('/api/cloud/enable', { on }),
     async sync() {
       const result = await api('/api/cloud/sync', {});
+      if (result.pendingChats) {
+        toast(L('Conversas com sincronização pendente: {0}. As cópias foram preservadas.', result.pendingChats), 'err');
+        return;
+      }
       if (Object.values(result.workspaceReport || {}).some(v => v.error || v.conflicts?.length)) {
         toast(L('Confira as pendências em Pastas sincronizadas.'), 'err');
         return;
