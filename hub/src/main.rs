@@ -6,6 +6,10 @@
 //!   limites de CPU/RAM/disco, desligado quando fica parado e sem rede direta (a saída passa pelo proxy daqui).
 //! - Sincroniza conversas, projetos e personalidades entre o PC e a nuvem.
 
+#[path = "../../src/chat_delta.rs"]
+mod chat_delta;
+#[path = "../../src/sync_policy.rs"]
+mod sync_policy;
 mod admin;
 mod auth;
 mod boxes;
@@ -156,7 +160,9 @@ async fn main() {
         .route("/hub/api/devices/remove", post(auth::device_remove))
         .route("/hub/api/cloud/stop", post(stop_cloud))
         .route("/hub/link", get(link::ws))
+        .route("/hub/sync/workspace", post(sync::workspace).layer(axum::extract::DefaultBodyLimit::max(28 * 1024 * 1024)))
         .route("/hub/sync/index", get(sync::index))
+        .route("/hub/sync/messages", post(sync::messages))
         .route("/hub/sync/item", get(sync::get_item).post(sync::put_item))
         .fallback(route)
         .layer(axum::extract::DefaultBodyLimit::max(200 * 1024 * 1024))
