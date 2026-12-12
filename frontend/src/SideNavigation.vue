@@ -18,6 +18,8 @@ watch(() => props.state.rows, (rows, previous) => {
   animateRows = keys.size + added <= 12;
 });
 const rowMotion = listMotion('conversation', () => animateRows && !props.state.query);
+// linhas escondidas (agentes de uma conversa recolhida): o getter lê o estado reativo da conversa
+const visibleRows = computed(() => props.state.rows.filter((row) => !row.hidden));
 watch(() => props.state.rows.find(r => r.kind === 'conversation' && r.active)?.key, async (key, old) => {
   if (!key || !old || !durationFor(1)) return;
   const previous = document.querySelector('#conv-list .conv.active');
@@ -127,7 +129,7 @@ function dismissGettingStarted() {
     </template>
   </nav>
   <TransitionGroup id="conv-list" tag="div" class="side-scroll" v-bind="rowMotion" :move-class="animateRows && state.rows.length < 100 ? 'conversation-move' : 'no-move'">
-    <template v-for="row in state.rows" :key="row.key">
+    <template v-for="row in visibleRows" :key="row.key">
       <ConversationRow v-if="row.kind === 'conversation'" :item="row" />
       <div v-else-if="row.kind === 'tags'" class="tag-bar">
         <button v-for="tag in row.tags" :key="tag.id" class="tag-chip" type="button" :class="{ on: tag.active }"

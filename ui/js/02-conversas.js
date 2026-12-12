@@ -282,26 +282,53 @@ async function deleteConv(c) {
 
 /** A conversa de um agente fica logo abaixo da conversa que o criou (aninhada), não solta na lista. */
 function agentChild(c) { return !!(c.agentOf && S.convs.some((x) => x.id === c.agentOf.parent)); }
+/* Os agentes podem ser muitos (uma orquestração cria dezenas): a conversa-mãe ganha um botão para recolher e
+   abrir a lista. Começa aberta com até 3 agentes e recolhida com mais; a escolha fica na conversa (agentsOpen).
+   Recolhida, só aparece o agente que estiver aberto agora, e o botão mostra quantos são, quantos rodam e erros.
+   Reatividade do Vue: as linhas dos agentes vão todas para a lista e cada uma diz se está escondida (getter que
+   lê conversa.agentsOpen e S.curId, ambos reativos); a barra filtra num computed. Recolher e abrir só muda o
+   campo da conversa, sem redesenhar a lista. */
+const AGENTS_FOLD_AT = 3;
 function withAgents(items, section, nested = false) {
   const out = [];
   const shown = new Set(items.map((c) => c.id));
   for (const c of items) {
     if (agentChild(c) && shown.has(c.agentOf.parent)) continue;
-    out.push(conversationItem(c, section, nested));
-    for (const a of c.agents || []) {
-      const k = S.convs.find((x) => x.id === a.id);
-      if (k && shown.has(k.id)) out.push(conversationItem(k, section + ":ag", true));
+    const kids = (c.agents || []).map((a) => S.convs.find((x) => x.id === a.id)).filter((k) => k && shown.has(k.id));
+    out.push(conversationItem(c, section, nested, kids.length ? agentsFold(c, kids) : null));
+    for (const k of kids) {
+      const row = conversationItem(k, section + ":ag", true);
+      Object.defineProperty(row, "hidden", { get: () => !agentsOpenOf(c, kids.length) && k.id !== S.curId, enumerable: true });
+      out.push(row);
     }
   }
   return out;
 }
+function agentsOpenOf(c, count) { return c.agentsOpen ?? count <= AGENTS_FOLD_AT; }
+function agentsFold(c, kids) {
+  const states = () => kids.map((k) => (typeof agentState === "function" ? agentState(k) : k.agentOf?.state));
+  const fold = {
+    count: kids.length,
+    get open() { return agentsOpenOf(c, kids.length); },
+    get live() { return states().some((s) => s === "running" || s === "queued"); },
+    get failed() { return states().some((s) => s === "error"); },
+    get label() {
+      const st = states();
+      const live = st.filter((s) => s === "running" || s === "queued").length, failed = st.filter((s) => s === "error").length;
+      const detail = [L("{0} agentes", kids.length), live ? L("{0} rodando", live) : "", failed ? L("{0} com erro", failed) : ""].filter(Boolean).join(" · ");
+      return (fold.open ? L("Recolher os agentes") : L("Mostrar os agentes")) + " · " + detail;
+    },
+    run: () => { c.agentsOpen = !fold.open; saveConvs(); },
+  };
+  return fold;
+}
 
-function conversationItem(c, section, nested = false) {
+function conversationItem(c, section, nested = false, fold = null) {
   const tags = tagsOf(c);
   return {
     kind: "conversation", key: section + ":" + c.id, name: c.title,
     title: c.title + (tags.length ? " · " + tags.map((t) => t.name).join(", ") : ""),
-    get active() { return c.id === S.curId && S.view === "chat"; }, nested, colors: tags.slice(0, 3).map((t) => t.color),
+    get active() { return c.id === S.curId && S.view === "chat"; }, nested, fold, colors: tags.slice(0, 3).map((t) => t.color),
     icon: c.agentOf ? svg("robot") : cleanUI() ? svg(c.coord ? "users" : c.agents?.length ? "robots" : "chat") : "",
     classes: c.agentOf ? "agent-conv" : "",
     get preview() { return nested ? "" : convPreview(c); },

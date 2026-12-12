@@ -17,6 +17,9 @@ module.exports = async function syncCenter(page, backend) {
   const center=page.locator('[data-setting="sync-center"]');
   const button=(name,scope=center)=>scope.getByRole('button',{name,exact:true});
   const click=async locator=>locator.click({timeout:4500});
+  // o diálogo de confirmação anterior ainda pode estar saindo (animação) quando o próximo abre: confirma no
+  // último e espera ele fechar antes de seguir
+  const confirm=async()=>{const dialogs=page.getByRole('dialog');await click(button('Confirmar',dialogs.last()));await page.waitForFunction(()=>!document.querySelector('[role="dialog"]'),null,{timeout:4500}).catch(()=>{});};
   await center.getByText(/Cloud · 2/).waitFor({timeout:4000});
   await click(button('Comparar').first());
   const apply=button('Aplicar escolha');
@@ -31,7 +34,7 @@ module.exports = async function syncCenter(page, backend) {
   await click(radios.last());
   await click(apply);
   assert.equal(applied.length,0);
-  await click(button('Confirmar',page.getByRole('dialog')));
+  await confirm();
   await button('Histórico Git').waitFor({timeout:4500});
   assert.deepEqual(applied[0].choices,['pc','other']);
   await click(button('Comparar').last());
@@ -40,13 +43,13 @@ module.exports = async function syncCenter(page, backend) {
   assert.ok(await center.evaluate(el=>el.scrollWidth <= el.clientWidth+1));
   await click(radios.last());
   await click(apply);
-  await click(button('Confirmar',page.getByRole('dialog')));
+  await confirm();
   await click(button('Histórico Git'));
   await click(center.getByText('aaaaaaaa',{exact:true}));
   await click(button('index.html'));
   await click(radios.first());
   await click(button('Restaurar no PC'));
-  await click(button('Confirmar',page.getByRole('dialog')));
+  await confirm();
   await button('Histórico Git').waitFor({timeout:4500});
   assert.equal(applied.length,3);
   assert.equal(applied[1].name,name);

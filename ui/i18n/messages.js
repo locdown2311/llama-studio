@@ -5065,4 +5065,7 @@ const STUDIO_MESSAGES = {
   "Verde-petróleo": { "en": "Teal", "zh-CN": "青绿" },
   "Cobalto": { "en": "Cobalt", "zh-CN": "钴蓝" },
   "Cobalto: azul, leitura em branco, fonte Inter e código sem caixa (inspirada no OpenWorker).": { "en": "Cobalt: blue, white reading area, Inter font and borderless code (inspired by OpenWorker).", "zh-CN": "钴蓝：蓝色、白色阅读区、Inter 字体和无边框代码（灵感来自 OpenWorker）。" },
+  "Recolher os agentes": { "en": "Collapse the agents", "zh-CN": "收起代理" },
+  "Mostrar os agentes": { "en": "Show the agents", "zh-CN": "显示代理" },
+  "{0} com erro": { "en": "{0} with errors", "zh-CN": "{0} 个出错" },
 };

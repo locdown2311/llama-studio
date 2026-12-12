@@ -836,6 +836,53 @@ async function run() {
     await page.evaluate(() => { S.convs = S.convs.filter((c) => !(c.coord?.text === 'oth-postgame-plan' || c.agentOf?.name === 'fault' || c.agentOf?.name === 'janela')); S.curId = window._agcPrev; renderChat(); });
     console.log('Cartão de grupo de agentes: nome, tipo, quantos, tempo, pontos por estado, abre a lista e cabe em 320 px: ok.');
 
+    // Agentes na barra lateral: com muitos, a conversa-mãe começa recolhida e o botão abre e fecha a lista
+    {
+      const vp0 = page.viewportSize();
+      await page.setViewportSize({ width: 1100, height: 860 });
+      const ids = await page.evaluate(() => {
+        const P = newConv(); P.title = 'Mãe com muitos agentes'; P.messages.push({ role: 'user', content: 'x' });
+        const kids = ['k1', 'k2', 'k3', 'k4', 'k5'].map((name, i) => {
+          const k = newConv(); k.title = name; k.messages.push({ role: 'user', content: 't' }); k.bg = i === 0 ? { state: 'running' } : null;
+          k.agentOf = { parent: P.id, name, state: i === 0 ? 'running' : i === 1 ? 'error' : 'done', ts: Date.now() };
+          return k;
+        });
+        P.agents = kids.map((k) => ({ id: k.id, name: k.agentOf.name, files: [], ts: Date.now(), delivered: true }));
+        S.curId = P.id; setView('chat'); renderConvList();
+        return { p: P.id, kids: kids.map((k) => k.id) };
+      });
+      const side = page.locator('#conv-list');
+      // as linhas saem com animação: espera a contagem assentar
+      const kidsShown = async (n) => { await page.waitForFunction((want) => document.querySelectorAll('#conv-list .conv.nested.agent-conv:not(.v-leave-active):not(.conversation-leave-active)').length === want, n, { timeout: 4000 }).catch(() => {}); return side.locator('.conv.nested.agent-conv:not(.v-leave-active):not(.conversation-leave-active)').count(); };
+      const fold = side.locator('.conv', { hasText: 'Mãe com muitos agentes' }).locator('.conv-fold');
+      await fold.waitFor();
+      assert.equal(await fold.getAttribute('aria-expanded'), 'false', 'com mais de 3, começa recolhida');
+      assert.equal(await fold.innerText(), '5');
+      assert.match(await fold.getAttribute('aria-label'), /5 agentes · 1 rodando · 1 com erro/);
+      assert.ok(await fold.evaluate((e) => e.classList.contains('live')));
+      assert.equal(await kidsShown(0), 0);
+      // abrir e fechar é reatividade do Vue: não redesenha a lista
+      await page.evaluate(() => { window.__rcl = 0; window.__rclOrig = renderConvList; renderConvList = (...args) => { window.__rcl++; return window.__rclOrig(...args); }; });
+      await fold.click();
+      assert.equal(await kidsShown(5), 5);
+      assert.equal(await fold.getAttribute('aria-expanded'), 'true');
+      await page.waitForTimeout(300);
+      await side.screenshot({ path: '/tmp/agentes-lateral-aberto.png' });
+      await fold.click();
+      assert.equal(await kidsShown(0), 0);
+      assert.equal(await page.evaluate(() => { const n = window.__rcl; renderConvList = window.__rclOrig; return n; }), 0, 'sem redesenhar a lista');
+      // recolhida, o agente aberto agora continua à vista
+      await page.evaluate((id) => { selectConv(id); renderConvList(); }, ids.kids[3]);
+      assert.equal(await kidsShown(1), 1);
+      await page.evaluate((id) => { S.curId = id; renderConvList(); }, ids.p);
+      await page.waitForTimeout(300);
+      await side.screenshot({ path: '/tmp/agentes-lateral-recolhido.png' });
+      assert.equal(await page.evaluate((id) => S.convs.find((c) => c.id === id).agentsOpen, ids.p), false, 'a escolha fica na conversa');
+      await page.evaluate((all) => { S.convs = S.convs.filter((c) => c.id !== all.p && !all.kids.includes(c.id)); S.curId = null; renderConvList(); renderChat(); }, ids);
+      await page.setViewportSize(vp0);
+      console.log('Agentes na barra lateral: recolhidos com mais de 3, botão com quantos/rodando/erro, abre e fecha e mantém o aberto: ok.');
+    }
+
     const home = page.locator('#home-extras');
     const documents = home.getByRole('button', { name: 'Documentos', exact: true });
     await page.locator('#input').focus();

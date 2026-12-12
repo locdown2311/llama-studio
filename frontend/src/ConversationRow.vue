@@ -42,6 +42,11 @@ function finish(save) {
       <span v-if="item.preview" class="conv-prev">{{ item.preview }}</span>
     </span>
     <span v-if="item.status" class="conv-st" :class="item.status.kind" :title="item.status.title">{{ item.status.text }}</span>
+    <button v-if="item.fold" type="button" class="conv-fold" :class="{ open: item.fold.open, live: item.fold.live, err: item.fold.failed }"
+      :aria-expanded="String(item.fold.open)" :title="item.fold.label" :aria-label="item.fold.label" @click.stop="item.fold.run">
+      <svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span>{{ item.fold.count }}</span>
+    </button>
     <button v-for="button in item.buttons" :key="button.id" type="button" class="icon-btn"
       :title="button.label" :aria-label="button.label" @click.stop="button.run" v-html="button.icon"></button>
   </div>
