@@ -25,12 +25,13 @@ function putSchedule(s) {
   const i = S.schedules.findIndex((x) => x.id === s.id);
   if (i >= 0) S.schedules[i] = s; else S.schedules.push(s);
   saveSchedules();
+  if (S.view === 'bots' && botsPage?.tab === 'agenda') Object.assign(botsPage, botWorkspaceData());
 }
 
-function editSchedule(s0, conv) {
+function editSchedule(s0, conv, date) {
   const initial = s0 || { id: 'a' + uid().slice(0, 8), name: '', prompt: '', on: true, created: Date.now(),
     projectId: conv && projectOf(conv)?.id, modelId: conv?.modelId, reuse: false };
-  const savedWhen = initial.when || {};
+  const savedWhen = initial.when || (date ? { kind: 'once', at: date.getTime() } : {});
   const kind = savedWhen.kind || 'daily';
   const pad = (value) => String(value).padStart(2, '0');
   const at = new Date(savedWhen.at || Date.now() + 3600000);

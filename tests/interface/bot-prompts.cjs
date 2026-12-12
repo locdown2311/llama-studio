@@ -221,5 +221,43 @@ module.exports = async function botPrompts(page) {
   });
   await page.locator('.bot-pane').getByText('HTTP 503', { exact: true }).waitFor({ timeout: 3000 });
   assert.match(await page.locator('.bot-pane').innerText(), /42 verificações/);
+  await page.evaluate(() => {
+    const bot = S.bots[0];
+    const today = new Date();
+    const start = +new Date(today.getFullYear(), today.getMonth(), today.getDate());
+    S.schedules = [
+      { id:'interval', botId:bot.id, on:true, name:'Plantão', when:{kind:'minutes', every:5, from:start} },
+      { id:'event', botId:bot.id, on:true, name:'Chegada', when:{kind:'boot'} },
+      { id:'off', botId:bot.id, on:false, name:'Suspenso', when:{kind:'hours',every:2} },
+      { id:'one', on:true, name:'Avulsa', when:{kind:'once',at:start+3600000} },
+    ];
+    botConv(bot).botLog = [{at:Date.now()-60000,ok:false,via:'auto',ms:5000},{at:Date.now(),ok:true,via:'manual',ms:6500}];
+    NB.set(CAL_KEY,{next:3,cards:[{id:2,title:'Post preservado',date:isoDay(today),status:'pronto'}]});
+  });
+  const tabs = page.locator('.robot-tabs');
+  await tabs.getByText('Agenda').click();
+  const agenda = page.locator('#calendar-page');
+  await agenda.getByText('Dia', {exact:true}).click();
+  for (const title of ['Post preservado','Plantão','Chegada','Suspenso','Avulsa']) {
+    assert.equal(await agenda.getByText(title, {exact:true}).count(), 1, title);
+  }
+  await agenda.getByText('Post preservado').click();
+  const theme = page.getByRole('dialog').getByRole('textbox', { name: 'Tema', exact: true });
+  await theme.fill('Post atualizado');
+  await page.getByRole('dialog').getByRole('button', { name: 'Salvar', exact: true }).click();
+  await agenda.getByText('Post atualizado').waitFor({ timeout: 3000 });
+  assert.equal(await page.evaluate(() => NB.get(CAL_KEY).cards.length), 1);
+  await agenda.getByText('Semana', {exact:true}).click();
+  assert.equal(await agenda.getByText('Avulsa', {exact:true}).count(), 1);
+  await agenda.getByText('Mês', {exact:true}).click();
+  assert(await agenda.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  await tabs.getByText('Histórico').click();
+  const rows = page.locator('.bot-logbook .bot-agenda-row');
+  assert.equal(await rows.count(), 2);
+  assert.match(await rows.first().innerText(), /deu certo/);
+  await page.locator('.bot-logbook input').check();
+  assert.equal(await rows.count(), 1);
+  await rows.first().click();
+  await page.locator('.bot-pane').waitFor();
   console.log('Robôs por prompt, confirmação, simulação e edição incremental: ok.');
 };
