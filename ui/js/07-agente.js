@@ -843,6 +843,8 @@ async function runAgent(conv) {
         apiWarm(warmAud);
         if (msg.tool_calls.some((t) => t?.function?.name === 'explore' || t?.function?.name === 'multi_explore')) apiWarm(warmExp);
       }, 250) : null;
+      const retryAfterLoop = g.retryAfterLoop;
+      g.retryAfterLoop = false;
       try {
         try {
           const recoverLight = g.recoverLight;
@@ -857,6 +859,7 @@ async function runAgent(conv) {
           if (g.loops >= 3) {
             conv.messages.push({ role: 'error', reasoningLoop: true, content: L('O raciocínio se repetiu três vezes. A geração foi pausada. Você pode continuar ou trocar de modelo antes de seguir.') });
           } else {
+            g.retryAfterLoop = true;
             g.recoverLight = g.loops === 2;
             const guidance = g.recoverLight
               ? L('(Nota do studio: já houve duas repetições. Decida agora com os dados disponíveis. Faça uma ação concreta ou responda de forma direta. Se faltar algo indispensável, faça uma pergunta específica.)')
@@ -874,6 +877,8 @@ async function runAgent(conv) {
         if (warmT) clearInterval(warmT);
         if (specT) clearInterval(specT);
         msg.t1 = Date.now();
+        if (retryAfterLoop && msg.perf) msg.perf.retry = true;
+        if (msg._fallbackModel && msg.perf) msg.perf.model = msg._fallbackModel;
         msg.tool_calls = msg.tool_calls.filter((t) => t && t.function?.name);
         // a chamada veio escrita no texto (<tool_call>…, [TOOL_CALLS]…, call:x{…}): vira chamada de verdade
         if (!msg.tool_calls.length && tools?.length && S.settings.healCalls !== false && !ac.signal.aborted) {

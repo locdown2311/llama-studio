@@ -45,6 +45,8 @@ jobs:
       - working-directory: tests/interface
         run: node run.cjs --resume
       - working-directory: tests/interface
+        run: node run.cjs --model-performance
+      - working-directory: tests/interface
         run: node run.cjs --reasoning-loops
       - run: cargo check --locked
       - run: 'cargo test --locked web::'

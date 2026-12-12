@@ -296,69 +296,81 @@ function verifyData(conv, b) {
 }
 
 /* ============================================================ desempenho por modelo */
-// Tirado das conversas: quantas respostas, chamadas de ferramenta e quantas deram erro (fora cancelamento e
-// permissão negada), respostas vazias, repetições cortadas, respostas cortadas por limite e tempos. Serve para
-// decidir qual API fica com cada função.
+// Só envia medidas ao Vue. Os textos, caminhos e argumentos ficam nas conversas.
 function modelStats() {
-  const st = new Map();
+  const samples = [];
+  const seen = new Set();
+  const parents = new Map(S.convs.map(c => [c.id, c]));
+  const number = n => Number.isFinite(n) && n >= 0 ? n : null;
   for (const c of S.convs) {
-    const by = new Map();
-    for (const m of c.messages || []) {
-      if (m.role === 'assistant') {
-        const v = m.via || (c.modelId ? (convModel(c)?.name || c.modelId) : L('modelo local'));
-        const s = st.get(v) || { by: v, resp: 0, calls: 0, errs: 0, empty: 0, loops: 0, cut: 0, ms: 0, msN: 0, ttft: 0, ttftN: 0, steps: 0, multi: 0, ops: 0 };
-        st.set(v, s);
-        s.resp++;
-        const calls = (m.tool_calls || []).filter((t) => t.function?.name);
-        s.calls += calls.length;
-        // paralelo: passos com ferramenta, quantos pediram 2+ coisas de uma vez, e operações (um lote de leitura conta cada arquivo)
-        if (calls.length) {
-          s.steps++;
-          const ops = calls.reduce((n, t) => { const a = t.function.name === 'read_file' ? parseArgs(t.function.arguments) : null; return n + (Array.isArray(a?.paths) && !a.path ? Math.max(1, a.paths.length) : 1); }, 0);
-          s.ops += ops;
-          if (ops > 1) s.multi++;
-        }
-        for (const t of calls) by.set(t.id, s);
-        const text = typeof m.content === 'string' ? splitThink(m.content).text : '';
-        if (!text.trim() && !calls.length && !m.looped) s.empty++;
-        if (m.looped || (m.reasoning && looping(m.reasoning))) s.loops++;
-        if (m.finish === 'length') s.cut++;
-        if (m.t0 && m.t1 && m.t1 > m.t0) { s.ms += m.t1 - m.t0; s.msN++; }
-        if (m.ttft) { s.ttft += m.ttft; s.ttftN++; }
-      } else if (m.role === 'tool' && m.isError) {
-        const s = by.get(m.tool_call_id);
-        const t = String(m.content || '');
-        if (s && !/Cancelad|Cancelled|negou|denied|Parada forçada|Forced stop/i.test(t)) s.errs++;
+    const parent = parents.get(c.forkOf?.id);
+    const calls = new Map();
+    for (const [i, m] of (c.messages || []).entries()) {
+      if (m.role === 'tool') {
+        const row = calls.get(m.tool_call_id);
+        if (!row) continue;
+        calls.delete(m.tool_call_id);
+        if (m.isError && /Cancelad|Cancel[l]?ed|negou|denied|Parada forçada|Forced stop/i.test(String(m.content || ''))) continue;
+        row.results++;
+        if (m.isError) row.errors++;
+        continue;
       }
+      if (m.role !== 'assistant') continue;
+      const tools = (m.tool_calls || []).filter(t => t?.function?.name);
+      for (const t of tools) calls.delete(t.id);
+      if (!m.t1 && (m.perf || (running(c) && c.messages.at(-1) === m))) continue;
+      // Ramos copiam o histórico anterior. Prefira o original enquanto ele existir.
+      const source = parent?.messages?.[i];
+      if (source?.role === 'assistant' && i <= c.forkOf.at &&
+          (m.perf?.id ? source.perf?.id === m.perf.id : source.t0 === m.t0 && source.content === m.content)) continue;
+      if (m.perf?.id && seen.has(m.perf.id)) continue;
+      if (m.perf?.id) seen.add(m.perf.id);
+      const ops = tools.reduce((n, t) => {
+        const a = t.function.name === 'read_file' ? parseArgs(t.function.arguments) : null;
+        return n + (Array.isArray(a?.paths) && !a.path ? Math.max(1, a.paths.length) : 1);
+      }, 0);
+      const usage = m.usage || {};
+      const input = number(usage.prompt_tokens) ?? number(usage.input_tokens) ??
+        (number(m.promptN) != null ? m.promptN + (number(m.cacheN) ?? 0) : null);
+      const output = number(usage.completion_tokens) ?? number(usage.output_tokens) ?? number(m.tokens);
+      const row = {
+        model: m.via || m.perf?.model || '', profile: m.perf?.profile || '',
+        at: number(m.t0) || number(m.ts) || number(m.t1) || 0,
+        ms: m.t1 > m.t0 && m.t0 > 0 ? m.t1 - m.t0 : null,
+        ttft: number(m.ttft), speed: m.tps > 0 ? number(m.tps) : null,
+        tokens: number(usage.total_tokens) ?? (input != null && output != null ? input + output : null),
+        input, output, rating: m.rating,
+        calls: tools.length, results: 0, errors: 0, ops,
+        loop: !!m.looped, retry: !!m.perf?.retry, cut: m.finish === 'length',
+        empty: !tools.length && !m.looped && !splitThink(typeof m.content === 'string' ? m.content : '').text.trim(),
+      };
+      samples.push(row);
+      for (const t of tools) if (t.id) calls.set(t.id, row);
     }
   }
-  return [...st.values()].filter((s) => s.resp >= 3).sort((a, b) => b.resp - a.resp);
+  return samples;
 }
 
 function showModelStats() {
-  const entries = modelStats();
-  const pct = (a, b) => b ? Math.round(100 * a / b) + '%' : '—';
-  const sec = (ms, n) => n ? fmtMs(ms / n) : '—';
-  const best = entries.filter((row) => row.calls >= 20).sort((a, b) => a.errs / a.calls - b.errs / b.calls)[0];
   modal({ title: L('Desempenho dos modelos'), wide: true, editor: {
-    type: 'modelStats', wide: true, closeLabel: L('Fechar'), empty: L('Ainda não há respostas suficientes para comparar.'),
-    headers: [[L('Modelo')], [L('Respostas')], [L('Chamadas')],
-      [L('Por passo'), L('Média de operações por passo que usou ferramenta (um lote de leitura conta cada arquivo). Perto de 1 = faz uma coisa por vez.')],
-      [L('Juntas'), L('Passos em que pediu 2 ou mais coisas de uma vez, que o studio executa em paralelo.')],
-      [L('Erros')], [L('Vazias')], [L('Repetição')], [L('Cortadas')], [L('Tempo médio')], [L('1º sinal')]],
-    rows: entries.map((row) => ({
-      id: row.by, best: row === best, cells: [
-        statsCell(row.by, { title: row.by }), statsCell(row.resp), statsCell(row.calls),
-        statsCell(row.steps ? (row.ops / row.steps).toFixed(1) : '—', { class: row.steps >= 10 && row.ops / row.steps < 1.15 ? 'bad' : '' }),
-        statsCell(pct(row.multi, row.steps)), statsCell(pct(row.errs, row.calls), { class: row.calls >= 10 && row.errs / row.calls > 0.08 ? 'bad' : '' }),
-        statsCell(row.empty), statsCell(row.loops, { class: row.loops && 'bad' }), statsCell(row.cut, { class: row.cut && 'bad' }),
-        statsCell(sec(row.ms, row.msN)), statsCell(sec(row.ttft, row.ttftN)),
-      ],
-    })),
-    notes: [
-      L('Erros = chamadas de ferramenta que falharam (sem contar cancelamentos e permissões negadas). Destacado: o que menos erra entre os que fizeram 20+ chamadas. O 1º sinal só existe nas respostas desta versão em diante.'),
-      L('Por passo e Juntas mostram quanto cada modelo aproveita o paralelo: quem fica perto de 1,0 e 0% faz uma coisa por vez e demora mais nas tarefas longas.'),
-    ],
+    type: 'modelStats', wide: true, closeLabel: L('Fechar'), rows: [],
+    dashboard: { read: modelStats, samples: modelStats(), locale: LOCALE, duration: fmtMs,
+      labels: {
+        period: L('Período'), periods: [L('Todo o histórico'), L('Últimos 7 dias'), L('Últimos 30 dias')],
+        model: L('Modelo'), all: L('Todos os modelos'), refresh: L('Atualizar'),
+        profile: L('Perfil de desempenho'), profiles: { quality: L('Qualidade máxima'), balanced: L('Equilibrado'), speed: L('Velocidade') },
+        unknown: L('Sem registro'), compare: L('Comparar perfis'), steps: L('Passos do modelo'),
+        tokens: L('Tokens informados'), tools: L('Chamadas'), errors: L('Falhas de ferramentas'),
+        loops: L('Repetição'), retries: L('Retomadas após repetição'), empty: L('Vazias'), cut: L('Cortadas'),
+        speed: L('Geração'), average: L('Tempo médio'), first: L('1º sinal'), feedback: L('Avaliações'),
+        success: L('Êxito das ferramentas'), input: L('Entrada'), output: L('Saída'),
+        perStep: L('Por passo'), parallel: L('Juntas'), details: L('Detalhes por modelo'),
+        coverage: L('Passos com medição'), none: L('Nenhum passo registrado neste período.'),
+        scope: L('Cada passo é uma mensagem do modelo, inclusive chamadas de ferramentas. O êxito considera apenas resultados conhecidos, sem cancelamentos ou recusas. Os votos avaliam as respostas.'),
+        missing: L('Sem registro indica dados ausentes. Passos sem data só aparecem em Todo o histórico. Totais parciais não representam faturamento.'),
+        parallelHint: L('Por passo e Juntas mostram quanto cada modelo aproveita o paralelo: quem fica perto de 1,0 e 0% faz uma coisa por vez e demora mais nas tarefas longas.'),
+      },
+    },
     actions: [
       { label: L('Economia e aprendizado'), icon: svg('dollar'), run(close) { close(); openSettings('economy'); } },
       { label: L('Testar paralelo das APIs'), icon: svg('zap'), run(close) { close(); runParTest(); } },

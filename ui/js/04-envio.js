@@ -768,6 +768,10 @@ async function streamCompletion(conv, system, tools, msg, signal, recoverLight =
   const extra = requestExtras(conv, recoverLight);
   if (tools?.length) extra.parallel_tool_calls = true;
   const mainApi = mainApiForChat(conv);
+  msg.perf = {
+    id: uid(), profile: performanceProfile(),
+    model: mainApi ? (mainApi.model || mainApi.name || '') : (convModel(conv)?.name || conv.modelId || ''),
+  };
   if (mainApi) {
     extra._remote = true; extra._p = mainApi.id;
     // nas APIs o esforço nem sempre segura o modelo: passou do tamanho do raciocínio (~3,5 caracteres por token)
