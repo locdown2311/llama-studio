@@ -1,4 +1,5 @@
 //! Histórico Git privado de uma pasta. Nunca usamos o índice, refs ou remotes do projeto.
+mod history;
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};

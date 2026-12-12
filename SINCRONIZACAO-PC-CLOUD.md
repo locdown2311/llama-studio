@@ -28,7 +28,7 @@ Para validar a implantação, siga o [guia](cloud/README.md#sincronizar-pastas) 
 
 - [ ] Validar migração e reconexão em uma conta real, inclusive com dois dispositivos offline.
 
-A etapa 3 está em ramo próprio. Testes locais em [chat_delta.rs](src/chat_delta.rs), [sync.rs](hub/src/sync.rs) e na suíte de interface com `--chat-sync`. Divergências incompatíveis na mesma mensagem ficam pendentes. A comparação visual está prevista na etapa 7.
+A etapa 3 está em ramo próprio. Testes locais em [chat_delta.rs](src/chat_delta.rs), [sync.rs](hub/src/sync.rs) e na suíte de interface com `--chat-sync`. Divergências incompatíveis na mesma mensagem ficam pendentes. A central da etapa 7 compara versões por mensagem.
 
 ## 4. Dados portáteis
 
@@ -60,6 +60,8 @@ A etapa cobre conversas individuais paradas, sem fila. O orçamento preservado �
 
 ## 7. Central de sincronização
 
-- [ ] Mostrar progresso, pendências, erros, dispositivo ativo e histórico de versões.
-- [ ] Comparar conflitos, escolher versões e restaurar checkpoints com prévia.
+- [x] Mostrar progresso, pendências, erros, dispositivo ativo e histórico de versões.
+- [x] Comparar conflitos, escolher versões e restaurar checkpoints com prévia.
 - [ ] Validar o fluxo completo no PC e no navegador do celular.
+
+O teste [sync-center.cjs](tests/interface/sync-center.cjs) cobre a interface no Chromium, incluindo largura de 360 px. A [central](cloud/README.md#central-de-sincronização) compara arquivos e mensagens e restaura arquivos individuais de checkpoints do PC. Exclusão de conversa inteira e reordenação incompatível permanecem pendentes. A validação com uma conta real e dois dispositivos continua aberta.

@@ -1,4 +1,5 @@
 //! Sincronização por arquivo com base comum. Conflitos não são decididos pelo relógio.
+pub mod review;
 use crate::{
     app::{self, App},
     workspace_git::{self as git, Index, Workspace},
@@ -260,7 +261,9 @@ pub async fn sync(app: &App, url: &str, token: &str, passive: bool) {
     if c.token != token || token.is_empty() || app::cloud() {
         return;
     }
-    for (id, path) in c.folders {
+    let total = c.folders.len();
+    for (i, (id, path)) in c.folders.into_iter().enumerate() {
+        crate::cloud::progress("folders", i, total);
         if !git::valid_id(&id) {
             continue;
         }
@@ -270,7 +273,10 @@ pub async fn sync(app: &App, url: &str, token: &str, passive: bool) {
         .await
         .unwrap_or_else(|e| json!({"error":e}));
         if current(app, &id, &path, token).is_ok() {
-            REPORT.lock().unwrap().insert(id, r);
+            let mut reports = REPORT.lock().unwrap();
+            if r["sleeping"] != true || !reports.contains_key(&id) {
+                reports.insert(id, r);
+            }
         }
     }
 }
@@ -368,6 +374,49 @@ mod http_tests {
         assert_eq!(sync(false).await.unwrap()["conflicts"], json!(["task.md"]));
         assert_eq!(fs::read(pc.join("task.md")).unwrap(), b"left");
         assert_eq!(fs::read(cloud.join("task.md")).unwrap(), b"right");
+        let mut config = app::CloudCfg {
+            enabled: true,
+            url: url.clone(),
+            token: "test-device".into(),
+            ..Default::default()
+        };
+        config.folders.insert(id.to_string(), pc.clone());
+        let mut q = json!({"id":id,"op":"preview","name":"task.md"});
+        let preview = review::inspect_folder(&root, &config, &q, || Ok(()))
+            .await
+            .unwrap();
+        assert_eq!(preview["pc"]["text"], "left");
+        assert_eq!(preview["other"]["text"], "right");
+        q["op"] = json!("apply");
+        q["side"] = json!("pc");
+        q["stamp"] = preview["stamp"].clone();
+        fs::write(cloud.join("task.md"), "changed").unwrap();
+        assert_eq!(
+            review::inspect_folder(&root, &config, &q, || Ok(()))
+                .await
+                .unwrap_err(),
+            "workspace_changed"
+        );
+        assert_eq!(fs::read(cloud.join("task.md")).unwrap(), b"changed");
+        for (side, expected) in [("pc", "left"), ("other", "right2")] {
+            q["op"] = json!("preview");
+            let shown = review::inspect_folder(&root, &config, &q, || Ok(()))
+                .await
+                .unwrap();
+            q["stamp"] = shown["stamp"].clone();
+            q["side"] = json!(side);
+            q["op"] = json!("apply");
+            review::inspect_folder(&root, &config, &q, || Ok(()))
+                .await
+                .unwrap();
+            assert_eq!(fs::read_to_string(pc.join("task.md")).unwrap(), expected);
+            assert_eq!(fs::read_to_string(cloud.join("task.md")).unwrap(), expected);
+            assert_eq!(sync(false).await.unwrap()["conflicts"], json!([]));
+            if side == "pc" {
+                fs::write(pc.join("task.md"), "left2").unwrap();
+                fs::write(cloud.join("task.md"), "right2").unwrap();
+            }
+        }
         task.abort();
         fs::remove_dir_all(root).unwrap();
     }

@@ -60,7 +60,19 @@ pub async fn index(State(h): State<H>, headers: HeaderMap) -> Response {
     }
     let mut deleted = tombs(&d);
     deleted.retain(|k,_| crate::sync_policy::shared(k));
-    Json(json!({ "items": items, "tombs": deleted, "chatDelta": 1 })).into_response()
+    let active = active_devices(&h.db.lock().unwrap(),uid,crate::now()).ok();
+    Json(json!({ "items": items, "tombs": deleted, "chatDelta": 1, "activeDevices": active })).into_response()
+}
+
+fn active_devices(db:&rusqlite::Connection,uid:i64,now:i64)->rusqlite::Result<Vec<Value>> {
+    let mut stmt=db.prepare("SELECT l.owner, d.name, COUNT(*), MAX(l.expires)
+        FROM task_leases l LEFT JOIN devices d ON d.id=l.owner AND d.uid=l.uid
+        WHERE l.uid=?1 AND l.expires>?2 GROUP BY l.owner,d.name")?;
+    let rows=stmt.query_map(rusqlite::params![uid,now],|r|Ok(json!({
+        "cloud":r.get::<_,i64>(0)?==0,"name":r.get::<_,Option<String>>(1)?,
+        "count":r.get::<_,i64>(2)?,"ttl":r.get::<_,i64>(3)?-now
+    })))?;
+    rows.collect()
 }
 
 pub async fn get_item(State(h): State<H>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
@@ -229,6 +241,17 @@ fn apply_messages(d:&Path,batch:MessageBatch)->Result<Value,&'static str>{
 mod chat_tests {
     use super::*;
     use crate::chat_delta::{apply,encode,Delta,Index};
+    #[test]
+    fn chat_devices_are_scoped_and_expire(){
+        let db=crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        db.execute_batch("INSERT INTO task_leases VALUES(1,'a','evt',0,'a',101),(1,'b','evt',0,'b',100),(2,'c','evt',1,'c',150)").unwrap();
+        let active=super::active_devices(&db,1,100).unwrap();
+        assert_eq!(active.len(),1);
+        assert_eq!(active[0]["cloud"],true);
+        assert_eq!(active[0]["count"],1);
+        assert!(super::active_devices(&db,1,101).unwrap().is_empty());
+    }
+
     #[test]
     fn chat_round_trip_and_stale_request(){
         let d=std::env::temp_dir().join(format!("studio-delta-{}-{}",std::process::id(),std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos()));

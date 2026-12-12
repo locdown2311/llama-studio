@@ -106,7 +106,7 @@ No celular, uma etiqueta no topo mostra onde o studio está rodando (**PC** ou *
 
 Com o PC e o Hub atualizados, cada mensagem tem uma identidade estável e uma revisão. O primeiro ciclo estabelece a base comum e pode transferir o histórico completo. Nos ciclos seguintes de uma conversa alterada, o Studio envia o índice de revisões, os metadados e o conteúdo das mensagens novas ou modificadas. As mensagens removidas deixam de constar no índice.
 
-Mensagens adicionadas em dispositivos diferentes podem coexistir. Uma edição incompatível da mesma mensagem ou uma edição concorrente com exclusão deixam a conversa pendente em **Configurações → Nuvem**. O Studio tenta novamente nos próximos ciclos. A resolução visual de conflitos ainda não está disponível. Durante uma resposta em andamento, a sincronização pode aguardar o fim da geração.
+Mensagens adicionadas em dispositivos diferentes podem coexistir. Uma edição incompatível da mesma mensagem ou uma edição concorrente com exclusão deixam a conversa pendente em **Configurações → Nuvem**. O Studio tenta novamente nos próximos ciclos. Use **Comparar** para escolher uma versão de cada mensagem em conflito. Durante uma resposta em andamento, a sincronização pode aguardar o fim da geração.
 
 ## Sincronizar pastas
 
@@ -117,7 +117,7 @@ Atualize o Studio do PC, o Hub e a imagem do Studio na nuvem. O PC precisa do ex
 3. Aguarde o resultado e abra a conversa na nuvem. Se a página já estava aberta, recarregue para atualizar o mapa de pastas. Cada pasta fica em `/data/workspace/studio-sync/<id>` no contêiner da conta.
 4. Use **Sincronizar agora** antes de trocar de dispositivo. Com o túnel conectado, a verificação também ocorre a cada ciclo de sincronização. Sem mudanças no PC, as consultas periódicas deixam o contêiner em repouso. Ao reconectar, o Studio verifica os dois lados.
 
-O Studio compara cada arquivo com a última versão comum. Se os dois lados divergirem ou um arquivo for removido em apenas um deles, o Studio preserva os estados e indica o conflito. Para resolver, deixe o conteúdo igual nos dois lados. Os demais arquivos podem continuar sincronizando. **Parar sincronização** mantém as cópias e o histórico. Desvincular o PC remove as autorizações de pasta.
+O Studio compara cada arquivo com a última versão comum. Se os dois lados divergirem ou um arquivo for removido em apenas um deles, o Studio preserva os estados e indica o conflito. Para resolver, use **Comparar** na central ou deixe o conteúdo igual nos dois lados. Os demais arquivos podem continuar sincronizando. **Parar sincronização** mantém as cópias e o histórico. Desvincular o PC remove as autorizações de pasta.
 
 Cada instalação guarda checkpoints Git em `workspace-history` na pasta de dados. Só os arquivos diferentes passam pelo Hub autenticado. O repositório original, seus ramos e a área de preparação continuam independentes. O histórico interno ocupa espaço em disco e pode reter versões anteriores.
 
@@ -200,3 +200,11 @@ Para testar em ambiente descartável, use uma agenda com o mesmo ID e horário n
 3. No destino, abra a conversa e escolha **Retomar neste dispositivo** na barra acima do campo de mensagem. A retomada compara histórico, plano e conteúdo dos arquivos portáteis e consulta o catálogo de ferramentas. A confirmação inicia um novo turno com aprovação de ferramentas. A origem pode cancelar antes da aceitação.
 
 A retomada conserva o limite restante de passos, respeitando também o limite do destino. Os resultados confirmados permanecem nas mensagens. Uma chamada sem resultado confirmado no turno bloqueia a retomada. Verifique o sistema externo antes de tentar novamente. Não há repetição automática de uma transferência já aceita, mesmo após uma queda antes do primeiro passo. A revisão dos arquivos cobre apenas os itens incluídos na sincronização. A transferência de agentes, robôs e metas em execução fica fora deste fluxo.
+
+## Central de sincronização
+
+Em **Configurações → Nuvem** no Studio do PC, consulte a etapa da sincronização, o último ciclo, as pendências por conversa e pasta e os dispositivos com reservas ativas na última consulta ao Hub. No navegador do celular, conecte-se ao PC pelo Hub para acessar a mesma tela. As versões do histórico Git ficam no PC que sincronizou a pasta.
+
+- **Comparar** mostra as cópias do PC e do Cloud. Escolha uma versão por arquivo ou por mensagem e confirme. Edições independentes de outras mensagens continuam no fluxo incremental. Uma resposta em andamento aguarda outro ciclo. Exclusões de conversas inteiras e ordens incompatíveis não são resolvidas automaticamente.
+- **Histórico Git** lista os 50 checkpoints mais recentes. Selecione uma revisão e um arquivo diferente, compare e escolha **Restaurar no PC**. O Studio preserva o estado atual no histórico privado antes de gravar. O novo conteúdo entra na próxima sincronização. A restauração é por arquivo e não remove os demais arquivos da pasta.
+- A prévia de texto mostra até 12 mil caracteres. Arquivos binários são identificados por tamanho e hash. Se uma versão estiver ausente, só é possível recuperar a existente. Se o conteúdo mudar depois da prévia, abra uma nova comparação.

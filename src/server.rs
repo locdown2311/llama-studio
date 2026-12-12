@@ -86,6 +86,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/cloud/link", post(cloud_link))
         .route("/api/cloud/enable", post(cloud_enable))
         .route("/api/cloud/unlink", post(cloud_unlink))
+        .route("/api/cloud/review", post(cloud_review))
         .route("/api/cloud/transfer", post(cloud_transfer))
         .route("/api/cloud/workspace", post(cloud_workspace))
         .route("/api/cloud/workspace/exchange", post(cloud_exchange).layer(DefaultBodyLimit::max(crate::workspace_sync::MAX_BODY)))
@@ -948,6 +949,16 @@ async fn jobs_done(State(app): S, b: Bytes) -> Res {
 
 async fn cloud_push_apis(State(app): S) -> Res {
     ok(crate::cloud::push_apis(&app).await.map_err(bad)?)
+}
+
+async fn cloud_review(State(app): S, b: Bytes) -> Res {
+    let v=body(&b);
+    let _guard=crate::cloud::SYNC.lock().await;
+    if v["kind"]=="chat" {
+        ok(crate::chat_sync::review(&app,&v).await.map_err(bad)?)
+    } else {
+        ok(crate::workspace_sync::review::inspect(&app,v).await.map_err(bad)?)
+    }
 }
 
 async fn cloud_transfer(State(app): S, b: Bytes) -> Res {

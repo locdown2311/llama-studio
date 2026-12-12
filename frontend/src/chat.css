@@ -74,6 +74,7 @@
 @source './SettingsUpdates.vue';
 @source './SettingsWorkflows.vue';
 @source './SettingsCloud.vue';
+@source './SyncCenter.vue';
 @source './SettingsSandbox.vue';
 @source './SettingsApi.vue';
 @source './ApiProvider.vue';

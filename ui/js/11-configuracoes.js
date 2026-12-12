@@ -1006,6 +1006,25 @@ function workspaceSyncSummary(r) {
   return L('{0} arquivos · {1} recebidos · {2} enviados', r.files, r.pulled, r.pushed);
 }
 
+function syncCenterLabels() {
+  return {
+    title:L('Central de sincronização'), activity:L('Execuções na última consulta'),
+    idle:L('Nenhuma reserva ativa'), index:L('Consultando o Hub…'), items:L('Conferindo dados'), folders:L('Sincronizando pastas'),
+    failed:L('Não foi possível concluir a sincronização.'), pending:L('Pendências'), compare:L('Comparar'),
+    history:L('Histórico Git'), empty:L('Nenhum arquivo diferente para restaurar.'),
+    noVersions:L('Ainda não há checkpoints.'), select:L('Escolha um checkpoint'),
+    pc:L('PC'), cloud:L('Cloud'), checkpoint:L('Checkpoint'), close:L('Fechar'), back:L('Voltar'),
+    missing:L('Arquivo ou mensagem ausente'), binary:L('Arquivo binário'), truncated:L('Prévia parcial'),
+    use:L('Usar esta versão'), apply:L('Aplicar escolha'), restore:L('Restaurar no PC'),
+    review:L('Revise as versões antes de confirmar.'), saved:L('Escolha aplicada.'),
+    busy:L('Processando…'), retry:L('Tentar novamente'),
+    conflict:L('Edições divergentes'), deletion:L('Exclusão com edição pendente. As cópias foram preservadas.'),
+    streaming:L('Aguardando o fim da resposta.'), stale:L('O conteúdo mudou. Abra uma nova comparação.'),
+    order:L('Ordem de mensagens incompatível. As cópias foram preservadas.'),
+    unavailable:L('Não foi possível consultar as versões. Confira a conexão e sincronize novamente.'),
+  };
+}
+
 function cloudSettings() {
   return {
     labels: {
@@ -1021,6 +1040,27 @@ function cloudSettings() {
     },
     icons: { cloud: svg('cloud'), sync: svg('refresh') },
     active: () => S.view === 'settings' && !!$('#set-cloud'),
+    center:syncCenterLabels(),
+    progress:async () => (await api('/api/cloud')).progress,
+    async inspect(request) {
+      if (request.kind === 'chat') {
+        const id = request.id.slice(2);
+        if (S.runs.has(id) || S.convs.find(c => c.id === id)?.bg) throw new Error('streaming');
+        await uiFlush();
+        if (UI.timers.has(request.id)) throw new Error('stale');
+      }
+      return api('/api/cloud/review', request);
+    },
+    async applyReview(request) {
+      const restore = !!request.rev;
+      const question = restore
+        ? L('Restaurar {0} no PC? A versão atual ficará no histórico Git e a alteração poderá sincronizar.', request.name)
+        : L('Aplicar as versões escolhidas no PC e no Cloud?');
+      if (!await confirmBox(question, L('Confirmar'), true)) return false;
+      await this.inspect(request);
+      if (request.kind === 'chat') await uiPoll(true);
+      return true;
+    },
     error: (error) => toast(error.message, 'err'),
     async load() {
       const r = await api('/api/cloud');
@@ -1029,10 +1069,12 @@ function cloudSettings() {
       const id = workspaceSyncId(cur());
       const folders = Object.entries(r.folders || {}).map(([key, path]) => {
         const report = r.workspaceReport?.[key];
-        return { id:key, path, summary:workspaceSyncSummary(report), warning: !!(report?.error || report?.conflicts?.length) };
+        return { id:key, path, conflicts:report?.conflicts || [], summary:workspaceSyncSummary(report), warning: !!(report?.error || report?.conflicts?.length) };
       });
       const currentFolder = id && !r.folders?.[id] ? { id, path:wsOf(cur()) } : null;
-      return { ...r, folders, currentFolder, hasFolder:!!id, status, deviceText: L('Este PC: {0}', r.device || '-'), poll: r.linked ? 5000 : 0,
+      const pending = (r.pending || []).map(p => ({ ...p, title:S.convs.find(c => 'c-' + c.id === p.key)?.title || p.key }));
+      const active = (r.activeDevices || []).map(d => (d.cloud ? L('Cloud') : d.name || L('PC')) + ' · ' + d.count).join('   ');
+      return { ...r, pending, active, folders, currentFolder, hasFolder:!!id, status, deviceText: L('Este PC: {0}', r.device || '-'), poll: r.linked ? (r.progress ? 850 : 5000) : 0,
         requestsText: r.connected ? L('{0} pedidos pelo túnel', r.requests) : '',
         pendingText: r.pendingChats ? L('Conversas com sincronização pendente: {0}. As cópias foram preservadas.', r.pendingChats) : '',
         syncText: r.syncAgo != null ? L('Última sincronização há {0}', cloudAgo(r.syncAgo)) : '',

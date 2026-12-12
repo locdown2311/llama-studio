@@ -1,4 +1,5 @@
 <script setup>
+import SyncCenter from './SyncCenter.vue';
 import { reactive, useId } from 'vue';
 import { useSettingsPane } from './useSettingsPane.js';
 
@@ -68,21 +69,8 @@ const { data, error, busy, act } = useSettingsPane(() => props.model, (value, pr
         <button type="button" class="btn" :disabled="busy" @click="act(model.unlink)">{{ model.labels.unlink }}</button>
         <small v-if="data.syncText" class="muted">{{ data.syncText }}</small>
       </div>
-      <p v-if="data.pendingText" class="small" role="status" style="color:var(--err)">{{ data.pendingText }}</p>
-      <section class="tw:flex tw:flex-col tw:gap-3 tw:min-w-0" data-setting="cloud-folders">
-        <h3>{{ model.labels.folders }}</h3>
-        <p v-if="!data.hasFolder" class="muted small">{{ model.labels.folderHint }}</p>
-        <div v-if="data.currentFolder" class="backup-now">
-          <span class="tw:min-w-0 tw:wrap-anywhere">{{ data.currentFolder.path }}</span>
-          <button type="button" class="btn primary" :disabled="busy" @click="act(() => model.folder(data.currentFolder, true))">{{ model.labels.addFolder }}</button>
-        </div>
-        <div v-for="item in data.folders" :key="item.id" class="backup-now">
-          <div class="tw:flex tw:flex-col tw:min-w-0 tw:wrap-anywhere">
-            <b>{{ item.path }}</b>
-            <small role="status" :style="{ color: item.warning ? 'var(--err)' : 'var(--muted)' }">{{ item.summary }}</small>
-          </div>
-          <button type="button" class="btn" :disabled="busy" @click="act(() => model.folder(item, false))">{{ model.labels.stopFolder }}</button>
-        </div>
+      <section data-setting="cloud-folders">
+        <SyncCenter :model="model" :data="data" :busy="busy" :act="act" />
       </section>
     </template>
   </div>
