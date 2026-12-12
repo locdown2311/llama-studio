@@ -1215,6 +1215,8 @@ async function runAgent(conv) {
   } catch (e) {
     if (!(e.name === 'AbortError' || ac.signal.aborted)) conv.messages.push({ role: 'error', content: e.message || String(e) });
   } finally {
+    const failure = conv.messages.at(-1);
+    if (failure?.role === 'error' && !failure.failure) failure.failure = failureDetails(conv, conv.messages.length - 1, true);
     try { artDedupe(conv); } catch { /* só arrumação */ }
     try { if (!ac.signal.aborted) manualAfterTurn(conv); } catch { /* aprender é extra */ }
     try { specAfterTurn(conv); } catch { /* idem */ }

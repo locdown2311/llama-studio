@@ -28,7 +28,9 @@ O painel [Desempenho dos modelos](frontend/src/ModelPerformance.vue) está na bu
 ## 5. Diagnóstico de falhas
 
 - [x] [17-robos.js](ui/js/17-robos.js) distingue erros transitórios, tenta novamente e registra lições. [agenda.rs](src/agenda.rs) mantém a última falha e contadores. O Histórico já filtra falhas.
-- [ ] Relacionar cada erro à etapa, modelo e ferramenta, indicar uma ação específica e permitir repetir com segurança. Não repetir automaticamente operações com efeitos externos.
+- [x] Relacionar cada erro à etapa, modelo e ferramenta, indicar uma ação específica e permitir repetir com segurança. Não repetir automaticamente operações com efeitos externos.
+
+O diagnóstico usa regras locais, registra etapa, modelo e ferramenta quando disponíveis, e mostra orientações no chat e no histórico de Robôs. O histórico abre o erro de origem se a mensagem ainda existir. Só falhas transitórias conhecidas permitem nova tentativa automática, com bloqueio após ações potencialmente externas. O teste [failures.cjs](tests/interface/failures.cjs) simula falhas de serviço e autenticação e uma escrita interrompida.
 
 ## 6. Replanejamento
 

@@ -373,6 +373,11 @@ async function run() {
       assert.deepEqual(errors, []);
       return;
     }
+    if (require('node:process').argv.includes('--failures')) {
+      await require('./failures.cjs')(page);
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (require('node:process').argv.includes('--bot-prompts')) {
       await require('./bot-prompts.cjs')(page);
       assert.deepEqual(errors, []);
@@ -2241,9 +2246,15 @@ async function run() {
     await page.waitForTimeout(600); // piso de ruído
     await page.evaluate(() => { window.testMic.gain.gain.value = 0.5; });
     await page.waitForFunction(() => document.querySelector('#voice-mode')?.dataset.status === 'hearing');
-    await page.waitForTimeout(700);
-    await page.evaluate(() => { window.testMic.gain.gain.value = 0; });
-    await page.waitForFunction(() => window.testSent.length === 1, null, { timeout: 8000 });
+    // O relógio do áudio pode avançar mais devagar que o do runner no CI.
+    const finishTestSpeech = async count => {
+      const until = await page.evaluate(() => window.testMic.ctx.currentTime + 0.7);
+      await page.waitForFunction(t => window.testMic.ctx.currentTime >= t, until, { timeout: 15000 });
+      await page.evaluate(() => { window.testMic.gain.gain.value = 0; });
+      await page.waitForFunction(() => voiceMode.state.status !== 'hearing', null, { timeout: 15000 });
+      await page.waitForFunction(n => window.testSent.length === n, count, { timeout: 8000 });
+    };
+    await finishTestSpeech(1);
     assert.equal(await page.evaluate(() => window.testSent[0]), 'Qual é a capital da França?');
     await voicePanel.getByText('Você: Qual é a capital da França?').waitFor();
     // a resposta chega em pedaços e é falada frase por frase
@@ -2257,8 +2268,7 @@ async function run() {
     await page.waitForFunction(() => document.querySelector('#voice-mode')?.dataset.status === 'speaking');
     await page.evaluate(() => { window.testMic.gain.gain.value = 0.8; });
     await page.waitForFunction(() => window.testCancel > 0 && document.querySelector('#voice-mode')?.dataset.status === 'hearing');
-    await page.evaluate(() => { window.testMic.gain.gain.value = 0; });
-    await page.waitForFunction(() => window.testSent.length === 2, null, { timeout: 8000 });
+    await finishTestSpeech(2);
     // configurações: escolher a voz da NVIDIA mostra a chave
     await voicePanel.getByRole('button', { name: 'Configurar a voz' }).click();
     const voiceSettings = page.getByRole('dialog', { name: 'Configurar a voz' });
