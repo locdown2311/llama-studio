@@ -4,7 +4,7 @@ const { join, resolve } = require('node:path');
 const { chromium } = require('playwright-core');
 
 const ui = resolve(__dirname, '..', '..', 'ui');
-const contentTypes = { html: 'text/html', css: 'text/css', js: 'application/javascript' };
+const contentTypes = { html: 'text/html', css: 'text/css', js: 'application/javascript', woff2: 'font/woff2' };
 
 function testBackend() {
   const model = { id: 'local', model: 'C:/teste/modelo.gguf', name: 'Modelo de teste', context: 32768 };
@@ -253,7 +253,7 @@ function testBackend() {
           return { path: 'C:/teste/anexos/' + name };
         }
         case '/api/checkpoints': return reverted ? {} : {
-          teste: { path: 'C:/teste/relatorio.md', at: 1, existed: true },
+          teste: { path: 'C:/teste/relatorio.md', at: 1, existed: true, revision:this.externalEdit ? 'external' : 'current', verified:!this.externalEdit },
           removido: { path: 'C:/teste/apagado.txt', at: 0, existed: true, missing: true },
         };
         case '/api/checkpoints/diff': return { before: { text: 'Antes' }, after: { text: 'Depois' } };
@@ -380,6 +380,11 @@ async function run() {
     }
     if (require('node:process').argv.includes('--bot-prompts')) {
       await require('./bot-prompts.cjs')(page);
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (require('node:process').argv.includes('--file-review')) {
+      await require('./file-review.cjs')(page, backend);
       assert.deepEqual(errors, []);
       return;
     }
@@ -614,6 +619,46 @@ async function run() {
     backend.requests = 0;
     await page.evaluate(() => { delete S.settings.canal; CANAL.down = Date.now() + 3600000; });
     console.log('Canal único: 16 respostas ao mesmo tempo sem vagas, cancelar avisa o servidor e a queda volta ao HTTP: ok.');
+
+    // Paleta Cobalto: cores, fonte Inter e estilos; troca e volta sem recarregar
+    const palShots = page.viewportSize();
+    await page.setViewportSize({ width: 1100, height: 820 });
+    await page.evaluate(() => {
+      window._palPrev = S.curId;
+      const c = newConv(); c.title = 'Paleta';
+      c.messages.push({ role: 'user', content: 'Compare as duas opções e mostre o código.' },
+        { role: 'assistant', content: '## Comparação\n\nA opção **Cobalto** usa `Inter` no texto e código sem caixa.\n\n| Opção | Cor | Fonte |\n|---|---|---|\n| Verde-petróleo | #0f9d7a | Segoe UI |\n| Cobalto | #2563eb | Inter |\n\n- Leitura em branco\n- Barra lateral recuada\n\n```js\nconst paleta = "cobalto";\nconsole.log(paleta);\n```\n\n> Dá para voltar a qualquer momento.' });
+      selectConv(c.id); renderChat();
+    });
+    const shot = async (name) => { await page.waitForTimeout(400); await page.screenshot({ path: `/tmp/paleta-${name}.png` }); };
+    await shot('verde-claro');
+    const pal = await page.evaluate(async () => {
+      const keep = { palette: S.settings.palette, theme: S.settings.theme };
+      const read = () => ({ accent: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(), font: getComputedStyle(document.body).fontFamily });
+      const out = { before: read() };
+      S.settings.palette = 'cobalt'; S.settings.theme = 'light'; applyTheme();
+      await document.fonts.load('14px Inter'); await document.fonts.load('13px "JetBrains Mono"');
+      out.cobalt = { ...read(), inter: document.fonts.check('14px Inter'), mono: document.fonts.check('13px "JetBrains Mono"'), attr: document.documentElement.dataset.palette };
+      window._palKeep = keep;
+      return out;
+    });
+    assert.equal(pal.cobalt.accent, '#2563eb');
+    assert.match(pal.cobalt.font, /^"?Inter/);
+    assert.deepEqual([pal.cobalt.inter, pal.cobalt.mono, pal.cobalt.attr], [true, true, 'cobalt']);
+    assert.notEqual(pal.before.accent, '#2563eb');
+    await shot('cobalto-claro');
+    await page.evaluate(() => { S.settings.theme = 'dark'; applyTheme(); });
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()), '#4c8dff');
+    await shot('cobalto-escuro');
+    await page.evaluate(() => { S.settings.palette = 'teal'; applyTheme(); });
+    await shot('verde-escuro');
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.palette), undefined);
+    await page.evaluate(() => {
+      Object.assign(S.settings, window._palKeep); if (window._palKeep.palette === undefined) delete S.settings.palette; applyTheme();
+      S.convs = S.convs.filter((c) => c.title !== 'Paleta'); S.curId = window._palPrev; renderChat();
+    });
+    await page.setViewportSize(palShots);
+    console.log('Paleta Cobalto: cores claro e escuro, Inter e JetBrains Mono carregadas, troca e volta sem recarregar: ok.');
 
     // Cartão de grupo de agentes: nome, tipo, quantos, tempo e um ponto por agente; abre a lista; fica visível
     // com os passos recolhidos
@@ -2201,9 +2246,15 @@ async function run() {
     await page.waitForTimeout(600); // piso de ruído
     await page.evaluate(() => { window.testMic.gain.gain.value = 0.5; });
     await page.waitForFunction(() => document.querySelector('#voice-mode')?.dataset.status === 'hearing');
-    await page.waitForTimeout(700);
-    await page.evaluate(() => { window.testMic.gain.gain.value = 0; });
-    await page.waitForFunction(() => window.testSent.length === 1, null, { timeout: 8000 });
+    // O relógio do áudio pode avançar mais devagar que o do runner no CI.
+    const finishTestSpeech = async count => {
+      const until = await page.evaluate(() => window.testMic.ctx.currentTime + 0.7);
+      await page.waitForFunction(t => window.testMic.ctx.currentTime >= t, until, { timeout: 15000 });
+      await page.evaluate(() => { window.testMic.gain.gain.value = 0; });
+      await page.waitForFunction(() => voiceMode.state.status !== 'hearing', null, { timeout: 15000 });
+      await page.waitForFunction(n => window.testSent.length === n, count, { timeout: 8000 });
+    };
+    await finishTestSpeech(1);
     assert.equal(await page.evaluate(() => window.testSent[0]), 'Qual é a capital da França?');
     await voicePanel.getByText('Você: Qual é a capital da França?').waitFor();
     // a resposta chega em pedaços e é falada frase por frase
@@ -2217,8 +2268,7 @@ async function run() {
     await page.waitForFunction(() => document.querySelector('#voice-mode')?.dataset.status === 'speaking');
     await page.evaluate(() => { window.testMic.gain.gain.value = 0.8; });
     await page.waitForFunction(() => window.testCancel > 0 && document.querySelector('#voice-mode')?.dataset.status === 'hearing');
-    await page.evaluate(() => { window.testMic.gain.gain.value = 0; });
-    await page.waitForFunction(() => window.testSent.length === 2, null, { timeout: 8000 });
+    await finishTestSpeech(2);
     // configurações: escolher a voz da NVIDIA mostra a chave
     await voicePanel.getByRole('button', { name: 'Configurar a voz' }).click();
     const voiceSettings = page.getByRole('dialog', { name: 'Configurar a voz' });

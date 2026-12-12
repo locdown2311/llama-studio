@@ -1729,7 +1729,7 @@ async fn skills_test_tool(State(app): S, b: Bytes) -> Res {
     let ws = ws_of(&app, st(&v, "ws"))?;
     let args = v.get("args").cloned().unwrap_or(json!({}));
     let t0 = std::time::Instant::now();
-    let r = tools::call(&app, ws, &name, args, &[]).await;
+    let r = tools::call(&app, ws, &name, args, &[], None).await;
     ok(json!({"content": r.content, "isError": r.is_error, "ms": t0.elapsed().as_millis() as u64}))
 }
 
@@ -2256,17 +2256,19 @@ async fn tools_call(State(app): S, b: Bytes) -> Res {
             Err(e) => ok(json!({"content": format!("Erro na API remota: {e}"), "isError": true})),
         };
     }
+    let mut marker = None;
     // ponto de restauração antes de mexer em arquivo
     if matches!(name, "write_file" | "edit_file" | "create_directory") && !st(&v, "cp").is_empty() {
         if let Ok(file) = tools::resolve_write(&ws, args.get("path").and_then(Value::as_str).unwrap_or("")) {
-            if let Err(e) = crate::checkpoint::snapshot(&app, st(&v, "conv"), st(&v, "cp"), &file) {
-                eprintln!("ponto de restauração: {e}");
+            match crate::checkpoint::snapshot(&app, st(&v, "conv"), st(&v, "cp"), &file) {
+                Ok(path) => marker = path,
+                Err(e) => eprintln!("ponto de restauração: {e}"),
             }
         }
     }
     // o dono dos comandos (a conversa): o Parar encerra os processos dela
     let owner = st(&v, "run").to_string();
-    let r = crate::shell::OWNER.scope(owner, tools::call(&app, ws, name, args, &strs(&v, "allow"))).await;
+    let r = crate::shell::OWNER.scope(owner, tools::call(&app, ws, name, args, &strs(&v, "allow"), marker)).await;
     let mut o = json!({"content": r.content, "isError": r.is_error, "images": r.images});
     if let Some(d) = r.data {
         o["data"] = d;
@@ -2602,7 +2604,9 @@ async fn nb_put(State(app): S, b: Bytes) -> Res {
 
 async fn cp_list(State(app): S, b: Bytes) -> Res {
     let v = body(&b);
-    ok(crate::checkpoint::list(&app, st(&v, "conv")))
+    let result = tokio::task::spawn_blocking(move || crate::checkpoint::list(&app, st(&v, "conv")))
+        .await.map_err(|e| bad(e.to_string()))?;
+    ok(result)
 }
 
 async fn cp_diff(State(app): S, b: Bytes) -> Res {
@@ -2635,7 +2639,9 @@ async fn img_data(State(app): S, b: Bytes) -> Res {
 
 async fn cp_undo(State(app): S, b: Bytes) -> Res {
     let v = body(&b);
-    ok(crate::checkpoint::undo(&app, st(&v, "conv"), &strs(&v, "ids")))
+    let result = tokio::task::spawn_blocking(move || crate::checkpoint::undo(&app, st(&v, "conv"), &strs(&v, "ids")))
+        .await.map_err(|e| bad(e.to_string()))?;
+    ok(result)
 }
 
 /// {forget: [conversas]} apaga os pontos delas; {keep: [conversas]} apaga os das outras.

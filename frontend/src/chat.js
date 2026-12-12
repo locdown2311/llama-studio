@@ -286,7 +286,7 @@ export function mountToEnd(element, props) {
 }
 
 export function createCheckpointState(sectionOpen) {
-  return reactive({ sectionOpen, open: new Set(), diffs: new Map() });
+  return reactive({ sectionOpen, open: new Set(), accepted: new Set(), diffs: new Map() });
 }
 
 /** Botões da janela sem moldura; devolve o estado { max }. */

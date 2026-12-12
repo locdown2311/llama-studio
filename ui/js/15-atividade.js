@@ -22,6 +22,13 @@ async function refreshChanges(c, force) {
     // ações cujos pontos já foram desfeitos (por arquivo) contam como desfeitas
     let changed = false;
     for (const m of c.messages) if (m.cps?.length && !m.undone && !m.cps.some((id) => list[id])) { m.undone = true; changed = true; }
+    const keys = new Set(chgGroups(c).map(g => reviewKey(c, g)));
+    const kept = (c.reviewedChanges || []).filter(key => keys.has(key));
+    S.chg.view.accepted = new Set(kept);
+    if (kept.length !== (c.reviewedChanges || []).length) {
+      c.reviewedChanges = kept;
+      changed = true;
+    }
     if (changed) { saveConvs(); scheduleRender(); S.chg.key = chgKey(c); }
   } catch (error) {
     if (S.chg.loading === request) Object.assign(S.chg, { key, error: error.message || String(error) });
@@ -75,6 +82,25 @@ function jumpToTool(c, tmsg) {
   const b = blocksOf(c).filter((x) => x.start <= i).pop();
   if (b) { closeDrawers(); jumpTo(b.start, tmsg.tool_call_id); }
 }
+function reviewKey(c, g) {
+  return JSON.stringify([c.id, g.path, g.items.map(item => item.id), g.last.revision]);
+}
+
+async function reviewFile(c, group) {
+  const key = reviewKey(c, group);
+  const accepted = S.chg.view.accepted.has(key);
+  await refreshChanges(c, true);
+  if (cur()?.id !== c.id || S.chg.loading || S.chg.error || !chgGroups(c).some(g => reviewKey(c, g) === key)) {
+    toast(L('O arquivo mudou ou não pôde ser conferido. Revise novamente.'), 'err');
+    return;
+  }
+  const checked = S.chg.view.accepted;
+  if (accepted) checked.delete(key);
+  else checked.add(key);
+  c.reviewedChanges = [...checked];
+  saveConvs();
+}
+
 async function undoChange(c, g) {
   const ids = [...g.items].reverse().map((x) => x.id);
   try {
@@ -97,7 +123,11 @@ function checkpointChanges(c, groups, { preview = false } = {}) {
   return {
     id: c.id, state: S.chg.view, title: L('Alterações'), icon: svg('filePen'),
     count: groups.length + ' ' + (groups.length === 1 ? L('arquivo') : L('arquivos')),
-    loading: L('Carregando...'), undoLabel: L('Desfazer tudo'),
+    loading: L('Carregando...'), undoLabel: L('Desfazer pendentes'),
+    progress: (n) => L('{0} de {1} revisados', n, groups.length),
+    pending: L('Só pendentes'), accepted: L('Aceito'), accept: L('Aceitar alteração'), reopen: L('Reabrir revisão'),
+    hint: L('Aceitar registra a revisão nesta conversa. Não altera o arquivo nem o índice do Git.'),
+    refresh: L('Atualizar'), reload: () => refreshChanges(c, true),
     saveSection: (open) => store.set('chgOpen', open),
     badges: {
       new: { ...changeBadgeInfo('new'), icon: svg('plus') },
@@ -105,19 +135,25 @@ function checkpointChanges(c, groups, { preview = false } = {}) {
       removed: { ...changeBadgeInfo('removed'), icon: svg('trash') },
     },
     undoAll: groups.length > 1 ? async () => {
-      if (!(await confirmBox(L('Desfazer as alterações em {0} arquivos? Arquivos criados pela conversa são apagados.', groups.length), L('Desfazer tudo'), true))) return;
-      for (const g of groups) await undoChange(c, g);
+      const pending = groups.filter(g => g.last.verified && !S.chg.view.accepted.has(reviewKey(c, g)));
+      if (!pending.length) return;
+      if (!(await confirmBox(L('Desfazer as alterações em {0} arquivos? Arquivos criados pela conversa são apagados.', pending.length), L('Desfazer pendentes'), true))) return;
+      for (const g of pending) await undoChange(c, g);
     } : null,
     files: groups.map((g) => {
-      const diffKey = g.first.id + ':' + g.last.id;
+      const diffKey = reviewKey(c, g);
       const rel = relOf(g.path);
       const owner = chgOwner(c, g.last.id);
       return {
         path: g.path, diffKey, name: basename(rel), parent: rel.slice(0, Math.max(0, rel.lastIndexOf('/'))),
         status: g.last.missing ? 'removed' : g.first.existed ? 'edit' : 'new',
         load: () => loadDiff(c, g, diffKey),
+        review: g.last.revision ? () => reviewFile(c, g) : null,
+        warning: g.last.verified ? '' : g.last.legacy
+          ? L('Ponto antigo sem assinatura. O desfazer automático está indisponível.')
+          : L('Arquivo alterado fora do Studio ou indisponível. Desfazer bloqueado para proteger suas alterações.'),
         preview: preview ? action('preview', 'eye', L('Abrir arquivo'), () => openOutput({ kind: 'file', path: g.path }, c)) : null,
-        undo: action('undo', 'history', g.first.existed ? L('Desfazer') : L('Remover arquivo'), () => undoChange(c, g)),
+        undo: g.last.verified && action('undo', 'history', g.first.existed ? L('Desfazer') : L('Remover arquivo'), () => undoChange(c, g)),
         reveal: action('reveal', 'external', L('Mostrar na pasta'), () => api('/api/reveal', { path: g.path, ws: wsOf(c) }).catch((e) => toast(e.message, 'err'))),
         jump: owner ? action('jump', 'chat', L('Ver na conversa'), () => jumpToTool(c, owner)) : null,
       };
@@ -132,7 +168,7 @@ async function loadDiff(c, g, key) {
     const r = await api('/api/checkpoints/diff', { conv: c.id, id: g.first.id });
     const txt = (x) => (x && typeof x.text === 'string' ? x.text : null);
     let v;
-    if (r.error) v = { note: r.error };
+    if (r.error) v = { error:true, note: r.error };
     else if (r.before?.tooBig || r.after?.tooBig) v = { note: L('Arquivo grande demais para mostrar a diferença.') };
     else if (r.before?.binary || r.after?.binary) v = { note: L('Arquivo binário: a diferença não é mostrada.') };
     else if (r.after === null) v = { note: L('O arquivo não existe mais.'), exists: false };
@@ -142,7 +178,7 @@ async function loadDiff(c, g, key) {
       v = a === b ? { note: L('Sem diferença: o arquivo está igual ao original.') } : { ops: lineDiff(a, b) };
     }
     cache.set(key, v);
-  } catch (e) { cache.set(key, { note: L('Erro: ') + e.message }); }
+  } catch (e) { cache.set(key, { error:true, note: L('Erro: ') + e.message }); }
 }
 
 /** Texto de uma mensagem do usuário como ele digitou (etiquetas viram o nome). */
@@ -204,8 +240,16 @@ function initChatHistory() {
   new ResizeObserver(markVisibleHistory).observe(transcript);
 }
 
+// Ao voltar de outro editor, revalidar os arquivos que estão em revisão.
+window.addEventListener('focus', () => {
+  const c = cur();
+  if (S.view !== 'chat' || !c?.messages.length || S.chg.loading || S.chg.conv !== c.id) return;
+  if (historyDialog || (S.ws.explorer === 'changes' && !$('#ws').inert)) refreshChanges(c, true);
+});
+
 function openChatHistory() {
   if (historyDialog || !cur()?.messages.length) return;
+  if (!S.chg.loading && S.chg.conv === cur().id) refreshChanges(cur(), true);
   historyDialog = modal({
     title: L('Histórico da conversa'), className: 'chat-history-dialog',
     editor: { type: 'history', props: chatHistory.dialog },
