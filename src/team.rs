@@ -132,6 +132,26 @@ pub fn op(dir: &Path, v: &Value) -> Result<Value, String> {
     let changed;
     let out = match op.as_str() {
         "list" => return Ok(json!({ "tasks": t.tasks })),
+        // A prévia e a aplicação podem ocorrer em janelas diferentes.
+        // Valide o quadro sob o mesmo bloqueio usado por claim e done.
+        "replan" => {
+            let ids = strs(v, "ids");
+            if ids.is_empty() || v["expected"] != json!(t.tasks)
+                || t.tasks.iter().any(|task| task.status == "claimed")
+                || ids.iter().any(|id| !t.tasks.iter().any(|task| &task.id == id && task.status == "blocked"))
+            {
+                return Err(L!("O plano mudou. Reabra o replanejamento para conferir.", "The plan changed. Reopen the preview to check it.").into());
+            }
+            for task in &mut t.tasks {
+                if ids.contains(&task.id) {
+                    task.status = "open".into();
+                    task.owner.clear();
+                    task.at = now();
+                }
+            }
+            changed = true;
+            json!({"tasks": t.tasks})
+        }
         "upsert" => {
             for x in v.get("tasks").and_then(Value::as_array).cloned().unwrap_or_default() {
                 let id = clip(&s(&x, "id"), 24);
@@ -143,6 +163,9 @@ pub fn op(dir: &Path, v: &Value) -> Result<Value, String> {
                     continue;
                 }
                 let mut task = pos.map(|p| t.tasks[p].clone()).unwrap_or(Task { id: id.clone(), status: "open".into(), at: now(), ..Default::default() });
+                if v["preserveDone"] == true && task.status == "done" {
+                    continue;
+                }
                 let title = s(&x, "title");
                 if !title.is_empty() {
                     task.title = clip(&title, 200);
@@ -174,7 +197,7 @@ pub fn op(dir: &Path, v: &Value) -> Result<Value, String> {
         }
         "remove" => {
             let ids = strs(v, "ids");
-            t.tasks.retain(|x| !ids.contains(&x.id));
+            t.tasks.retain(|x| !ids.contains(&x.id) || (v["preserveDone"] == true && x.status == "done"));
             changed = true;
             json!({ "tasks": t.tasks })
         }
@@ -268,6 +291,28 @@ mod tests {
         let _ = std::fs::create_dir_all(&d);
         d
     }
+    #[test]
+    fn replan_preserves_completed_and_rejects_stale_board() {
+        let d = dir();
+        let run = |v: Value| op(&d, &v);
+        let board = run(json!({"team":"replan","op":"upsert","tasks":[
+            {"id":"a","title":"Feita","status":"done"},
+            {"id":"b","deps":["a"],"status":"blocked"},
+            {"id":"c","deps":["b"],"status":"blocked"}
+        ]})).unwrap();
+        let retry = json!({"team":"replan","op":"replan","expected":board["tasks"],"ids":["b","c"]});
+        let mut invalid = retry.clone();
+        invalid["ids"] = json!(["a","b"]);
+        assert!(run(invalid).is_err());
+        let revised = run(retry.clone()).unwrap();
+        assert_eq!(revised["tasks"][0], board["tasks"][0]);
+        assert_eq!(revised["tasks"][1]["status"], "open");
+        assert!(run(retry).is_err());
+        assert!(run(json!({"team":"replan","op":"claim","who":"x","id":"c"})).unwrap()["task"].is_null());
+        let updated = run(json!({"team":"replan","op":"upsert","preserveDone":true,"tasks":[{"id":"a","status":"open"}]})).unwrap();
+        assert_eq!(updated["tasks"][0], board["tasks"][0]);
+    }
+
     #[test]
     fn lista_com_trava_e_mensagens() {
         let d = dir();

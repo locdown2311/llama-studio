@@ -651,7 +651,7 @@ function quietNow() {
 
 /** Robôs "Ao terminar uma tarefa": uma conversa sua (não de robô, não agendada) acabou de responder. */
 function botsAfterTask(conv) {
-  if (EXECUTOR || conv.botId || conv.schedId || conv.coord) return;
+  if (S.pauseAutomations || botsPaused() || EXECUTOR || conv.botId || conv.schedId || conv.coord) return;
   const last = conv.messages.at(-1);
   if (!last || last.role !== 'assistant' || last.tool_calls?.length) return;
   const text = splitThink(String(last.content || '')).text.trim();
@@ -662,7 +662,7 @@ function botsAfterTask(conv) {
     let lastRun = 0; try { lastRun = Number(localStorage.getItem('studio.chiefAfter.' + b.id)) || 0; } catch { /* sem acesso */ }
     if (Date.now() - lastRun < 30 * 60000) continue;
     try { localStorage.setItem('studio.chiefAfter.' + b.id, String(Date.now())); } catch { /* sem acesso */ }
-    setTimeout(() => api('/api/schedules/run', { id: 'bot-' + b.id }).catch(() => {}), 20000);
+    setTimeout(() => { if (!S.pauseAutomations && !botsPaused()) api('/api/schedules/run', { id: 'bot-' + b.id }).catch(() => {}); }, 20000);
   }
   for (const b of S.bots || []) {
     if (b.on === false || b.when?.kind !== 'taskdone') continue;
@@ -1409,7 +1409,7 @@ function botWorkspaceData() {
   const schedules = S.schedules.map(s => {
     const bot = byId.get(s.botId);
     const status = scheduleResults[s.id] || {};
-    const paused = s.on === false || (bot && (botsPaused() || bot.on === false || botCloudOff(bot)));
+    const paused = S.pauseAutomations || s.on === false || (bot && (botsPaused() || bot.on === false || botCloudOff(bot)));
     return {
       id: s.id, name: s.name, when: s.when, created: s.created, next: status.next,
       summary: describeWhen(s.when), paused, error: status.lastError,
@@ -1587,7 +1587,7 @@ function botStatus(b) {
   if (b.on === false) return ['off', L('desligado')];
   if (botCloudOff(b)) return ['off', L('desligado na versão cloud')];
   if (c && (running(c) || c.bg)) return ['run', L('trabalhando')];
-  if (botsPaused()) return ['off', L('Pausado')];
+  if (S.pauseAutomations || botsPaused()) return ['off', L('Pausado')];
   if (c?.botStop && c.botRuns?.day === new Date().toDateString()) return ['off', L('Limite diário')];
   if (botChecks(b).lastError || c?.botLog?.at(-1)?.ok === false) return ['error', L('Atenção')];
   return ['idle', b.when?.kind === 'email' ? L('vigiando o email') : b.when?.kind === 'watch' ? L('vigiando') : b.when?.kind === 'taskdone' ? L('esperando uma tarefa terminar') : b.when?.kind === 'boot' ? L('roda ao ligar o PC') : b.when ? L('esperando') : L('manual')];
@@ -2261,7 +2261,7 @@ function botEditDialog(b0, tpl) {
         });
         Object.assign(b, {
           name, role: draft.role.trim(), task: draft.task.trim(), groups: [...enabled], mcp: [...draft.mcp], approve: draft.approve,
-          rules: Object.fromEntries(Object.entries(draft.rules).filter(([key, value]) => enabled.has(key) && value)),
+          rules: Object.fromEntries(Object.entries(draft.rules).filter(([key, value]) => (enabled.has(key) || draft.mcp.some(name => key === 'mcp:' + name)) && value)),
           observe: draft.observe, learnAfterTask: draft.observe && !draft.learnAfterTask ? false : undefined,
           brief: draft.observe && !draft.brief ? false : undefined, briefTime: draft.observe && draft.briefTime && draft.briefTime !== '08:00' ? draft.briefTime : undefined,
           tidy: draft.observe && !draft.tidy ? false : undefined, perDay: Math.max(0, Number(draft.perDay) || 0),

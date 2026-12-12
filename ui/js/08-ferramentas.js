@@ -596,9 +596,9 @@ async function subGate(name, args, info, tctx, root, who) {
   const tc = { id: 'sub_' + uid(), function: { name, arguments: JSON.stringify(args) } };
   if (shouldAudit(info, conv)) {
     const a = await auditCall(tc, info, conv, tctx.signal);
-    if (a.approve) return null;
+    if (a.approve && !permissionDecision(info, conv).explicit) return null;
   } else if (!needsApproval(info, conv)) return null;
-  const ask = { id: tc.id, who, name, summary: toolSummary(name, args) };
+  const ask = { id: tc.id, who, name, explicitApproval: permissionDecision(info, conv).explicit, summary: toolSummary(name, args) };
   (root.asks ||= []).push(ask);
   S.waiting.add(conv.id); renderConvList(); scheduleRender();
   if (conv.id !== S.curId || S.view !== 'chat') toast(L('"{0}" está esperando sua permissão', conv.title));
@@ -608,7 +608,7 @@ async function subGate(name, args, info, tctx, root, who) {
   scheduleRender();
   if (tctx.signal.aborted) return L('Cancelado pelo usuário.');
   if (ans === 'deny') return L('O usuário negou esta alteração. Não tente de novo; diga no relatório o que faltou fazer.');
-  if (ans === 'always') conv.autoApprove = true;
+  if (ans === 'always' && !permissionDecision(info, conv).explicit) conv.autoApprove = true;
   return null;
 }
 
@@ -735,7 +735,7 @@ async function runExplorerInner(args, tctx, tmsg, apiId, root = tmsg, who = '') 
   const write = async (name, a) => {
     if (!a?.path) return { content: L('Falta o path.'), isError: true };
     if (!inScope(tctx.ws, scope, a.path)) return { content: L('{0} está fora dos arquivos deste subagente ({1}). Escreva só neles.', a.path, asked.join(', ')), isError: true };
-    const info = { source: 'builtin', mutating: true };
+    const info = { source: 'builtin', mutating: true, group: ['edit_file', 'apply_edit'].includes(name) ? 'edit' : 'write' };
     const no = await subGate(name, a, info, tctx, root, who);
     if (no) return { content: no, isError: true };
     const r = await execTool(name, a, info, tctx, cpOwner);
@@ -1194,7 +1194,7 @@ function agentCreate(P, opts) {
   const id = uid();
   const c = observeConversation({
     id, title: opts.name + ' · ' + clipText(opts.task.split('\n')[0], 60), messages: [{ role: 'user', content, parts: [{ t: 'text', v: content }], refs: [], ts: Date.now() }],
-    createdAt: Date.now(), updatedAt: Date.now(), autoApprove: !!P.autoApprove, projectId: P.projectId || null,
+    createdAt: Date.now(), updatedAt: Date.now(), autoApprove: !!P.autoApprove, confirmChanges: [...(P.confirmChanges || [])], projectId: P.projectId || null,
     privateWorkspace: false, workspace: opts.ws || wsOf(P), ...(P.forkWs && !opts.ws ? { forkWs: P.forkWs } : {}),
     personaId: persona ? persona.id : P.personaId ?? null, modelId: model?.id || P.modelId || null, think: P.think,
     agentOf: { parent: P.id, name: opts.name, files, ...(groups.length ? { groups } : {}), ...(opts.team ? { team: opts.team } : {}), state: 'queued', ts: Date.now() },

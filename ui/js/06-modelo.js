@@ -875,35 +875,39 @@ async function streamRawGo(messages, tools, msg, signal, onDelta, extra = {}) {
 function inAppBrowser(info) {
   return info?.source === 'builtin' && info.group === 'browser';
 }
-function needsApproval(info, conv) {
-  // robô: a aprovação é a do perfil dele
-  const bot = typeof botOf === 'function' ? botOf(conv) : null;
-  if (bot) {
-    if (conv._dry) return false; // teste: nada de verdade acontece, não há o que aprovar
-    if (bot.approve === 'none') return false;
-    if (info.group === 'bot') return false;
-    // regras por ferramenta: valem mais que o modo do robô
-    const rule = bot.rules?.[info.group];
-    if (rule === 'auto') return false;
-    if (rule === 'ask') return true;
-    if (inAppBrowser(info)) return false;
-    if (bot.approve === 'all') return true;
-    if (info.source === 'mcp') return !!info.mutating;
-    return (info.source === 'builtin' || info.source === 'client') && !!info.mutating;
-  }
-  // a da tarefa (chip na caixa de mensagem) vale mais que a de Configurações
-  const mode = conv.approval || S.settings.approval;
-  if (mode === 'never' || conv.autoApprove) return false;
-  if (typeof autonomous === 'function' && autonomous(conv)) return false;
-  // controle do computador automático (abrir, mover o mouse, digitar) se você liberou
-  if (info.group === 'computer' && (S.settings.trustComputer || conv.trustComputer)) return false;
-  if (inAppBrowser(info)) return false;
-  if (mode === 'all') return true;
-  // conectores também: o que altera algo (pela anotação do servidor ou pelo nome: write_, delete_,
-  // Execute..., Set...) pede confirmação, a não ser que você confie no conector
-  if (info.source === 'mcp') return !!info.mutating && !(S.settings.trustedMcp || []).includes(info.server);
-  return (info.source === 'builtin' || info.source === 'client') && info.mutating;
+// A interface e o executor usam a mesma regra. "explicit" exige uma pessoa,
+// mesmo quando o auditor ou um plugin liberaria a ação.
+function permissionKey(info) {
+  return info.source === 'mcp' ? 'mcp:' + info.server : info.group;
 }
+function permissionDecision(info, conv) {
+  const bot = botOf(conv);
+  const key = permissionKey(info);
+  const decision = (ask, origin, explicit = false) => ({ ask, origin, explicit });
+  if (bot) {
+    if (conv._dry) return decision(false, 'simulation');
+    if (info.group === 'bot') return decision(false, 'internal');
+    const rule = bot.rules?.[key] || bot.rules?.[info.group];
+    if (rule === 'ask') return decision(true, 'exception', true);
+    if (rule === 'auto') return decision(false, 'exception');
+    if (bot.approve === 'none') return decision(false, 'profile');
+    if (inAppBrowser(info)) return decision(false, 'internal');
+    return decision(bot.approve === 'all' || !!info.mutating, 'profile');
+  }
+  if (info.mutating && key && conv.confirmChanges?.includes(key)) return decision(true, 'exception', true);
+  const mode = conv.approval || S.settings.approval;
+  const origin = conv.approval ? 'conversation' : 'settings';
+  if (conv.autoApprove) return decision(false, 'conversation');
+  if (mode === 'never') return decision(false, origin);
+  if (autonomous(conv)) return decision(false, 'autonomous');
+  if (info.group === 'computer' && (S.settings.trustComputer || conv.trustComputer))
+    return decision(false, conv.trustComputer ? 'conversation' : 'settings');
+  if (inAppBrowser(info)) return decision(false, 'internal');
+  if (mode === 'all') return decision(true, origin);
+  if (info.source === 'mcp' && (S.settings.trustedMcp || []).includes(info.server)) return decision(false, 'connector');
+  return decision(!!info.mutating, origin);
+}
+function needsApproval(info, conv) { return permissionDecision(info, conv).ask; }
 /* carregamento das ferramentas de cada conector:
    'auto'     sob demanda (catálogo + search_tools); citado no pedido, vai completo só se for pequeno
    'lazy'     sempre sob demanda: o modelo busca e carrega só as que vai usar

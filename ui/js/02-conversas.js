@@ -2984,10 +2984,10 @@ function toolItem(tc, res, live) {
       if (fn) { S.approvals.delete(tc.id); fn(a); } else remoteAnswer(tc.id, a); // a tarefa roda no executor
     };
     const actions = [{ label: L("Negar"), cls: "danger", run: () => answer("deny") }];
-    if (source === "mcp" && server && !res?.outside)
+    if (source === "mcp" && server && !res?.outside && !res?.explicitApproval)
       actions.push({ label: L("Confiar no {0}", server), title: L("Não pedir mais confirmação para as ferramentas do {0} (dá para desfazer em Conectores)", server),
         run: () => { trustMcp(server, true); answer("allow"); toast(L("Confiando no conector {0}", server)); } });
-    actions.push({ label: res?.outside ? L("Liberar {0} nesta conversa", shortDir(res.outside.dir)) : name.startsWith("computer_") ? L("Permitir o controle do PC nesta conversa") : L("Sempre nesta conversa"), run: () => answer("always") });
+    if (!res?.explicitApproval || res.outside) actions.push({ label: res?.outside ? L("Liberar {0} nesta conversa", shortDir(res.outside.dir)) : name.startsWith("computer_") ? L("Permitir o controle do PC nesta conversa") : L("Sempre nesta conversa"), run: () => answer("always") });
     actions.push({ label: L("Permitir"), cls: "primary", run: () => answer("allow") });
     body.push({ key: "approval", approval: { actions, text:
       res?.outside
@@ -3013,7 +3013,7 @@ function toolItem(tc, res, live) {
         : L("{0} quer {1}: {2}. Permitir?", ask.who || L("O subagente"), ask.name === "edit_file" ? L("editar") : ask.name === "create_directory" ? L("criar a pasta") : L("gravar"), ask.summary || ""),
       actions: [
         { label: L("Negar"), cls: "danger", run: () => answer("deny") },
-        { label: ask.outside ? L("Liberar {0} nesta conversa", shortDir(ask.outside.dir)) : L("Sempre nesta conversa"), run: () => answer("always") },
+        ...(ask.explicitApproval ? [] : [{ label: ask.outside ? L("Liberar {0} nesta conversa", shortDir(ask.outside.dir)) : L("Sempre nesta conversa"), run: () => answer("always") }]),
         { label: L("Permitir"), cls: "primary", run: () => answer("allow") },
       ],
     } });

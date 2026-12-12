@@ -2638,6 +2638,8 @@ details.verify.warn summary svg { color: var(--warn); }
 .kb-file { font: 11px ui-monospace, monospace; padding: 1px 6px; border-radius: 5px; background: var(--hover); color: var(--text-2); }
 .kb-acts { display: flex; gap: 6px; flex-wrap: wrap; }
 .kb-acts .btn.sm { height: 26px; font-size: 12px; padding: 0 9px; }
+.permissions .proc-sub, .permissions .proc-main b { white-space: normal; overflow-wrap: anywhere; }
+#procs-seg { max-width: 100%; flex-wrap: wrap; }
 #procs-seg button { padding: 5px 12px; }
 .specbar .bg-text { flex: none; max-width: 40%; }
 

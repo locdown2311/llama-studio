@@ -265,6 +265,7 @@ async function uiPoll(force) {
         if (id === S.curId) open = true;
       } else if (k !== 'convOrder' && k !== 'cur') {
         UI.srv[k] = it;
+        if (k === 'pauseAutomations') S.pauseAutomations = !!it.v;
         if (k === 'todosShut') planPreferences.collapsed = store.get(k, {});
       }
     }
@@ -620,6 +621,7 @@ function observeConversation(conversation) {
 }
 
 const S = observeState({
+  pauseAutomations: store.get('pauseAutomations', false),
   view: 'chat',
   convs: observeState(loadConvs().map(observeConversation)),
   curId: store.get('cur', null),

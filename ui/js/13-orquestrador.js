@@ -144,6 +144,7 @@ function orchAgentsText(conv) {
 function orchNote(conv) {
   const live = (conv.agents || []).filter((a) => AGENT_LIVE.has(agentState(agentConv(a.id)))).length;
   return L('# Modo orquestrador') + '\n' + L('Objetivo: {0}', conv.orch.text)
+    + teamReplanNote(conv.orch)
     + '\n\n' + L('## Registro') + '\n' + orchLedgerText(conv)
     + '\n\n' + L('## Agentes') + '\n' + orchAgentsText(conv)
     + (conv.orch.board?.length ? '\n\n' + L('## Tarefas da equipe') + '\n' + teamBoardText(conv.orch.board) : '')
@@ -167,10 +168,18 @@ function orchLedger(args, tctx) {
   if (Array.isArray(args?.facts)) lg.facts = strs(args.facts);
   if (Array.isArray(args?.guesses)) lg.guesses = strs(args.guesses);
   if (Array.isArray(args?.plan)) {
-    lg.plan = args.plan.slice(0, 40).map((p, i) => ({
+    const incoming = args.plan.slice(0, 40).map((p, i) => ({
       id: String(p?.id || i + 1).slice(0, 12), text: clipText(String(p?.text || '').trim(), 300),
       status: Object.hasOwn(ORCH_PLAN_STATUS, p?.status) ? p.status : 'pending', ...(p?.agent ? { agent: String(p.agent).slice(0, 60) } : {}),
     })).filter((p) => p.text);
+    if (conv.orch.replans?.length) {
+      // Uma atualização parcial não deve apagar etapas reabertas nem reordenar entregas.
+      const plan = new Map((lg.plan || []).map(t => [t.id, t]));
+      for (const step of incoming) {
+        if (plan.get(step.id)?.status !== 'done') plan.set(step.id, step);
+      }
+      lg.plan = Array.from(plan.values()).slice(0, 40);
+    } else lg.plan = incoming;
   }
   conv.orch.ledger = { ...lg };
   orchSyncTodos(conv); saveConvs(); scheduleRender();
@@ -487,6 +496,7 @@ function orchPageActions(conv) {
     if (!running(conv) && !conv.bg) orchTick(conv);
     setTimeout(renderCoordPage, 300);
   }));
+  if (teamReplanAvailable(conv)) actions.push(coordinationAction('replan', L('Replanejar'), 'refresh', () => showTeamReplan(conv)));
   if (!teamBusy(conv)) {
     const archived = !!conv.coordArchived;
     actions.push(coordinationAction('archive', archived ? L('Desarquivar') : L('Arquivar'), 'archive', () => coordArchive(conv, !archived)));
@@ -698,8 +708,9 @@ async function orchTasks(args, tctx) {
   if (!P.orch) return { content: L('Só no modo orquestrador (/orquestrar).'), isError: true };
   try {
     let r;
-    if (Array.isArray(args.remove) && args.remove.length) r = await teamApi(P.id, 'remove', { ids: args.remove.map(String) });
-    if (Array.isArray(args.add) && args.add.length) r = await teamApi(P.id, 'upsert', { tasks: args.add });
+    const preserveDone = !!P.orch.replans?.length;
+    if (Array.isArray(args.remove) && args.remove.length) r = await teamApi(P.id, 'remove', { ids: args.remove.map(String), preserveDone });
+    if (Array.isArray(args.add) && args.add.length) r = await teamApi(P.id, 'upsert', { tasks: args.add, preserveDone });
     if (!r) r = await teamApi(P.id, 'list');
     P.orch.board = r.tasks || [];
     if (args.add?.length) orchEvent(P, 'tasks', L('lista da equipe: {0} tarefa(s)', P.orch.board.length));
