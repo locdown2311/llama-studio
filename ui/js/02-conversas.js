@@ -2978,6 +2978,7 @@ function forkConv(conv, idx) {
     updatedAt: Date.now(),
     forkOf: { id: conv.id, at: upto, title: conv.title },
   });
+  delete c.reviewedChanges;
   delete c.pinned;
   delete c.forkWs;
   if (usesConversationWorkspace(conv)) c.workspace = wsOf(conv);
