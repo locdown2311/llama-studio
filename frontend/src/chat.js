@@ -100,12 +100,14 @@ export function mountChatComposer(element, { controls, ...props }) {
 }
 
 /** O que fica acima da caixa de mensagem (faixas de status, plano, fila, avisos). Cada chave nula some. */
-export function mountComposerNotices(element, { planModel, queueModel, agentsModel, ...props }) {
+export function mountComposerNotices(element, { planModel, queueModel, agentsModel, transferModel, ...props }) {
+  const transfer = deriveLocalized(transferModel);
   const plan = deriveLocalized(planModel);
   const queue = deriveLocalized(queueModel);
   const agents = agentsModel ? deriveLocalized(agentsModel) : () => null;
   const state = shallowReactive({
     bg: null, goal: null, spec: null, fork: null, limit: null, readiness: null, focusReadiness: 0,
+    get transfer() { return transfer(); },
     get plan() { return plan(); },
     get queue() { return queue(); },
     get agents() { return agents(); },

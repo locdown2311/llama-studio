@@ -100,6 +100,7 @@ function testBackend() {
           return { models: this.savedModelProfiles || (downloaded ? [model] : []), active: ready ? model.id : '' };
         case '/api/models/activate': ready = true; return { state: 'ready', config: {} };
         case '/api/skills': return { skills: this.skills };
+        case '/api/ui': return { saved: true };
         case '/api/skills/save': this.savedSkills.push(request); return { id: request.name };
         case '/api/skills/test-tool': this.skillToolTest = request; return { content: 'Ferramenta de teste concluída.', ms: 12, isError: false };
         case '/api/email/accounts': return this.mailAccounts || [];
@@ -193,6 +194,14 @@ function testBackend() {
         case '/api/backup': return { settings: this.backupSettings, detected: [], backups: [] };
         case '/api/backup/settings': Object.assign(this.backupSettings, request); return {};
         case '/api/cloud': return this.cloud;
+        case '/api/cloud/review': return this.review(request);
+        case '/api/cloud/workspace':
+          if (request.on) this.cloud.folders[request.id] = request.path;
+          else delete this.cloud.folders[request.id];
+          return this.cloud;
+        case '/api/cloud/sync':
+          this.cloud.workspaceReport = Object.fromEntries(Object.keys(this.cloud.folders).map(id=>[id,{conflicts:['src/app.js']}]));
+          return { ...this.cloud, pulled:0, pushed:0 };
         case '/api/sandbox': return this.sandbox;
         case '/api/sandbox/settings': Object.assign(this.sandbox, request); return {};
         case '/api/videos': return this.videos;
@@ -315,7 +324,7 @@ async function run() {
       if (pathname === '/props') return route.fulfill({ json: { model_alias: 'Modelo de teste', n_ctx: 32768 } });
       if (pathname.startsWith('/api/')) {
         if (pathname === '/api/engines' && searchParams.has('check') && pendingSetupCatalog) await pendingSetupCatalog;
-        const hasJson = pathname.startsWith('/api/publicar/') || pathname.startsWith('/api/schedules/wakes') || [
+        const hasJson = pathname === '/api/cloud/review' || pathname === '/api/cloud/workspace' || pathname.startsWith('/api/publicar/') || pathname.startsWith('/api/schedules/wakes') || [
           '/api/ws/git/action', '/api/ws/import-file', '/api/skills/save', '/api/skills/test-tool', '/api/mcp/hide', '/api/artifacts/rename', '/api/llama/config',
           '/api/videos/captions-save',
           '/api/backup/settings', '/api/sandbox/settings', '/api/config', '/api/mcp/upsert', '/api/stat',
@@ -358,6 +367,40 @@ async function run() {
     assert(await page.evaluate(() => !!document.activeElement.closest('[role=dialog]')));
     await dialog.getByRole('button', { name: 'Configurar depois' }).tap();
     await dialog.waitFor({ state: 'hidden' });
+    if (require('node:process').argv.includes('--locale-scroll')) {
+      await page.setViewportSize({width:320,height:680});
+      await page.evaluate(() => {
+        setView('chat');
+        const conversation = newConv();
+        conversation.messages.push(...Array.from({length:12}, (_, i) => [
+          {role:'user', content:'Pergunta ' + i},
+          {role:'assistant', content:('Parágrafo de teste da conversa ' + i + '. ').repeat(40)},
+        ]).flat());
+        renderChat();
+      });
+      await page.waitForFunction(() => $('#messages').scrollHeight - $('#messages').clientHeight > 600);
+      for (const [lang, top] of [['en',240], ['zh-CN',420], ['pt',310]]) {
+        const before = await page.evaluate(async ({lang,top}) => {
+          const el = $('#messages');
+          el.dispatchEvent(new WheelEvent('wheel',{deltaY:-200}));
+          el.scrollTop = top;
+          const y = el.scrollTop;
+          openSettings('look');
+          // O evento de rolagem pode chegar depois de o painel ficar oculto.
+          el.dispatchEvent(new Event('scroll'));
+          await setLang(lang);
+          setView('chat');
+          return y;
+        }, {lang,top});
+        assert.equal(before,top);
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        const after = await page.evaluate(() => ({y:$('#messages').scrollTop,followBottom}));
+        assert(Math.abs(after.y - before) <= 2 && !after.followBottom, JSON.stringify({lang,before,after}));
+      }
+      assert.deepEqual(errors, []);
+      console.log('Posição de leitura preservada na troca de idioma com rolagem pendente: ok.');
+      return;
+    }
     if (require('node:process').argv.includes('--reasoning-loops')) {
       await require('./reasoning-loops.cjs')(page);
       assert.deepEqual(errors, []);
@@ -385,6 +428,47 @@ async function run() {
     }
     if (require('node:process').argv.includes('--file-review')) {
       await require('./file-review.cjs')(page, backend);
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (require('node:process').argv.includes('--sync-center')) {
+      await require('./sync-center.cjs')(page,backend);
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (require('node:process').argv.includes('--transfer')) {
+      await require('./transfer.cjs')(page);
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (require('node:process').argv.includes('--portable')) {
+      await require('./portable.cjs')(page, backend);
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (require('node:process').argv.includes('--chat-sync')) {
+      const ids=await page.evaluate(()=>{
+        const c=newConv();
+        c.messages.push({role:'user',content:'Olá'}, {role:'assistant',content:'Em andamento',streaming:true});
+        saveConvsNow(true);
+        const before=c.messages.map(m=>m.syncId);
+        c.messages[1].content='Resposta';
+        delete c.messages[1].streaming;
+        saveConvsNow(true);
+        return {before,after:store.get('c-'+c.id).messages.map(m=>m.syncId)};
+      });
+      assert(ids.before.every(Boolean));
+      assert.equal(new Set(ids.before).size,ids.before.length);
+      assert.deepEqual(ids.before,ids.after);
+      Object.assign(backend.cloud,{linked:true,pendingChats:2});
+      await page.evaluate(()=>{setView('settings');showSetPage('cloud')});
+      await page.locator('#set-cloud').getByText(/Conversas com sincronização pendente: 2/).waitFor({timeout:5000});
+      assert.deepEqual(errors, []);
+      console.log('IDs persistentes durante a resposta e aviso de sincronização pendente: ok.');
+      return;
+    }
+    if (require('node:process').argv.includes('--workspace-sync')) {
+      await require('./workspace-sync.cjs')(page,backend);
       assert.deepEqual(errors, []);
       return;
     }
@@ -4944,7 +5028,9 @@ async function run() {
     await page.getByRole('textbox', { name: 'Message', exact: true }).waitFor();
     assert.equal(await page.locator('#input').innerText(), 'Rascunho preservado ao trocar o idioma');
     assert(await page.evaluate(() => window.editorBeforeLocale === editor()));
-    assert(Math.abs(await page.locator('#messages').evaluate((element) => element.scrollTop) - transcriptBeforeLocale) <= 2);
+    const transcriptAfterLocale = await page.locator('#messages').evaluate(element => element.scrollTop);
+    assert(Math.abs(transcriptAfterLocale - transcriptBeforeLocale) <= 2,
+      'Rolagem após trocar o idioma: ' + transcriptBeforeLocale + ' → ' + transcriptAfterLocale);
     assert.deepEqual(await page.evaluate(() => {
       const message = { name: 'team_message' };
       return [coordStepCounts([message]), coordStepCounts([message, message])];

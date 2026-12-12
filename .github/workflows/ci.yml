@@ -39,6 +39,8 @@ jobs:
       - working-directory: tests/interface
         run: node run.cjs --chat-motion
       - working-directory: tests/interface
+        run: node run.cjs --locale-scroll
+      - working-directory: tests/interface
         run: node run.cjs --file-review
       - working-directory: tests/interface
         run: node run.cjs --teams
@@ -46,6 +48,16 @@ jobs:
         run: node run.cjs --replan
       - working-directory: tests/interface
         run: node run.cjs --permissions
+      - working-directory: tests/interface
+        run: node run.cjs --workspace-sync
+      - working-directory: tests/interface
+        run: node run.cjs --chat-sync
+      - working-directory: tests/interface
+        run: node run.cjs --portable
+      - working-directory: tests/interface
+        run: node run.cjs --transfer
+      - working-directory: tests/interface
+        run: node run.cjs --sync-center
       - working-directory: tests/interface
         run: node run.cjs --bot-prompts
       - working-directory: tests/interface
@@ -59,5 +71,13 @@ jobs:
       - run: cargo check --locked
       - run: 'cargo test --locked web::'
       - run: 'cargo test --locked agenda::'
+      - run: 'cargo test --locked coordination'
+      - run: 'cargo test --locked transfer_'
+      - run: 'cargo test --locked --manifest-path hub/Cargo.toml transfer_'
+      - run: 'cargo test --locked --manifest-path hub/Cargo.toml coordination'
       - run: 'cargo test --locked checkpoint::'
       - run: 'cargo test --locked team::'
+      - run: 'cargo test --locked workspace_'
+      - run: 'cargo test --locked chat_delta::'
+      - run: 'cargo test --locked chat_sync::'
+      - run: 'cargo test --locked --manifest-path hub/Cargo.toml chat_'
