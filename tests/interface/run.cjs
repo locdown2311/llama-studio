@@ -861,6 +861,8 @@ async function run() {
       assert.match(await fold.getAttribute('aria-label'), /5 agentes · 1 rodando · 1 com erro/);
       assert.ok(await fold.evaluate((e) => e.classList.contains('live')));
       assert.equal(await kidsShown(0), 0);
+      // abrir e fechar é reatividade do Vue: não redesenha a lista
+      await page.evaluate(() => { window.__rcl = 0; window.__rclOrig = renderConvList; renderConvList = (...args) => { window.__rcl++; return window.__rclOrig(...args); }; });
       await fold.click();
       assert.equal(await kidsShown(5), 5);
       assert.equal(await fold.getAttribute('aria-expanded'), 'true');
@@ -868,6 +870,7 @@ async function run() {
       await side.screenshot({ path: '/tmp/agentes-lateral-aberto.png' });
       await fold.click();
       assert.equal(await kidsShown(0), 0);
+      assert.equal(await page.evaluate(() => { const n = window.__rcl; renderConvList = window.__rclOrig; return n; }), 0, 'sem redesenhar a lista');
       // recolhida, o agente aberto agora continua à vista
       await page.evaluate((id) => { selectConv(id); renderConvList(); }, ids.kids[3]);
       assert.equal(await kidsShown(1), 1);
