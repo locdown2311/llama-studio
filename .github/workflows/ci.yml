@@ -53,6 +53,8 @@ jobs:
       - working-directory: tests/interface
         run: node run.cjs --portable
       - working-directory: tests/interface
+        run: node run.cjs --transfer
+      - working-directory: tests/interface
         run: node run.cjs --bot-prompts
       - working-directory: tests/interface
         run: node run.cjs --resume
@@ -66,6 +68,8 @@ jobs:
       - run: 'cargo test --locked web::'
       - run: 'cargo test --locked agenda::'
       - run: 'cargo test --locked coordination'
+      - run: 'cargo test --locked transfer_'
+      - run: 'cargo test --locked --manifest-path hub/Cargo.toml transfer_'
       - run: 'cargo test --locked --manifest-path hub/Cargo.toml coordination'
       - run: 'cargo test --locked checkpoint::'
       - run: 'cargo test --locked team::'

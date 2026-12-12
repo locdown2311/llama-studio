@@ -192,3 +192,11 @@ O Hub reserva uma tarefa por conta durante 120 segundos. Enquanto a conversa est
 A coordenação depende de IDs comuns nos dois lados. Uma cópia importada ganha outro ID e continua independente. O controle também não interrompe uma execução já iniciada se a conexão cair. Após expirar a reserva, outro disparo pode começar. Uma falha entre a confirmação do início e a entrada na fila pode deixar o evento registrado sem execução. Confira o histórico antes de repetir manualmente.
 
 Para testar em ambiente descartável, use uma agenda com o mesmo ID e horário nos dois lados. Confira uma única entrada na fila, pause no Cloud e aguarde o próximo horário. Desconecte o PC, retome no Cloud e reconecte o PC após a execução. Confira se o mesmo horário não gera nova entrada e se o horário seguinte continua disponível.
+
+## Transferir uma tarefa
+
+1. Use uma conversa individual sem execução ou mensagens na fila. Sincronize a pasta da conversa se houver uma. Garanta que o mesmo modelo esteja configurado nos dois ambientes.
+2. No menu da conversa, escolha **Transferir para o Cloud** ou **Transferir para o PC**. Confira o modelo, os passos restantes, o plano pendente e as quantidades de resultados e arquivos. Confirme e aguarde a sincronização.
+3. No destino, abra a conversa e escolha **Retomar neste dispositivo** na barra acima do campo de mensagem. A retomada compara histórico, plano e conteúdo dos arquivos portáteis e consulta o catálogo de ferramentas. A confirmação inicia um novo turno com aprovação de ferramentas. A origem pode cancelar antes da aceitação.
+
+A retomada conserva o limite restante de passos, respeitando também o limite do destino. Os resultados confirmados permanecem nas mensagens. Uma chamada sem resultado confirmado no turno bloqueia a retomada. Verifique o sistema externo antes de tentar novamente. Não há repetição automática de uma transferência já aceita, mesmo após uma queda antes do primeiro passo. A revisão dos arquivos cobre apenas os itens incluídos na sincronização. A transferência de agentes, robôs e metas em execução fica fora deste fluxo.

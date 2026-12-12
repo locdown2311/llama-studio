@@ -351,6 +351,7 @@ fn dispatch(app: &App, s: &Value, event: &str) -> Result<String, String> {
     let lease = match crate::coordination::acquire(app,s,event) {
         Decision::Local => return fire_local(app,s),
         Decision::Duplicate => return Ok(String::new()),
+        Decision::Uncertain => return Err(L!("Entrega à fila sem confirmação. Confira o histórico antes de tentar novamente.", "Queue delivery unconfirmed. Check history before retrying.").into()),
         Decision::Pending => return Err(pending_error().into()),
         Decision::Granted(lease) => lease,
     };

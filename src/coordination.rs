@@ -9,6 +9,7 @@ pub enum Decision {
     Local,
     Pending,
     Duplicate,
+    Uncertain,
     Granted(Lease),
 }
 
@@ -58,6 +59,7 @@ impl Lease {
             return Decision::Pending;
         };
         match reply["state"].as_str() {
+            Some("uncertain") => return Decision::Uncertain,
             Some("duplicate") => return Decision::Duplicate,
             Some("reserved") if reply["attempt"].as_str().is_some_and(|x| x.len() == 64) => {
                 self.body["attempt"] = reply["attempt"].clone()
@@ -79,6 +81,9 @@ impl Lease {
 
     pub fn follow(self, conv: String) {
         tokio::spawn(async move {
+            if !conv.is_empty() {
+                let _ = self.send("renew").await;
+            }
             let mut ticks = 0;
             while crate::jobs::active(&conv) {
                 tokio::time::sleep(Duration::from_secs(5)).await;

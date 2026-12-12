@@ -45,15 +45,18 @@ Testes locais em [sync_policy.rs](src/sync_policy.rs) e [portable.cjs](tests/int
 - [x] Reservar a execução por tarefa no Hub, com expiração e identificador de tentativa.
 - [x] Deduplicar disparos com a mesma identidade e conferir a pausa geral no Studio e no Hub.
 - [ ] Validar PC e Cloud reais com uma agenda de mesmo ID, queda de rede, reinicialização e pausa.
-- [ ] Verificar recuperação após falha entre a confirmação no Hub e a entrada na fila local na etapa 6.
+- [x] Simular queda antes da entrega à fila. Disparos sem recibo ficam sujeitos a revisão manual.
 
 Testes do [Hub](hub/src/coordination.rs) com SQLite e do [Studio](src/coordination.rs) com HTTP local. Consulte os [limites e cenários de teste](cloud/README.md#coordenação-das-automações).
 
 ## 6. Transferência e retomada
 
-- [ ] Salvar plano, orçamento, revisões dos arquivos e resultados confirmados.
-- [ ] Conferir ferramentas e modelos disponíveis no destino antes de retomar.
-- [ ] Impedir repetição de efeitos externos se a confirmação anterior estiver ausente.
+- [x] Salvar plano, orçamento, revisões dos arquivos e resultados confirmados.
+- [x] Conferir ferramentas e modelos disponíveis no destino antes de retomar.
+- [x] Bloquear a retomada de um turno com chamadas sem confirmação e pedir aprovação para novas ferramentas.
+- [ ] Validar a transferência nos dois sentidos com uma conta real, incluindo falha de conexão e arquivos modificados.
+
+A etapa cobre conversas individuais paradas, sem fila. O orçamento preservado é o de passos. A ação é manual e exige o mesmo modelo no destino. Consulte o [guia de transferência](cloud/README.md#transferir-uma-tarefa).
 
 ## 7. Central de sincronização
 

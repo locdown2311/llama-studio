@@ -372,3 +372,60 @@ mod http_tests {
         fs::remove_dir_all(root).unwrap();
     }
 }
+
+fn transfer_index(files: &Index) -> Result<Value> {
+    let hash = format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(files).map_err(|_| BAD)?)
+    );
+    Ok(json!({"count":files.len(),"hash":hash}))
+}
+
+#[test]
+fn transfer_index_tracks_names_and_bytes() {
+    let files = Index::from([("example.txt".into(), "original".into())]);
+    let before = transfer_index(&files).unwrap();
+    for changed in [
+        Index::new(),
+        Index::from([("renamed.txt".into(), "original".into())]),
+        Index::from([("example.txt".into(), "different".into())]),
+    ] {
+        assert_ne!(before, transfer_index(&changed).unwrap());
+    }
+    assert!(!before.to_string().contains("example.txt"));
+}
+
+/// Identidade do conteúdo efetivamente portátil. Nunca aceitar uma pasta arbitrária da interface.
+pub async fn transfer_revision(app: &App, id: &str, path: &Path) -> Result<Value> {
+    if !git::valid_id(id) {
+        return Err(BAD.into());
+    }
+    let _guard = LOCK.lock().await;
+    let (dir, key) = if app::cloud() {
+        (
+            cloud_paths(&app.root).remove(id).ok_or(BAD)?,
+            id.to_string(),
+        )
+    } else {
+        let c = app.cfg().cloud;
+        let dir = c.folders.get(id).ok_or(BAD)?.clone();
+        let key = format!(
+            "{:x}",
+            Sha256::digest(format!("{}\0{id}\0{}", c.token, dir.display()))
+        );
+        (dir, key)
+    };
+    if dir != app::normalize(path) {
+        return Err(BAD.into());
+    }
+    let repo = app
+        .root
+        .join("workspace-history")
+        .join(format!("{key}.git"));
+    tokio::task::spawn_blocking(move || {
+        let files = Workspace::open(dir, repo)?.scan()?;
+        transfer_index(&files)
+    })
+    .await
+    .map_err(|_| BAD)?
+}

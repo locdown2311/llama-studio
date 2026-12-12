@@ -58,15 +58,14 @@ fn transition(
         }
         let seen = tx
             .query_row(
-                "SELECT 1 FROM task_events WHERE uid=?1 AND task=?2 AND event=?3",
+                "SELECT delivered FROM task_events WHERE uid=?1 AND task=?2 AND event=?3",
                 params![uid, task, event],
-                |_| Ok(()),
+                |row| row.get::<_, bool>(0),
             )
-            .optional()?
-            .is_some();
-        if seen {
+            .optional()?;
+        if let Some(delivered) = seen {
             tx.commit()?;
-            return no("duplicate");
+            return no(if delivered { "duplicate" } else { "uncertain" });
         }
         let id = db::token();
         let n = tx.execute(
@@ -87,10 +86,14 @@ fn transition(
     if n == 0 {
         return no("stale");
     }
+    if matches!(op, "renew" | "release") {
+        tx.execute("UPDATE task_events SET delivered=1 WHERE uid=?1 AND task=?2 AND event=?3 AND attempt=?4",
+                   params![uid,task,event,attempt])?;
+    }
     match op {
         "start" => {
             tx.execute(
-                "INSERT OR IGNORE INTO task_events VALUES(?1,?2,?3,?4,?5)",
+                "INSERT OR IGNORE INTO task_events(uid,task,event,attempt,started) VALUES(?1,?2,?3,?4,?5)",
                 params![uid, task, event, attempt, now],
             )?;
         }
@@ -102,7 +105,7 @@ fn transition(
             )?;
             if op == "abort" {
                 tx.execute(
-                    "DELETE FROM task_events WHERE uid=?1 AND task=?2 AND event=?3 AND attempt=?4",
+                    "DELETE FROM task_events WHERE uid=?1 AND task=?2 AND event=?3 AND attempt=?4 AND delivered=0",
                     params![uid, task, event, attempt],
                 )?;
             }
@@ -152,6 +155,21 @@ pub async fn claim(State(h): State<H>, headers: HeaderMap, Json(v): Json<Value>)
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn transfer_crash_before_delivery_requires_review() {
+        let mut c = db::open(std::path::Path::new(":memory:")).unwrap();
+        let mut v = json!({"op":"reserve","task":db::sha("bot"),"event":db::sha("8h")});
+        let r = transition(&mut c, 1, 2, &v, 1, false).unwrap();
+        v["attempt"] = r["attempt"].clone();
+        v["op"] = json!("start");
+        transition(&mut c, 1, 2, &v, 2, false).unwrap();
+        v["op"] = json!("reserve");
+        assert_eq!(
+            transition(&mut c, 1, 0, &v, 200, false).unwrap()["state"],
+            "uncertain"
+        );
+    }
+
     #[test]
     fn coordination_abort_releases_and_completion_deduplicates() {
         let mut c = db::open(std::path::Path::new(":memory:")).unwrap();

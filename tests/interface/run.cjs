@@ -396,6 +396,11 @@ async function run() {
       assert.deepEqual(errors, []);
       return;
     }
+    if (require('node:process').argv.includes('--transfer')) {
+      await require('./transfer.cjs')(page);
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (require('node:process').argv.includes('--portable')) {
       await require('./portable.cjs')(page, backend);
       assert.deepEqual(errors, []);

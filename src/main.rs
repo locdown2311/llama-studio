@@ -19,6 +19,7 @@ mod sync_policy;
 mod chat_sync;
 mod cloud;
 mod coordination;
+mod transfer;
 mod compact;
 mod automacao;
 mod entender;

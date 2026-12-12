@@ -198,6 +198,15 @@ function initComposerNotices() {
     return [c, list, list.findIndex((it, i) => (it.id || 'i' + i) === item)];
   };
   composerNotices = window.StudioChat.mountComposerNotices($('#composer-notices'), {
+    transferModel: () => {
+      const c = cur();
+      if (!c?.transfer) return null;
+      return {
+        id: 'transferbar', cls: 'forkbar', icon: 'cloud',
+        text: c.transfer.cloud === !!S.info.cloud ? L('Transferência pendente') : L('Tarefa recebida'),
+        actions: [{ label: transferLabel(c), run: () => transferConversation(c) }],
+      };
+    },
     planModel: activePlan,
     queueModel: activeMessageQueue,
     agentsModel: activeAgents,
