@@ -109,3 +109,115 @@ function refreshMemorySettings() {
   }
   memorySettings.groups = [...groups.values()];
 }
+
+// Retomada local sob demanda. Só as correções explícitas são salvas na conversa.
+// Nenhum trecho é incluído no prompt de sistema ou enviado em segundo plano.
+function resumeSections(c) {
+  const sections = {
+    request: { label: L('Último pedido') },
+    decisions: { label: L('Decisões') },
+    changes: { label: L('Arquivos alterados') },
+    reply: { label: L('Última resposta') },
+    next: { label: L('Próximos passos') },
+  };
+  const files = new Set();
+  const calls = new Map();
+  const decisions = [];
+  const sources = {};
+  function source(key, index) {
+    const refs = sources[key] ||= [];
+    if (!refs.includes(index)) refs.push(index);
+  }
+  for (const [i, m] of c.messages.entries()) {
+    if (m.hidden || m.note) continue;
+    if (m.role === 'assistant') for (const t of m.tool_calls || []) {
+      if (t?.id && t.function) calls.set(t.id, t.function);
+    }
+    if (m.role === 'tool') {
+      const call = calls.get(m.tool_call_id);
+      if (!call || m.undone || m.isError || (m.status && m.status !== 'ok')) continue;
+      if (call.name === 'update_todos') sources.next = [i];
+      if (!m.cps?.length && !FILE_MUT.has(call.name)) continue;
+      const args = parseArgs(call.arguments);
+      if (typeof args?.path === 'string' && args.path) {
+        files.add(args.path);
+        source('changes', i);
+      }
+      continue;
+    }
+    if (m.role !== 'user' && m.role !== 'assistant') continue;
+    const raw = m.parts?.length ? m.parts.filter(p => p.t === 'text').map(p => p.v).join(' ') : m.content;
+    if (typeof raw !== 'string') continue;
+    const text = (m.role === 'assistant' ? splitThink(raw).text : raw).trim();
+    if (!text) continue;
+    if (m.role === 'user' || (!m.tool_calls?.length && !m.looped && (m.t1 || !running(c)))) {
+      const key = m.role === 'user' ? 'request' : 'reply';
+      sections[key].text = clipText(text, 800);
+      sources[key] = [i];
+    }
+    // Só identificar decisões explicitamente rotuladas fora de blocos de código.
+    for (const line of text.replace(/`{3}[\s\S]*?(?:`{3}|$)/g, '').split('\n')) {
+      const match = line.replace(/^[\s#>*-]+/, '').match(/^(?:decisões|decisão|decisions?|决定|决策)\**\s*[:：]\**\s*(.+)/i);
+      if (match) decisions.push({ index:i, text:clipText(match[1], 300) });
+    }
+  }
+  const recent = decisions.slice(-5);
+  sections.decisions.text = recent.map(d => d.text).join('\n');
+  for (const d of recent) source('decisions', d.index);
+  sections.changes.text = [...files].join('\n');
+  sections.next.text = (c.todos || []).filter(t => t.status !== 'done').map(t => t.text).join('\n');
+  if (!sections.next.text) delete sources.next;
+  return Object.entries(sections).map(([key, field]) => ({
+    key, label: field.label, text: field.text || '', refs: sources[key] || [],
+  }));
+}
+
+function showResume(c) {
+  if (!memOn() || !c || cur()?.id !== c.id) return;
+  const project = c.projectId || null;
+  const active = () => memOn() && cur()?.id === c.id && (c.projectId || null) === project && S.view === 'chat';
+  const saved = c.resume?.id === c.id && c.resume.project === project ? c.resume.edits || {} : {};
+  const fields = resumeSections(c);
+  for (const f of fields) f.changed = !!saved[f.key] && saved[f.key].origin !== codeKey(f.text);
+  const refs = new Map(fields.flatMap(f => f.refs.map(i => [i, c.messages[i]])));
+  const labels = {
+    title: L('Retomar conversa'), hint: L('Prévia local. As correções salvas ficam nesta conversa e substituem os trechos automáticos. Revise antes de enviar.'),
+    changed: L('A origem mudou desde a sua correção.'), reset: L('Restaurar trecho automático'),
+    saveFirst: L('Salve as correções antes de abrir a origem.'), source: L('Ver origem'), save: L('Salvar'), discard: L('Descartar correções'), insert: L('Adicionar ao rascunho'),
+    close: L('Fechar'), invalid: L('A conversa mudou ou a memória foi desativada. Reabra a retomada.'),
+  };
+  modal({ title: labels.title, editor: {
+    type: 'resume', labels, fields, saved,
+    jump(index, close) {
+      if (!active() || refs.get(index) !== c.messages[index]) return false;
+      const block = blocksOf(c).find(b => b.msgs.includes(c.messages[index]));
+      if (!block) return false;
+      close();
+      jumpTo(block.start, c.messages[index].tool_call_id);
+      return true;
+    },
+    apply(values, mode, close) {
+      if (!active()) return false;
+      if (mode !== 'discard' && resumeSections(c).some((f, i) => f.text !== fields[i].text)) return false;
+      if (mode === 'insert') {
+        const text = fields.filter(f => values[f.key].trim()).map(f => f.label + '\n' + values[f.key].trim()).join('\n\n');
+        if (!text) return false;
+        close();
+        const ed = editor();
+        ed.append(document.createTextNode((readEditor().length ? '\n\n' : '') + text));
+        ed.dispatchEvent(new Event('input', { bubbles:true }));
+        focusEditor(true);
+        return true;
+      }
+      const edits = {};
+      if (mode === 'save') for (const f of fields) {
+        if (values[f.key] !== f.text) edits[f.key] = saved[f.key]?.value === values[f.key] ? saved[f.key] : { value:values[f.key], origin:codeKey(f.text) };
+      }
+      if (Object.keys(edits).length) c.resume = { id:c.id, project, edits };
+      else delete c.resume;
+      saveConvs();
+      close();
+      return true;
+    },
+  } });
+}

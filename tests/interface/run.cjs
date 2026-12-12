@@ -363,6 +363,11 @@ async function run() {
       assert.deepEqual(errors, []);
       return;
     }
+    if (require('node:process').argv.includes('--resume')) {
+      await require('./resume.cjs')(page);
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (require('node:process').argv.includes('--model-performance')) {
       await require('./model-performance.cjs')(page);
       assert.deepEqual(errors, []);
