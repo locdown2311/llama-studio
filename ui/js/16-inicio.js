@@ -49,6 +49,7 @@ function initNavigation() {
       main: [['chat', 'newtask', L('Nova tarefa')], ['bots', 'bot' in ICONS ? 'bot' : 'sparkles', L('Robôs')],
         ['addons', 'puzzle', L('Plugins')], ['artifacts', 'layers', L('Artefatos')], ['coord', 'users', L('Equipes')]].map(makeItem),
       searchOnly: [
+        ['model-stats', 'scale', L('Desempenho dos modelos')],
         ['bots-agenda', 'calendar', L('Robôs') + ' · ' + L('Agenda')],
         ['bots-inbox', 'mail', L('Robôs') + ' · ' + L('Caixa de entrada')],
         ['bots-history', 'clock', L('Robôs') + ' · ' + L('Histórico')],
@@ -66,6 +67,7 @@ function initNavigation() {
       more: () => { navigation.more = !navigation.more; store.set('navMore', navigation.more); },
       dismissGettingStarted: () => { store.set('gsHide', true); drawGettingStarted(); },
       navigate: (view) => {
+        if (view === 'model-stats') { if (S.sideDrawer) toggleSide(false); showModelStats(); return; }
         if (view === 'bots-agenda' || view === 'bots-history') { setView('bots'); showBotTab(view.slice(5)); return; }
         if (view === 'bots-inbox') { setView('bots'); showBotTab('inbox'); return; }
         if (view === 'chat') {

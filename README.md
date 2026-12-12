@@ -74,6 +74,7 @@ Screenshots show the Vue interface with sample conversations and bot data.
 
 - **Local model management.** Install and switch llama.cpp engines, browse Hugging Face quantizations, resume interrupted model downloads, and optionally include a vision projector.
 - **Model profiles.** Choose a model per conversation, edit server arguments, and run `llama-bench` to compare batch and thread settings on your PC.
+- **Model performance.** Compare response times, reported tokens, tool outcomes, reasoning loops, and user ratings by model, period, and performance profile. The dashboard uses local conversation history. Older steps without a recorded profile stay unclassified.
 - **External providers.** Configure one or more OpenAI-compatible APIs and route auditing, exploration, summaries, or background work to them. Set request limits and review model performance. Vision-capable providers can describe images for a text-only model.
 - **Settings, backup, and sharing.** Export selected settings, projects, connectors, models, and skills as a `.studio.json` package. Connector secrets are omitted from shared packages. Back up and restore your Studio data from Settings.
 

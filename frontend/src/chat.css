@@ -114,6 +114,7 @@
 @source './SignatureEditor.vue';
 @source './SignatureList.vue';
 @source './ModelStatsDialog.vue';
+@source './ModelPerformance.vue';
 @source './AttachmentDialog.vue';
 @source './ForkReviewDialog.vue';
 @source './PreviewDialog.vue';
