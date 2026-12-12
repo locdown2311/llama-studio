@@ -310,10 +310,14 @@ fn watch_schedules(app: &App) -> Vec<Value> {
 pub async fn run(app: Arc<App>) {
     tokio::time::sleep(Duration::from_secs(20)).await;
     let mut probe = Probe::new();
+    let mut pending: HashMap<String, (Value,Value)> = HashMap::new();
     let mut states: HashMap<String, CheckState> = HashMap::new();
     let mut folders: HashMap<String, FolderState> = HashMap::new();
     loop {
         let scheds = watch_schedules(&app);
+        if !crate::agenda::automations_paused(&app) {
+            pending.retain(|_, (original,_)| scheds.contains(original));
+        }
         if !scheds.is_empty() {
             let (p2, snap) = tokio::task::spawn_blocking(move || {
                 let s = probe.snap();
@@ -327,6 +331,13 @@ pub async fn run(app: Arc<App>) {
                 for s in &scheds {
                     let sid = s["id"].as_str().unwrap_or("");
                     let checks = s["when"]["checks"].as_array().cloned().unwrap_or_default();
+                    if let Some((_,request)) = pending.get(sid) {
+                        let request = request.clone();
+                        let a = app.clone();
+                        let result = tokio::task::spawn_blocking(move || crate::agenda::fire_and_record(&a,&request)).await;
+                        if matches!(result, Ok(Err(ref msg)) if msg == crate::agenda::pending_error()) { continue; }
+                        pending.remove(sid);
+                    }
                     let mut events = vec![];
                     for (i, c) in checks.iter().enumerate() {
                         // a chave muda se a condição mudar: estado novo
@@ -378,10 +389,14 @@ pub async fn run(app: Arc<App>) {
                         L!("Aconteceu agora:", "Just happened:"),
                         events.iter().map(|e| format!("- {e}")).collect::<Vec<_>>().join("\n")
                     ));
+                    sched["_event"] = json!(format!("watch:{}:{}",t / 30_000,events.join("|")));
                     let a2 = app.clone();
-                    let r = tokio::task::spawn_blocking(move || crate::agenda::fire_and_record(&a2, &sched)).await.unwrap_or_else(|e| Err(e.to_string()));
+                    let request = sched.clone();
+                    let r = tokio::task::spawn_blocking(move || crate::agenda::fire_and_record(&a2, &request)).await.unwrap_or_else(|e| Err(e.to_string()));
                     if let Err(e) = r {
-                        eprintln!("monitor: {e}");
+                        if e == crate::agenda::pending_error() {
+                            pending.insert(sid.to_owned(),(s.clone(),sched));
+                        } else { eprintln!("monitor: {e}"); }
                     }
                 }
                 // condições de tarefas que sumiram

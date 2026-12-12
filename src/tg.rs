@@ -424,7 +424,7 @@ async fn dispatch(app: &Arc<App>, tok: &str, chat: &Value, bot: &Value, ask: &st
         let _ = send_text(app, tok, chat, &LF!("Abra {name} uma vez no studio (página Robôs) e tente de novo.", "Open {name} once in the studio (Bots page) and try again."), reply_id).await;
         return;
     };
-    let sched = json!({ "id": format!("bot-{}", bot["id"].as_str().unwrap_or("")), "name": name, "prompt": prompt, "reuse": true, "convId": conv, "via": "telegram", "tgMsg": reply_id, "refs": refs });
+    let sched = json!({ "id": format!("bot-{}", bot["id"].as_str().unwrap_or("")), "name": name, "prompt": prompt, "reuse": true, "convId": conv, "via": "telegram", "botId": bot["id"], "_event": reply_id.map(|id|format!("tg:{chat}:{id}")), "tgMsg": reply_id, "refs": refs });
     let a2 = app.clone();
     match tokio::task::spawn_blocking(move || crate::agenda::fire(&a2, &sched)).await.unwrap_or_else(|e| Err(e.to_string())) {
         Ok(_) => {

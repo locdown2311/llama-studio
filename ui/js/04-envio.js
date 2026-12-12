@@ -31,6 +31,7 @@ async function send(alt) {
     composerNotices.focusReadiness++;
     return;
   }
+  if (!busy && cur()?.transfer) { toast(transferLabel(cur()), 'err'); return; }
   let item = takeEditor();
   if (!item) return;
   followBottom = true; // mandou mensagem: acompanha a resposta
@@ -125,7 +126,7 @@ async function submit(conv, item) {
     conv.title = (plain || parts.map((p) => p.name).filter(Boolean).join(', ')).slice(0, 60);
   }
   conv.updatedAt = Date.now();
-  if (autoLevelOf(conv) !== 'desligado') await autoRoute(conv, conv.messages[conv.messages.length - 1]);
+  if (!item.transfer && autoLevelOf(conv) !== 'desligado') await autoRoute(conv, conv.messages[conv.messages.length - 1]);
   saveConvs(); renderConvList();
   if (conv.id === S.curId) leaveHome(() => { renderChatTitle(); renderMessages(false); updatePickers(); });
   // segundo plano: no celular por padrão, e sempre na meta (roda sozinha, mesmo com o app fechado)

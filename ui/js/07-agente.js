@@ -771,7 +771,9 @@ async function runAgent(conv) {
     if (hmode) system = [leanPrompt(conv, hmode, ctx.text), persona?.prompt?.trim() ? L('# Personalidade: {0}\n{1}', persona.name, persona.prompt.trim()) : '', proj?.instructions?.trim() ? L('# Instruções do projeto "{0}"\n{1}', proj.name, proj.instructions.trim()) : '', conv.manualNote || ''].filter(Boolean).join('\n\n');
     conv._sys = system; // a comparação A/B usa o mesmo prompt de sistema
     conv.ctxParts = ctxBreakdown(system, ctx.text, catalogSys, tools, meta, conv);
-    const g = stepGuard(autonomous(conv) ? AUTO_STEPS : Math.max(1, Number(S.settings.maxSteps) || 40));
+    const baseSteps = autonomous(conv) ? AUTO_STEPS : Math.max(1, Number(S.settings.maxSteps) || 40);
+    const g = stepGuard(conv._transferLimit ? Math.min(baseSteps, conv._transferLimit) : baseSteps);
+    if (conv._transferLimit) g.cap = g.limit;
     const lastAsk = [...conv.messages].reverse().find((m) => m.role === 'user' && !m.hidden);
     const planTurn = !!lastAsk?.plan;
     tctx.plan = planTurn;
@@ -783,6 +785,7 @@ async function runAgent(conv) {
       if (ac.dead) return; // parada forçada: o resto chega tarde e é ignorado
       const msg = { role: 'assistant', content: '', reasoning: '', tool_calls: [], t0: step === 0 ? t0 : Date.now() };
       conv._step = step;
+      conv.stepBudget = { limit: g.limit, used: step + 1 };
       conv.messages.push(msg);
       scheduleRender();
       if (step === 0) {
@@ -869,8 +872,7 @@ async function runAgent(conv) {
               ? L('O raciocínio voltou a se repetir. Tentando uma decisão com esforço reduzido.')
               : L('Repetição detectada. Pedi ao modelo que avance para a próxima ação.') });
             // Uma geração cortada não consumiu um passo de ferramentas.
-            g.limit++;
-            g.cap++;
+            if (!conv._transferLimit) { g.limit++; g.cap++; }
           }
         }
       } finally {

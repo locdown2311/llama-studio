@@ -77,6 +77,11 @@ struct St {
     error: String,
     last_sync: Option<Instant>,
     synced: (usize, usize),
+    pending_chats: usize,
+    pending: Vec<Value>,
+    active_devices: Value,
+    progress: Value,
+    sync_failed: bool,
     requests: u64,
 }
 
@@ -90,6 +95,12 @@ fn wake() -> &'static tokio::sync::Notify {
     N.get_or_init(tokio::sync::Notify::new)
 }
 
+fn portable_prefix(token: &str) -> String {
+    use sha2::{Digest, Sha256};
+    if token.is_empty() { return String::new(); }
+    format!("port-{:.16}-", format!("{:x}", Sha256::digest(token.as_bytes())))
+}
+
 pub fn status(app: &App) -> Value {
     let c = app.cfg().cloud;
     let s = st().lock().unwrap();
@@ -98,23 +109,27 @@ pub fn status(app: &App) -> Value {
         "email": c.email,
         "device": c.device,
         "linked": !c.token.is_empty(),
+        "portablePrefix": portable_prefix(&c.token),
         "enabled": c.enabled,
         "connected": s.connected,
         "secs": s.since.map(|t| t.elapsed().as_secs()),
         "error": s.error,
+        "pendingChats":s.pending_chats,
+        "pending":s.pending, "activeDevices":s.active_devices, "progress":s.progress, "syncFailed":s.sync_failed,
         "syncAgo": s.last_sync.map(|t| t.elapsed().as_secs()),
         "pulled": s.synced.0,
         "pushed": s.synced.1,
         "requests": s.requests,
+        "folders": c.folders, "workspaceReport": crate::workspace_sync::status(),
     })
 }
 
-fn base(url: &str) -> String {
+pub(crate) fn base(url: &str) -> String {
     let u = url.trim().trim_end_matches('/');
     if u.starts_with("http://") || u.starts_with("https://") { u.to_string() } else { format!("https://{u}") }
 }
 
-fn web() -> &'static reqwest::Client {
+pub(crate) fn web() -> &'static reqwest::Client {
     static C: OnceLock<reqwest::Client> = OnceLock::new();
     C.get_or_init(|| reqwest::Client::builder().timeout(Duration::from_secs(60)).user_agent("Llama-Studio").build().expect("http"))
 }
@@ -150,6 +165,9 @@ pub async fn link(app: &App, url: &str, email: &str, password: &str, code: &str,
     {
         let mut c = app.config.write().unwrap();
         c.cloud.url = b;
+        c.cloud.folders.clear();
+        crate::workspace_sync::clear();
+        clear_report();
         c.cloud.token = tok;
         c.cloud.device = device;
         c.cloud.email = email.trim().to_lowercase();
@@ -169,6 +187,9 @@ pub fn set_enabled(app: &App, on: bool) {
 pub fn unlink(app: &App) {
     {
         let mut c = app.config.write().unwrap();
+        c.cloud.folders.clear();
+        crate::workspace_sync::clear();
+        clear_report();
         c.cloud.token.clear();
         c.cloud.enabled = false;
     }
@@ -263,11 +284,11 @@ async fn session(app: &Arc<App>, url: &str, token: &str) -> Result<(), String> {
         let app = app.clone();
         let (url, token) = (url.to_string(), token.to_string());
         tokio::spawn(async move {
+            let mut passive = false;
             loop {
-                if let Ok(n) = sync(&app, &url, &token).await {
-                    let mut s = st().lock().unwrap();
-                    s.last_sync = Some(Instant::now());
-                    s.synced = n;
+                if sync(&app, &url, &token, passive).await.is_ok() {
+                    passive = true;
+
                 }
                 tokio::time::sleep(Duration::from_secs(30)).await;
             }
@@ -426,55 +447,155 @@ pub async fn push_apis(app: &App) -> Result<Value, String> {
     Ok(v)
 }
 
-/// Acerta as duas cópias: a mais nova de cada chave vence; lápides apagam do outro lado.
+pub(crate) static SYNC:tokio::sync::Mutex<()>=tokio::sync::Mutex::const_new(());
+
+fn clear_report() {
+    let mut s=st().lock().unwrap();
+    s.pending.clear();
+    s.pending_chats=0;
+    s.active_devices=Value::Null;
+    s.progress=Value::Null;
+    s.sync_failed=false;
+    s.last_sync=None;
+    s.synced=(0,0);
+}
+
+pub(crate) fn progress(phase:&str,done:usize,total:usize) {
+    st().lock().unwrap().progress=json!({"phase":phase,"done":done,"total":total});
+}
+
+pub(crate) fn resolved_chat(key:&str) {
+    let mut s=st().lock().unwrap();
+    s.pending.retain(|v|v["key"]!=key);
+    s.pending_chats=s.pending.len();
+}
+
+pub(crate) fn pending_chat(key:&str)->bool {
+    st().lock().unwrap().pending.iter().any(|v|v["key"]==key && v["reason"]=="conflict")
+}
+
+/// Conversas negociam revisões com o Hub. As demais chaves usam o horário da última alteração.
 /// Devolve (trazidas, enviadas).
-pub async fn sync(app: &App, url: &str, token: &str) -> Result<(usize, usize), String> {
+pub async fn sync(app: &App, url: &str, token: &str, passive: bool) -> Result<(usize, usize), String> {
+    let _guard=SYNC.lock().await;
+    if app.cfg().cloud.token!=token {return Err("stale".into())}
+    struct Cycle;
+    impl Drop for Cycle {
+        fn drop(&mut self) { st().lock().unwrap().progress=Value::Null; }
+    }
+    let _cycle=Cycle;
+    progress("index",0,0);
+    let result=sync_cycle(app,url,token,passive).await;
+    if app.cfg().cloud.token==token {
+        let mut s=st().lock().unwrap();
+        s.progress=Value::Null;
+        s.sync_failed=result.is_err();
+        if let Ok(n)=&result {
+            s.last_sync=Some(Instant::now());
+            s.synced=*n;
+        }
+    }
+    result
+}
+
+async fn sync_cycle(app:&App,url:&str,token:&str,passive:bool)->Result<(usize,usize),String>{
     let b = base(url);
     let auth = format!("Bearer {token}");
     let remote: Value = web().get(format!("{b}/hub/sync/index")).header("authorization", &auth).send().await.map_err(|e| e.to_string())?.bytes().await.ok().and_then(|b| serde_json::from_slice(&b).ok()).ok_or("índice")?;
-    let r_items: HashMap<String, u64> = remote["items"].as_object().map(|o| o.iter().filter_map(|(k, v)| Some((k.clone(), v.as_u64()?))).collect()).unwrap_or_default();
-    let r_tombs: HashMap<String, u64> = remote["tombs"].as_object().map(|o| o.iter().filter_map(|(k, v)| Some((k.clone(), v.as_u64()?))).collect()).unwrap_or_default();
+    let incremental = remote["chatDelta"] == 1;
+    if !remote["items"].is_object() || !remote["tombs"].is_object() {return Err("index".into())}
+    let mut pending = vec![];
+    let prefix = portable_prefix(token);
+    if prefix.is_empty() { return Err("token".into()); }
+    let local_key = |k: &str| -> Option<String> {
+        if !crate::sync_policy::shared(k) { return None; }
+        Some(k.strip_prefix("port-").map_or_else(|| k.to_owned(), |id| format!("{prefix}{id}")))
+    };
+    let r_items: HashMap<String, u64> = remote["items"].as_object().map(|o| o.iter().filter_map(|(k, v)| Some((local_key(k)?, v.as_u64()?))).collect()).unwrap_or_default();
+    let r_tombs: HashMap<String, u64> = remote["tombs"].as_object().map(|o| o.iter().filter_map(|(k, v)| Some((local_key(k)?, v.as_u64()?))).collect()).unwrap_or_default();
     let l_items = crate::uistate::index(app);
     let l_tombs: HashMap<String, u64> = crate::uistate::tombs(app).into_iter().filter_map(|(k, v)| Some((k, v.as_u64()?))).collect();
     let mut keys: Vec<&String> = r_items.keys().chain(r_tombs.keys()).chain(l_items.keys()).chain(l_tombs.keys()).collect();
     keys.sort();
     keys.dedup();
     let (mut pulled, mut pushed) = (0, 0);
-    for k in keys {
+    keys.retain(|k| if let Some(id)=k.strip_prefix(&prefix) {
+        crate::sync_policy::shared(&format!("port-{id}"))
+    } else { !k.starts_with("port-") && crate::sync_policy::shared(k) });
+    let total = keys.len();
+    for (i,k) in keys.into_iter().enumerate() {
+        progress("items",i,total);
         if !crate::uistate::valid_key(k) {
             continue;
         }
+        let wire = if let Some(id) = k.strip_prefix(&prefix) {
+            format!("port-{id}")
+        } else if k.starts_with("port-") {
+            continue;
+        } else {
+            k.clone()
+        };
+        if !crate::sync_policy::shared(&wire) { continue; }
         let (li, lt) = (l_items.get(k).copied().unwrap_or(0), l_tombs.get(k).copied().unwrap_or(0));
         let (ri, rt) = (r_items.get(k).copied().unwrap_or(0), r_tombs.get(k).copied().unwrap_or(0));
         let (local, remote) = (li.max(lt), ri.max(rt));
+        // Uma exclusão total não deve eliminar edições offline posteriores ao cursor comum.
+        if incremental && k.starts_with("c-") && ((lt>0 && ri>0) || (rt>0 && li>0)) &&
+            crate::chat_sync::deletion_conflict(app,token,k,li.max(ri)) {
+            pending.push(json!({"key":k,"reason":"deletion"}));
+            continue;
+        }
+        if incremental && k.starts_with("c-") && lt==0 && rt==0 {
+            match crate::chat_sync::exchange(app,&b,token,k,li,ri,None).await {
+                Ok((received,sent))=>{pulled+=received;pushed+=sent;},
+                Err(reason) => pending.push(json!({"key":k,"reason":reason})),
+            }
+            // Em caso de conflito ou resposta incompleta, preservar ambos os lados.
+            continue;
+        }
         if local > remote {
             let body = if li >= lt {
-                let Some(v) = crate::uistate::get(app, k) else { continue };
-                json!({ "k": k, "t": li, "v": v["v"] })
+                let Some(mut v) = crate::uistate::get(app, k) else { continue };
+                if k.starts_with("c-") { crate::sync_policy::localize(&mut v["v"], &Value::Null); }
+                json!({ "k": wire, "t": li, "v": v["v"] })
             } else if ri > 0 {
-                json!({ "k": k, "t": lt, "del": true })
+                json!({ "k": wire, "t": lt, "del": true })
             } else {
                 continue;
             };
             let r = web().post(format!("{b}/hub/sync/item")).header("authorization", &auth).header("content-type", "application/json").body(body.to_string()).send().await.map_err(|e| e.to_string())?;
-            if r.status().is_success() {
-                pushed += 1;
+            let applied=r.error_for_status().map_err(|_|"sync_push")?.bytes().await.map_err(|_|"sync_push")?;
+            if serde_json::from_slice::<Value>(&applied).map_err(|_|"sync_push")?["ok"]!=true {
+                return Err("sync_stale".into());
             }
+            pushed += 1;
         } else if remote > local {
             if ri >= rt {
-                let r = web().get(format!("{b}/hub/sync/item?k={k}")).header("authorization", &auth).send().await.map_err(|e| e.to_string())?;
-                if let Some(v) = r.bytes().await.ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) {
-                    if let Some(t) = v["t"].as_u64() {
-                        if crate::uistate::put(app, k, t, &v["v"]).unwrap_or(false) {
-                            pulled += 1;
-                        }
-                    }
+                let r = web().get(format!("{b}/hub/sync/item?k={wire}")).header("authorization", &auth).send().await.map_err(|e| e.to_string())?;
+                let body = r.error_for_status().map_err(|_|"sync_pull")?.bytes().await.map_err(|_|"sync_pull")?;
+                let v:Value = serde_json::from_slice(&body).map_err(|_|"sync_pull")?;
+                let t = v["t"].as_u64().filter(|t|*t==ri).ok_or("sync_stale")?;
+                if app.cfg().cloud.token!=token {return Err("stale".into())}
+                let mut data = v["v"].clone();
+                if k.starts_with("c-") {
+                    crate::sync_policy::localize(&mut data, &crate::uistate::get(app,k).unwrap_or_default()["v"]);
                 }
-            } else if li > 0 && crate::uistate::remove(app, k, rt).unwrap_or(false) {
+                if crate::uistate::put(app, k, t, &data)? {
+                    pulled += 1;
+                }
+            } else if li > 0 && crate::uistate::remove(app, k, rt)? {
                 pulled += 1;
             }
         }
     }
+    if app.cfg().cloud.token!=token {return Err("stale".into())}
+    {
+        let mut s=st().lock().unwrap();
+        s.pending_chats=pending.len();
+        s.pending=pending;
+        s.active_devices=remote["activeDevices"].clone();
+    }
+    crate::workspace_sync::sync(app, &b, token, passive).await;
     Ok((pulled, pushed))
 }
 

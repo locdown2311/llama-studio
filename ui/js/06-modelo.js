@@ -881,6 +881,7 @@ function permissionKey(info) {
   return info.source === 'mcp' ? 'mcp:' + info.server : info.group;
 }
 function permissionDecision(info, conv) {
+  if (conv._transferLimit) return { ask:true, explicit:true, origin:"conversation" };
   const bot = botOf(conv);
   const key = permissionKey(info);
   const decision = (ask, origin, explicit = false) => ({ ask, origin, explicit });

@@ -25,7 +25,7 @@ const fade = {
 
 <template>
   <TransitionGroup v-bind="fade">
-    <StatusBar v-for="key in ['bg', 'goal', 'spec', 'fork'].filter((k) => state[k])" :key="key" :bar="state[key]" :icons="icons" />
+    <StatusBar v-for="key in ['bg', 'goal', 'spec', 'fork', 'transfer'].filter((k) => state[k])" :key="key" :bar="state[key]" :icons="icons" />
     <AgentsProgress v-if="state.agents" key="agents" :agents="state.agents" :labels="labels" :icons="icons" :actions="actions" />
     <PlanProgress v-if="state.plan" key="plan" :plan="state.plan" :labels="labels" :icons="icons" :actions="actions" />
     <MessageQueue v-if="state.queue" key="queue" :queue="state.queue" :labels="labels" :icons="icons" :actions="actions" />

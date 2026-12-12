@@ -323,6 +323,10 @@ impl Boxes {
 /// Repassa o pedido para o contêiner (resposta em streaming; se a interface desistir, a conexão cai e o
 /// studio de lá percebe).
 pub async fn forward(h: &crate::Hub, addr: &str, u: &User, req: Request) -> Response {
+    forward_activity(h, addr, u, req, true).await
+}
+
+pub async fn forward_activity(h: &crate::Hub, addr: &str, u: &User, req: Request, touch: bool) -> Response {
     let (parts, body) = req.into_parts();
     let pq = parts.uri.path_and_query().map(|p| p.as_str().to_string()).unwrap_or_else(|| "/".into());
     let method = reqwest::Method::from_bytes(parts.method.as_str().as_bytes()).unwrap_or(reqwest::Method::GET);
@@ -343,9 +347,7 @@ pub async fn forward(h: &crate::Hub, addr: &str, u: &User, req: Request) -> Resp
             return err(StatusCode::BAD_GATEWAY, &format!("studio na nuvem: {e}"));
         }
     };
-    if let Some(s) = h.boxes.st.lock().unwrap().get_mut(&u.id) {
-        s.last = Some(Instant::now());
-    }
+    if touch { h.boxes.keep_awake(u.id); }
     let status = StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
     let hs: Vec<(String, Vec<u8>)> = resp.headers().iter().map(|(k, v)| (k.as_str().to_string(), v.as_bytes().to_vec())).collect();
     let mut r = Response::new(Body::from_stream(resp.bytes_stream().map(|r| r.map_err(std::io::Error::other))));

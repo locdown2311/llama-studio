@@ -1,4 +1,5 @@
 <script setup>
+import SyncCenter from './SyncCenter.vue';
 import { reactive, useId } from 'vue';
 import { useSettingsPane } from './useSettingsPane.js';
 
@@ -68,6 +69,9 @@ const { data, error, busy, act } = useSettingsPane(() => props.model, (value, pr
         <button type="button" class="btn" :disabled="busy" @click="act(model.unlink)">{{ model.labels.unlink }}</button>
         <small v-if="data.syncText" class="muted">{{ data.syncText }}</small>
       </div>
+      <section data-setting="cloud-folders">
+        <SyncCenter :model="model" :data="data" :busy="busy" :act="act" />
+      </section>
     </template>
   </div>
 </template>

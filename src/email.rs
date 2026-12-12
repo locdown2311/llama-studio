@@ -974,6 +974,7 @@ async fn tick(app: &Arc<App>, last_poll: &mut HashMap<String, u64>) {
                 continue;
             }
             let mut sched = s.clone();
+            sched["_event"] = json!(format!("mail:{validity}:{}", hits.iter().map(|h|h.uid).max().unwrap_or(top)));
             let addr = acc["address"].as_str().unwrap_or("");
             let task = s["prompt"].as_str().unwrap_or("").trim();
             sched["prompt"] = json!(format!(
@@ -985,6 +986,10 @@ async fn tick(app: &Arc<App>, last_poll: &mut HashMap<String, u64>) {
             let a2 = app.clone();
             let r = tokio::task::spawn_blocking(move || crate::agenda::fire_and_record(&a2, &sched)).await.unwrap_or_else(|e| Err(e.to_string()));
             if let Err(e) = r {
+                if e == crate::agenda::pending_error() {
+                    st.insert(id.clone(), json!({ "acc": aid, "validity": validity, "last": prev }));
+                    continue;
+                }
                 crate::cloud::notify(app, &LF!("O robô não acordou: {}", "The bot didn't wake up: {}", s["name"].as_str().unwrap_or("")), &e, "/").await;
             }
         }

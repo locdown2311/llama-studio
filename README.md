@@ -86,7 +86,7 @@ Screenshots show the Vue interface with sample conversations and bot data.
 
 ## Cloud and mobile web
 
-Host `studio-hub` on an ARM64 or x86_64 server and open Studio in a mobile or desktop browser. When your PC is online, the hub can route work to your local models, files, and tools. When the PC is offline, your synchronized chats remain available with cloud-hosted workspaces and configured APIs. See the [cloud setup guide](cloud/README.md).
+Host `studio-hub` on an ARM64 or x86_64 server and open Studio in a mobile or desktop browser. When your PC is online, the hub can route work to your local models, files, and tools. When the PC is offline, your synchronized chats remain available with cloud-hosted workspaces and configured APIs. You can opt individual notebooks and projects into two-way file sync. Studio keeps separate Git checkpoints and flags conflicting edits. See the [cloud setup guide](cloud/README.md#sincronizar-pastas) for file limits and exclusions.
 
 ## Reading web sources
 
