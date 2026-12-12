@@ -102,6 +102,23 @@ No studio do PC, vá em **Configurações → Nuvem** e preencha o endereço, o 
 
 No celular, uma etiqueta no topo mostra onde o studio está rodando (**PC** ou **Nuvem**). Se o PC conecta ou cai, aparece um aviso para trocar.
 
+## Sincronizar pastas
+
+Atualize o Studio do PC, o Hub e a imagem do Studio na nuvem. O PC precisa do executável Git disponível para o Studio. O recurso usa históricos privados, sem conta no GitHub.
+
+1. No PC vinculado, abra uma conversa com caderno, pasta própria ou projeto. A cópia de um ramo fica de fora.
+2. Abra **Configurações → Nuvem → Pastas sincronizadas**, confira o caminho e escolha **Sincronizar esta pasta**. A confirmação permite gravar nos dois sentidos.
+3. Aguarde o resultado e abra a conversa na nuvem. Se a página já estava aberta, recarregue para atualizar o mapa de pastas. Cada pasta fica em `/data/workspace/studio-sync/<id>` no contêiner da conta.
+4. Use **Sincronizar agora** antes de trocar de dispositivo. Com o túnel conectado, a verificação também ocorre a cada ciclo de sincronização. Sem mudanças no PC, as consultas periódicas deixam o contêiner em repouso. Ao reconectar, o Studio verifica os dois lados.
+
+O Studio compara cada arquivo com a última versão comum. Se os dois lados divergirem ou um arquivo for removido em apenas um deles, o Studio preserva os estados e indica o conflito. Para resolver, deixe o conteúdo igual nos dois lados. Os demais arquivos podem continuar sincronizando. **Parar sincronização** mantém as cópias e o histórico. Desvincular o PC remove as autorizações de pasta.
+
+Cada instalação guarda checkpoints Git em `workspace-history` na pasta de dados. Só os arquivos diferentes passam pelo Hub autenticado. O repositório original, seus ramos e a área de preparação continuam independentes. O histórico interno ocupa espaço em disco e pode reter versões anteriores.
+
+- Até 16 pastas por vínculo. Por pasta, até 1.200 arquivos elegíveis e 16 MiB no total. Arquivos acima de 2 MiB ficam de fora.
+- O filtro permite extensões comuns de código, texto e imagens. Ignora arquivos ocultos, links simbólicos, saídas de compilação comuns e nomes conhecidos de credenciais. Consulte [a lista de extensões e filtros](../src/workspace_git.rs).
+- O Studio respeita o `.gitignore` de cada pasta, sem sincronizar o próprio arquivo. O filtro não identifica segredos dentro de arquivos permitidos. Antes de ativar, retire dados privados que não possam ir para o servidor.
+
 ## Tarefas longas pelo celular
 
 Aberto pelo celular, o studio manda a tarefa para rodar no **executor**: uma página do próprio studio aberta num navegador sem janela. No PC ele usa o Edge ou o Chrome; na nuvem, o Chromium da imagem. O mesmo agente roda lá. Você pode fechar o app ou apagar a tela.
@@ -149,5 +166,5 @@ docker ps --filter label=studio-hub=1                 # studios ligados agora
 
 - O Ghidra vem na imagem (`ghidra-decompile`, com uma habilidade pronta para os agentes) e precisa de memória: use `HUB_MEM=2g`.
 - Na nuvem não há modelo local, navegador do studio nem controle do computador. Executar binários x86 num servidor ARM precisa de emulação, então a análise estática funciona e a dinâmica fica para o PC.
-- Projetos ligados a pastas do PC aparecem na nuvem, mas a pasta não existe lá. Use projetos da pasta da nuvem quando o PC estiver desligado.
+- As pastas do PC só ficam disponíveis no Cloud após ativar a sincronização da pasta e concluir a primeira transferência.
 - Se a mesma conversa for editada nos dois lados antes de sincronizar, vale a versão mais recente.

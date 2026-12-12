@@ -86,6 +86,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/cloud/link", post(cloud_link))
         .route("/api/cloud/enable", post(cloud_enable))
         .route("/api/cloud/unlink", post(cloud_unlink))
+        .route("/api/cloud/workspace", post(cloud_workspace))
+        .route("/api/cloud/workspace/exchange", post(cloud_exchange).layer(DefaultBodyLimit::max(crate::workspace_sync::MAX_BODY)))
         .route("/api/cloud/sync", post(cloud_sync))
         .route("/api/cloud/push-apis", post(cloud_push_apis))
         .route("/api/jobs", get(jobs_list))
@@ -862,6 +864,7 @@ async fn state(State(app): S) -> Res {
     let c = app.cfg();
     ok(json!({
         "workspace": c.workspace,
+        "cloudFolders": crate::workspace_sync::cloud_paths(&app.root),
         "conversationWorkspaces": conversation_workspaces(&app),
         "recentWorkspaces": c.recent_workspaces,
         "llamaUrl": c.llama_url,
@@ -946,13 +949,24 @@ async fn cloud_push_apis(State(app): S) -> Res {
     ok(crate::cloud::push_apis(&app).await.map_err(bad)?)
 }
 
+async fn cloud_workspace(State(app): S, b: Bytes) -> Res {
+    let v = body(&b);
+    let path = if v["on"] == true { Some(Path::new(st(&v, "path"))) } else { None };
+    crate::workspace_sync::configure(&app, st(&v, "id"), path).await.map_err(bad)?;
+    ok(crate::cloud::status(&app))
+}
+
+async fn cloud_exchange(State(app): S, b: Bytes) -> Res {
+    ok(crate::workspace_sync::exchange(&app, body(&b)).await.map_err(bad)?)
+}
+
 async fn cloud_sync(State(app): S) -> Res {
     let c = app.cfg().cloud;
     if c.token.is_empty() {
         return Err(bad(L!("Este PC não está vinculado.", "This PC isn't linked.")));
     }
-    let (pulled, pushed) = crate::cloud::sync(&app, &c.url, &c.token).await.map_err(bad)?;
-    ok(json!({ "pulled": pulled, "pushed": pushed }))
+    let (pulled, pushed) = crate::cloud::sync(&app, &c.url, &c.token, false).await.map_err(bad)?;
+    ok(json!({ "pulled": pulled, "pushed": pushed, "workspaceReport": crate::workspace_sync::status() }))
 }
 
 async fn set_config(State(app): S, b: Bytes) -> Res {

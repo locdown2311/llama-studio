@@ -144,3 +144,28 @@ pub async fn push_apis(State(h): State<H>, headers: HeaderMap, Json(v): Json<Val
     }
     Json(json!({ "count": n, "restarted": restarted })).into_response()
 }
+
+/// O Hub não abre caminhos da pasta do usuário. O contêiner autenticado
+/// resolve o identificador portátil na sua própria raiz /data.
+pub async fn workspace(State(h): State<H>, headers: HeaderMap, payload: axum::body::Bytes) -> Response {
+    let user = headers.get("authorization").and_then(|s| s.to_str().ok())
+        .and_then(|s| s.strip_prefix("Bearer "))
+        .and_then(|tok| crate::db::user_by_device(&h.db.lock().unwrap(), tok.trim()));
+    let Some((user, _, _)) = user else { return err(StatusCode::UNAUTHORIZED, "token") };
+    // Consulta sem mudanças não deve acordar um contêiner ou renovar sua atividade.
+    let passive = payload.len() < 512 && serde_json::from_slice::<Value>(&payload)
+        .is_ok_and(|v| v["op"] == "index" && v["passive"] == true);
+    let addr = if passive {
+        if !h.boxes.running(user.id) { return Json(json!({"sleeping":true})).into_response(); }
+        h.cfg.box_addr.replace("{id}", &user.id.to_string())
+    } else { match h.boxes.ensure(&h, &user, false).await {
+        Ok(a) => a,
+        Err(e) => return err(StatusCode::SERVICE_UNAVAILABLE, &e),
+    }};
+    // Não repassar o token do dispositivo nem aceitar URL ou cabeçalhos de destino do cliente.
+    let req = axum::http::Request::post("/api/cloud/workspace/exchange")
+        .header("x-studio", "1")
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(payload)).unwrap();
+    crate::boxes::forward_activity(&h, &addr, &user, req, !passive).await
+}
