@@ -901,6 +901,9 @@ function conversationHeaderMenu() {
     } },
     { id: 'markdown', icon: svg('download'), label: L('Exportar como Markdown'), action: () => exportConv(c) },
   ];
+  if (memOn() && c.messages.length) items.push({
+    id: 'resume', icon: svg('clock'), label: L('Retomar conversa'), action: () => showResume(c),
+  });
   if (S.settings.tools.ask) {
     items.push({
       id: 'questions', icon: svg('chat'), label: L('Perguntas com sugestões'),
@@ -1585,11 +1588,14 @@ const ITEM_STALE = new Set();
 
 // O diagnóstico é local. O histórico de execução guarda códigos e nomes,
 // nunca uma segunda cópia de argumentos, saídas ou credenciais.
+function failureHttpCode(text) {
+  return String(text || '').slice(0, 3000).match(/(?:^|\bHTTP(?:\/\d(?:\.\d)?)?\s*|\bstatus\s*[:=]?\s*|\()([45]\d\d)(?=\b)/i)?.[1];
+}
 function failureKind(m) {
   const text = String(m.content || '').slice(0, 3000);
   if (m.reasoningLoop || m.loop) return 'loop';
   if (m.limit) return 'steps';
-  const code = text.match(/(?:^|\bHTTP(?:\/\d(?:\.\d)?)?\s*|\bstatus\s*[:=]?\s*|\()([45]\d\d)(?=\b)/i)?.[1];
+  const code = failureHttpCode(text);
   if (/plugin|não tem pedido|has no request/i.test(text)) return 'setup';
   if (code === '401' || /unauthorized|invalid.api.key|chave (?:de api )?inválida|鉴权失败/i.test(text)) return 'auth';
   if (/insufficient_quota|exceeded your current quota|billing|créditos insuficientes|余额不足/i.test(text)) return 'quota';
@@ -3058,6 +3064,8 @@ function forkConv(conv, idx) {
   });
   delete c.pinned;
   delete c.forkWs;
+  delete c.resume;
+  if (upto < conv.messages.length - 1) delete c.todos;
   if (usesConversationWorkspace(conv)) c.workspace = wsOf(conv);
   S.convs.unshift(c);
   saveConvs();

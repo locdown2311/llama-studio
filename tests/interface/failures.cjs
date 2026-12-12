@@ -31,6 +31,7 @@ module.exports = async function testFailures(page) {
     return { retries, records, classified, retry:c.botRetry };
   });
   assert.equal(data.retries.length,1);
+  assert.match(data.retries[0].prompt, /Continue a tarefa de onde parou.*502/);
   assert(!JSON.stringify(data).includes('segredo-teste'));
   assert(!JSON.stringify(data.records).includes('private.txt'));
   assert.equal(data.retry,null);
