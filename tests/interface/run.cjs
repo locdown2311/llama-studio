@@ -383,6 +383,10 @@ async function run() {
       return;
     }
 
+    await require('./loop-judge.cjs')(page);
+    assert.deepEqual(errors, []);
+    if (require('node:process').argv.includes('--loop-judge')) return;
+
     await page.locator('#side-btn').tap();
     const initialGuide = page.getByRole('region', { name: 'Primeiros passos' });
     await initialGuide.getByRole('button', { name: /^Primeiros passos/ }).tap();
