@@ -1296,7 +1296,16 @@ function renderBotsPage() {
         manual: L('Editor manual'),
         templates: L('Modelos prontos'),
         plan: L('Gerar prévia'),
-        busy: L('Preparando a prévia…'),
+        history: L('Conversa de criação e edição'), ready: L('Prévia pronta para revisão.'), updated: L('Prévia atualizada.'), you: L('Você'),
+        waiting: L('Aguardando o modelo…'),
+        receiving: L('Recebendo a configuração…'),
+        validating: L('Conferindo a configuração…'),
+        fallback: L('Tentando com o modelo local…'),
+        chars: L('caracteres recebidos'),
+        stopped: L('Geração interrompida. Seu texto foi mantido.'),
+        slow: L('Ainda aguardando resposta. Você pode parar sem perder o texto.'),
+        timeout: L('O modelo parou de responder. Tente novamente ou abra o editor manual.'),
+        local: L('Modelo local'), retry: L('Tentar novamente'),
         news: L('Notícias de IA'),
         newsText: L('Todo dia às 8h, resuma as notícias de IA com links das fontes.'),
         files: L('Revisar arquivos'),
@@ -1519,7 +1528,7 @@ function botDesigner(original) {
       const seed = draft || (!original && message.trim() ? { ...BOT_TEMPLATES().at(-1), task: message.trim() } : null);
       botEditDialog(original, seed);
     },
-    async plan(request, draft, signal) {
+    async plan(request, draft, signal, onProgress) {
       current();
       const previous = draft || initial;
       const system = 'Design a Llama Studio bot. Return ONLY JSON in the user language. Ask one concrete question as {"question":"..."} if necessary details are missing, a schedule lacks a time or a capability is unsupported. Never request secrets. Otherwise return {"name":"short","role":"one sentence","task":"complete standalone instructions","groups":[],"when":{"kind":"manual"}}. For edits return only changed fields. Use minimal groups from ' +
@@ -1529,9 +1538,10 @@ function botDesigner(original) {
       // Nunca envie identificadores internos, filtros de email ou caminhos de monitoramento ao gerador.
       if (['watch', 'email', 'taskdone'].includes(context.when?.kind)) context.when = { kind: context.when.kind };
       const { text, finish } = await sideAsk(null, system, JSON.stringify({ current: context, request }), {
-        provider, signal, maxTokens: 1100, timeout: 60000, withFinish: true,
+        provider, signal, onProgress, maxTokens: 1100, timeout: 60000, withFinish: true,
       }).catch(() => { throw new Error(L('Não foi possível gerar a prévia. Confira o modelo ou use o editor manual.')); });
       const invalid = () => { throw new Error(L('Prévia inválida. Reformule o pedido ou use o editor manual.')); };
+      onProgress?.('validating');
       if (finish === 'length') invalid();
       let result;
       try { result = JSON.parse(text.replace(/^\s*```(?:json)?\s*|\s*```\s*$/gi, '')); } catch { invalid(); }
