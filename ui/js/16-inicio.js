@@ -50,6 +50,7 @@ function initNavigation() {
         ['addons', 'puzzle', L('Plugins')], ['artifacts', 'layers', L('Artefatos')], ['coord', 'users', L('Equipes')]].map(makeItem),
       searchOnly: [
         ['bots-agenda', 'calendar', L('Robôs') + ' · ' + L('Agenda')],
+        ['bots-inbox', 'mail', L('Robôs') + ' · ' + L('Caixa de entrada')],
         ['bots-history', 'clock', L('Robôs') + ' · ' + L('Histórico')],
       ].map(makeItem),
       more: [['procs', 'cpu', L('Processos')], ['publicar', 'git', L('Publicar no Git')],
@@ -66,6 +67,7 @@ function initNavigation() {
       dismissGettingStarted: () => { store.set('gsHide', true); drawGettingStarted(); },
       navigate: (view) => {
         if (view === 'bots-agenda' || view === 'bots-history') { setView('bots'); showBotTab(view.slice(5)); return; }
+        if (view === 'bots-inbox') { setView('bots'); showBotTab('inbox'); return; }
         if (view === 'chat') {
           const c = cur();
           if (!c || c.messages.length || (S.info.conversationWorkspaces && !usesConversationWorkspace(c))) newConv();

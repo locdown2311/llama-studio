@@ -1648,7 +1648,7 @@ body.tree-dragging, body.tree-dragging * { cursor: grabbing !important; user-sel
 .bot-agenda-row .err { color:var(--warn); }
 .bot-agenda-row .ok { color:var(--ok); }
 @media (max-width:600px) {
-  .robot-tabs { gap:0; justify-content:space-between; }
+  .robot-tabs { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:0; }
   .robot-tabs button { font-size:13px; }
   .bot-agenda-row { flex-wrap:wrap; gap:6px 10px; }
   .bot-agenda-row > time + * { flex:1; }
