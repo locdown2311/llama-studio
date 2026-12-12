@@ -113,6 +113,7 @@
 @source './SignatureEditor.vue';
 @source './SignatureList.vue';
 @source './ModelStatsDialog.vue';
+@source './ResumeDialog.vue';
 @source './AttachmentDialog.vue';
 @source './ForkReviewDialog.vue';
 @source './PreviewDialog.vue';
