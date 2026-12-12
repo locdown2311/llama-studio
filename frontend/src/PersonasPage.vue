@@ -16,7 +16,10 @@ const { busy, act } = useBusyAction();
     <div v-if="!state.items.length" class="empty-card">{{ labels.empty }}</div>
     <article v-for="item in state.items" :key="item.id" class="skill persona">
       <div class="skill-top">
-        <div class="p-avatar" :style="{ background: item.color }">{{ item.initial }}</div>
+        <div class="p-avatar" :style="{ background: item.color }">
+          <span v-if="item.badge.icon" class="tw:contents" aria-hidden="true" v-html="item.badge.icon"></span>
+          <template v-else>{{ item.badge.initial }}</template>
+        </div>
         <div class="skill-name">{{ item.name }}</div>
         <span v-if="state.defaultId === item.id" class="tag">{{ labels.standard }}</span>
       </div>

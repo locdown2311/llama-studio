@@ -28,6 +28,17 @@ function submit() {
         </div>
       </div>
       <div class="field">
+        <label :id="id + '-icon'">{{ model.labels.icon }}</label>
+        <div class="persona-icons" role="group" :aria-labelledby="id + '-icon'">
+          <button type="button" class="persona-icon" :class="{ on: !draft.icon }" :aria-pressed="!draft.icon" :title="model.labels.noIcon"
+            :aria-label="model.labels.noIcon" :style="!draft.icon ? { '--pc': draft.color } : null" @click="draft.icon = ''">{{ (draft.name.trim()[0] || '?').toUpperCase() }}</button>
+          <button v-for="ic in model.icons" :key="ic.id" type="button" class="persona-icon" :class="{ on: draft.icon === ic.id }"
+            :aria-pressed="draft.icon === ic.id" :aria-label="`${model.labels.icon} ${ic.id}`" :data-icon="ic.id"
+            :style="draft.icon === ic.id ? { '--pc': draft.color } : null" @click="draft.icon = ic.id" v-html="ic.svg"></button>
+        </div>
+        <small>{{ model.labels.iconHint }}</small>
+      </div>
+      <div class="field">
         <label :for="id + '-prompt'">{{ model.labels.prompt }}</label>
         <textarea :id="id + '-prompt'" v-model="draft.prompt" class="textarea tw:min-h-[260px]" rows="12" :placeholder="model.labels.promptExample"></textarea>
         <small>{{ model.labels.hint }}</small>

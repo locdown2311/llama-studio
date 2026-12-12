@@ -5068,4 +5068,7 @@ const STUDIO_MESSAGES = {
   "Recolher os agentes": { "en": "Collapse the agents", "zh-CN": "收起代理" },
   "Mostrar os agentes": { "en": "Show the agents", "zh-CN": "显示代理" },
   "{0} com erro": { "en": "{0} with errors", "zh-CN": "{0} 个出错" },
+  "Ícone": { "en": "Icon", "zh-CN": "图标" },
+  "Aparece num selo sobre o símbolo do studio nas respostas.": { "en": "Shown as a badge on the studio's symbol in replies.", "zh-CN": "在回复中以小徽章显示在 studio 标志上。" },
+  "Inicial do nome": { "en": "First letter of the name", "zh-CN": "名称首字母" },
 };

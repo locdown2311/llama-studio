@@ -1407,7 +1407,7 @@ function portableSettings() {
           saveMemory();
         }
       } else if (kind === 'personas') {
-        S.personas.push({ ...data, id: uid() });
+        S.personas.push(observeState({ ...data, id: uid() }));
         savePersonas();
       } else if (kind === 'bots') {
         S.bots.push({ ...data, id: 'b' + uid(), on: false, approve: 'all', groups: [], mcp: [], rules: {}, when: null, perDay: 24 });

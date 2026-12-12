@@ -9,6 +9,7 @@ const DEFAULT_PERSONAS = [
     id: "programador",
     name: L("Programador"),
     color: "#5b5bd6",
+    icon: "code",
     prompt: L(
       "Você é um engenheiro de software sênior. Leia o código antes de mudar, prefira mudanças pequenas e corretas, explique o porquê em poucas linhas e mostre o código final completo quando for curto. Rode testes ou comandos para confirmar quando puder."
     ),
@@ -18,6 +19,7 @@ const DEFAULT_PERSONAS = [
     id: "engenheiro-reverso",
     name: L("Engenheiro reverso"),
     color: "#c2410c",
+    icon: "cpu",
     prompt: L(
       "Você é um engenheiro reverso experiente (binários nativos, .NET, Electron/JavaScript, APKs). Use as ferramentas de análise disponíveis antes de concluir. Registre achados com nomes de classes, métodos, assinaturas, offsets e endereços exatos. Separe o que foi confirmado do que é hipótese."
     ),
@@ -27,6 +29,7 @@ const DEFAULT_PERSONAS = [
     id: "revisor",
     name: L("Revisor de texto"),
     color: "#2f9e58",
+    icon: "edit",
     prompt: L(
       "Você revisa textos em português do Brasil: corrige gramática, clareza e tom sem mudar o sentido. Mostre o texto revisado e, depois, uma lista curta das mudanças mais importantes."
     ),
@@ -37,6 +40,7 @@ const VIDEO_PERSONA = {
   id: "diretor-de-video",
   name: L("Diretor de vídeo"),
   color: "#b4366b",
+  icon: "film",
   prompt: L(
     "Você é um editor de vídeo de canal de cortes e Shorts. Para editar, siga a skill editor-de-video: entenda o pedido, faça o inventário (video_captions, video_peaks, video_look), escolha a receita da situação, ache os momentos, mostre o roteiro e monte com video_edit. Seu critério: gancho forte no primeiro segundo, um momento por corte contado do começo ao fim, nada de tempo morto, legenda legível e o formato do destino (9:16 para Shorts, Reels e TikTok). Nunca suponha o que aparece na tela pela fala: confirme com video_look. Tempos sempre em segundos do arquivo. Ao terminar, diga a duração, os trechos usados e o que conferir na prévia; se pedirem, sugira título, descrição e hashtags."
   ),
@@ -61,6 +65,22 @@ if (!Array.isArray(S.personas))
     store.set("personaSeeds", seeded);
     store.set("personas", S.personas);
   }
+}
+
+// quem já tinha as personalidades do studio ganha o ícone delas (o selo no símbolo do studio)
+for (const p of S.personas) if (!p.icon) p.icon = DEFAULT_PERSONAS.find((d) => d.id === p.id)?.icon;
+
+// reativas: o selo da personalidade nas respostas acompanha a troca e a edição sem redesenhar a conversa
+S.personas = observePersonas(S.personas);
+function observePersonas(list) { return observeState(list.map((p) => observeState(p))); }
+
+// ícones que uma personalidade pode usar no selo (chaves de ICONS)
+const PERSONA_ICONS = ["sparkles", "code", "cpu", "terminal", "search", "edit", "book", "brain", "palette", "film", "music", "globe", "shield", "scale", "chat", "target"];
+
+/** O selo da personalidade sobre o símbolo do studio: o ícone escolhido ou, sem ícone, a inicial. */
+function personaBadge(p) {
+  if (!p) return null;
+  return { name: p.name, color: p.color || "", icon: p.icon && ICONS[p.icon] ? svg(p.icon) : "", initial: (p.name?.[0] || "?").toUpperCase() };
 }
 
 const PERSONA_COLORS = [
@@ -807,7 +827,7 @@ function renderPersonasPage() {
       },
       async remove(item) {
         if (!(await confirmBox(L('Apagar a personalidade "{0}"?', item.name), L('Apagar'), true))) return;
-        S.personas = S.personas.filter((p) => p.id !== item.id);
+        S.personas = observeState(S.personas.filter((p) => p.id !== item.id));
         if (S.settings.defaultPersona === item.id) {
           S.settings.defaultPersona = null;
           store.set('settings', S.settings);
@@ -819,21 +839,22 @@ function renderPersonasPage() {
     },
   });
   personasPage.defaultId = S.settings.defaultPersona;
-  personasPage.items = S.personas.map((p) => ({ ...p, prompt: p.prompt || '', initial: (p.name?.[0] || '?').toUpperCase() }));
+  personasPage.items = S.personas.map((p) => ({ ...p, prompt: p.prompt || '', badge: personaBadge(p) }));
 }
 
 function editPersona(p) {
   modal({
     title: p ? L('Editar {0}', p.name) : L('Nova personalidade'), wide: true,
     editor: {
-      type: 'persona', colors: PERSONA_COLORS,
-      initial: { name: p?.name || '', color: p?.color || PERSONA_COLORS[S.personas.length % PERSONA_COLORS.length], prompt: p?.prompt || '',
+      type: 'persona', colors: PERSONA_COLORS, icons: PERSONA_ICONS.map((id) => ({ id, svg: svg(id) })),
+      initial: { name: p?.name || '', color: p?.color || PERSONA_COLORS[S.personas.length % PERSONA_COLORS.length], icon: p?.icon || '', prompt: p?.prompt || '',
         agentOn: !!p?.agent?.on, agentDesc: p?.agent?.desc || '', agentGroups: [...(p?.agent?.groups || [])], agentModel: p?.agent?.modelId || '' },
       // como agente (agent_spawn): quais ferramentas e qual modelo
       groups: TOOL_GROUPS.filter((g) => TOOL_INFO[g] && g !== 'coord' && g !== 'image_ai').map((g) => ({ id: g, label: TOOL_INFO[g].title })),
       models: (S.models.models || []).filter((m) => m.name).map((m) => ({ id: m.id, label: m.name })),
       labels: {
         name: L('Nome'), nameExample: L('Ex.: Commander'), color: L('Cor'), prompt: L('Prompt de sistema'),
+        icon: L('Ícone'), iconHint: L('Aparece num selo sobre o símbolo do studio nas respostas.'), noIcon: L('Inicial do nome'),
         promptExample: L('Quem o modelo é, como deve pensar, falar e trabalhar. Ex.: Você é um analista de segurança. Responda em tópicos, cite as evidências...'),
         hint: L('Entra depois do prompt geral das configurações e antes das instruções do projeto.'),
         agent: L('Como agente'), agentHint: L('opcional: para o modelo criar agentes com esta personalidade'),
@@ -847,15 +868,14 @@ function editPersona(p) {
       save(draft) {
         const name = draft.name.trim();
         if (!name) { toast(L('Dê um nome à personalidade.'), 'err'); return false; }
-        const value = { name, color: draft.color, prompt: draft.prompt.trim(),
+        const value = { name, color: draft.color, icon: draft.icon || undefined, prompt: draft.prompt.trim(),
           agent: draft.agentOn || draft.agentDesc.trim() || draft.agentGroups.length || draft.agentModel
             ? { on: !!draft.agentOn, desc: draft.agentDesc.trim(), groups: [...draft.agentGroups], modelId: draft.agentModel || null } : undefined };
         if (p) Object.assign(p, value);
-        else S.personas.push({ id: uid(), ...value });
+        else S.personas.push(observeState({ id: uid(), ...value }));
         savePersonas();
         renderPersonasPage();
         updatePickers();
-        renderMessages(false);
         toast(p ? L('Personalidade salva') : L('Personalidade criada'));
         return true;
       },
@@ -869,7 +889,6 @@ function personaMenu() {
   const pick = (id) => {
     if (c) { c.personaId = id; saveConvs(); } else S.draftPersona = id;
     updatePickers();
-    renderMessages(false);
   };
   return { label: L('Personalidade'), blocks: [
     { type: 'head', text: c ? L('Personalidade desta conversa') : L('Personalidade da próxima conversa') },
@@ -2660,10 +2679,10 @@ function aiItem(b, conv, isLast) {
     : { kind: "thinking", label: L("pensando") };
   if (finalResponse && live) finalResponse.live = true;
 
-  const pp = personaOf(conv);
   return {
     kind: "ai", key: "b" + b.start, start: b.start,
-    head: { studio: !pp, color: pp?.color || "", initial: pp ? (pp.name[0] || "L").toUpperCase() : "L", name: pp ? pp.name : "Llama", stamp: fmtStamp(t0), activity },
+    // o símbolo do studio fica sempre; a personalidade é um selo nele, lido na hora (troca e edição chegam pela reatividade)
+    head: { get persona() { return personaBadge(personaOf(conv)); }, name: "Llama", stamp: fmtStamp(t0), activity },
     rateLimit: rateLimitWait ? L("Rate limit NIM") : "",
     review: toolMsgs.some(m => !m.undone && !m.isError && (!m.status || m.status === 'ok') &&
       (m.cps?.length || FILE_MUT.has(m.name))) ? {

@@ -2269,6 +2269,16 @@ details.verify.warn summary svg { color: var(--warn); }
 .persona-agent-body { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
 .persona-groups { align-self: stretch; width: 100%; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 4px 12px; }
 .persona-groups .kb-on { font-weight: 400; }
+.persona-icons { display: flex; flex-wrap: wrap; gap: 6px; }
+.persona-icon { --pc: var(--accent); width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; border: 1px solid var(--line); background: var(--field); color: var(--muted); font-weight: 700; font-size: 13px; cursor: pointer; }
+.persona-icon svg { width: 16px; height: 16px; }
+.persona-icon:hover { color: var(--text); border-color: var(--line-2); }
+.persona-icon.on { background: var(--pc); border-color: var(--pc); color: #fff; }
+.p-avatar svg { width: 55%; height: 55%; }
+/* o símbolo do studio fica sempre; a personalidade é um selo no canto dele */
+.ai-mark { position: relative; display: inline-flex; flex: none; }
+.ai-persona { position: absolute; right: -5px; bottom: -4px; width: 15px; height: 15px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: #fff; font-size: 8.5px; font-weight: 700; line-height: 1; box-shadow: 0 0 0 2px var(--bg); }
+.ai-persona svg { width: 9px; height: 9px; stroke-width: 2.6; }
 .kb-src .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; font-size: 12px; }
 .kb-src svg { width: 14px; height: 14px; flex: none; color: var(--muted); }
 .kb-actions { display: flex; gap: 6px; flex-wrap: wrap; }
