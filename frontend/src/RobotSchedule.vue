@@ -36,7 +36,7 @@ onMounted(refresh);
         <button v-for="(day, index) in model.days" :key="index" class="chip" type="button" :class="{ on: draft.days.includes(index) }" :aria-pressed="draft.days.includes(index)" @click="toggleDay(index)">{{ day }}</button>
       </div>
       <label v-if="['daily', 'weekly'].includes(draft.kind)" class="inline">{{ model.labels.at }} <input v-model="draft.time" class="input tw:max-w-[120px]" type="time"></label>
-      <label v-else-if="draft.kind === 'hours'" class="inline">{{ model.labels.every }} <input v-model="draft.every" class="input tw:max-w-[90px]" type="number" min="1" max="720"> {{ model.labels.hours }}</label>
+      <label v-else-if="['hours', 'minutes'].includes(draft.kind)" class="inline">{{ model.labels.every }} <input v-model="draft.every" class="input tw:max-w-[90px]" type="number" min="1" :max="draft.kind === 'minutes' ? 1440 : 720"> {{ draft.kind === 'minutes' ? model.labels.minutes : model.labels.hours }}</label>
       <template v-else-if="draft.kind === 'email'">
         <div v-if="!accounts.length" class="inline"><span class="muted">{{ model.labels.noAccount }}</span><button type="button" class="btn sm" @click="model.editAccounts(refresh)">{{ model.labels.addAccount }}</button></div>
         <template v-else>

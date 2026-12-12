@@ -4390,3 +4390,7 @@ svg.llama-mark { flex: none; background: transparent; border: 0; border-radius: 
   .set-layout.card-form .set-nav { padding-top: 0; scroll-padding-top: 54px; max-height: calc(100dvh - 118px); overflow-y: auto; scrollbar-width: thin; overscroll-behavior: contain; }
   .set-nav .set-search-wrap { position: sticky; top: 0; background: var(--bg); z-index: 1; padding-bottom: 8px; }
 }
+
+.robot-preview .chip[aria-pressed="true"] { background: var(--primary-fill); color: var(--primary-text); }
+.robot-preview dd, .robot-preview [role="status"] { overflow-wrap: anywhere; }
+.bot-state.error, .robot-preview [role="alert"] { color: var(--warn); }

@@ -53,7 +53,7 @@ function toggle(key) {
       <span class="bot-state" :class="model.status">{{ model.statusLabel }}</span>
       <span class="spacer"></span>
       <details ref="overflow" class="bot-overflow" @keydown.esc.prevent="closeMenu" @focusout="leaveMenu">
-        <summary :aria-label="labels.more" :title="labels.more" v-html="icons.more"></summary>
+        <summary :aria-label="labels.actionsMenu" :title="labels.actionsMenu" v-html="icons.more"></summary>
         <div>
           <button v-for="action in secondary" :key="action.id" type="button" class="btn ghost" :class="action.class"
             :title="action.title || action.label" :disabled="action.disabled || busy.has(action.id)" @click="runMore(action)">

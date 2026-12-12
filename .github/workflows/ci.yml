@@ -46,3 +46,4 @@ jobs:
         run: node run.cjs --reasoning-loops
       - run: cargo check --locked
       - run: 'cargo test --locked web::'
+      - run: 'cargo test --locked agenda::'

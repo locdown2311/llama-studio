@@ -32,7 +32,7 @@ module.exports = async function botPrompts(page) {
   await log.getByText('Geração interrompida. Seu texto foi mantido.').waitFor();
   assert.equal(await log.getByRole('progressbar').count(), 0);
   await page.evaluate(data => plans.push(
-    { ...data, approve: 'none' }, { ...data, groups: ['unknown'] },
+    { ...data, approve: 'none' }, { ...data, groups: ['unknown'] }, { ...data, groups: ['unknown'] },
     { ...data, when: { kind: 'daily', time: '33:00' } },
     { ...data, when: { kind: 'daily', time: '08:00' } }
   ), plan);
@@ -55,7 +55,7 @@ module.exports = async function botPrompts(page) {
     assert(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth));
   }
   await accept.check();
-  await preview.getByText('Salvar e simular').click();
+  await preview.getByRole('button', { name: 'Salvar e simular', exact: true }).click();
   await page.locator('.bot-pane').waitFor();
   const menu = page.locator('.bot-overflow');
   for (const width of [320, 1280]) {
@@ -103,6 +103,31 @@ module.exports = async function botPrompts(page) {
   await send.click();
   await preview.waitFor({ timeout: 4000 });
   assert((await preview.innerText()).includes(channel + '/live'));
+  await preview.getByText('5 min', { exact: true }).click();
+  await preview.getByText('A cada 5 min', { exact: true }).waitFor({ timeout: 3000 });
+  assert.match(await preview.innerText(), /288/);
+  await page.evaluate(() => {
+    window.beforeProbe = api;
+    botToolsCache = { web: [{}], browser: [{}] };
+    api = async (path, body) => path === '/api/schedules/probe' ? { status: body.mode === 'live' ? 'offline' : 'ok' } : beforeProbe(path, body);
+  });
+  await preview.getByText('Testar acesso à página').click();
+  await preview.getByText(/Nenhuma live identificada/).waitFor({ timeout: 3000 });
+  await panel.getByText('Cancelar', { exact: true }).click();
+  await page.evaluate(() => botNewDialog());
+  await input.fill('Me avise quando a página mudar https://example.org/news a cada 15 minutos');
+  await send.click();
+  await preview.getByText('A cada 15 min').waitFor({ timeout: 3000 });
+  await preview.getByText('Testar acesso à página').click();
+  await preview.getByText(/Página lida/).waitFor({ timeout: 3000 });
+  const filter = preview.getByRole('checkbox', { name: /Consultar o modelo/ });
+  await filter.uncheck();
+  assert.equal(await preview.getByText('Verificação leve').count(), 0);
+  await filter.check();
+  assert.equal(await preview.getByText('Verificação leve').count(), 1);
+  await page.setViewportSize({ width: 320, height: 760 });
+  assert(await preview.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  await page.evaluate(() => { api = beforeProbe; });
   assert(await preview.locator('.primary').isDisabled());
   assert.equal(await page.evaluate(() => S.bots.length), 1);
   await panel.getByText('Cancelar', { exact: true }).click();
@@ -114,6 +139,20 @@ module.exports = async function botPrompts(page) {
     for (const other of [prompt + ' a cada 4 horas', prompt + ' por email', prompt.replace('youtube.com', 'youtube.com.example')]) {
       if (youtubeLiveDraft(other)) throw Error(other);
     }
+    const designer = botDesigner(null);
+    const signal = new AbortController().signal;
+    plans.push({ ...plan, groups: ['web_fetch','web_search'], schedule: { kind:'interval', unit:'minutes', every:'10' } });
+    const normalized = await designer.plan('A cada 10 minutos, pesquisar notícias', null, signal);
+    if (normalized.when.every !== 10 || normalized.groups.join() !== 'web') throw Error('Normalização');
+    plans.push({ ...plan, groups: ['foo'] }, { ...plan, groups: ['read'] });
+    const repaired = await designer.plan('Ler documentos', null, signal);
+    if (repaired.groups.join() !== 'read') throw Error('Correção');
+    const savedApi = api;
+    try {
+      api = async path => { if (path !== '/api/telegram') throw Error(path); return { paired: true }; };
+      const edited = await designer.plan('Agora verifique a cada 10 minutos e me avise pelo Telegram.', draft, signal);
+      if (!edited.telegram || edited.when.kind !== 'minutes' || edited.when.every !== 10 || !edited.probe) throw Error('Telegram');
+    } finally { api = savedApi; }
     const original = sideAsk;
     let attempts = 0;
     try {
@@ -135,5 +174,16 @@ module.exports = async function botPrompts(page) {
     return results;
   }, plan);
   assert.deepEqual(triggers, [['manual', []], ['hours', []], ['boot', []], ['email', ['email']], ['taskdone', []], ['watch', ['read']]]);
+  await page.evaluate(async () => {
+    const prior = api;
+    try {
+      api = async (path, body) => path === '/api/schedules/state'
+        ? { ['bot-' + S.bots[0].id]: { checks: 42, checked: Date.now(), next: Date.now() + 300000, failures: 2, lastError: 'HTTP 503' } }
+        : prior(path, body);
+      await updateBotChecks();
+    } finally { api = prior; }
+  });
+  await page.locator('.bot-pane').getByText('HTTP 503', { exact: true }).waitFor({ timeout: 3000 });
+  assert.match(await page.locator('.bot-pane').innerText(), /42 verificações/);
   console.log('Robôs por prompt, confirmação, simulação e edição incremental: ok.');
 };

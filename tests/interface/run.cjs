@@ -4667,7 +4667,8 @@ async function run() {
     const ruleText = learnedRule.getByLabel('Regra', { exact: true });
     await ruleText.fill('Confirme antes de editar a nota.');
     await page.evaluate(() => window.finishRuleSuggestion());
-    await ruleText.getAttribute('placeholder').then((value) => assert.equal(value, null));
+    await ruleText.and(learnedRule.locator('[placeholder]')).waitFor({ state: 'detached', timeout: 4000 });
+    assert.equal(await ruleText.getAttribute('placeholder'), null);
     assert.equal(await ruleText.inputValue(), 'Confirme antes de editar a nota.');
     await learnedRule.getByRole('button', { name: 'Salvar regra' }).tap();
     await learnedRule.waitFor({ state: 'hidden' });
