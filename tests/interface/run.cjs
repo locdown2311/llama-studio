@@ -4208,9 +4208,51 @@ async function run() {
     const color = dialog.getByRole('button', { name: /^Cor / }).nth(1);
     await color.tap();
     assert.equal(await color.getAttribute('aria-pressed'), 'true');
+    const personaIcon = dialog.getByRole('button', { name: 'Ícone search', exact: true });
+    await personaIcon.tap();
+    assert.equal(await personaIcon.getAttribute('aria-pressed'), 'true');
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    await page.screenshot({ path: '/tmp/persona-icone-editor.png' });
     await dialog.getByRole('button', { name: 'Criar', exact: true }).tap();
     await personas.getByText('Revisora Vue', { exact: true }).waitFor();
     await dialog.waitFor({ state: 'hidden' });
+    assert.equal(await page.evaluate(() => S.personas.find((p) => p.name === 'Revisora Vue').icon), 'search');
+    assert.equal(await personas.locator('.persona .p-avatar svg').count() >= 1, true);
+
+    // selo da personalidade: o símbolo do studio fica; a troca e a edição chegam pela reatividade, sem redesenhar
+    await page.evaluate(() => {
+      const c = observeConversation({ id: 'selo-persona', title: 'Selo', messages: [{ role: 'user', content: 'oi' }, { role: 'assistant', content: 'olá' }] });
+      S.convs.unshift(c); S.curId = c.id; setView('chat'); renderConvList(); renderMessages();
+    });
+    const seloTurn = page.locator('#messages .msg-ai').last();
+    await seloTurn.locator('.ai-mark svg.llama-mark').waitFor();
+    assert.equal(await seloTurn.locator('.ai-persona').count(), 0);
+    await page.evaluate(() => {
+      window.__seloRenders = 0; window.__seloKeep = renderMessages;
+      renderMessages = (...a) => { window.__seloRenders++; return window.__seloKeep(...a); };
+      cur().personaId = S.personas.find((p) => p.name === 'Revisora Vue').id;
+    });
+    const selo = seloTurn.locator('.ai-persona');
+    await selo.waitFor();
+    assert.equal(await selo.getAttribute('aria-label'), 'Revisora Vue');
+    assert.equal(await selo.locator('svg').count(), 1);
+    assert.equal(await seloTurn.locator('.ai-mark svg.llama-mark').count(), 1, 'o símbolo do studio continua');
+    await page.evaluate(() => { const p = S.personas.find((x) => x.name === 'Revisora Vue'); p.icon = undefined; p.color = '#c2410c'; });
+    await page.waitForFunction(() => [...document.querySelectorAll('#messages .ai-persona')].some((e) => e.textContent.trim() === 'R'));
+    assert.equal(await page.evaluate(() => window.__seloRenders), 0, 'o selo muda sem renderMessages');
+    await page.evaluate(() => { cur().personaId = S.personas.find((x) => x.name === 'Revisora Vue').id; S.personas.find((x) => x.name === 'Revisora Vue').icon = 'search'; });
+    await seloTurn.locator('.ai-persona svg').waitFor();
+    await seloTurn.screenshot({ path: '/tmp/persona-selo.png' });
+    const seloView = page.viewportSize();
+    await page.setViewportSize({ width: 320, height: 640 });
+    await seloTurn.locator('.ai-persona svg').waitFor();
+    await page.screenshot({ path: '/tmp/persona-selo-320.png' });
+    await page.evaluate(() => { cur().personaId = null; });
+    await selo.waitFor({ state: 'detached' });
+    assert.equal(await page.evaluate(() => window.__seloRenders), 0);
+    await page.evaluate(() => { renderMessages = window.__seloKeep; S.convs = observeState(S.convs.filter((c) => c.id !== 'selo-persona')); S.curId = S.convs[0]?.id || null; });
+    await page.setViewportSize(seloView);
+    console.log('Selo da personalidade no símbolo do studio, pela reatividade: ok.');
     backend.skills = [{ id: 'skill-vue', name: 'Revisar dados', description: 'Exemplo', editable: true, files: [] }];
     await page.evaluate(() => setView('skills'));
     const skill = page.locator('#skills-page[data-v-app]').getByRole('checkbox', { name: 'Ativar Revisar dados no chat' });

@@ -1,4 +1,5 @@
 <script setup>
+import { computed } from 'vue';
 import LlamaMark from '../LlamaMark.vue';
 import AssistantBubble from '../AssistantBubble.vue';
 import MessageActions from '../MessageActions.vue';
@@ -9,17 +10,25 @@ import VerifyPanel from './panels/VerifyPanel.vue';
 
 // Uma resposta da conversa: cabeçalho, duração e avisos, "Concluído · N passos", a linha do tempo, a resposta
 // final, o rodapé, os painéis de comparação e verificação, as sugestões de continuação e as ações.
-defineProps({
+const props = defineProps({
   turn: { type: Object, required: true },
   icons: { type: Object, required: true },
 });
+// o selo da personalidade: o getter lê a conversa e a personalidade, ambas reativas
+const persona = computed(() => props.turn.head.persona);
 </script>
 
 <template>
   <div class="msg msg-ai" :data-start="turn.start" data-kind="ai">
     <div class="ai-head">
-      <LlamaMark v-if="turn.head.studio" class="ai-avatar" />
-      <div v-else class="ai-avatar" :style="turn.head.color ? { background: turn.head.color, color: '#fff', borderColor: turn.head.color } : null">{{ turn.head.initial }}</div>
+      <span class="ai-mark">
+        <LlamaMark class="ai-avatar" />
+        <span v-if="persona" class="ai-persona" :style="persona.color ? { background: persona.color } : null"
+          :title="persona.name" :aria-label="persona.name" role="img">
+          <span v-if="persona.icon" class="tw:contents" aria-hidden="true" v-html="persona.icon"></span>
+          <template v-else>{{ persona.initial }}</template>
+        </span>
+      </span>
       <span class="ai-name">{{ turn.head.name }}</span>
       <span v-if="turn.head.activity" class="ai-activity" :data-kind="turn.head.activity.kind" role="status">
         {{ turn.head.activity.label }}<span class="ai-dots" aria-hidden="true"><i></i><i></i><i></i></span>
