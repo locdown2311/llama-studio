@@ -656,20 +656,21 @@ function botsAfterTask(conv) {
   if (!last || last.role !== 'assistant' || last.tool_calls?.length) return;
   const text = splitThink(String(last.content || '')).text.trim();
   if (!text) return;
+  const event = conv.id + "/" + (last.syncId || last.ts || conv.messages.length);
   // o chefe de gabinete aprende logo depois de cada tarefa (no máximo a cada 30 minutos), não só de 6 em 6 horas
   for (const b of S.bots || []) {
     if (!b.observe || b.on === false || b.learnAfterTask === false || !b.when) continue;
     let lastRun = 0; try { lastRun = Number(localStorage.getItem('studio.chiefAfter.' + b.id)) || 0; } catch { /* sem acesso */ }
     if (Date.now() - lastRun < 30 * 60000) continue;
     try { localStorage.setItem('studio.chiefAfter.' + b.id, String(Date.now())); } catch { /* sem acesso */ }
-    setTimeout(() => { if (!S.pauseAutomations && !botsPaused()) api('/api/schedules/run', { id: 'bot-' + b.id }).catch(() => {}); }, 20000);
+    setTimeout(() => { if (!S.pauseAutomations && !botsPaused()) api('/api/schedules/run', { id: 'bot-' + b.id, event }).catch(() => {}); }, 20000);
   }
   for (const b of S.bots || []) {
     if (b.on === false || b.when?.kind !== 'taskdone') continue;
     if (b.when.project && b.when.project !== conv.projectId) continue;
     const ws = wsOf(conv) || '';
     const extra = L('Uma tarefa do usuário acabou de terminar no chat:\n- Título: {0}\n- Pasta: {1}\n- Fim da resposta:\n{2}', conv.title || '', ws || L('(nenhuma)'), clipText(text, 3000));
-    api('/api/schedules/run', { id: 'bot-' + b.id, extra }).catch(() => {});
+    api('/api/schedules/run', { id: 'bot-' + b.id, extra, event }).catch(() => {});
   }
 }
 
