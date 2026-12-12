@@ -1210,6 +1210,7 @@ function watchSizes() {
   if (!box || typeof ResizeObserver === "undefined") return;
   if (!sizeObs) {
     sizeObs = new ResizeObserver(() => {
+      if (!box.clientHeight) return;
       if (pinned()) { followStream(); return; }
       restoreAnchor(scrollAnchor);
       scrollAnchor = captureAnchor();
@@ -1302,6 +1303,9 @@ function initScrollFollow() {
   el.addEventListener(
     "scroll",
     () => {
+      // Eventos pendentes podem chegar depois de abrir outra tela. Com o painel
+      // oculto, as dimensões zeradas fariam nearBottom() reativar a rolagem.
+      if (!el.clientHeight) return;
       // só gestos da pessoa mudam o modo; as rolagens do próprio app não contam
 
       // arrastando a barra de rolagem (botão pressionado) também conta, por mais que demore

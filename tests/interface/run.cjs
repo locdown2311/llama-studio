@@ -367,6 +367,40 @@ async function run() {
     assert(await page.evaluate(() => !!document.activeElement.closest('[role=dialog]')));
     await dialog.getByRole('button', { name: 'Configurar depois' }).tap();
     await dialog.waitFor({ state: 'hidden' });
+    if (require('node:process').argv.includes('--locale-scroll')) {
+      await page.setViewportSize({width:320,height:680});
+      await page.evaluate(() => {
+        setView('chat');
+        const conversation = newConv();
+        conversation.messages.push(...Array.from({length:12}, (_, i) => [
+          {role:'user', content:'Pergunta ' + i},
+          {role:'assistant', content:('Parágrafo de teste da conversa ' + i + '. ').repeat(40)},
+        ]).flat());
+        renderChat();
+      });
+      await page.waitForFunction(() => $('#messages').scrollHeight - $('#messages').clientHeight > 600);
+      for (const [lang, top] of [['en',240], ['zh-CN',420], ['pt',310]]) {
+        const before = await page.evaluate(async ({lang,top}) => {
+          const el = $('#messages');
+          el.dispatchEvent(new WheelEvent('wheel',{deltaY:-200}));
+          el.scrollTop = top;
+          const y = el.scrollTop;
+          openSettings('look');
+          // O evento de rolagem pode chegar depois de o painel ficar oculto.
+          el.dispatchEvent(new Event('scroll'));
+          await setLang(lang);
+          setView('chat');
+          return y;
+        }, {lang,top});
+        assert.equal(before,top);
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        const after = await page.evaluate(() => ({y:$('#messages').scrollTop,followBottom}));
+        assert(Math.abs(after.y - before) <= 2 && !after.followBottom, JSON.stringify({lang,before,after}));
+      }
+      assert.deepEqual(errors, []);
+      console.log('Posição de leitura preservada na troca de idioma com rolagem pendente: ok.');
+      return;
+    }
     if (require('node:process').argv.includes('--reasoning-loops')) {
       await require('./reasoning-loops.cjs')(page);
       assert.deepEqual(errors, []);
@@ -4994,7 +5028,9 @@ async function run() {
     await page.getByRole('textbox', { name: 'Message', exact: true }).waitFor();
     assert.equal(await page.locator('#input').innerText(), 'Rascunho preservado ao trocar o idioma');
     assert(await page.evaluate(() => window.editorBeforeLocale === editor()));
-    assert(Math.abs(await page.locator('#messages').evaluate((element) => element.scrollTop) - transcriptBeforeLocale) <= 2);
+    const transcriptAfterLocale = await page.locator('#messages').evaluate(element => element.scrollTop);
+    assert(Math.abs(transcriptAfterLocale - transcriptBeforeLocale) <= 2,
+      'Rolagem após trocar o idioma: ' + transcriptBeforeLocale + ' → ' + transcriptAfterLocale);
     assert.deepEqual(await page.evaluate(() => {
       const message = { name: 'team_message' };
       return [coordStepCounts([message]), coordStepCounts([message, message])];
