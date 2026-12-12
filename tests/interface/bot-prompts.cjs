@@ -60,6 +60,13 @@ module.exports = async function botPrompts(page) {
   const menu = page.locator('.bot-overflow');
   for (const width of [320, 1280]) {
     await page.setViewportSize({ width, height: 800 });
+    const offset = await page.locator('.bot-composer .bot-ask button[type=submit]').evaluate(button => {
+      const outer = button.getBoundingClientRect();
+      const icon = button.querySelector('svg').getBoundingClientRect();
+      return Math.max(Math.abs(icon.x + icon.width / 2 - outer.x - outer.width / 2),
+        Math.abs(icon.y + icon.height / 2 - outer.y - outer.height / 2));
+    });
+    assert(offset <= 1, 'Seta de envio em ' + width + ' px deslocada ' + offset + ' px');
     await menu.locator('summary').click();
     await menu.locator('button').first().waitFor();
     const box = await menu.locator('div').boundingBox();
