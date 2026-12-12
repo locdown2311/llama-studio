@@ -2,11 +2,11 @@
 import { ref } from 'vue';
 import BotAvatar from './BotAvatar.vue';
 import BotDetails from './BotDetails.vue';
-import BotTemplates from './BotTemplates.vue';
+import BotDesigner from './BotDesigner.vue';
 import { vBotDrop } from './bot-drop.js';
 
 defineProps({ state: Object, labels: Object, icons: Object, actions: Object });
-const leadOpen = ref(false);
+const prefs = ref(false);
 const dragged = ref(null);
 const hover = ref(null);
 
@@ -33,15 +33,16 @@ function drop(event, bot) {
 
 <template>
   <header class="page-head">
-    <div><h1>{{ labels.title }}</h1><p class="lead bots-lead" :class="{ open: leadOpen }" @click="leadOpen = !leadOpen">{{ labels.lead }}</p></div>
+    <div><h1>{{ labels.title }}</h1></div>
     <div class="page-actions bots-actions">
-      <button v-for="action in state.actions" :key="action.id" type="button" class="btn" :class="action.class" :title="action.title"
+      <button class="btn sm" :aria-expanded="prefs" @click="prefs = !prefs">{{ labels.designer.more }}</button>
+      <button v-for="action in state.actions.filter(a => a.id === 'new' ? state.selected && !state.designer : prefs || (state.selected && a.id === 'pause'))" :key="action.id" type="button" class="btn" :class="action.class" :title="action.title"
         @click="action.run($event.currentTarget)">
         <span class="tw:contents" aria-hidden="true" v-html="action.icon"></span>{{ action.label }}
       </button>
     </div>
   </header>
-  <div class="inline bot-quiet tw:mb-3.5 tw:items-center">
+  <div v-if="prefs" class="inline bot-quiet tw:mb-3.5 tw:items-center">
     <label for="bot-quiet-from">{{ labels.quietFrom }}</label>
     <input id="bot-quiet-from" type="time" class="input tw:max-w-[110px]" :value="state.quietFrom" @change="actions.quiet('quietFrom', $event.target.value)">
     <label for="bot-quiet-to">{{ labels.quietTo }}</label>
@@ -58,7 +59,9 @@ function drop(event, bot) {
       </div>
     </div>
   </div>
-  <div v-if="state.bots.length && state.selected" class="bots-body">
+  <BotDesigner v-if="state.designer || state.starter" :key="(state.designer || state.starter).id"
+    :model="state.designer || state.starter" :labels="labels.designer" :icons="icons" :cancellable="!!state.designer" />
+  <div v-else-if="state.bots.length && state.selected" class="bots-body">
     <div class="bot-list">
       <button v-for="bot in state.bots" :key="bot.id" v-bot-drop="bot.bindDrop" type="button" class="bot-item" draggable="true"
         :class="{ on: state.selected.id === bot.id, dragging: dragged === bot.id, 'bot-drop-on': hover === bot.id }"
@@ -69,16 +72,12 @@ function drop(event, bot) {
         <span class="bot-item-main">
           <span class="bot-item-top"><b>{{ bot.name }}</b><span class="bot-state" :class="bot.status">{{ bot.statusLabel }}</span></span>
           <span class="bot-item-sub">{{ bot.description }}</span>
+          <span v-if="bot.trigger" class="bot-trigger tw:truncate">{{ bot.trigger }}</span>
         </span>
         <span v-if="bot.unread" class="bot-unread">{{ bot.unread }}</span>
         <span class="bot-card-drop" aria-hidden="true"><span class="tw:contents" v-html="icons.download"></span>{{ bot.dropLabel }}</span>
       </button>
     </div>
     <BotDetails :key="state.selected.id" :model="state.selected" :labels="labels.details" :icons="icons" />
-  </div>
-  <div v-else-if="state.templates" class="bots-empty">
-    <span class="cv-ico" aria-hidden="true" v-html="icons.bot"></span>
-    <p>{{ labels.empty }}</p>
-    <BotTemplates :model="state.templates" />
   </div>
 </template>

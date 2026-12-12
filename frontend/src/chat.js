@@ -244,7 +244,7 @@ export function mountServerPage(element, props) {
 }
 
 export function mountBotsPage(element, props) {
-  const state = shallowReactive({ actions: [], notices: [], bots: [], selected: null, templates: null, quietFrom: '', quietTo: '' });
+  const state = shallowReactive({ actions: [], notices: [], bots: [], selected: null, starter: null, designer: null, quietFrom: '', quietTo: '' });
   createApp(BotsPage, { ...props, state }).mount(element);
   return state;
 }
