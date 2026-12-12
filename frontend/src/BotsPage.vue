@@ -1,12 +1,16 @@
 <script setup>
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
+import BotInbox from './BotInbox.vue';
 import CalendarPage from './CalendarPage.vue';
 import BotAvatar from './BotAvatar.vue';
 import BotDetails from './BotDetails.vue';
 import BotDesigner from './BotDesigner.vue';
 import { vBotDrop } from './bot-drop.js';
 
-defineProps({ state: Object, labels: Object, icons: Object, actions: Object });
+const props = defineProps({ state: Object, labels: Object, icons: Object, actions: Object });
+const unread = computed(() => props.state.tab === 'inbox'
+  ? props.state.inbox.filter(row => row.unread).length
+  : props.state.bots.reduce((n, bot) => n + bot.unread, 0));
 const prefs = ref(false);
 const dragged = ref(null);
 const hover = ref(null);
@@ -52,9 +56,12 @@ function drop(event, bot) {
   </div>
   <nav class="robot-tabs" :aria-label="labels.title">
     <button v-for="(label, key) in labels.tabs" :key="key" type="button" :aria-pressed="state.tab === key"
-      @click="actions.switchTab(key)">{{ label }}</button>
+      @click="actions.switchTab(key)">{{ label }}
+      <span v-if="key === 'inbox' && unread" class="bot-unread">{{ unread > 99 ? '99+' : unread }}</span>
+    </button>
   </nav>
-  <CalendarPage v-if="state.tab !== 'mine'" :state="state" :labels="labels.agenda" :actions="actions" />
+  <BotInbox v-if="state.tab === 'inbox'" :items="state.inbox" :labels="labels.inbox" :actions="actions" />
+  <CalendarPage v-else-if="state.tab !== 'mine'" :state="state" :labels="labels.agenda" :actions="actions" />
   <div v-show="state.tab === 'mine'">
   <div v-for="notice in state.notices" :key="notice.id" class="bot-asks">
     <b>{{ notice.title }}</b>

@@ -1648,7 +1648,7 @@ body.tree-dragging, body.tree-dragging * { cursor: grabbing !important; user-sel
 .bot-agenda-row .err { color:var(--warn); }
 .bot-agenda-row .ok { color:var(--ok); }
 @media (max-width:600px) {
-  .robot-tabs { gap:0; justify-content:space-between; }
+  .robot-tabs { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:0; }
   .robot-tabs button { font-size:13px; }
   .bot-agenda-row { flex-wrap:wrap; gap:6px 10px; }
   .bot-agenda-row > time + * { flex:1; }
@@ -4362,7 +4362,7 @@ svg.llama-mark { flex: none; background: transparent; border: 0; border-radius: 
 .bot-composer:focus-within { outline-color: var(--line-2); }
 .bot-composer .bot-ask { align-items: center; }
 .bot-composer .input { background: transparent; border: 0; box-shadow: none; min-width: 0; padding-inline: 4px; }
-.bot-composer .bot-ask .btn { background: var(--primary-fill); color: var(--primary-text); width: 34px; height: 34px; padding: 0; flex: none; border-radius: 50%; }
+.bot-composer .bot-ask .btn { display: inline-grid; place-items: center; justify-content: center; background: var(--primary-fill); color: var(--primary-text); width: 34px; height: 34px; padding: 0; flex: none; border-radius: 50%; }
 .bot-composer .bot-drop-box { width: auto; background: transparent; padding: 6px 4px; border: 1px solid transparent; min-height: 34px; justify-content: flex-start; }
 .bot-composer .bot-drop-box:hover { background: var(--hover); }
 .bot-pane.bot-file-over .bot-composer { outline: 2px dashed var(--accent-ink); }

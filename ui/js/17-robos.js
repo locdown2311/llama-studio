@@ -372,11 +372,11 @@ function botNotices() {
   const asks = botLearnFeed().filter((item) => item.kind === 'ask');
   return [
     links.length && { id: 'links', title: L('Ligar robôs'), items: links.map(({ from, to }) => ({
-      id: from.id + ':' + to.id, text: L('Mandar as notas fiscais e recibos que o {0} encontrar para o {1}?', from.name, to.name),
+      id: from.id + ':' + to.id, from: from.name, conv: botConv(from), text: L('Mandar as notas fiscais e recibos que o {0} encontrar para o {1}?', from.name, to.name),
       answer: (yes) => botLinkAnswer(from, to, yes),
     })) },
     asks.length && { id: 'asks', title: L('Perguntas esperando você'), items: asks.map(({ b, c, x }, index) => ({
-      id: x.id || b.id + ':' + index, from: b.name, text: x.q, answer: (yes) => botAskAnswer(c, x, yes),
+      id: x.id || b.id + ':' + index, from: b.name, conv: c, ts: x.ts, text: x.q, answer: (yes) => botAskAnswer(c, x, yes),
     })) },
   ].filter(Boolean);
 }
@@ -693,6 +693,8 @@ function botAfterRun(conv) {
   const trig = [...conv.messages].reverse().find((m) => m.role === 'user');
   if (!text) return;
   last.notified = true;
+  last.inboxAt = Date.now();
+  last.inboxSkip = true;
   // histórico: uma linha por execução (quando, quanto durou, de onde veio, tokens, deu certo)
   const from0 = trig ? conv.messages.lastIndexOf(trig) : 0;
   const run = conv.messages.slice(from0);
@@ -720,6 +722,12 @@ function botAfterRun(conv) {
     if (conv.botLastAlert === key) return;
     conv.botLastAlert = key.length <= 4096 ? key : null;
     saveConvs();
+  }
+  delete last.inboxSkip;
+  saveConvs();
+  if (!EXECUTOR) {
+    if (S.view === 'bots' && botsPage?.tab === 'inbox') refreshBotInbox();
+    else drawBotBadge();
   }
   const looking = !EXECUTOR && document.hasFocus() && ((S.view === 'bots' && botsPage?.tab === 'mine' && S.botSel === b.id) || (S.view === 'chat' && S.curId === conv.id));
   if (b.notify !== false && !looking && trig?.via !== 'telegram' && !quietNow()) api('/api/os-notify', { title: b.name, body: botPlain(text) }).catch(() => {});
@@ -1038,14 +1046,71 @@ function telegramDialog() {
   });
 }
 
-/* ---- não lidas: o que o robô postou depois da última vez que você abriu a conversa dele ---- */
+// Um resultado por execução. Ignore passos intermediários, testes e alertas suprimidos.
+function botResultAt(m) { return m.inboxAt || m.t1 || m.ts || 0; }
+function botResult(m, bot) {
+  if (m.inboxSkip || m.tool_calls?.length || !botResultAt(m)) return false;
+  if (m.role !== 'assistant' && !(m.role === 'error' && m.notified)) return false;
+  if (!m.notified && (!m.t1 || m.looped)) return false;
+  return !!String(m.content || '').trim() && !(bot.onlyNews && botNoNews(m.content));
+}
+function botResultUnread(c, m) { return !m.botRead && botResultAt(m) > (c.botSeen || 0); }
 function botUnread(b) {
   const c = botConv(b);
-  if (!c) return 0;
-  const seen = c.botSeen || 0;
-  return c.messages.filter((m) => m.role === 'assistant' && (m.t1 || m.ts || 0) > seen && String(m.content || '').trim()).length;
+  return c?.messages.filter(m => botResultUnread(c, m) && botResult(m, b)).length || 0;
 }
-function botMarkSeen(conv) { if (conv?.botId) { conv.botSeen = Date.now(); drawBotBadge(); } }
+function botMarkSeen(conv) {
+  if (!conv?.botId) return;
+  conv.botSeen = Date.now();
+  drawBotBadge();
+}
+
+function botInboxData(previous) {
+  // A verificação periódica de aprovações não precisa reler o histórico.
+  const rows = previous ? previous.filter(row => !row.pending) : [];
+  const openChat = c => () => { selectConv(c.id); setView('chat'); };
+  for (const group of botNotices()) for (const item of group.items) {
+    rows.push({
+      key: group.id + ':' + item.id, pending: true, name: item.from, label: group.title,
+      at: item.ts || 0, time: item.ts ? fmtStamp(item.ts) : '', text: item.text,
+      open: item.conv && openChat(item.conv), answer: item.answer,
+    });
+  }
+  for (const bot of S.bots) {
+    const c = botConv(bot);
+    if (!c) continue;
+    for (const req of approvalQueue(c)) {
+      rows.push({ key: 'approval:' + req.key, name: bot.name, label: L('Aprovação'), at: 0,
+        pending: true, request: req, text: req.name + ' · ' + req.tool, open: openChat(c) });
+    }
+    if (previous) continue;
+    for (const [index, m] of c.messages.entries()) {
+      if (!botResult(m, bot)) continue;
+      const error = m.role === 'error';
+      const text = error ? String(m.content) : splitThink(String(m.content)).text.trim();
+      if (!text) continue;
+      const at = botResultAt(m);
+      rows.push({
+        key: c.id + ':' + (m.perf?.id || at + ':' + index), at, time: fmtStamp(at),
+        name: bot.name, label: error ? L('Erro') : L('Resultado'), error,
+        text: clipText(text, 360), unread: botResultUnread(c, m), open: openChat(c),
+        read: () => { m.botRead = true; },
+      });
+    }
+  }
+  return rows.sort((a,b) => Number(!!b.pending) - Number(!!a.pending) || b.at - a.at);
+}
+
+function refreshBotInbox(pendingOnly = false) {
+  if (S.view !== 'bots' || botsPage?.tab !== 'inbox') return;
+  botsPage.inbox = botInboxData(pendingOnly ? botsPage.inbox : null);
+  if (!pendingOnly) drawBotBadge();
+}
+function readBotResults(rows) {
+  for (const row of rows) if (row.unread) row.read();
+  saveConvs();
+  refreshBotInbox();
+}
 function drawBotBadge() {
   if (!navigation) return;
   const n = S.bots.reduce((t, b) => t + botUnread(b), 0);
@@ -1343,6 +1408,8 @@ function showBotTab(tab) {
   setBotFileTarget(null);
   if (botsPage.tab !== tab) $('#view-bots').scrollTop = 0;
   botsPage.tab = tab;
+  if (tab === 'inbox') { refreshBotInbox(); return; }
+  if (tab === 'mine') { botsPage.bots = S.bots.map(botRow); botsPage.inbox = []; }
   if (tab === 'agenda') renderCalendar();
   if (tab !== 'mine') {
     Object.assign(botsPage, botWorkspaceData());
@@ -1393,7 +1460,13 @@ function renderBotsPage() {
         restart: L('Recomeçar'), answer: L('Responda à pergunta acima'),
         create: L('Criar robô'), save: L('Salvar'), cancel: L('Cancelar'), stop: L('Parar'),
       },
-      tabs: { mine: L('Meus robôs'), agenda: L('Agenda'), history: L('Histórico') },
+      tabs: { mine: L('Meus robôs'), inbox: L('Caixa de entrada'), agenda: L('Agenda'), history: L('Histórico') },
+      inbox: {
+        title: L('Caixa de entrada'), more: L('Mostrar mais'), search: L('Buscar robô ou mensagem'), all: L('Tudo'), pending: L('Pendências'),
+        results: L('Resultados'), errors: L('Erros'), unread: L('Não lidas'), read: L('Marcar como lida'),
+        bulk: L('Marcar resultados filtrados como lidos'), empty: L('Nenhuma mensagem neste filtro.'),
+        open: L('Abrir a conversa'), yes: L('Sim'), no: L('Não'),
+      },
       agenda: {
         locale: LOCALE, week: WEEKDAYS(), day: L('Dia'), weekly: L('Semana'), month: L('Mês'),
         schedule: L('Nova tarefa agendada'), today: L('Hoje'), back: L('Anterior'), forward: L('Próximo'),
@@ -1430,7 +1503,7 @@ function renderBotsPage() {
         d.setHours(9, 0, 0, 0);
         editSchedule(null, cur(), d > new Date() ? d : new Date(Date.now() + 3600000));
       },
-      switchTab: showBotTab, edit: editPost, suggest: calSuggest, reload: renderCalendar,
+      switchTab: showBotTab, refreshInbox: refreshBotInbox, readResults: readBotResults, edit: editPost, suggest: calSuggest, reload: renderCalendar,
       quiet(key, value) {
         S.settings[key] = value || (key === 'quietFrom' ? '23:00' : '07:30');
         S.settings.quietTz = new Date().getTimezoneOffset();
@@ -1452,7 +1525,7 @@ function renderBotsPage() {
       botPageAction('email', L('Contas de email'), 'mail' in ICONS ? 'mail' : 'link', () => emailAccountsDialog()),
       botPageAction('new', L('Novo robô'), 'plus', () => botNewDialog(), { class: 'primary' }),
     ],
-    ...(botsPage.tab !== 'mine' ? botWorkspaceData() : {}),
+    ...(botsPage.tab === 'inbox' ? { inbox: botInboxData() } : botsPage.tab !== 'mine' ? botWorkspaceData() : {}),
     quietFrom: S.settings.quietFrom || '23:00', quietTo: S.settings.quietTo || '07:30',
     notices: botNotices(), bots: S.bots.map(botRow), selected: selected ? botDetails(selected) : null,
     starter: selected ? null : (botsPage.starter?.source === botDesignerProvider() ? botsPage.starter : botDesigner(null)),
@@ -1537,7 +1610,6 @@ function botDetails(bot) {
   const results = (conv?.messages || []).filter((message) => message.role === 'assistant' && String(message.content || '').trim()).slice(-4).reverse();
   const busy = running(conv) || conv?.bg || botSendingFiles.has(bot.id);
   const disabled = !!busy || bot.on === false;
-  if (conv && botUnread(bot)) { conv.botSeen = Date.now(); saveConvs(); setTimeout(drawBotBadge, 0); }
   return {
     id: bot.id, name: bot.name, role: bot.role, avatar: botAvatar(bot), status, statusLabel, disabled,
     requestLabel: L('Pedido para {0}', bot.name), requestHint: L('Pedir algo a {0} agora (ou deixe vazio para a tarefa de sempre)', bot.name),
@@ -1551,7 +1623,7 @@ function botDetails(bot) {
       botPageAction('dry', L('Testar sem mudar nada'), 'eye', () => botRunNow(bot, '', { dry: true }), {
         short: L('Testar'), title: L('Roda a tarefa sem mudar nada: criar, mover, apagar e enviar viram simulação. Você vê o que ele faria.'), disabled: !!busy,
       }),
-      botPageAction('chat', L('Abrir a conversa'), 'chat', () => { const chat = ensureBotConv(bot); selectConv(chat.id); setView('chat'); botMarkSeen(chat); }),
+      botPageAction('chat', L('Abrir a conversa'), 'chat', () => { const chat = ensureBotConv(bot); selectConv(chat.id); setView('chat'); }),
       botPageAction('prompt', L('Ajustar por texto'), 'chat', () => botNewDialog(bot)),
       botPageAction('edit', L('Editar'), 'edit' in ICONS ? 'edit' : 'gear', () => botEditDialog(bot)),
       botPageAction('power', bot.on === false ? L('Ligar') : L('Desligar'), bot.on === false ? 'play' : 'stop', () => {
