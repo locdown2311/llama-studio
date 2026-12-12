@@ -1,5 +1,6 @@
 <script setup>
-import { ref, watch } from 'vue';
+import AgentGroupCard from '../messages/AgentGroupCard.vue';
+import { computed, ref, watch } from 'vue';
 import ToolStatus from '../ToolStatus.vue';
 import ToolBody from './tool/ToolBody.vue';
 import WebCards from './tool/WebCards.vue';
@@ -12,6 +13,8 @@ import ArtifactCard from '../messages/panels/ArtifactCard.vue';
 // próximos desenhos. O corpo é o ToolBody; os links da pesquisa, a prévia e o cartão de artefato ainda vêm do
 // código antigo e são atualizados no lugar.
 const props = defineProps({ tool: { type: Object, required: true }, icons: { type: Object, required: true } });
+const approvals = computed(() => props.tool.body.filter(b => b.approval || b.ask));
+const details = computed(() => props.tool.body.filter(b => !b.approval && !b.ask));
 const open = ref(props.tool.open);
 watch(() => props.tool.open, (v) => { open.value = v; });
 function toggle() {
@@ -22,7 +25,16 @@ function toggle() {
 
 <template>
   <div class="tool" :class="[tool.cls, { open }]" :data-id="tool.id">
-    <div class="tool-card">
+    <div v-if="tool.group" class="tool-card agent-tool">
+      <AgentGroupCard :card="tool.group" :icons="icons">
+        <details v-if="details.length" class="agent-details">
+          <summary>{{ tool.group.details }}</summary>
+          <ToolBody :body="details" :icons="icons" />
+        </details>
+      </AgentGroupCard>
+      <ToolBody v-if="approvals.length" :body="approvals" :icons="icons" />
+    </div>
+    <div v-else class="tool-card">
       <button type="button" class="tool-head" :aria-expanded="String(open)" @click="toggle">
         <span class="tool-ico" v-html="tool.head.icon"></span>
         <span class="tool-name">{{ tool.head.name }}</span>

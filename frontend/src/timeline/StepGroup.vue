@@ -20,6 +20,7 @@ function toggle() {
       <span class="grp-chev" v-html="icons.chev"></span>
       <span class="tw:contents" data-message-view="tool-group"><ToolGroupIndicator :model="group.model" /></span>
     </button>
+    <div v-if="!open && group.alert" class="agc-alert tw:px-3 tw:pb-2" role="status">{{ group.alert }}</div>
     <Transition name="activity-reveal">
       <div v-show="open" class="grp-body" :inert="!open">
         <button v-if="group.more" type="button" class="grp-more" @click.stop="group.more.run()">{{ group.more.label }}</button>

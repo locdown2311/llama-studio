@@ -1989,22 +1989,32 @@ function subRows(subs) {
   });
 }
 
-/* Cartão de grupo de agentes: um por /coordenar (coord_run), pesquisa em paralelo (multi_explore) ou pelos agentes
-   criados na resposta (agent_spawn). Nome, tipo, quantos agentes, tempo e um ponto por agente (cor = estado);
-   abre a lista com os passos e o Abrir de cada um. Fica fora dos passos recolhidos. Aqui só os dados; o relógio
-   e o abrir/fechar são estado do componente Vue (AgentGroupCard), sem redesenhar a conversa. */
-function agentGroupCards(conv, b, assistants, results, extraIds = []) {
+// A linha do tempo e a faixa flutuante usam a mesma chave e os mesmos dados.
+function agentGroupCards(conv, assistants, results, extraIds = []) {
   const cards = [];
-  const agentIds = [...extraIds];
-  let spawnKey = extraIds.length ? "ag-extra-" + conv.id : "";
+  // Consultas posteriores (agent_wait, agent_send, agent_stop) não criam outro cartão.
+  const seen = new Set();
+  if ([...results.values()].some(m => m.agents?.length)) {
+    for (const m of conv.messages) {
+      if (m.role !== "tool" || m.hidden) continue;
+      if (results.has(m.tool_call_id)) break;
+      for (const id of m.agents || []) seen.add(id);
+      for (const sub of m.subs || []) if (sub.conv) seen.add(sub.conv);
+    }
+  }
   const dot = (st) => (st === "ok" ? "ok" : st === "running" ? "running" : st === "queued" || st === "pending" ? "queued" : "error");
-  const make = (key, title, kind, rows, t0, t1) => {
-    const live = rows.some((r) => r.status === "running" || r.status === "queued");
+  const make = (callId, title, kind, rows, t0, t1) => {
+    const res = results.get(callId);
+    const asking = res?.status === "approval" || !!res?.asks?.length || rows.some(r => r.asking);
+    const errors = rows.filter(r => r.status === "error").length || (res?.status === "error" || res?.isError ? 1 : 0);
+    const live = asking || rows.some(r => ["running", "queued", "pending"].includes(r.status));
     const done = rows.filter((r) => r.status === "ok").length;
     const nowRow = rows.find((r) => r.asking) || rows.find((r) => r.status === "running");
     cards.push({
-      key, title, kind, live, t0: t0 || 0, t1: live ? 0 : t1 || 0, formatTime: fmtMs,
-      asking: rows.some((r) => r.asking) ? L("esperando sua aprovação") : "",
+      key: JSON.stringify([conv.id, callId]), callId, title, kind, live, phase: res?.phase,
+      details: L("Detalhes"), errors, error: errors === 1 ? L("1 erro") : errors ? L("{0} erros", errors) : "",
+      t0: t0 || 0, t1: live ? 0 : t1 || 0, duration: res?.ms ? fmtMs(res.ms) : "", formatTime: fmtMs,
+      asking: asking ? L("esperando sua aprovação") : "",
       now: nowRow ? nowRow.task + (nowRow.sub ? " · " + nowRow.sub : "") : "",
       count: rows.length === 1 ? L("1 agente") : L("{0} agentes", rows.length),
       dots: rows.map((r) => ({ key: r.key, status: dot(r.status), title: r.task + " · " + (r.sub || "") })),
@@ -2017,35 +2027,39 @@ function agentGroupCards(conv, b, assistants, results, extraIds = []) {
     const res = results.get(tc.id);
     if (!res) continue;
     if ((name === "coord_run" || name === "multi_explore") && res.subs?.length) {
+      for (const sub of res.subs) if (sub.conv) seen.add(sub.conv);
       const t0 = res._t0 || Math.min(...res.subs.map((s) => s.t0 || Infinity));
       const title = name === "coord_run" ? clipText(String(conv.coord?.text || "").split("\n")[0], 80) || L("Coordenação") : L("Pesquisa em paralelo");
-      make("ag-" + tc.id, title, name === "coord_run" ? L("Fluxo de trabalho") : L("Exploradores"), subRows(res.subs), Number.isFinite(t0) ? t0 : 0, res.ms && Number.isFinite(t0) ? t0 + res.ms : 0);
+      make(tc.id, title, name === "coord_run" ? L("Fluxo de trabalho") : L("Exploradores"), subRows(res.subs), Number.isFinite(t0) ? t0 : 0, res.ms && Number.isFinite(t0) ? t0 + res.ms : 0);
     } else if (res.agents?.length) {
-      spawnKey ||= "ag-" + tc.id;
-      for (const id of res.agents) if (!agentIds.includes(id)) agentIds.push(id);
+      addAgents(tc.id, res.agents);
     }
   }
-  if (agentIds.length) {
+  if (extraIds.length) addAgents(null, extraIds);
+  function addAgents(callId, ids) {
+    const agentIds = [...new Set(ids)].filter(id => !seen.has(id));
+    if (!agentIds.length) return;
+    for (const id of agentIds) seen.add(id);
     const convs = agentIds.map(agentConv);
     const rows = agentIds.map((id) => agentCardRow(id));
     const t0 = Math.min(...convs.map((c) => c?.agentOf?.ts || Infinity));
     const t1 = Math.max(...convs.map((c) => c?.agentOf?.finished || 0));
     const names = rows.map((r) => r.task);
-    make(spawnKey, names.length === 1 ? names[0] : clipText(names.join(", "), 80), L("Agentes"), rows, Number.isFinite(t0) ? t0 : 0, t1);
+    make(callId, names.length === 1 ? names[0] : clipText(names.join(", "), 80), L("Agentes"), rows, Number.isFinite(t0) ? t0 : 0, t1);
   }
-  return cards.length ? cards : null;
+  return cards;
 }
 
 /** Grupos de agentes ao vivo da conversa inteira: ficam presos acima da caixa (o cartão da resposta sobe com a
     rolagem e se perdia). */
 function convAgentGroups(conv) {
-  const assistants = conv.messages.filter((m) => m.role === "assistant" && m.tool_calls?.length);
-  const results = new Map(conv.messages.filter((m) => m.role === "tool").map((m) => [m.tool_call_id, m]));
+  const assistants = conv.messages.filter((m) => !m.hidden && m.role === "assistant" && m.tool_calls?.length);
+  const results = new Map(conv.messages.filter((m) => !m.hidden && m.role === "tool").map((m) => [m.tool_call_id, m]));
   // agentes da conversa que nenhuma ferramenta mostra (trabalhador lançado por fora, conversa antiga): num cartão
   const shown = new Set();
   for (const m of results.values()) { for (const id of m.agents || []) shown.add(id); for (const x of m.subs || []) if (x.conv) shown.add(x.conv); }
   const extra = (conv.agents || []).map((a) => a.id).filter((id) => !shown.has(id));
-  return (agentGroupCards(conv, null, assistants, results, extra) || []).filter((g) => g.live);
+  return agentGroupCards(conv, assistants, results, extra).filter((g) => g.live);
 }
 /** Assinatura do andamento dos agentes de um bloco: sem ela, a resposta antiga guardada em cache mostrava o cartão
     parado ("começando") enquanto o agente seguia na conversa dele. */
@@ -2053,7 +2067,10 @@ function agentsSig(b) {
   let s = "";
   for (const m of b.msgs) {
     if (m.role !== "tool") continue;
-    for (const x of m.subs || []) s += (x.status?.[0] || "-") + (x.conv ? agentConv(x.conv)?.messages.length || 0 : "");
+    for (const x of m.subs || []) {
+      const child = x.conv && agentConv(x.conv);
+      s += JSON.stringify([x.status, x.steps, x._sub?.length, x._sub?.at(-1)?.status, child?.messages.length, child?.messages.at(-1)?.status]);
+    }
     for (const id of m.agents || []) {
       const c = agentConv(id);
       s += id + agentState(c) + (c ? c.messages.length : 0) + (c?.messages.at(-1)?.status || "") + ",";
@@ -2494,6 +2511,8 @@ function aiItem(b, conv, isLast) {
 
   const steps = [];
 
+  const groups = agentGroupCards(conv, assistants, results);
+  const byCall = new Map(groups.map(g => [g.callId, g]));
   let finalResponse = null;
 
   const DONE = new Set(["ok", "error", "denied", "skipped"]);
@@ -2504,7 +2523,7 @@ function aiItem(b, conv, isLast) {
     if (m !== last) {
       const tcs = m.tool_calls || [];
       const done = tcs.every((tc) => { const r = results.get(tc.id); return r && DONE.has(r.status || (r.isError ? "error" : "ok")); });
-      if (done) {
+      if (done && !tcs.some(tc => byCall.has(tc.id) || results.get(tc.id)?.agents?.length)) {
         sig = [b.start, ai, live ? 1 : 0, (m.content || "").length, (m.reasoning || "").length, S.settings.showThinking ? 1 : 0, S.openTools.size, S.closedThink.size,
           ...tcs.map((tc) => { const r = results.get(tc.id); return tc.id + ":" + (r.content || "").length + ":" + (r.status || "") + ":" + (r.ms ?? ""); })].join("|");
         const f = STEP_CACHE.get(m);
@@ -2560,7 +2579,7 @@ function aiItem(b, conv, isLast) {
 
     for (const tc of m.tool_calls || []) {
       const res = results.get(tc.id);
-      const t = toolItem(tc, res, live);
+      const t = toolItem(tc, res, live, byCall.get(tc.id));
       const st = "s-" + (t.status || "ok");
       steps.push({
         key: "t:" + (tc.id || b.start + ":" + ai + ":" + steps.length), cls: "k-tool " + st + (/^(explore|multi_explore|coord_run)$/.test(tc.function?.name || "") ? " k-sub" : ""),
@@ -2628,7 +2647,10 @@ function aiItem(b, conv, isLast) {
       errN ? (errN === 1 ? L("1 erro") : L("{0} erros", errN)) : "",
     ].filter(Boolean);
     summary = { open: false, err: !!errN, title: L("Ver os passos"), text: bits.join(" · "), toggle: () => { S.openTools.add(openKey); renderMessages(false); } };
+    // Mesmo com o rastro recolhido, mantenha os grupos acessíveis uma única vez.
+    const agents = steps.filter(step => step.tool?.group);
     steps.length = 0;
+    steps.push(...agents);
     // a linha já diz a duração e os arquivos: sem a linha "Duração" (se não tiver aviso) e sem o rodapé
     if (status && !status.warnings.length) status = null;
     collapsed = true;
@@ -2639,12 +2661,13 @@ function aiItem(b, conv, isLast) {
   let timeline = null;
   if (steps.length) {
     const key = "tl-all-" + b.start;
-    const hideN = !live && !cleanUI() && steps.length > 7 && !S.openTools.has(key) ? steps.length - 4 : 0;
-    const shownSteps = steps.slice(hideN);
+    const hideN = !collapsed && !live && !cleanUI() && steps.length > 7 && !S.openTools.has(key) ? steps.length - 4 : 0;
+    const shownSteps = hideN ? steps.filter((s, i) => s.tool?.group || i >= hideN) : steps;
+    const hidden = steps.length - shownSteps.length;
     timeline = {
       live,
-      more: hideN ? { label: L("Mostrar {0} passos anteriores", hideN), run: () => { S.openTools.add(key); renderMessages(); } } : null,
-      entries: cleanUI() ? groupSteps(shownSteps, b, live) : shownSteps,
+      more: hidden ? { label: L("Mostrar {0} passos anteriores", hidden), run: () => { S.openTools.add(key); renderMessages(); } } : null,
+      entries: !collapsed && cleanUI() ? groupSteps(shownSteps, b, live) : shownSteps,
     };
   }
 
@@ -2693,7 +2716,7 @@ function aiItem(b, conv, isLast) {
           setWsTab('results');
         },
       } : null,
-    status, summary, timeline, agentGroups: agentGroupCards(conv, b, assistants, results), final: finalResponse,
+    status, summary, timeline, final: finalResponse,
     interrupted: interrupted ? L("Execução interrompida.") : "",
     foot,
     ab: !live ? abData(conv, b) : null,
@@ -2845,7 +2868,7 @@ function toolSummary(name, args) {
 }
 
 /** Uma chamada de ferramenta como dados para o ToolCard (Vue); o corpo do cartão ainda é DOM. */
-function toolItem(tc, res, live) {
+function toolItem(tc, res, live, group) {
   const name = tc.function?.name || "...";
 
   const meta = res || {};
@@ -2865,7 +2888,7 @@ function toolItem(tc, res, live) {
   const open = S.openTools.has(key);
 
   const cls = "s-" + status + " src-" + source +
-    ((name === "multi_explore" || name === "video_scenes" || name === "coord_run") && res?.subs?.length ? " multi" : "") + (res?.agents?.length ? " multi" : "") +
+    (name === "video_scenes" && res?.subs?.length ? " multi" : "") +
     (res?.asks?.length || status === "question" ? " asking" : "");
 
   let displayName = name;
@@ -2973,7 +2996,7 @@ function toolItem(tc, res, live) {
   if (res?.phase && !res?.subs?.length && status === "running") sec({ label: " " + res.phase, spin: true });
 
   if (res?.subs?.length) {
-    sec({
+    if (!group) sec({
       cls: "sec-subs",
       label: L("Agentes ({0}/{1} concluídos)", res.subs.filter((s) => s.status === "ok").length, res.subs.length) + (res.phase ? " · " + res.phase : ""),
       agents: subRows(res.subs),
@@ -2981,12 +3004,6 @@ function toolItem(tc, res, live) {
     for (const s of res.subs)
       if (s.content && s.status !== "error" && name !== "video_scenes" && name !== "coord_run")
         sec({ label: s.task, md: md(s.content), report: true });
-  }
-
-  // agentes reais (agent_spawn e companhia): uma linha por agente, ao vivo, com Abrir a conversa dele
-  if (res?.agents?.length) {
-    const rows = res.agents.map((id) => agentCardRow(id)).filter(Boolean);
-    if (rows.length) sec({ cls: "sec-subs", label: L("Agentes ({0}/{1} concluídos)", rows.filter((r) => r.status === "ok").length, rows.length), agents: rows });
   }
 
   if (res?._images?.length) sec({ label: L("Imagem"), images: res._images, imageAlt: L("Captura"), openImage: (src) => window.open(src) });
@@ -3087,7 +3104,7 @@ function toolItem(tc, res, live) {
   // página HTML/SVG que o agente escreveu: a prévia aparece logo abaixo (só na última vez que mexeu no arquivo)
   const pvPath = prevToolPath(name, args, res);
   return {
-    id: key, status, cls, open, head, body, web: webData(name, res),
+    id: key, status, cls, open, head, body, group, web: webData(name, res),
     preview: pvPath && prevIsLastTouch(cur(), tc.id, pvPath) ? prevCardData(tc, pvPath, cur()) : null,
     // artefato criado ou atualizado: um cartão que abre no painel
     artifact: name === "artifact" && res?.data?.artifact ? artData(res.data.artifact) : null,
@@ -3185,14 +3202,15 @@ function stepCounts(items) {
     if (!m) continue;
     if (m.kind === 'think') { c.think++; continue; }
     const n = m.name || '';
-    if (m.status === 'error') c.err++;
+    c.err += el.tool?.group?.errors || (m.status === 'error' ? 1 : 0);
     if (m.ms) c.ms += Number(m.ms) || 0;
     if (n === 'run_command') c.cmd++;
     else if (/^(read_file|list_directory|search_files|recall_history)$/.test(n)) c.read++;
     else if (/^(write_file|edit_file|apply_patch|delete_file|move_file)$/.test(n)) c.edit++;
     else if (/^web_/.test(n)) c.web++;
     else if (n === 'analyze_image' || n === 'computer_screenshot') c.img++;
-    else if (/explore|coord_run/.test(n)) c.sub++;
+    else if (el.tool?.group) c.sub += el.tool.group.rows.length;
+    else if (n === 'explore') c.sub++;
     else if (n.startsWith('computer_')) c.pc++;
     else c.other++;
   }
@@ -3225,15 +3243,19 @@ function groupSteps(items, b, live) {
     const c = stepCounts(run);
     // rodando com muitos passos: só os últimos 5 (o resto a um clique)
     const allKey = key + '-all';
+    const hasAgents = run.some(s => s.tool?.group);
     const cut = nowRun && run.length > 6 && !S.openTools.has(allKey);
+    const visible = cut ? run.filter((s, i) => s.tool?.group || i >= run.length - 5) : run;
+    const hidden = run.length - visible.length;
     out.push({
       key: 'g:' + k0, live: nowRun, err: !!c.err,
-      open: nowRun ? !S.closedThink.has(key) : S.openTools.has(key),
+      open: nowRun || hasAgents ? !S.closedThink.has(key) : S.openTools.has(key),
       toggle: (open) => {
         if (open) { S.openTools.add(key); S.closedThink.delete(key); followBottom = false; } else { S.openTools.delete(key); S.closedThink.add(key); }
       },
-      more: cut ? { label: L('+{0} passos anteriores', run.length - 5), run: () => { S.openTools.add(allKey); renderMessages(); } } : null,
-      steps: cut ? run.slice(-5) : run,
+      more: hidden ? { label: L('+{0} passos anteriores', hidden), run: () => { S.openTools.add(allKey); renderMessages(); } } : null,
+      steps: visible,
+      alert: run.find(s => s.tool?.group?.asking)?.tool.group.asking || (hasAgents && c.err ? (c.err === 1 ? L('1 erro') : L('{0} erros', c.err)) : ''),
       model: {
         label: nowRun ? L('Trabalhando') : L('Concluído'),
         todos: nowRun ? (cur()?.todos || []).map((t) => t.status) : [],

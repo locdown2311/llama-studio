@@ -4,7 +4,6 @@ import LlamaMark from '../LlamaMark.vue';
 import AssistantBubble from '../AssistantBubble.vue';
 import MessageActions from '../MessageActions.vue';
 import Timeline from '../timeline/Timeline.vue';
-import AgentGroupCard from './AgentGroupCard.vue';
 import AbPanel from './panels/AbPanel.vue';
 import VerifyPanel from './panels/VerifyPanel.vue';
 
@@ -59,9 +58,6 @@ const persona = computed(() => props.turn.head.persona);
       <Transition name="activity-reveal">
         <div v-if="turn.timeline" class="tl-host"><Timeline :timeline="turn.timeline" :icons="icons" /></div>
       </Transition>
-      <div v-if="turn.agentGroups" class="agc-list">
-        <AgentGroupCard v-for="g in turn.agentGroups" :key="g.key" :card="g" :icons="icons" />
-      </div>
       <div v-if="turn.final" class="tw:contents" data-chat-bubble="assistant"><AssistantBubble :content="turn.final" /></div>
       <button v-if="turn.review" type="button" class="review-changes btn ghost sm" @click="turn.review.run">
         <span class="tw:contents" aria-hidden="true" v-html="icons.filePen"></span>{{ turn.review.label }}
