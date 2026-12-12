@@ -193,6 +193,13 @@ function testBackend() {
         case '/api/backup': return { settings: this.backupSettings, detected: [], backups: [] };
         case '/api/backup/settings': Object.assign(this.backupSettings, request); return {};
         case '/api/cloud': return this.cloud;
+        case '/api/cloud/workspace':
+          if (request.on) this.cloud.folders[request.id] = request.path;
+          else delete this.cloud.folders[request.id];
+          return this.cloud;
+        case '/api/cloud/sync':
+          this.cloud.workspaceReport = Object.fromEntries(Object.keys(this.cloud.folders).map(id=>[id,{conflicts:['src/app.js']}]));
+          return { ...this.cloud, pulled:0, pushed:0 };
         case '/api/sandbox': return this.sandbox;
         case '/api/sandbox/settings': Object.assign(this.sandbox, request); return {};
         case '/api/videos': return this.videos;
@@ -315,7 +322,7 @@ async function run() {
       if (pathname === '/props') return route.fulfill({ json: { model_alias: 'Modelo de teste', n_ctx: 32768 } });
       if (pathname.startsWith('/api/')) {
         if (pathname === '/api/engines' && searchParams.has('check') && pendingSetupCatalog) await pendingSetupCatalog;
-        const hasJson = pathname.startsWith('/api/publicar/') || pathname.startsWith('/api/schedules/wakes') || [
+        const hasJson = pathname === '/api/cloud/workspace' || pathname.startsWith('/api/publicar/') || pathname.startsWith('/api/schedules/wakes') || [
           '/api/ws/git/action', '/api/ws/import-file', '/api/skills/save', '/api/skills/test-tool', '/api/mcp/hide', '/api/artifacts/rename', '/api/llama/config',
           '/api/videos/captions-save',
           '/api/backup/settings', '/api/sandbox/settings', '/api/config', '/api/mcp/upsert', '/api/stat',
@@ -385,6 +392,11 @@ async function run() {
     }
     if (require('node:process').argv.includes('--file-review')) {
       await require('./file-review.cjs')(page, backend);
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (require('node:process').argv.includes('--workspace-sync')) {
+      await require('./workspace-sync.cjs')(page,backend);
       assert.deepEqual(errors, []);
       return;
     }

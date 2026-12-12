@@ -43,6 +43,8 @@ mod hf;
 mod agenda;
 mod artefatos;
 mod git_workspace;
+mod workspace_git;
+mod workspace_sync;
 mod jobs;
 mod kb;
 mod kbfontes;

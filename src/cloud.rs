@@ -106,6 +106,7 @@ pub fn status(app: &App) -> Value {
         "pulled": s.synced.0,
         "pushed": s.synced.1,
         "requests": s.requests,
+        "folders": c.folders, "workspaceReport": crate::workspace_sync::status(),
     })
 }
 
@@ -114,7 +115,7 @@ fn base(url: &str) -> String {
     if u.starts_with("http://") || u.starts_with("https://") { u.to_string() } else { format!("https://{u}") }
 }
 
-fn web() -> &'static reqwest::Client {
+pub(crate) fn web() -> &'static reqwest::Client {
     static C: OnceLock<reqwest::Client> = OnceLock::new();
     C.get_or_init(|| reqwest::Client::builder().timeout(Duration::from_secs(60)).user_agent("Llama-Studio").build().expect("http"))
 }
@@ -150,6 +151,8 @@ pub async fn link(app: &App, url: &str, email: &str, password: &str, code: &str,
     {
         let mut c = app.config.write().unwrap();
         c.cloud.url = b;
+        c.cloud.folders.clear();
+        crate::workspace_sync::clear();
         c.cloud.token = tok;
         c.cloud.device = device;
         c.cloud.email = email.trim().to_lowercase();
@@ -169,6 +172,8 @@ pub fn set_enabled(app: &App, on: bool) {
 pub fn unlink(app: &App) {
     {
         let mut c = app.config.write().unwrap();
+        c.cloud.folders.clear();
+        crate::workspace_sync::clear();
         c.cloud.token.clear();
         c.cloud.enabled = false;
     }
@@ -263,8 +268,10 @@ async fn session(app: &Arc<App>, url: &str, token: &str) -> Result<(), String> {
         let app = app.clone();
         let (url, token) = (url.to_string(), token.to_string());
         tokio::spawn(async move {
+            let mut passive = false;
             loop {
-                if let Ok(n) = sync(&app, &url, &token).await {
+                if let Ok(n) = sync(&app, &url, &token, passive).await {
+                    passive = true;
                     let mut s = st().lock().unwrap();
                     s.last_sync = Some(Instant::now());
                     s.synced = n;
@@ -428,7 +435,7 @@ pub async fn push_apis(app: &App) -> Result<Value, String> {
 
 /// Acerta as duas cópias: a mais nova de cada chave vence; lápides apagam do outro lado.
 /// Devolve (trazidas, enviadas).
-pub async fn sync(app: &App, url: &str, token: &str) -> Result<(usize, usize), String> {
+pub async fn sync(app: &App, url: &str, token: &str, passive: bool) -> Result<(usize, usize), String> {
     let b = base(url);
     let auth = format!("Bearer {token}");
     let remote: Value = web().get(format!("{b}/hub/sync/index")).header("authorization", &auth).send().await.map_err(|e| e.to_string())?.bytes().await.ok().and_then(|b| serde_json::from_slice(&b).ok()).ok_or("índice")?;
@@ -475,6 +482,7 @@ pub async fn sync(app: &App, url: &str, token: &str) -> Result<(usize, usize), S
             }
         }
     }
+    crate::workspace_sync::sync(app, &b, token, passive).await;
     Ok((pulled, pushed))
 }
 
