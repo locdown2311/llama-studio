@@ -2609,6 +2609,15 @@ details.verify.warn summary svg { color: var(--warn); }
 .conv-st.err { color: var(--danger, #d33); background: color-mix(in srgb, var(--danger, #d33) 12%, transparent); }
 .conv-st.done { color: var(--text-2); background: var(--hover); }
 .conv:hover .conv-st { display: none; }
+/* recolher os agentes da conversa-mãe: chevron e quantos são (acento se algum roda, vermelho se algum falhou) */
+.conv-fold { flex: none; display: inline-flex; align-items: center; gap: 2px; height: 20px; padding: 0 6px 0 4px; margin-left: 4px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--text-2); font: inherit; font-size: 11px; font-variant-numeric: tabular-nums; cursor: pointer; }
+.conv-fold:hover { background: var(--hover); color: var(--text); }
+.conv-fold svg { transition: transform .15s; }
+.conv-fold.open svg { transform: rotate(90deg); }
+.conv-fold.live { border-color: var(--accent-line, var(--accent)); color: var(--accent-ink, var(--accent)); }
+.conv-fold.err:not(.live) { border-color: color-mix(in srgb, var(--err) 45%, transparent); color: var(--err); }
+.conv-fold:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+@media (prefers-reduced-motion: reduce) { .conv-fold svg { transition: none; } }
 .pill-conv { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent-ink); }
 
 /* processos em quadro */
