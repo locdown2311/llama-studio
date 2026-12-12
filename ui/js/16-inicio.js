@@ -47,6 +47,7 @@ function initNavigation() {
     items: liveLabels(() => ({
       main: [['chat', 'newtask', L('Nova tarefa')], ['bots', 'bot' in ICONS ? 'bot' : 'sparkles', L('Robôs')],
         ['addons', 'puzzle', L('Plugins')], ['artifacts', 'layers', L('Artefatos')], ['coord', 'users', L('Equipes')]].map(makeItem),
+      searchOnly: [['model-stats', 'scale', L('Desempenho dos modelos')]].map(makeItem),
       more: [['calendar', 'calendar', L('Calendário')], ['procs', 'cpu', L('Processos')], ['publicar', 'git', L('Publicar')],
         ['videos', 'film', L('Vídeos')]].map(makeItem),
     })),
@@ -60,6 +61,7 @@ function initNavigation() {
       more: () => { navigation.more = !navigation.more; store.set('navMore', navigation.more); },
       dismissGettingStarted: () => { store.set('gsHide', true); drawGettingStarted(); },
       navigate: (view) => {
+        if (view === 'model-stats') { if (S.sideDrawer) toggleSide(false); showModelStats(); return; }
         if (view === 'chat') {
           const c = cur();
           if (!c || c.messages.length || (S.info.conversationWorkspaces && !usesConversationWorkspace(c))) newConv();

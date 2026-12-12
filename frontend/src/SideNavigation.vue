@@ -42,7 +42,7 @@ const shortcuts = computed(() => [commands.value[0], ...favorites.value
   .map(id => commands.value.find(item => item.id === id)).filter(Boolean)]);
 const others = computed(() => commands.value.filter(item =>
   !['chat', 'settings'].includes(item.id) && !favorites.value.includes(item.id)));
-const matches = computed(() => commands.value.filter(item =>
+const matches = computed(() => [...commands.value, ...(props.items.searchOnly || [])].filter(item =>
   item.label.toLocaleLowerCase().includes(props.state.query.trim().toLocaleLowerCase())));
 watch(favorites, ids => props.actions.saveFavorites([...ids]));
 watch(() => props.state.query, () => { selected.value = 0; });

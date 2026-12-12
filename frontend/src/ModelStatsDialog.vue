@@ -1,4 +1,5 @@
 <script setup>
+import ModelPerformance from './ModelPerformance.vue';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useBusyAction } from './messages/useBusyAction.js';
 
@@ -25,7 +26,8 @@ onBeforeUnmount(() => lifetime.abort());
 </script>
 
 <template>
-  <div class="modal-body">
+  <ModelPerformance v-if="model.dashboard" :dashboard="model.dashboard" />
+  <div v-else class="modal-body">
     <p v-if="model.description" class="muted small tw:mt-0">{{ model.description }}</p>
     <div v-if="ordered.length" class="mstats-wrap" tabindex="0">
       <table class="ab-table" :class="{ mstats: model.wide }">
