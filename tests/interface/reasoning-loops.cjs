@@ -83,11 +83,12 @@ module.exports = async function reasoningLoops(page) {
       } finally { window.fetch = original.fetch; canalOn = original.canalOn; }
     };
     await runAgent(c);
-    return { attempts, mode: requestExtras(c)._think, length: c.thinkLen,
+    const retries = modelStats().filter(m => m.model === 'modelo-a' && m.loop && m.profile === performanceProfile() && m.retry).length;
+    return { attempts, retries, mode: requestExtras(c)._think, length: c.thinkLen,
       kept: c.messages.filter(m => m.looped && m.reasoning.includes('fim útil') && !m.reasoning.includes('ciclo descartado')).length,
       stopped: c.messages.at(-1)?.reasoningLoop, retry: botTransient(c.messages.at(-1)) };
   });
-  assert.deepEqual(recovery, { attempts: ['on', 'on', 'eco'], mode: 'on', length: 'xhigh', kept: 3, stopped: true, retry: false });
+  assert.deepEqual(recovery, { retries: 2, attempts: ['on', 'on', 'eco'], mode: 'on', length: 'xhigh', kept: 3, stopped: true, retry: false });
   const error = page.locator('.err-box.loop-choice');
   await error.waitFor();
   assert.equal(await page.locator('#messages').getByText('Execução interrompida.', { exact: true }).count(), 0);
