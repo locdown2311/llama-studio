@@ -60,6 +60,13 @@ module.exports = async function botPrompts(page) {
   const menu = page.locator('.bot-overflow');
   for (const width of [320, 1280]) {
     await page.setViewportSize({ width, height: 800 });
+    const offset = await page.locator('.bot-composer .bot-ask button[type=submit]').evaluate(button => {
+      const outer = button.getBoundingClientRect();
+      const icon = button.querySelector('svg').getBoundingClientRect();
+      return Math.max(Math.abs(icon.x + icon.width / 2 - outer.x - outer.width / 2),
+        Math.abs(icon.y + icon.height / 2 - outer.y - outer.height / 2));
+    });
+    assert(offset <= 1, 'Seta de envio em ' + width + ' px deslocada ' + offset + ' px');
     await menu.locator('summary').click();
     await menu.locator('button').first().waitFor();
     const box = await menu.locator('div').boundingBox();
@@ -259,5 +266,38 @@ module.exports = async function botPrompts(page) {
   assert.equal(await rows.count(), 1);
   await rows.first().click();
   await page.locator('.bot-pane').waitFor();
+  await page.evaluate(() => {
+    const b = S.bots[0], c = botConv(b), now = Date.now();
+    c.botSeen = now - 5000;
+    c.botAsks = [{id:'pergunta',q:'Salvar preferência?',ts:now,state:'open'}];
+    c.messages.push(
+      {role:'assistant',t1:now-4000,content:'Passo interno',tool_calls:[{id:'check',function:{name:'read_file',arguments:'{}'}}]},
+      {role:'tool',tool_call_id:'check',status:'approval',content:''},
+      {role:'assistant',notified:true,t1:now-3000,content:'Relatório disponível'},
+      {role:'assistant',notified:true,inboxSkip:true,t1:now-2000,content:'Resultado de teste oculto'},
+      {role:'error',notified:true,inboxAt:now-1000,content:'Falha ao consultar agenda'});
+    S.approvals.set('check', () => {});
+    renderBotsPage();
+  });
+  await tabs.getByText('Caixa de entrada').click();
+  const inbox = page.locator('.bot-inbox');
+  const inboxFilter = inbox.locator('select');
+  await inboxFilter.selectOption('pending');
+  assert.equal(await inbox.locator('article').count(), 2);
+  await page.evaluate(() => { S.approvals.delete('check'); });
+  await inbox.getByText(/read_file/).waitFor({state:'detached', timeout:6500});
+  await inbox.getByRole('button',{name:'Não', exact:true}).click();
+  assert.equal(await page.evaluate(() => botConv(S.bots[0]).botAsks[0].state), 'no');
+  await inboxFilter.selectOption('unread');
+  assert.equal(await inbox.locator('article').count(), 2);
+  assert(await inbox.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  await inbox.locator('article').filter({hasText:'Relatório disponível'}).getByText('Marcar como lida').click();
+  assert.equal(await page.evaluate(() => botUnread(S.bots[0])), 1);
+  await inbox.locator('input').fill('Falha');
+  await inbox.getByText('Marcar resultados filtrados como lidos').click();
+  assert.equal(await page.evaluate(() => botUnread(S.bots[0])), 0);
+  await inboxFilter.selectOption('errors');
+  await inbox.getByText('Abrir a conversa').click();
+  assert(await page.evaluate(() => S.view === 'chat' && cur().id === S.bots[0].convId));
   console.log('Robôs por prompt, confirmação, simulação e edição incremental: ok.');
 };

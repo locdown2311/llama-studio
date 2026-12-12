@@ -901,6 +901,9 @@ function conversationHeaderMenu() {
     } },
     { id: 'markdown', icon: svg('download'), label: L('Exportar como Markdown'), action: () => exportConv(c) },
   ];
+  if (memOn() && c.messages.length) items.push({
+    id: 'resume', icon: svg('clock'), label: L('Retomar conversa'), action: () => showResume(c),
+  });
   if (S.settings.tools.ask) {
     items.push({
       id: 'questions', icon: svg('chat'), label: L('Perguntas com sugestões'),
@@ -2981,6 +2984,8 @@ function forkConv(conv, idx) {
   delete c.reviewedChanges;
   delete c.pinned;
   delete c.forkWs;
+  delete c.resume;
+  if (upto < conv.messages.length - 1) delete c.todos;
   if (usesConversationWorkspace(conv)) c.workspace = wsOf(conv);
   S.convs.unshift(c);
   saveConvs();
