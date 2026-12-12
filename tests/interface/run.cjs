@@ -259,7 +259,7 @@ function testBackend() {
         case '/api/checkpoints/diff': return { before: { text: 'Antes' }, after: { text: 'Depois' } };
         case '/api/checkpoints/undo': reverted = true; return { errors: [] };
         case '/api/ws/git': return this.gitAvailable ? { state: 'ready', branch: 'main', files: this.gitFiles, root: true, stagedVersion: this.gitFiles.some((file) => ![' ', '?'].includes(file.code[0])) ? 'indice-teste' : null } : { state: 'no-repo' };
-        case '/api/ws/git/diff': return { text: query.get('staged') === '1' ? '@@\n-base\n+preparado\n' : '@@\n-preparado\n+local\n' };
+        case '/api/ws/git/diff': return { text: query.get('staged') === '1' ? '@@ -7 +9 @@\n-base\n+preparado\n' : '@@\n-preparado\n+local\n' };
         case '/api/ws/git/action': {
           this.gitActions.push(request);
           if (request.action === 'stage') this.gitFiles.find((file) => file.path === request.path).code = 'A ';
@@ -337,6 +337,12 @@ async function run() {
       return route.fulfill({ contentType: type, body: await readFile(join(ui, file)) });
     });
 
+    const motionTest = require('node:process').argv.includes('--chat-motion');
+    if (motionTest) await page.addInitScript(() => {
+      window.__studioFrameless = true;
+      window.windowCommands = [];
+      window.ipc = { postMessage: cmd => window.windowCommands.push(cmd) };
+    });
     await page.goto('http://studio.test/');
     await page.locator('#chat-header[data-v-app]').waitFor();
     await page.locator('#composer[data-v-app]').waitFor();
@@ -352,6 +358,49 @@ async function run() {
     assert(await page.evaluate(() => !!document.activeElement.closest('[role=dialog]')));
     await dialog.getByRole('button', { name: 'Configurar depois' }).tap();
     await dialog.waitFor({ state: 'hidden' });
+    if (require('node:process').argv.includes('--reasoning-loops')) {
+      await require('./reasoning-loops.cjs')(page);
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (require('node:process').argv.includes('--resume')) {
+      await require('./resume.cjs')(page);
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (require('node:process').argv.includes('--model-performance')) {
+      await require('./model-performance.cjs')(page);
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (require('node:process').argv.includes('--bot-prompts')) {
+      await require('./bot-prompts.cjs')(page);
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (require('node:process').argv.includes('--teams')) {
+      await require('./teams.cjs')(page);
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (motionTest) {
+      await require('./chat-motion.cjs')(page);
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (require('node:process').argv.includes('--web-research')) {
+      await require('./web-research.cjs')(page);
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (require('node:process').argv.includes('--benchmark-optimizations')) {
+      await require('./optimizations.cjs')(page, backend);
+      return;
+    }
+
+    await require('./loop-judge.cjs')(page);
+    assert.deepEqual(errors, []);
+    if (require('node:process').argv.includes('--loop-judge')) return;
 
     await page.locator('#side-btn').tap();
     const initialGuide = page.getByRole('region', { name: 'Primeiros passos' });
@@ -362,6 +411,8 @@ async function run() {
 
     const homeLength = page.locator('#home-extras').getByRole('slider', { name: 'Tamanho do raciocínio' });
     const modelLength = page.locator('#pop-model').getByRole('slider', { name: 'Tamanho do raciocínio' });
+    const effortToggle = page.locator('.home-reasoning summary');
+    await effortToggle.click();
     await homeLength.waitFor().catch((cause) => { throw new Error(`Slider inicial indisponível: ${errors.join('\n')}`, { cause }); });
     assert.equal(await homeLength.getAttribute('aria-valuetext'), 'Médio');
     await homeLength.press('End');
@@ -376,7 +427,7 @@ async function run() {
       const initial = requestExtras({ think: 'on' });
       const later = requestExtras({ think: 'on', _step: 1 });
       return [store.get('settings', {}).thinkLen, initial.reasoning_budget_tokens, initial._effort, later.reasoning_budget_tokens];
-    }), ['xhigh', 16384, 'xhigh', 8192]);
+    }), ['xhigh', 16384, 'xhigh', 16384]);
     await page.evaluate(() => { closePops(); openSettings('model'); });
     const reasoning = page.getByRole('group', { name: 'Tamanho do raciocínio', exact: true });
     assert.equal(await reasoning.getByRole('button', { name: 'Muito alto', exact: true }).getAttribute('aria-pressed'), 'true');
@@ -641,6 +692,7 @@ async function run() {
     await flow.locator('.agc-head').click();
     await flow.locator('.agc-body .substep').first().waitFor();
     assert.equal(await flow.locator('.agc-body > .substeps > .substep').count(), 5);
+    assert.equal(await flow.locator('.agc-progress progress').evaluate(el => el.position), 3 / 5);
     assert.match(await flow.locator('.agc-progress').innerText(), /3 de 5 concluídos/);
     assert.equal(await flow.locator('.agc-head').getAttribute('aria-expanded'), 'true');
     // o relógio anda sozinho (Vue), e o cartão continua aberto depois de redesenhar a conversa
@@ -715,8 +767,8 @@ async function run() {
     await welcome.getByRole('button', { name: /Corrija o português deste texto/ }).tap();
     assert.match(await page.locator('#input').innerText(), /^Corrija o português/);
     await page.evaluate((simple) => { S.settings.simple = simple; applySimple(); }, originalSimple);
-    await welcome.getByRole('heading', { name: 'O llama studio facilita o seu trabalho.' }).waitFor();
-    await homeLength.waitFor();
+    await welcome.getByRole('heading', { name: 'O que vamos fazer hoje?' }).waitFor();
+    await effortToggle.waitFor();
     const welcomeMark = welcome.locator('.empty-mark');
     assert.equal(await welcomeMark.evaluate((element) => getComputedStyle(element).animationName), 'welcome-mark');
     await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -733,10 +785,10 @@ async function run() {
       })]));
     });
     assert.deepEqual(localThinking, {
-      eco: [[true, 1024], [false, 0], [true, 512]],
-      sand: [[true, 1024], [true, 341], [true, 512]],
-      auto: [[null, 1024], [null, 512], [null, 512]],
-      on: [[true, 1024], [true, 512], [true, 512]],
+      eco: [[true, 1024], [false, 0], [true, 1024]],
+      sand: [[true, 1024], [true, 341], [true, 1024]],
+      auto: [[null, 1024], [null, 1024], [null, 1024]],
+      on: [[true, 1024], [true, 1024], [true, 1024]],
       off: [[false, 0], [false, 0], [false, 0]],
     });
     console.log('Modos de raciocínio local no início, na execução e na retomada: ok.');
@@ -1388,7 +1440,7 @@ async function run() {
     assert.match(ag2.out.note, /Revisor: revisar código e apontar bugs/);
     assert.deepEqual(ag2.out.coord, { has: true, ws: 'C:/iso/f1', model: 'api_B', files: ['src/loader.rs'], delivered: true });
     assert.deepEqual(ag2.out.strip, { groups: 1, agents: 2, live: true });
-    assert.equal(ag2.out.state, '2 agente(s)');
+    assert.equal(ag2.out.state, '2 agentes');
     assert.equal(ag2.out.kidGroups, true, 'o agente sob medida só recebeu as ferramentas dele');
     // indicadores: faixa de agentes, filhas aninhadas na barra lateral com robô, selo "Agente de" (computador e celular)
     for (const vp of [{ width: 1280, height: 800, name: 'desk' }, { width: 390, height: 800, name: 'cel' }]) {
@@ -1449,6 +1501,418 @@ async function run() {
     backend.toolsReply = null;
     assert.deepEqual({ report: ag2end.report, isError: ag2end.isError, strip: ag2end.strip }, { report: 'Relatório: feito.', isError: false, strip: null });
     console.log('Agentes etapa 2: persona como agente, /coordenar com agente real, faixa de agentes, filhas aninhadas e selo: ok.');
+
+    // Orquestrador: modelo forte, agentes completos da equipe (rodízio), contrato, registro, eventos por agente,
+    // cópia isolada quando os arquivos se cruzam, conferência no fim
+    backend.toolsReply = () => ({ tools: ['read_file', 'write_file', 'run_command', 'orch_ledger', 'orch_finish', 'agent_spawn', 'agent_send', 'agent_stop', 'coord_plan'].map((name) => ({ type: 'function', function: { name, parameters: { type: 'object', properties: {} } } })), meta: { write_file: { source: 'builtin', mutating: true }, run_command: { source: 'builtin', mutating: true } } });
+    const orch = await page.evaluate(async () => {
+      const keep = { streamRaw, api, apis: S.info.apis, models: S.models.models.slice(), approval: S.settings.approval, roles: S.settings.apiRoles, wtOpen: coordWtOpen, wtMerge: coordWtMerge, wtClose: coordWtClose, sh: coordSh, prev: S.curId };
+      S.info.apis = ['O', 'A', 'B'].map((id) => ({ id, ready: true, model: 'm-' + id, name: 'API ' + id, context: 128000 }));
+      S.models.models.push(...['O', 'A', 'B'].map((id) => ({ id: 'api_' + id, model: 'remote:' + id, name: 'API ' + id })));
+      S.settings.apiRoles = { orchestrator: 'O', explorer: ['O', 'A', 'B'] };
+      S.settings.approval = 'never';
+      S.settings.orchReview = false; // a revisão antes de juntar tem teste próprio (fase 3)
+      const out = { orchTools: [], orchNotes: [], agentApis: [], wt: [], merged: [], checks: [] };
+      api = async (path, body) => { if (path === '/api/jobs/start') throw new Error('sem executor'); return keep.api(path, body); };
+      coordWtOpen = async (tctx, t) => { out.wt.push(t.id); return { top: '/repo', dir: '/repo/.git/studio-wt/' + t.id, base: 'abc1234', ws: '/repo/.git/studio-wt/' + t.id }; };
+      coordWtMerge = async (tctx, iso) => { out.merged.push(iso.dir); return { ok: true, files: ['src/a.js'] }; };
+      coordWtClose = async () => {};
+      coordSh = async (tctx, ws, cmd) => { out.checks.push(cmd); return { ok: out.checks.length > 1, out: out.checks.length > 1 ? 'ok' : '1 teste falhou', err: '' }; };
+      const call = (id, name, args) => ({ id, type: 'function', function: { name, arguments: JSON.stringify(args) } });
+      let P;
+      streamRaw = async (msgs, tools, m, signal, onDelta, extra) => {
+        if (!tools?.length) { m.content = 'ok'; return {}; }
+        const sys = String(msgs.find((x) => x.role === 'system')?.content || '');
+        const first = String(msgs.find((x) => x.role === 'user')?.content || '');
+        if (/Você é um agente criado/.test(first)) {
+          out.agentApis.push(extra?._p); if (/Entregável/.test(first) && /Como conferir/.test(first)) out.contract = (out.contract || 0) + 1;
+          await new Promise((ok) => setTimeout(ok, /Porte a\.js/.test(first) ? 300 : 4500));
+          m.content = '## Relatório\n- O que fiz: a parte pedida.\n- Arquivos alterados: src/a.js\n- Como conferi: rodei os testes.\n- O que falta: nada.';
+          return {};
+        }
+        if (!/# Modo orquestrador/.test(sys)) { m.content = 'ok'; return {}; }
+        out.orchTools = tools.map((t) => t.function.name).sort();
+        out.orchApi = extra?._p;
+        out.orchNotes.push(sys.includes('[p1] Ler o jogo') ? 'registro' : 'vazio');
+        const last = msgs.at(-1);
+        if (last.role === 'tool') {
+          const fin = msgs.filter((x) => x.role === 'tool').at(-1);
+          if (/Orquestração encerrada/.test(String(fin.content))) { m.content = 'Pronto: o jogo foi portado e os testes passam.'; return {}; }
+          if (/conferência .* falhou/.test(String(fin.content))) { m.tool_calls = [call('f2', 'orch_finish', { summary: 'Portado e conferido.' })]; return {}; }
+          m.content = 'Agentes criados; aguardo os eventos.'; return {};
+        }
+        if (/Evento:/.test(String(last.content))) {
+          out.events = (out.events || 0) + 1;
+          if (P.agents.every((a) => a.delivered)) { m.tool_calls = [call('f1', 'orch_finish', { summary: 'Portado.' })]; return {}; }
+          m.content = 'Anotado; sigo esperando os outros.'; return {};
+        }
+        m.tool_calls = [
+          call('l1', 'orch_ledger', { facts: ['O jogo usa src/a.js e src/b.js'], plan: [{ id: 'p1', text: 'Ler o jogo', status: 'done' }, { id: 'p2', text: 'Portar a.js e b.js', status: 'running' }] }),
+          call('s0', 'agent_spawn', { task: 'Sem contrato', name: 'vago' }),
+          call('s1', 'agent_spawn', { task: 'Porte a.js', name: 'a', files: ['src/a.js'], deliverable: 'lista do que mudou', check: 'rode npm test' }),
+          call('s2', 'agent_spawn', { task: 'Porte b.js', name: 'b', files: ['src/b.js'], deliverable: 'lista do que mudou', check: 'rode npm test' }),
+          call('s3', 'agent_spawn', { task: 'Otimize a.js', name: 'c', files: ['src/a.js'], deliverable: 'antes e depois', check: 'meça o tempo' }),
+        ];
+        return {};
+      };
+      try {
+        P = newConv(); P.modelId = 'api_A'; P.title = 'Port';
+        const g = parseOrch('/orquestrar Porte o jogo para PC --conferir "npm test"');
+        out.parsed = [g.text, g.check, !!parseOrch('/coordenar x')];
+        await submit(P, orchStart(P, g));
+        out.model = P.modelId;
+        const t0 = Date.now();
+        while (Date.now() - t0 < 25000 && !(P.orch.status === 'done' && !running(P) && P.messages.at(-1)?.role === 'assistant' && /Pronto/.test(P.messages.at(-1).content))) await new Promise((ok) => setTimeout(ok, 200));
+        out.status = P.orch.status;
+        out.final = P.messages.at(-1)?.content;
+        out.vago = P.messages.find((m) => m.role === 'tool' && m.tool_call_id === 's0')?.content || '';
+        out.agents = P.agents.map((a) => ({ name: a.name, model: agentConv(a.id)?.modelId, iso: !!a.iso, done: a.isoDone || '' }));
+        out.isoWs = wsOf(agentConv(P.agents.find((a) => a.name === 'c').id));
+        out.eventMsgs = P.messages.filter((m) => m.orchEvent).length;
+        out.todos = (P.todos || []).map((t) => t.status);
+        out.spawned = P.orch.spawned;
+        // parado sem agentes e sem terminar: dois lembretes e pausa
+        const Q = newConv(); Q.title = 'Q'; Q.messages.push({ role: 'user', content: 'x' }, { role: 'assistant', content: 'pensando' });
+        Q.orch = observeState({ text: 'x', status: 'active', ledger: { facts: [], guesses: [], plan: [] }, events: [], spawned: 0, nudges: 0 });
+        streamRaw = async (msgs, tools, m) => { m.content = 'sigo pensando'; return {}; };
+        agentWatch();
+        const t1 = Date.now();
+        while (Date.now() - t1 < 12000 && Q.orch.status === 'active') await new Promise((ok) => setTimeout(ok, 200));
+        out.nudge = { status: Q.orch.status, notes: Q.messages.filter((m) => m.hidden && /nenhum agente está rodando/.test(m.content)).length };
+        S.convs = S.convs.filter((c) => c !== Q && c !== P && !P.agents.some((a) => a.id === c.id));
+      } finally {
+        Object.assign(window, { streamRaw: keep.streamRaw });
+        streamRaw = keep.streamRaw; api = keep.api; S.info.apis = keep.apis; S.models.models = keep.models; S.settings.approval = keep.approval; S.settings.apiRoles = keep.roles;
+        coordWtOpen = keep.wtOpen; coordWtMerge = keep.wtMerge; coordWtClose = keep.wtClose; coordSh = keep.sh; delete S.settings.orchReview;
+        S.curId = keep.prev; renderChat();
+      }
+      return out;
+    });
+    backend.toolsReply = null;
+    assert.deepEqual(orch.parsed, ['Porte o jogo para PC', 'npm test', true]);
+    assert.equal(orch.model, 'api_O', 'o orquestrador roda no modelo forte');
+    assert.equal(orch.orchApi, 'O');
+    assert.deepEqual(orch.orchTools, ['agent_send', 'agent_spawn', 'agent_stop', 'orch_finish', 'orch_ledger', 'read_file'], 'sem escrever nem rodar comandos');
+    assert.ok(orch.orchNotes.includes('registro'), 'o registro volta no prompt');
+    assert.match(orch.vago, /passe deliverable/);
+    assert.deepEqual(orch.agents.map((a) => a.model), ['api_A', 'api_B', 'api_A'], 'agentes na equipe, em rodízio, fora do modelo forte');
+    assert.ok(!orch.agentApis.includes('O'));
+    assert.equal(orch.contract, 3, 'contrato no pedido de cada agente');
+    assert.deepEqual(orch.agents.map((a) => a.iso), [false, false, true], 'só o que cruza arquivos vai para a cópia isolada');
+    assert.equal(orch.wt.length, 1);
+    assert.match(orch.isoWs, /studio-wt/);
+    assert.equal(orch.merged.length, 1, 'a cópia volta para a pasta ao terminar');
+    assert.equal(orch.agents[2].done, 'merged');
+    assert.ok(orch.eventMsgs >= 2, 'eventos por agente, sem esperar todos: ' + orch.eventMsgs);
+    assert.deepEqual(orch.checks, ['npm test', 'npm test'], 'a conferência falhou uma vez e passou na segunda');
+    assert.equal(orch.status, 'done');
+    assert.match(orch.final, /Pronto/);
+    assert.deepEqual(orch.todos, ['done', 'in_progress']);
+    assert.equal(orch.spawned, 3);
+    assert.deepEqual(orch.nudge, { status: 'paused', notes: 2 });
+    console.log('Orquestrador: modelo forte, agentes da equipe em rodízio com contrato, registro, eventos por agente, cópia isolada, conferência e pausa: ok.');
+
+    // Orquestrador, fase 2: juiz de progresso por agente (parado e em laço), disjuntor e painel na página Coordenação
+    const orch2 = await page.evaluate(async () => {
+      const keep = { streamRaw, api, stall: S.settings.orchStallMin, approval: S.settings.approval, prev: S.curId };
+      S.settings.approval = 'never';
+      api = async (path, body) => { if (path === '/api/jobs/start') throw new Error('sem executor'); return keep.api(path, body); };
+      const seen = [];
+      streamRaw = async (msgs, tools, m) => { const last = String(msgs.at(-1)?.content || ''); if (/Evento:/.test(last)) seen.push(last); m.content = 'Anotado.'; return {}; };
+      const mkOrch = (title) => {
+        const P = newConv(); P.title = title; P.messages.push({ role: 'user', content: 'x' }, { role: 'assistant', content: 'criei os agentes' });
+        P.orch = observeState({ text: title, status: 'active', at: Date.now() - 600000, ledger: { facts: ['A usa B'], guesses: ['talvez C'], plan: [{ id: 'p1', text: 'Ler', status: 'done' }, { id: 'p2', text: 'Portar', status: 'running', agent: 'lento' }] }, events: [], spawned: 0, nudges: 0 });
+        return P;
+      };
+      const mkKid = (P, name, state, msgs = []) => {
+        const c = observeConversation({ id: uid(), title: name, messages: [{ role: 'user', content: 'tarefa' }, ...msgs], bg: state === 'running' ? { state: 'running' } : null, agentOf: { parent: P.id, name, state, ts: Date.now() - 60000, ...(state !== 'running' ? { finished: Date.now(), report: 'falhou' } : {}) } });
+        S.convs.push(c); P.agents = [...(P.agents || []), { id: c.id, name, files: [], ts: Date.now() }];
+        P.orch.spawned++;
+        return c;
+      };
+      const out = {};
+      try {
+        // parado: sem atividade além do limite
+        S.settings.orchStallMin = 0.002; // ~120 ms
+        const P = mkOrch('Juiz');
+        mkKid(P, 'lento', 'running');
+        const call = { role: 'assistant', content: '', tool_calls: [{ id: 'x', type: 'function', function: { name: 'read_file', arguments: '{"path":"a.js"}' } }] };
+        mkKid(P, 'laco', 'running', [call, { role: 'tool', content: '...' }, call, { role: 'tool', content: '...' }, call, { role: 'tool', content: '...' }, call]);
+        orchTick(P);
+        await new Promise((ok) => setTimeout(ok, 300));
+        orchTick(P);
+        const t0 = Date.now();
+        while (Date.now() - t0 < 8000 && (seen.length < 2 || running(P))) { orchTick(P); await new Promise((ok) => setTimeout(ok, 150)); }
+        out.stuck = seen.slice();
+        out.stuckEvents = P.orch.events.filter((e) => e.kind === 'stuck').map((e) => e.text);
+        orchTick(P); await new Promise((ok) => setTimeout(ok, 300));
+        out.again = seen.length;
+        // painel na página Coordenação
+        selectConv(P.id); S.coordSel = P.id;
+        out.pane = (() => { const d = orchPaneData(P); return { plan: d.plan.length, facts: d.facts, agents: d.agents.length, events: d.events.length, status: d.statusLabel }; })();
+        window.__orchPane = P.id;
+        // disjuntor: o mesmo nome criado 3 vezes
+        const Q = mkOrch('Disjuntor');
+        for (let i = 0; i < 3; i++) mkKid(Q, 'teste', 'done');
+        for (const a of Q.agents) a.delivered = true;
+        out.trip = (await runAgentSpawn({ conv: Q, signal: new AbortController().signal }, { task: 'de novo', name: 'teste', deliverable: 'x' }, {})).content;
+        out.tripState = [Q.orch.status, /disjuntor/.test(Q.orch.why), Q.orch.events.some((e) => e.kind === 'breaker')];
+        // disjuntor: 3 falhas seguidas não acordam o orquestrador
+        const R = mkOrch('Falhas');
+        for (let i = 0; i < 3; i++) mkKid(R, 'f' + i, 'error');
+        const before = seen.length;
+        orchTick(R);
+        await new Promise((ok) => setTimeout(ok, 400));
+        out.fails = [R.orch.status, seen.length - before, R.agents.every((a) => a.delivered)];
+        // retomar zera o disjuntor
+        orchResume(R);
+        out.resumed = [R.orch.status, R.orch.fails, R.orch.events.at(-1).kind];
+        R.orch.status = 'stopped'; Q.orch.status = 'stopped';
+      } finally {
+        streamRaw = keep.streamRaw; api = keep.api; S.settings.approval = keep.approval;
+        if (keep.stall === undefined) delete S.settings.orchStallMin; else S.settings.orchStallMin = keep.stall;
+      }
+      return out;
+    });
+    // o laço é visto na hora; o parado, depois do limite sem atividade: dois eventos
+    assert.equal(orch2.stuck.length, 2);
+    assert.match(orch2.stuck[0], /"laco" parece travado[\s\S]*repetiu a mesma chamada \(read_file\) 4 vezes/);
+    assert.match(orch2.stuck[1], /"lento" parece travado[\s\S]*sem nenhuma atividade/);
+    assert.equal(orch2.stuckEvents.length, 2);
+    assert.equal(orch2.again, 2, 'a mesma travada não vira evento de novo');
+    assert.deepEqual(orch2.pane, { plan: 2, facts: ['A usa B'], agents: 2, events: 2, status: 'trabalhando' });
+    assert.match(orch2.trip, /Disjuntor: "teste" já foi criado 3 vezes/);
+    assert.deepEqual(orch2.tripState, ['paused', true, true]);
+    assert.deepEqual(orch2.fails, ['paused', 0, true]);
+    assert.deepEqual(orch2.resumed, ['active', 0, 'resume']);
+    // o painel na página Coordenação (computador e celular)
+    for (const vp of [{ width: 1200, height: 860, name: 'pc' }, { width: 320, height: 740, name: '320' }]) {
+      const vp0 = page.viewportSize();
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      await page.evaluate((id) => { S.coordSel = id; setView('coord'); renderCoordPage(); }, orch2 && await page.evaluate(() => window.__orchPane));
+      const pane = page.locator('#view-coord .orch-pane');
+      await pane.waitFor();
+      assert.equal(await pane.locator('.goal-todo').count(), 2);
+      assert.equal(await pane.locator('.substep').count(), 2);
+      assert.match(await pane.locator('.orch-events').innerText(), /parece travado/);
+      assert.ok(await pane.evaluate((e) => e.scrollWidth <= e.clientWidth + 1), 'cabe na largura');
+      await page.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove())); await page.waitForTimeout(400);
+      await pane.screenshot({ path: `/tmp/orquestrador-painel-${vp.name}.png` });
+      await page.setViewportSize(vp0);
+    }
+    await page.evaluate(() => { for (const c of S.convs) if (c.orch && ['Juiz', 'Disjuntor', 'Falhas'].includes(c.orch.text)) c.orch.status = 'stopped'; for (const c of S.convs) if (c.bg?.state === 'running' && c.agentOf) c.bg = null; setView('chat'); });
+    console.log('Orquestrador fase 2: juiz de progresso (parado e em laço), disjuntor (nome repetido e falhas seguidas), retomar e painel: ok.');
+
+    // Orquestrador, fase 3: revisão independente antes de juntar a cópia isolada (reprova, corrige, aprova) e
+    // retomar o que o reinício interrompeu (agente órfão e o próprio orquestrador)
+    backend.toolsReply = () => ({ tools: ['read_file', 'run_command', 'orch_ledger', 'orch_finish', 'agent_spawn', 'agent_send', 'agent_stop'].map((name) => ({ type: 'function', function: { name, parameters: { type: 'object', properties: {} } } })), meta: { run_command: { source: 'builtin', mutating: true } } });
+    const orch3 = await page.evaluate(async () => {
+      const keep = { streamRaw, api, apis: S.info.apis, models: S.models.models.slice(), approval: S.settings.approval, roles: S.settings.apiRoles, orphan: S.settings.orchOrphanMs, wtMerge: coordWtMerge, wtClose: coordWtClose, prev: S.curId };
+      S.info.apis = ['O', 'A', 'B'].map((id) => ({ id, ready: true, model: 'm-' + id, name: 'API ' + id, context: 128000 }));
+      S.models.models.push(...['O', 'A', 'B'].map((id) => ({ id: 'api_' + id, model: 'remote:' + id, name: 'API ' + id })));
+      S.settings.apiRoles = { orchestrator: 'O', explorer: ['O', 'A', 'B'] };
+      S.settings.approval = 'never';
+      const out = { merged: 0, closed: 0, reviews: [], orchEvents: [] };
+      api = async (path, body) => { if (path === '/api/jobs/start') throw new Error('sem executor'); return keep.api(path, body); };
+      coordWtMerge = async () => { out.merged++; return { ok: true, files: ['src/a.js'] }; };
+      coordWtClose = async () => { out.closed++; };
+      let kidRuns = 0;
+      streamRaw = async (msgs, tools, m, signal, onDelta, extra) => {
+        if (!tools?.length) { m.content = 'ok'; return {}; }
+        const sys = String(msgs.find((x) => x.role === 'system')?.content || '');
+        const first = String(msgs.find((x) => x.role === 'user')?.content || '');
+        const last = msgs.at(-1);
+        if (/revisor independente/.test(first)) {
+          out.reviews.push(extra?._p);
+          m.content = out.reviews.length === 1 ? 'Li o diff.\n\nVEREDITO: REPROVADO - faltou o teste do loader' : 'Agora tem teste.\n\nVEREDITO: APROVADO';
+          return {};
+        }
+        if (/# Modo orquestrador/.test(sys)) {
+          if (last.role === 'user' && /Evento:/.test(String(last.content))) {
+            out.orchEvents.push(String(last.content));
+            if (/reprovou/.test(String(last.content))) { m.tool_calls = [{ id: 'snd', type: 'function', function: { name: 'agent_send', arguments: JSON.stringify({ id: window.__kid, message: 'Adicione o teste do loader.' }) } }]; return {}; }
+          }
+          if (last.role === 'user' && /interrompida no meio/.test(String(last.content))) out.selfNote = true;
+          m.content = 'Anotado.'; return {};
+        }
+        kidRuns++;
+        m.content = '## Relatório\n- O que fiz: ' + (kidRuns === 1 ? 'retomei e terminei' : 'adicionei o teste do loader') + '.\n- Arquivos alterados: src/a.js\n- Como conferi: testes.\n- O que falta: nada.';
+        return {};
+      };
+      const mkOrch = (title) => {
+        const P = newConv(); P.title = title; P.modelId = 'api_O'; P.messages.push({ role: 'user', content: 'x' }, { role: 'assistant', content: 'criei os agentes' });
+        P.orch = observeState({ text: title, status: 'active', at: Date.now(), ledger: { facts: [], guesses: [], plan: [{ id: 'p1', text: 'Portar a.js', status: 'running' }] }, events: [], spawned: 1, nudges: 0 });
+        return P;
+      };
+      try {
+        // revisão
+        const P = mkOrch('Revisão');
+        const kid = observeConversation({ id: uid(), title: 'impl', modelId: 'api_A', workspace: '/repo/.git/studio-wt/a1', messages: [{ role: 'user', content: 'Objetivo: portar a.js\n\n(Você é um agente criado…)' }, { role: 'assistant', content: '## Relatório\n- O que fiz: portei a.js.\n- Arquivos alterados: src/a.js' }], agentOf: { parent: P.id, name: 'impl', state: 'done', report: '## Relatório\n- O que fiz: portei a.js.', ts: Date.now(), finished: Date.now() } });
+        S.convs.push(kid); window.__kid = kid.id;
+        P.agents = [{ id: kid.id, name: 'impl', files: ['src/a.js'], ts: Date.now(), iso: { top: '/repo', dir: '/repo/.git/studio-wt/a1', base: 'abc1234' } }];
+        agentWatch();
+        const t0 = Date.now();
+        while (Date.now() - t0 < 25000 && !(out.merged === 1 && P.agents[0].delivered && !running(P) && out.orchEvents.length >= 2)) await new Promise((ok) => setTimeout(ok, 200));
+        const a = P.agents.find((x) => x.name === 'impl');
+        out.rev = {
+          reviewers: P.agents.filter((x) => /revisão/.test(x.name)).map((x) => agentConv(x.id)?.modelId),
+          firstEvent: /revisão reprovou[\s\S]*faltou o teste/.test(out.orchEvents[0] || '') || /reprovou o trabalho de "impl": faltou o teste/.test(out.orchEvents[0] || ''),
+          isoDone: a.isoDone, merged: out.merged, reviewed: a.reviewed?.ok, kidMsgs: agentConv(kid.id).messages.filter((m) => m.role === 'user').length,
+          events: P.orch.events.filter((e) => e.kind === 'review').map((e) => e.text),
+        };
+        P.orch.status = 'stopped';
+        // retomar: agente "rodando" que ninguém roda, e o orquestrador parado no meio
+        S.settings.orchOrphanMs = 200;
+        const R = mkOrch('Retomar');
+        const orphan = observeConversation({ id: uid(), title: 'orfao', modelId: 'api_B', messages: [{ role: 'user', content: 'Objetivo: b.js\n\n(Você é um agente criado…)' }], agentOf: { parent: R.id, name: 'orfao', state: 'queued', ts: Date.now() } });
+        S.convs.push(orphan);
+        R.agents = [{ id: orphan.id, name: 'orfao', files: [], ts: Date.now() }];
+        const t1 = Date.now();
+        while (Date.now() - t1 < 15000 && !(R.agents[0].delivered && !running(R))) { orchTick(R); await new Promise((ok) => setTimeout(ok, 150)); }
+        out.recover = { restarts: R.agents[0].restarts, note: orphan.messages.some((m) => m.hidden && /interrompido no meio/.test(m.content)), state: agentState(orphan), events: R.orch.events.filter((e) => e.kind === 'recover').length };
+        // o orquestrador: a última mensagem é um evento e nada roda
+        R.messages.push({ role: 'user', content: 'Evento: teste', orchEvent: true });
+        const t2 = Date.now();
+        while (Date.now() - t2 < 8000 && !out.selfNote) { orchTick(R); await new Promise((ok) => setTimeout(ok, 150)); }
+        out.recover.self = !!out.selfNote;
+        R.orch.status = 'stopped';
+      } finally {
+        streamRaw = keep.streamRaw; api = keep.api; S.info.apis = keep.apis; S.models.models = keep.models; S.settings.approval = keep.approval; S.settings.apiRoles = keep.roles;
+        if (keep.orphan === undefined) delete S.settings.orchOrphanMs; else S.settings.orchOrphanMs = keep.orphan;
+        coordWtMerge = keep.wtMerge; coordWtClose = keep.wtClose; S.curId = keep.prev; renderChat();
+      }
+      return out;
+    });
+    backend.toolsReply = null;
+    assert.deepEqual(orch3.reviews, ['B', 'B'], 'a revisão roda noutra API que não a de quem fez');
+    assert.ok(orch3.rev.firstEvent, 'o evento conta que a revisão reprovou');
+    assert.equal(orch3.rev.merged, 1, 'só junta depois da revisão aprovar');
+    assert.equal(orch3.rev.isoDone, 'merged');
+    assert.equal(orch3.rev.reviewed, true);
+    assert.equal(orch3.rev.kidMsgs, 2, 'o agente corrigiu na mesma conversa (e na mesma cópia)');
+    assert.equal(orch3.rev.reviewers.length, 2);
+    assert.ok(orch3.rev.events.some((e) => /reprovou/.test(e)) && orch3.rev.events.some((e) => /aprovou/.test(e)));
+    assert.deepEqual(orch3.recover, { restarts: 1, note: true, state: 'done', events: 1, self: true });
+    console.log('Orquestrador fase 3: revisão antes de juntar (reprova, corrige, aprova, junta) e retomar agente órfão e o orquestrador: ok.');
+
+    // Orquestrador, fase 4: lista compartilhada (pegar com trava, dependências, arquivos), recados entre agentes e
+    // para o orquestrador, agentes em modo lista; e o juiz por modelo (desvio)
+    backend.toolsReply = () => ({ tools: ['read_file', 'orch_ledger', 'orch_tasks', 'orch_finish', 'agent_spawn', 'agent_send', 'agent_stop'].map((name) => ({ type: 'function', function: { name, parameters: { type: 'object', properties: {} } } })), meta: {} });
+    const orch4 = await page.evaluate(async () => {
+      const keep = { streamRaw, api, apis: S.info.apis, models: S.models.models.slice(), approval: S.settings.approval, roles: S.settings.apiRoles, side: sideAsk, judge: S.settings.orchJudgeMin, prev: S.curId };
+      S.info.apis = ['O', 'A', 'B'].map((id) => ({ id, ready: true, model: 'm-' + id, name: 'API ' + id, context: 128000 }));
+      S.models.models.push(...['O', 'A', 'B'].map((id) => ({ id: 'api_' + id, model: 'remote:' + id, name: 'API ' + id })));
+      S.settings.apiRoles = { orchestrator: 'O', explorer: ['O', 'A', 'B'] };
+      S.settings.approval = 'never';
+      // a equipe do servidor, em miniatura (as mesmas regras de team.rs)
+      const teams = {};
+      const hit = (a, b) => { const n = (p) => String(p).toLowerCase(); return n(a) === n(b) || n(a).startsWith(n(b) + '/') || n(b).startsWith(n(a) + '/'); };
+      const teamOp = (b) => {
+        const t = teams[b.team] ||= { tasks: [], mail: [], next: 0 };
+        const ok = (x) => x.status === 'open' && (x.deps || []).every((d) => t.tasks.find((y) => y.id === d)?.status === 'done') && !t.tasks.some((o) => o.status === 'claimed' && (x.files || []).some((f) => (o.files || []).some((g) => hit(f, g))));
+        if (b.op === 'list') return { tasks: t.tasks };
+        if (b.op === 'upsert') { for (const x of b.tasks) { const i = t.tasks.findIndex((y) => y.id === x.id); const n = { status: 'open', owner: '', deps: [], files: [], ...(i >= 0 ? t.tasks[i] : {}), ...x }; if (i >= 0) t.tasks[i] = n; else t.tasks.push(n); } return { tasks: t.tasks }; }
+        if (b.op === 'claim') { const x = t.tasks.find(ok); if (!x) return { none: 'não há tarefas livres' }; x.status = 'claimed'; x.owner = b.who; return { task: x }; }
+        if (b.op === 'done') { const x = t.tasks.find((y) => y.id === b.id); if (x.owner !== b.who) throw new Error('não é sua'); x.status = b.status || 'done'; x.result = b.result; return { task: x }; }
+        if (b.op === 'send') { const m = { id: ++t.next, at: Date.now(), from: b.from, to: b.to, text: b.text }; t.mail.push(m); return { mail: m }; }
+        if (b.op === 'inbox') return { mail: t.mail.filter((m) => m.id > (b.since || 0) && m.from !== b.to && (m.to === b.to || m.to === 'todos')), last: t.next };
+        if (b.op === 'log') return { mail: t.mail, last: t.next };
+      };
+      const out = { claims: [], notes: {}, orchMail: false };
+      api = async (path, body) => {
+        if (path === '/api/jobs/start') throw new Error('sem executor');
+        if (path === '/api/team') return teamOp(body);
+        return keep.api(path, body);
+      };
+      const call = (id, name, args) => ({ id: id + Math.random().toString(36).slice(2, 6), type: 'function', function: { name, arguments: JSON.stringify(args) } });
+      let P;
+      streamRaw = async (msgs, tools, m) => {
+        if (!tools?.length) { m.content = 'ok'; return {}; }
+        const sys = String(msgs.find((x) => x.role === 'system')?.content || '');
+        const first = String(msgs.find((x) => x.role === 'user')?.content || '');
+        const last = msgs.at(-1);
+        if (/# Modo orquestrador/.test(sys)) {
+          if (last.role === 'user' && /Mensagens para você[\s\S]*achei o formato/.test(String(last.content))) out.orchMail = true;
+          if (last.role === 'tool' && /Orquestração encerrada/.test(String(last.content))) { m.content = 'Pronto.'; return {}; }
+          if (last.role === 'user' && /Evento:/.test(String(last.content))) {
+            if (P.agents.every((a) => a.delivered)) { m.tool_calls = [call('f', 'orch_finish', { summary: 'Lista feita.' })]; return {}; }
+            m.content = 'Anotado.'; return {};
+          }
+          if (last.role === 'tool') { m.content = 'Lista montada e agentes criados; aguardo.'; return {}; }
+          m.tool_calls = [
+            call('t', 'orch_tasks', { add: [{ id: 't1', title: 'Portar a.js', detail: 'porte a.js', files: ['src/a.js'] }, { id: 't2', title: 'Testar a.js', detail: 'teste', deps: ['t1'] }, { id: 't3', title: 'Otimizar a.js', detail: 'otimize', files: ['src/a.js'] }, { id: 't4', title: 'Portar b.js', detail: 'b', files: ['src/b.js'] }] }),
+            call('w', 'agent_spawn', { task: 'Trabalhe na lista', name: 'w1', pool: true, deliverable: 'as tarefas feitas' }),
+            call('x', 'agent_spawn', { task: 'Trabalhe na lista', name: 'w2', pool: true, deliverable: 'as tarefas feitas' }),
+          ];
+          return {};
+        }
+        // agentes (modo lista)
+        const me = S.convs.find((c) => c.messages.includes(m))?.agentOf?.name || '?';
+        const notes = msgs.filter((x) => x.role === 'user' && /Recado de/.test(String(x.content))).map((x) => String(x.content));
+        if (notes.length) out.notes[me] = notes;
+        if (!/Modo lista/.test(first)) { m.content = 'ok'; return {}; }
+        // o recado da equipe entra como nota depois do resultado: o que vale é o último resultado de ferramenta
+        const kind = String((last.role === 'tool' ? last : /Recado de/.test(String(last.content)) ? msgs.findLast((x) => x.role === 'tool') : null)?.content || '');
+        await new Promise((ok) => setTimeout(ok, 120));
+        if (!kind) {
+          m.tool_calls = me === 'w1' ? [call('m', 'team_message', { to: 'orquestrador', text: 'achei o formato do pacote' }), call('m', 'team_message', { to: 'w2', text: 'o pacote usa LE' })] : [call('c', 'team_claim', {})];
+          return {};
+        }
+        let mine = kind.match(/Tarefa \[(\w+)\] .* é sua/);
+        if (mine) { out.claims.push(me + ':' + mine[1]); m.tool_calls = [call('d', 'team_done', { id: mine[1], result: 'feito por ' + me })]; return {}; }
+        if (/Recado entregue|marcada/.test(kind)) { m.tool_calls = [call('c', 'team_claim', {})]; return {}; }
+        if (/Nada para pegar/.test(kind)) {
+          const ts = teams[P.id].tasks;
+          if (ts.some((t) => t.status !== 'done')) { await new Promise((ok) => setTimeout(ok, 300)); m.tool_calls = [call('c', 'team_claim', {})]; return {}; }
+          m.content = '## Relatório\n- O que fiz: as tarefas da lista.\n- Arquivos alterados: src/a.js\n- O que falta: nada.'; return {};
+        }
+        m.content = '## Relatório\n- O que fiz: nada.'; return {};
+      };
+      try {
+        P = newConv(); P.modelId = 'api_O'; P.title = 'Lista';
+        await submit(P, orchStart(P, { text: 'Portar e testar' }));
+        const t0 = Date.now();
+        while (Date.now() - t0 < 30000 && !(P.orch.status === 'done' && !running(P) && /Pronto/.test(P.messages.at(-1)?.content || ''))) await new Promise((ok) => setTimeout(ok, 200));
+        out.status = P.orch.status;
+        out.board = teams[P.id].tasks.map((t) => t.id + ':' + t.status);
+        out.boardCache = (P.orch.board || []).length;
+        out.teamAgents = P.agents.map((a) => agentConv(a.id)?.agentOf?.team === P.id);
+        out.pane = (() => { const d = orchPaneData(P); return { board: d.board.length, mail: d.mail.length }; })();
+        P.orch.status = 'stopped';
+        // juiz por modelo: o agente anda, mas o juiz acha que desviou
+        S.settings.orchJudgeMin = 0.001;
+        sideAsk = async () => 'DESVIO: está mexendo no arquivo errado (b.js em vez de a.js)';
+        const Q = newConv(); Q.title = 'Juiz'; Q.messages.push({ role: 'user', content: 'x' }, { role: 'assistant', content: 'criei' });
+        Q.orch = observeState({ text: 'Juiz', status: 'active', at: Date.now(), ledger: { facts: [], guesses: [], plan: [] }, events: [], spawned: 1, nudges: 0 });
+        const steps = [];
+        for (let i = 0; i < 7; i++) steps.push({ role: 'assistant', content: '', tool_calls: [{ id: 'q' + i, type: 'function', function: { name: 'read_file', arguments: JSON.stringify({ path: 'b' + i + '.js' }) } }] }, { role: 'tool', tool_call_id: 'q' + i, name: 'read_file', content: 'conteúdo ' + i });
+        const k = observeConversation({ id: uid(), title: 'k', messages: [{ role: 'user', content: 'Objetivo: portar a.js' }, ...steps], bg: { state: 'running' }, agentOf: { parent: Q.id, name: 'k', state: 'running', ts: Date.now() - 60000 } });
+        S.convs.push(k); Q.agents = [{ id: k.id, name: 'k', files: [], ts: Date.now() - 60000 }];
+        const seen = [];
+        streamRaw = async (msgs, tools, m) => { const l = String(msgs.at(-1)?.content || ''); if (/Evento:/.test(l)) seen.push(l); m.content = 'Anotado.'; return {}; };
+        const t1 = Date.now();
+        while (Date.now() - t1 < 8000 && !seen.length) { orchTick(Q); await new Promise((ok) => setTimeout(ok, 150)); }
+        out.drift = seen[0] || '';
+        Q.orch.status = 'stopped'; k.bg = null;
+      } finally {
+        streamRaw = keep.streamRaw; api = keep.api; S.info.apis = keep.apis; S.models.models = keep.models; S.settings.approval = keep.approval; S.settings.apiRoles = keep.roles; sideAsk = keep.side;
+        if (keep.judge === undefined) delete S.settings.orchJudgeMin; else S.settings.orchJudgeMin = keep.judge;
+        S.curId = keep.prev; renderChat();
+      }
+      return out;
+    });
+    backend.toolsReply = null;
+    assert.equal(orch4.status, 'done', JSON.stringify(orch4));
+    assert.deepEqual(orch4.board, ['t1:done', 't2:done', 't3:done', 't4:done']);
+    assert.equal(new Set(orch4.claims.map((c) => c.split(':')[1])).size, 4, 'cada tarefa pega uma vez só');
+    assert.ok(orch4.claims.some((c) => c.startsWith('w1')) && orch4.claims.some((c) => c.startsWith('w2')), 'os dois agentes trabalharam na lista');
+    assert.ok(orch4.notes.w2?.some((n) => /Recado de w1 pela equipe: o pacote usa LE/.test(n)), 'o recado de w1 chegou a w2 entre os passos');
+    assert.equal(orch4.orchMail, true, 'o recado para o orquestrador chegou como evento');
+    assert.deepEqual(orch4.teamAgents, [true, true]);
+    assert.equal(orch4.boardCache, 4);
+    assert.deepEqual(orch4.pane, { board: 4, mail: 2 });
+    assert.match(orch4.drift, /parece travado[\s\S]*o juiz acha que desviou: está mexendo no arquivo errado/);
+    console.log('Orquestrador fase 4: lista compartilhada com trava e dependências, recados entre agentes e para o orquestrador, modo lista e juiz por modelo: ok.');
 
     // Revisor do /coordenar: função própria, nunca a API de quem fez, nem quando a escolhida falha
     const rev = await page.evaluate(async () => {
@@ -1935,7 +2399,7 @@ async function run() {
     console.log('Faixas Vue acima da caixa: plano, fila reordenável, limite e ramo: ok.');
 
     await page.setViewportSize({ width: 320, height: 740 });
-    for (const [view, selector] of [['bots', '.bot-tpls'], ['videos', '.vid-new'], ['settings', '.set-nav-select']]) {
+    for (const [view, selector] of [['bots', '.bot-designer'], ['videos', '.vid-new'], ['settings', '.set-nav-select']]) {
       await page.evaluate((v) => setView(v), view);
       // A atualização periódica de Robôs pode substituir a galeria entre localizar e medir.
       // Vídeos também pode demorar a montar enquanto carrega os dados.
@@ -2034,7 +2498,8 @@ async function run() {
     await page.locator('#toggle-ws').tap();
     const workspace = page.locator('#ws');
     await workspace.locator('#ws-tree').getByText('relatorio.md', { exact: true }).waitFor();
-    await workspace.getByRole('button', { name: 'Mudanças', exact: true }).tap();
+    await page.locator('#ws-close').tap();
+    await page.locator('#messages .review-changes').last().tap();
     assert.equal(await workspace.getByRole('tab', { name: 'Resultados', exact: true }).count(), 0);
     assert.equal(await workspace.getByRole('tab', { name: 'Arquivos', exact: true }).getAttribute('aria-selected'), 'true');
     const changes = workspace.locator('#ws-changes');
@@ -2071,6 +2536,8 @@ async function run() {
     const staged = git.locator('.git-section').filter({ hasText: 'Preparados para commit' });
     await staged.locator('summary').tap();
     await staged.getByText('+preparado', { exact: true }).waitFor();
+    assert.equal(await staged.locator('.diff .del').getAttribute('data-before'), '7');
+    assert.equal(await staged.locator('.diff .add').getAttribute('data-after'), '9');
     assert(await staged.locator('.git-file').evaluate((row) => {
       const diff = row.querySelector('.diff.unified');
       const action = row.querySelector('.git-index-action');
@@ -3498,6 +3965,20 @@ async function run() {
     await page.locator('#side-btn').tap();
     const sidebar = page.locator('#side[data-v-app]');
     const search = sidebar.locator('#search');
+    await page.keyboard.press('Control+k');
+    await search.fill('Agenda');
+    await sidebar.locator('#command-0').getByText('Robôs · Agenda').waitFor();
+    await search.fill('Robôs');
+    await sidebar.locator('#command-0').getByText('Robôs').waitFor();
+    await search.press('Escape');
+    await sidebar.locator('#nav-more').click();
+    await sidebar.getByRole('button', { name: 'Personalizar atalhos' }).click();
+    assert.equal(await sidebar.getByRole('checkbox', { name: 'Calendário' }).count(), 0);
+    const processShortcut = sidebar.getByRole('checkbox', { name: 'Processos' });
+    await processShortcut.check();
+    await sidebar.locator('.nav > [data-view="procs"]').waitFor();
+    await processShortcut.uncheck();
+    await sidebar.locator('#nav-more').click();
     await search.fill('navegação vue');
     const matching = sidebar.locator('.conv').filter({ hasText: 'Conversa de navegação Vue' });
     await matching.waitFor();
@@ -3594,12 +4075,14 @@ async function run() {
     assert(await toolSearch.evaluate((element) => element.closest('details').open));
 
     await page.evaluate(() => setView('calendar'));
-    const calendar = page.locator('#calendar-page[data-v-app]');
+    const calendar = page.locator('#view-bots #calendar-page');
+    assert.equal(await page.locator('#view-calendar').count(), 0);
     await calendar.locator('.cal-n').first().waitFor();
     const currentMonth = await calendar.locator('.cal-month').textContent();
     await calendar.getByRole('button', { name: 'Próximo mês' }).tap();
     await calendar.locator('.cal-month').filter({ hasNotText: currentMonth }).waitFor();
     await calendar.locator('.cal-n').first().tap();
+    await calendar.getByRole('button', { name: 'Novo post' }).tap();
     await dialog.getByRole('textbox', { name: 'Tema', exact: true }).fill('Post de teste Vue');
     await dialog.getByRole('combobox', { name: 'Situação', exact: true }).selectOption('pronto');
     await dialog.getByRole('button', { name: 'Salvar', exact: true }).tap();
@@ -4169,26 +4652,24 @@ async function run() {
       submit = async (conversation, item) => {
         submit = originalSubmit;
         window.coordinationStarted = {
-          modelId: conversation.modelId, isolate: conversation.coord.isolate, approve: conversation.coord.approve,
-          goal: conversation.goal.text, check: conversation.goal.check, rounds: conversation.goal.max, background: item.bg,
+          modelId: conversation.modelId, goal: conversation.orch.text, check: conversation.orch.check, orch: !!item.orch, status: conversation.orch.status,
         };
       };
       setView('coord');
     });
-    await coordination.getByRole('button', { name: 'Nova coordenação', exact: true }).first().tap();
-    const setupCoord = page.getByRole('dialog', { name: 'Nova coordenação' });
+    await coordination.getByRole('button', { name: 'Nova orquestração', exact: true }).first().tap();
+    const setupCoord = page.getByRole('dialog', { name: 'Nova orquestração' });
     await setupCoord.getByLabel('Objetivo', { exact: true }).fill('Revisar o arquivo de teste');
-    const coordModel = setupCoord.getByLabel('Modelo do coordenador');
-    await coordModel.selectOption('local');
+    await setupCoord.getByLabel('Modelo do orquestrador').selectOption('local');
     await setupCoord.getByLabel('Comando de conferência').fill('cargo test');
-    await setupCoord.getByLabel('Limite de rodadas').fill('7');
-    await setupCoord.getByRole('checkbox', { name: /^Só aplicar as mudanças/ }).check();
-    await setupCoord.getByRole('checkbox', { name: /^Rodar nesta tela/ }).check();
+    assert(await setupCoord.locator('.modal-body').evaluate((element) => element.scrollWidth <= element.clientWidth + 1));
     await setupCoord.getByRole('button', { name: 'Começar', exact: true }).tap();
     await setupCoord.waitFor({ state: 'hidden' });
     assert.deepEqual(await page.evaluate(() => window.coordinationStarted), {
-      modelId: 'local', isolate: true, approve: true, goal: 'Revisar o arquivo de teste', check: 'cargo test', rounds: 7, background: false,
+      modelId: 'local', goal: 'Revisar o arquivo de teste', check: 'cargo test', orch: true, status: 'active',
     });
+    // os diálogos da coordenação antiga seguem valendo para as conversas que já eram coordenadas
+    await page.evaluate(() => { const c = cur(); c.coord = { text: 'Revisar o arquivo de teste', at: Date.now(), tasks: [], status: 'active', mail: [] }; });
     await page.evaluate(() => {
       const conversation = cur();
       const coordTask = { id: 'T1', title: 'Revisão em andamento', status: 'rodando', role: 'revisar', detail: 'Conferir as notas.' };
@@ -4241,7 +4722,8 @@ async function run() {
     const ruleText = learnedRule.getByLabel('Regra', { exact: true });
     await ruleText.fill('Confirme antes de editar a nota.');
     await page.evaluate(() => window.finishRuleSuggestion());
-    await ruleText.getAttribute('placeholder').then((value) => assert.equal(value, null));
+    await ruleText.and(learnedRule.locator('[placeholder]')).waitFor({ state: 'detached', timeout: 4000 });
+    assert.equal(await ruleText.getAttribute('placeholder'), null);
     assert.equal(await ruleText.inputValue(), 'Confirme antes de editar a nota.');
     await learnedRule.getByRole('button', { name: 'Salvar regra' }).tap();
     await learnedRule.waitFor({ state: 'hidden' });
@@ -4374,7 +4856,7 @@ async function run() {
     await mobileArtifact.getByText('Conteúdo da versão 1', { exact: true }).waitFor();
     await mobileArtifact.getByRole('button', { name: 'Fechar', exact: true }).tap();
 
-    await page.evaluate(() => botNewDialog());
+    await page.evaluate(() => botTemplatesDialog());
     const botTemplateDialog = page.getByRole('dialog', { name: 'Novo robô' });
     await botTemplateDialog.getByRole('button', { name: /^Leitor de email/ }).tap();
     assert.equal(await botTemplateDialog.getByLabel('Nome', { exact: true }).inputValue(), 'Leitor de email');
@@ -4442,7 +4924,7 @@ async function run() {
       const message = { name: 'team_message' };
       return [coordStepCounts([message]), coordStepCounts([message, message])];
     }), ['1 step · 1 message', '2 steps · 2 messages']);
-    await page.evaluate(() => botNewDialog());
+    await page.evaluate(() => botTemplatesDialog());
     const englishTemplates = page.getByRole('dialog', { name: 'New bot' });
     await englishTemplates.getByRole('group', { name: 'Filter templates' }).waitFor();
     await englishTemplates.getByRole('button', { name: 'Close', exact: true }).tap();
@@ -4456,7 +4938,7 @@ async function run() {
     assert.equal(backend.lang, 'zh-CN');
     assert.equal(await page.locator('#view-settings .settings-page > .page-head h1').textContent(), '设置');
     assert.equal(await page.evaluate(() => LOCALE), 'zh-CN');
-    await page.evaluate(() => botNewDialog());
+    await page.evaluate(() => botTemplatesDialog());
     const chineseTemplates = page.getByRole('dialog', { name: '新建机器人' });
     await chineseTemplates.getByRole('group', { name: '筛选模板' }).waitFor();
     await chineseTemplates.getByRole('button', { name: '关闭', exact: true }).tap();

@@ -132,6 +132,9 @@ function renderSettings() {
 
   const economy = economySettings();
   section('economy', L('Economia de tokens'), 'dollar', L('O studio aprende com as conversas anteriores do mesmo projeto para gastar menos nas próximas, sem mexer no modelo. Adaptado do TokenEconomizer (Microsoft Research).'),
+    field(L('Perfil de desempenho'), select([['quality', L('Qualidade máxima')], ['balanced', L('Equilibrado')], ['speed', L('Velocidade')]], performanceProfile(), (v) => { put({ performanceProfile: v.value }); renderComposer(); }), L('Qualidade máxima mantém os resultados até o resumo e suspende previsões e a remoção de ferramentas sem uso. Equilibrado respeita seus ajustes. Velocidade encurta resultados de subagentes mais cedo e limita o início da compactação automática a 60% do contexto.')),
+    action(L('Desempenho dos modelos'), 'scale', showModelStats, 'btn sm set-action'),
+    action(L('Testar contexto A/B (2 pedidos ao modelo atual)'), 'zap', runContextTest, 'btn sm set-action'),
     sw(L('Guardar ferramentas sem uso'), L('Ferramentas que ninguém usa no projeto há {0} pedidos (em 2+ conversas) ou há {1} conversas saem da lista enviada ao modelo. Ele pode trazer de volta quando precisar. Cada ferramenta a menos são centenas de tokens em todo pedido.', TE.pruneP, TE.pruneS), teOn('toolPrune'), (v) => put({ toolPrune: v })),
     sw(L('Juiz de laços'), L('Quando o agente repete a mesma ação ou o mesmo erro, um modelo rápido (a API do auditor ou de fundo) decide se ele travou. Só então ele recebe uma orientação para mudar de rumo; se continuar, a resposta para. Sem juiz, vale o aviso fixo.'), teOn('loopJudge'), (v) => put({ loopJudge: v })),
     sw(L('Aprender fatos do projeto'), L('Correções que o agente faz ("falhou assim, funcionou assado") viram fatos do projeto depois de confirmados em {0} conversas, e entram no começo das próximas. A revisão roda numa API de fundo.', TE.confirm), teOn('microSkills'), (v) => { put({ microSkills: v }); refreshEconomySettings(); }),
@@ -198,6 +201,9 @@ function renderSettings() {
     sw(L('Modo simples'), L('Para quem só quer perguntar: some com as ferramentas, os seletores, o raciocínio e os detalhes técnicos; fica a caixa de mensagem e as respostas. O studio decide o resto sozinho. Dá para voltar aqui a qualquer momento.'), simpleMode(), (v) => { put({ simple: v }); applySimple(); }),
     field(L('Seu nível'), nivelBox, L('O studio observa como você usa (perguntas, código, robôs, metas) e ajusta o quanto pergunta e explica. Escolher um nível aqui desliga a inferência automática.')),
     field(L('Idioma'), seg(STUDIO_LANGUAGES, LANG, setLang)),
+    field(L('Animações'), select([['off', L('Desativado')], ['subtle', L('Discreto')], ['fluid', L('Fluido')], ['expressive', L('Expressivo')]],
+      st.motion || 'fluid', (x) => { put({ motion: x.value }); applyTheme(); }), L('A opção de reduzir movimento do sistema tem prioridade.')),
+    field(L('Densidade'), seg([['comfortable', L('Confortável')], ['compact', L('Compacta')]], st.density || 'comfortable', (v) => { put({ density: v }); applyTheme(); })),
     field(L('Tema'), seg([['auto', L('Automático')], ['dark', L('Escuro')], ['light', L('Claro')]], st.theme, (v) => { put({ theme: v }); applyTheme(); })),
     field(L('Paleta'), seg([['teal', L('Verde-petróleo')], ['cobalt', L('Cobalto')]], st.palette === 'cobalt' ? 'cobalt' : 'teal', (v) => { put({ palette: v }); applyTheme(); }),
       L('Cobalto: azul, leitura em branco, fonte Inter e código sem caixa (inspirada no OpenWorker).')));
@@ -289,10 +295,18 @@ let setPage = null;
 function openSettings(page) { setPage = page; setView('settings'); }
 function showSetPage(id) {
   const p = SET_PAGES.find((x) => x.id === id); if (!p) return;
+  const scroller = $('#view-settings');
+  const previous = store.get('setPage');
+  const switching = S.view === 'settings' && previous !== id && settingsNavigation?.active === 'set:' + previous;
+  if (switching) paneScroll.set('set:' + previous, scroller.scrollTop);
   store.set('setPage', id);
   window.StudioChat.renderSettingsContent($('#settings-form'), { id: 'set-' + id, title: p.title, description: p.desc, body: p.body });
   if (id === 'economy') refreshEconomySettings();
-  $('#set-pane').scrollTop = 0;
+  scroller.scrollTop = paneScroll.get('set:' + id) || 0;
+  if (switching) {
+    const forward = SET_PAGES.indexOf(p) > SET_PAGES.findIndex(page => page.id === previous);
+    window.StudioChat.slidePane($('#set-pane'), forward, 'settings-switch');
+  }
   drawSetNav('set:' + id);
 }
 const CLOUD_HIDE = ['v:server', 'set:sandbox', 'set:window', 'set:updates', 'set:cloud'];
@@ -366,7 +380,7 @@ function runSetSearch(q0) {
       },
     })),
   });
-  $('#set-pane').scrollTop = 0;
+  $('#view-settings').scrollTop = 0;
   Object.assign(settingsNavigation, { active: '', query: q0 });
 }
 
@@ -415,6 +429,7 @@ localizeData(() => {
   ['explorer', L('Subagentes exploradores'), L('Manda a tarefa e o que eles leem: trechos de arquivos e páginas.')],
   ['complete', L('Sugestões ao digitar'), L('Completa a frase que você está digitando: aparece em cinza depois do cursor; Tab aceita (no celular, toque na sugestão) e Esc descarta. Manda o fim da conversa e o que você já digitou. Use um modelo rápido e barato.')],
   ['vision', L('Modelos de visão'), L('Olham as imagens para o modelo que não enxerga (imagens anexadas, analyze_image, capturas e quadros de vídeo). Manda as imagens e a pergunta.')],
+  ['orchestrator', L('Orquestrador'), L('O modelo forte do /orquestrar: planeja, cria agentes e confere o resultado. Os agentes rodam nos modelos mais simples da equipe de exploradores, em rodízio. Vazio: o modelo da conversa.')],
   ['judge', L('Juiz das metas'), L('Confere a cada rodada se a meta (/meta e /coordenar) foi cumprida. Um modelo diferente do que fez o trabalho costuma ser mais exigente. Se ele falhar, a conferência volta para a API da conversa. Vazio: a API da conversa (no /coordenar, a de tarefas de fundo). Manda o objetivo, o plano e o fim da conversa.')],
   ['reviewer', L('Revisor do /coordenar'), L('Confere cada implementação do /coordenar: lê os arquivos alterados e roda os testes. Nunca é a API de quem fez o trabalho: se for a mesma, ou se falhar, passa para a próxima dos exploradores. Vazio: o primeiro explorador diferente de quem fez. Manda a tarefa, o relatório do trabalhador e o que ele lê.')],
   ['background', L('Tarefas de fundo'), L('Resumo do mapa da pasta, regras aprendidas, habilidades geradas, regras de arrumar pastas e temas de posts.')],
@@ -426,7 +441,7 @@ localizeData(() => {
 const API_OPEN = new Set(store.get('apiOpen', []));
 let API_ROLE_SHORT;
 localizeData(() => {
-  API_ROLE_SHORT = { auditor: L('Auditor'), explorer: L('Exploradores'), vision: L('Visão'), judge: L('Juiz'), reviewer: L('Revisor'), background: L('Fundo'), compact: L('Resumo'), apply: L('Aplicar'), complete: L('Sugestões') };
+  API_ROLE_SHORT = { auditor: L('Auditor'), explorer: L('Exploradores'), vision: L('Visão'), judge: L('Juiz'), reviewer: L('Revisor'), orchestrator: L('Orquestrador'), background: L('Fundo'), compact: L('Resumo'), apply: L('Aplicar'), complete: L('Sugestões') };
 });
 /** Cloudflare: o endereço leva o ID da conta (https://api.cloudflare.com/client/v4/accounts/<ID>/ai/v1). */
 const CF_RE = /^https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\/([^/]*)\/ai\/v1\/?$/;

@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::app::App;
+pub mod probe;
 
 const DAY: u64 = 86_400_000;
 
@@ -42,6 +43,7 @@ pub fn schedules(app: &App) -> Vec<Value> {
 
 /// O que define quando roda: se mudar, a próxima execução é recalculada.
 fn when_key(s: &Value) -> String {
+    if s["probe"].is_object() { return json!([s["when"], s["probe"]]).to_string(); }
     s["when"].to_string()
 }
 
@@ -67,8 +69,10 @@ pub fn next_after(s: &Value, after: u64) -> Option<u64> {
             let at = w["at"].as_u64()?;
             (at > after).then_some(at)
         }
-        "hours" => {
-            let every = w["every"].as_u64().unwrap_or(1).clamp(1, 24 * 30) * 3_600_000;
+        "hours" | "minutes" => {
+            let every = if kind == "minutes" {
+                w["every"].as_u64()?.clamp(1, 1440) * 60_000
+            } else { w["every"].as_u64().unwrap_or(1).clamp(1, 24 * 30) * 3_600_000 };
             let base = w["from"].as_u64().or_else(|| s["created"].as_u64()).unwrap_or(after);
             if base > after {
                 return Some(base);
@@ -373,7 +377,8 @@ pub fn fire(app: &App, s: &Value) -> Result<String, String> {
     if let Some(digest) = observe_digest(app, s) {
         content.push_str(&digest);
     }
-    let msg = json!({ "role": "user", "content": content, "parts": [{ "t": "text", "v": content }], "refs": if s["refs"].is_array() { s["refs"].clone() } else { json!([]) }, "ts": t, "sched": id, "via": s["via"], "tgMsg": s["tgMsg"], "wake": s["wake"] });
+    let mut msg = json!({ "role": "user", "content": content, "parts": [{ "t": "text", "v": content }], "refs": if s["refs"].is_array() { s["refs"].clone() } else { json!([]) }, "ts": t, "sched": id, "via": s["via"], "tgMsg": s["tgMsg"], "wake": s["wake"] });
+    if let Some(key) = s["probeKey"].as_str() { msg["probeKey"] = json!(key); }
     // mesma conversa de sempre: acrescenta o pedido nela, se ainda existir
     if s["reuse"].as_bool() == Some(true) {
         if let Some(cid) = s["convId"].as_str().filter(|c| crate::uistate::valid_key(&format!("c-{c}"))) {
@@ -415,7 +420,7 @@ pub fn state(app: &App) -> Value {
         let Some(id) = s["id"].as_str() else { continue };
         let e = st.get(id).cloned().unwrap_or(json!({}));
         let next = if s["on"].as_bool() == Some(false) { None } else if e["key"].as_str() == Some(&when_key(&s)) { e["next"].as_u64() } else { next_after(&s, now()) };
-        out.insert(id.into(), json!({ "last": e["last"], "lastConv": e["lastConv"], "lastError": e["lastError"], "next": next }));
+        out.insert(id.into(), json!({ "last": e["last"], "lastConv": e["lastConv"], "lastError": e["lastError"], "next": next, "checked": e["checked"], "checks": e["checks"], "success": e["success"], "failures": e["failures"], "outcome": e["outcome"] }));
     }
     Value::Object(out)
 }
@@ -576,6 +581,7 @@ fn tick(app: &App) -> Vec<(String, String)> {
     let mut changed = false;
     let mut errors = vec![];
     tick_wakes(app, t, &mut errors);
+    let mut probes = Vec::new();
     for s in &list {
         let Some(id) = s["id"].as_str() else { continue };
         if s["on"].as_bool() == Some(false) {
@@ -604,6 +610,7 @@ fn tick(app: &App) -> Vec<(String, String)> {
         let key = when_key(s);
         // nova ou com o horário mudado: só marca a próxima (não roda na hora de salvar)
         if e["key"].as_str() != Some(&key) {
+            if e["probe"] != s["probe"] { *e = json!({"probe": s["probe"]}); }
             e["key"] = json!(key);
             e["next"] = json!(next_after(s, t));
             changed = true;
@@ -611,6 +618,12 @@ fn tick(app: &App) -> Vec<(String, String)> {
         }
         let Some(next) = e["next"].as_u64() else { continue };
         if t < next {
+            continue;
+        }
+        if s["botId"].is_string() && s["probe"].is_object() {
+            e["next"] = json!(next_after(s, t));
+            changed = true;
+            if !bots_paused(app, t) && !cloud_off(app, s) && !s["convId"].as_str().is_some_and(crate::jobs::active) { probes.push(s.clone()); }
             continue;
         }
         // venceu (ou venceu enquanto o PC estava desligado): roda uma vez e marca a próxima a partir de agora
@@ -627,6 +640,66 @@ fn tick(app: &App) -> Vec<(String, String)> {
         e["last"] = json!(t);
         e["next"] = json!(next_after(s, t));
         changed = true;
+    }
+    if !probes.is_empty() {
+        // O tick já roda fora do executor assíncrono. As consultas vencidas correm juntas.
+        let readings = tokio::runtime::Handle::current().block_on(async {
+            let mut tasks = tokio::task::JoinSet::new();
+            for schedule in probes {
+                tasks.spawn(async move {
+                    let result = probe::check(&schedule["probe"]).await;
+                    (schedule, result)
+                });
+            }
+            let mut results = Vec::new();
+            while let Some(result) = tasks.join_next().await {
+                if let Ok(reading) = result { results.push(reading); }
+            }
+            results
+        });
+        let active = schedules(app);
+        for (s, result) in readings {
+            if bots_paused(app, now()) || !active.contains(&s) || cloud_off(app, &s) { continue; }
+            let Some(e) = s["id"].as_str().and_then(|id| st.get_mut(id)) else { continue };
+            e["checks"] = json!(e["checks"].as_u64().unwrap_or(0) + 1);
+            e["checked"] = json!(t);
+            if let Some(cid) = s["convId"].as_str() {
+                if crate::jobs::active(cid) { continue; }
+                // Só deduplicar após a resposta, nunca ao enfileirar um trabalho que ainda pode falhar.
+                if let Some(key) = e["pending"].as_str() {
+                    if ui_get(app, &format!("c-{cid}")).is_some_and(|c| c["botProbeAck"] == key) {
+                        e["fingerprint"] = json!(key);
+                    }
+                    e["pending"] = Value::Null;
+                }
+            }
+            let attempt = result.and_then(|value| {
+                let changed = probe::should_run(&value, e["fingerprint"].as_str());
+                e["outcome"] = json!(if value == "browser" { "browser" } else if changed { "changed" } else { "quiet" });
+                if changed {
+                    let mut request = s.clone();
+                    if value != "browser" { request["probeKey"] = json!(value); }
+                    let cid = fire(app, &request)?;
+                    e["lastConv"] = json!(cid);
+                    e["last"] = json!(t);
+                    if value != "browser" { e["pending"] = json!(value); }
+                }
+                Ok(())
+            });
+            match attempt {
+                Ok(()) => {
+                    e["success"] = json!(t);
+                    e["lastError"] = Value::Null;
+                    e["failures"] = json!(0);
+                }
+                Err(err) => {
+                    let failures = e["failures"].as_u64().unwrap_or(0) + 1;
+                    e["failures"] = json!(failures);
+                    e["lastError"] = json!(err);
+                    if failures == 3 { errors.push((s["name"].as_str().unwrap_or("").to_owned(), err)); }
+                }
+            }
+        }
     }
     // tarefas apagadas saem do estado
     let ids: std::collections::HashSet<&str> = list.iter().filter_map(|s| s["id"].as_str()).collect();
@@ -678,6 +751,8 @@ mod tests {
 
     #[test]
     fn a_cada_horas_e_uma_vez() {
+        let minutes = json!({"when": {"kind":"minutes","every":5,"from":T}});
+        assert_eq!(next_after(&minutes, T + 320_000), Some(T + 600_000));
         let s = json!({"when": {"kind": "hours", "every": 6, "from": T}});
         assert_eq!(next_after(&s, T + 1), Some(T + 6 * 3_600_000));
         let o = json!({"when": {"kind": "once", "at": T + 100}});

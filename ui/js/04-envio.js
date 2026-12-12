@@ -42,13 +42,16 @@ async function send(alt) {
     if (busy || conv.bg) { toast(L('Espere esta resposta terminar.'), 'err'); return; }
     item = specStart(conv, sp.text);
   }
-  // /coordenar: uma meta em que o agente coordena trabalhadores em vez de fazer ele mesmo
-  const co = sp ? null : parseCoord(item.content);
+  // /orquestrar (e o antigo /coordenar): um modelo forte planeja e coordena agentes completos
+  const co = sp ? null : parseOrch(item.content);
   if (co) {
-    if (['parar', 'stop', 'cancelar', 'continuar', 'continue', 'retomar'].includes(co.text.toLowerCase()) || !co.text) { goalCommand(conv, '/meta ' + co.text); return; }
+    if (orchCommand(conv, co)) return;
+    if (!co.text) { toast(L('Escreva o objetivo: /orquestrar portar o jogo para PC')); return; }
     if (busy || conv.bg) { toast(L('Espere esta resposta terminar para começar.'), 'err'); return; }
-    item = coordStart(conv, co);
+    item = orchStart(conv, co);
   }
+  // orquestração pausada (você parou, ou ela parou sem terminar): sua mensagem retoma
+  if (!co && conv.orch?.status === 'paused') orchResume(conv, false);
   // /meta (ou /goal): comandos da meta, ou começa uma
   const g = sp || co ? null : parseGoal(item.content);
   if (g) {
@@ -528,11 +531,16 @@ function stopThenSend(c) {
   const i = Math.max(0, q.findIndex((it) => it.now));
   if (q[i]) c.queue = q.map((it, k) => k === i ? { ...it, go: true } : it);
   saveConvs();
+  const orch = c.orch?.status === 'active';
   stop(c);
+  // parou para mandar a sua mensagem: a orquestração segue (não pausa)
+  if (orch && c.orch.status === 'paused') c.orch.status = 'active';
 }
 function stop(c = cur()) {
   const ac = c && S.runs.get(c.id);
   if (!ac) return;
+  // parar o orquestrador pausa a orquestração (senão o vigia o acordaria de novo); mandar mensagem retoma
+  if (c.orch?.status === 'active') c.orch.status = 'paused';
   if (S.stoppingRuns.has(ac)) { forceStop(c); return; }
   S.stoppingRuns.add(ac);
   ac.abort();
@@ -592,6 +600,11 @@ function validArgs(a, onBroken) {
   if (r) return JSON.stringify(r);
   onBroken();
   return '{}';
+}
+
+function shortenOldResult(c) {
+  if (c.length <= 1500) return c;
+  return c.slice(0, 1000) + L('\n[... resultado antigo encurtado pela compactação]') + '\n' + c.slice(-500);
 }
 
 function apiMessages(conv, system) {
@@ -655,7 +668,7 @@ function apiMessages(conv, system) {
         const r = msgs.find((x) => x.role === 'tool' && x.tool_call_id === t.id);
         let c = r && (r.apiContent || r.content) ? (r.apiContent || r.content) : L('Execução cancelada pelo usuário.');
         if (broken.has(t.id)) c = L('A chamada foi interrompida antes de os argumentos terminarem de ser gerados (JSON incompleto) e não foi executada.') + (r?.content ? '\n' + r.content : '');
-        if (r?.short && c.length > 1500) c = c.slice(0, 1500) + L('\n[... resultado antigo encurtado pela compactação]');
+        if (!preferQuality() && r?.short) c = shortenOldResult(c);
         if (r?.studioNote) c += '\n\n' + r.studioNote;
         if (nums && r) {
           const n = nums.get(r);
@@ -744,7 +757,7 @@ async function thinkCapFinish(msgs, tools, msg, signal, extra) {
   }
 }
 
-async function streamCompletion(conv, system, tools, msg, signal) {
+async function streamCompletion(conv, system, tools, msg, signal, recoverLight = false) {
   const msgs = apiMessages(conv, system);
   const print = reqPrint(conv, system, tools, msgs);
   msg._why = cacheWhy(conv._req, print).why;
@@ -752,9 +765,13 @@ async function streamCompletion(conv, system, tools, msg, signal) {
   conv.ctxSys = Math.ceil(((system || '').length + JSON.stringify(tools || []).length) * tokR(conv));
   // várias ferramentas no mesmo passo (dois explore em paralelo, ler e editar...): o llama-server só aceita
   // mais de uma chamada por resposta quando o pedido diz; sem isso vale o que ele acha do template
-  const extra = requestExtras(conv);
+  const extra = requestExtras(conv, recoverLight);
   if (tools?.length) extra.parallel_tool_calls = true;
   const mainApi = mainApiForChat(conv);
+  msg.perf = {
+    id: uid(), profile: performanceProfile(),
+    model: mainApi ? (mainApi.model || mainApi.name || '') : (convModel(conv)?.name || conv.modelId || ''),
+  };
   if (mainApi) {
     extra._remote = true; extra._p = mainApi.id;
     // nas APIs o esforço nem sempre segura o modelo: passou do tamanho do raciocínio (~3,5 caracteres por token)
@@ -762,7 +779,7 @@ async function streamCompletion(conv, system, tools, msg, signal) {
     // se a própria API já tem um limite de raciocínio configurado (thinking_budget, reasoning_tokens...), quem
     // corta é ela: o corte do studio ficaria por cima e interromperia antes do limite que você escolheu
     const n = THINK_LEN[thinkLen(conv)];
-    if (n && extra._think === 'on' && !apiThinkBudget(mainApi)) extra._thinkCap = Math.round(n * (conv._step ? 0.5 : 1) * 3.5);
+    if (n && extra._think === 'on' && !apiThinkBudget(mainApi)) extra._thinkCap = Math.round(n * 3.5);
   }
   // a conexão caiu (rede, API ou llama-server reiniciando): tenta de novo do começo, até 2 vezes, sem
   // mostrar o erro; a parte que já tinha chegado é descartada (o pedido é o mesmo)

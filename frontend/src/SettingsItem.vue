@@ -44,7 +44,8 @@ function choose(value) {
   <div v-else-if="item.kind === 'layout'" v-show="!item.hidden" :class="item.class">
     <SettingsItem v-for="(child, index) in item.children" :key="child.key ?? index" :item="child" />
   </div>
-  <div v-else-if="item.kind === 'field'" v-show="!item.hidden" class="field" :data-setting="item.key">
+  <div v-else-if="item.kind === 'field'" v-show="!item.hidden" class="field"
+    :class="{ 'set-inline': ['select', 'segment'].includes(item.control?.kind) }" :data-setting="item.key">
     <label :for="isField ? id : undefined">{{ item.title }}</label>
     <SettingsItem :item="item.control" :control-id="id" />
     <small v-if="item.description">{{ item.description }}</small>

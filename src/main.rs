@@ -11,6 +11,7 @@ mod app;
 mod arrumar;
 mod bench;
 mod canal;
+mod team;
 mod bins;
 mod checkpoint;
 mod cloud;
@@ -137,6 +138,9 @@ fn wake_existing(port: u16, start: bool) -> bool {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let has = |f: &str| args.iter().any(|a| a == f);
+    if args.get(1).map(String::as_str) == Some("--web-pdf-text") {
+        std::process::exit(web::pdf_worker());
+    }
     let browser_mode = has("--navegador") || !cfg!(feature = "desktop");
     let hidden = has("--bandeja");
     let start_server = has("--iniciar-servidor");

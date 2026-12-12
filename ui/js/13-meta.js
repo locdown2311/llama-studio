@@ -10,7 +10,7 @@
 const GOAL_MAX = 0; // 0 = sem limite de rodadas (para quando o juiz diz pronto, quando empaca ou quando você para)
 /** "rodada 3 de 10" ou só "rodada 3" (sem limite). */
 function goalClamp(n) { n = Math.round(Number(n)); return Number.isFinite(n) && n > 0 ? Math.min(1000, n) : 0; }
-function goalRound(g) { return g.max ? L('rodada {0} de {1}', g.round + 1, g.max) : L('rodada {0}', g.round + 1); }
+function goalRound(g) { return g.max ? L('rodada {0} de {1}', Math.min(g.round + 1, g.max), g.max) : L('rodada {0}', g.round + 1); }
 
 /** "/meta ..." ou "/goal ...": devolve { text, check, max } ou null (não é um comando de meta). */
 function parseGoal(raw) {
@@ -37,14 +37,22 @@ function goalCommand(conv, raw) {
   }
   if (['parar', 'stop', 'cancelar'].includes(word)) { if (conv?.goal) goalStopBtn(conv); return true; }
   if (['continuar', 'continue', 'retomar'].includes(word)) {
-    if (conv?.goal && !running(conv) && !conv.bg) {
-      conv.goal.status = 'active'; if (conv.goal.max) conv.goal.round = Math.min(conv.goal.round, conv.goal.max - 1);
+    if (conv?.goal && !running(conv) && !conv.bg && !conv.goal.checking) {
+      const goal = conv.goal;
+      goal.status = 'active';
+      if (goal.endedAt) goal.pausedMs = (goal.pausedMs || 0) + Date.now() - goal.endedAt;
+      delete goal.endedAt; delete goal.why;
+      const revision = goal.revision = (goal.revision || 0) + 1;
       // meta de coordenação: o modo coordenador volta junto (sem isso o painel dizia "parado" e o agente seguia
       // com todas as ferramentas, fazendo ele mesmo em vez de delegar)
       if (conv.coord && conv.coord.status !== 'active') { conv.coord.status = 'active'; delete conv.coord.endedAt; }
       saveConvs(); if (typeof coordTick === 'function') coordTick();
       // retoma o espelho salvo (rodada, contadores, plano) antes de mandar a próxima rodada
-      carregarMeta(conv).catch(() => {}).finally(() => submit(conv, { ...goalNext(conv, L('Retomada por você.'), ''), noBg: false, bg: true }));
+      carregarMeta(conv).then(() => {
+        if (conv.goal !== goal || goal.status !== 'active' || revision !== goal.revision || running(conv) || conv.bg) return;
+        if (goal.max && goal.round >= goal.max) goal.max = goal.round + 1;
+        submit(conv, { ...goalNext(conv, L('Retomada por você.'), ''), noBg: false, bg: true });
+      });
     }
     return true;
   }
@@ -54,7 +62,7 @@ function goalCommand(conv, raw) {
 function goalState(g, conv) {
   const t = conv?.todos || [];
   const plan = t.length ? ' · ' + L('etapas {0}/{1}', t.filter((x) => x.status === 'done').length, t.length) : '';
-  return { active: goalRound(g) + plan, done: L('alcançada'), stopped: L('parada'), limit: L('limite de rodadas'), stuck: L('sem progresso'), review: L('para conferir') }[g.status] || g.status;
+  return { paused: L('pausada'), active: goalRound(g) + plan, done: L('alcançada'), stopped: L('parada'), limit: L('limite de rodadas'), stuck: L('sem progresso'), review: L('para conferir') }[g.status] || g.status;
 }
 
 // Metas persistentes (parte 2 item 2): o JS continua sendo a autoridade do
@@ -63,7 +71,7 @@ function goalState(g, conv) {
 function metaParaSalvar(conv) {
   const g = conv.goal;
   if (!g) return null;
-  const statusMap = { active: 'Ativa', done: 'Concluida', stuck: 'Travada', stopped: 'Cancelada', limit: 'Travada', review: 'Travada' };
+  const statusMap = { paused: 'Travada', active: 'Ativa', done: 'Concluida', stuck: 'Travada', stopped: 'Cancelada', limit: 'Travada', review: 'Travada' };
   // contadores da sequência final de rodadas sem avanço (mais recente primeiro)
   const seq = [];
   for (let i = (g.log || []).length - 1; i >= 0; i--) {
@@ -122,7 +130,7 @@ async function carregarMeta(conv) {
 /** Começa uma meta: a primeira rodada é a própria mensagem (com o objetivo dito de forma explícita). */
 function goalStart(conv, g) {
   api("/api/nivel/sinal", { sinal: "meta" }).catch(() => {});
-  conv.goal = observeState({ text: g.text, check: g.check, max: g.max, round: 0, status: 'active', at: Date.now(), log: [] });
+  conv.goal = observeState({ text: g.text, check: g.check, ...taskBudget(g), startIndex: conv.messages.length, max: g.max, round: 0, status: 'active', at: Date.now(), log: [] });
   criarMeta(conv, g);
   saveConvs();
   const text = L('Objetivo (trabalhe até alcançar): {0}', g.text)
@@ -134,17 +142,21 @@ function goalStart(conv, g) {
 
 /** Nesta tela (fora do executor): confere e, se faltar, manda a próxima rodada. */
 async function goalContinue(conv, aborted) {
+  const goal = conv.goal, revision = goal?.revision;
   const next = await goalAfterTurn(conv, aborted);
-  if (next) setTimeout(() => { if (conv.goal?.status === 'active' && !running(conv)) submit(conv, next); }, 400);
+  if (next) setTimeout(() => { if (conv.goal === goal && goal?.revision === revision && goal?.status === 'active' && !running(conv) && !conv.bg) submit(conv, next); }, 400);
 }
 
 /** Fim de uma resposta: confere e decide. Devolve a próxima rodada (mensagem) ou null se acabou. */
 async function goalAfterTurn(conv, aborted) {
   const g = conv.goal;
   if (!g || g.status !== 'active') return null;
+  if (!aborted && enforceTeamBudget(conv)) return null;
   if (aborted) { goalEnd(conv, 'stopped', L('Parada pelo botão Parar. Para seguir: /meta continuar')); return null; }
   const last = conv.messages.at(-1);
   if (last?.role === 'error' && !last.limit && !last.loop) { goalEnd(conv, 'stopped', L('A resposta terminou com erro: {0}', clipText(last.content, 200))); return null; }
+  const revision = g.revision;
+  const current = () => !EXEC.running.get(conv.id)?.stopped && conv.goal === g && g.status === 'active' && g.revision === revision;
   g.checking = true;
   try {
     let checkOut = null;
@@ -158,7 +170,9 @@ async function goalAfterTurn(conv, aborted) {
         checkOut = { ok: !r.isError && code === '0', text: clipText(r.content || '', 3000) };
       } catch (e) { checkOut = { ok: false, text: e.message }; }
     }
+    if (!current()) return null;
     const verdict = await goalJudge(conv, g, checkOut);
+    if (!current()) return null;
     const sig = goalProgressSig(conv);
     g.log.push({ round: g.round + 1, done: verdict.done, reason: verdict.reason, unclear: !!verdict.unclear, ...(verdict.why ? { why: verdict.why } : {}), sig, check: checkOut ? checkOut.ok : null, t: Date.now() });
     if (verdict.done && (!checkOut || checkOut.ok)) { goalEnd(conv, 'done', verdict.reason); return null; }
@@ -172,12 +186,15 @@ async function goalAfterTurn(conv, aborted) {
     g.round++;
     if (g.max && g.round >= g.max) { goalEnd(conv, 'limit', L('Chegou ao limite de {0} rodadas. Falta: {1}', g.max, verdict.reason)); return null; }
     await goalHandoff(conv);
+    if (!current()) return null;
     return goalNext(conv, verdict.reason, verdict.next, checkOut);
   } catch (e) {
+    if (!current()) return null;
     goalEnd(conv, 'stopped', L('Não consegui conferir a meta: {0}', e.message));
     return null;
   } finally {
-    delete g.checking; saveConvs();
+    if (revision === g.revision) delete g.checking;
+    saveConvs();
     salvarMeta(conv);
   }
 }
@@ -281,26 +298,28 @@ function goalItems(f) {
 }
 
 /** A janela para começar uma meta (o mesmo que /meta com os argumentos, sem decorar a sintaxe). */
-function goalDialog() {
-  const conv0 = cur();
+function goalDialog(fresh = false) {
+  const conv0 = fresh === true ? null : cur();
   formDialog({
     title: L('Nova meta'), submit: L('Começar'), icon: svg('play'), submitShortcut: true,
     description: L('O agente trabalha sozinho, em rodadas: monta um plano, faz, confere e continua até alcançar o objetivo. Roda em segundo plano (dá para fechar o app) e avisa quando terminar.'),
     hint: conv0 && !running(conv0) && conv0.messages.length ? L('Começa nesta conversa, com o que ela já tem.') : '',
-    values: { goal: '', check: '', rounds: S.settings.goalMax ?? GOAL_MAX, here: false },
+    values: { goal: '', check: '', minutes: 0, tokens: 0, rounds: S.settings.goalMax ?? GOAL_MAX, here: false },
     fields: [
       { key: 'goal', label: L('Objetivo'), type: 'textarea', attrs: { rows: 4, placeholder: L('Ex.: Deixar o site responsivo no celular e sem erros no console') }, hint: L('Quanto mais concreto, melhor: diga como saber que está pronto.') },
       { key: 'check', label: L('Comando de conferência'), attrs: { placeholder: L('Ex.: npm test   (opcional)'), autocomplete: 'off', spellcheck: false }, hint: L('Opcional. Roda no fim de cada rodada na pasta da conversa; a meta só termina quando ele passar (código 0). Ex.: npm test, cargo build, pytest.') },
       { key: 'rounds', label: L('Máximo de rodadas'), type: 'number', attrs: { min: 0, max: 1000 }, hint: L('0 = sem limite') },
+      ...budgetFields(false),
       { key: 'here', label: L('Rodar nesta tela (em vez de segundo plano)'), type: 'checkbox' },
     ],
     async save(values, close) {
       const text = values.goal.trim();
       if (!text) throw new Error(L('Escreva o objetivo.'));
-      const conv = cur() || newConv();
+      const conv = fresh === true ? newConv() : cur() || newConv();
       if (running(conv) || conv.bg) throw new Error(L('Espere esta resposta terminar para começar uma meta.'));
       close();
-      const item = goalStart(conv, { text, check: values.check.trim(), here: values.here, max: goalClamp(values.rounds === '' ? GOAL_MAX : Number(values.rounds)) });
+      if (fresh === true) selectConv(conv.id);
+      const item = goalStart(conv, { ...taskBudget(values), text, check: values.check.trim(), here: values.here, max: goalClamp(values.rounds === '' ? GOAL_MAX : Number(values.rounds)) });
       await submit(conv, item);
       return true;
     },
@@ -319,8 +338,46 @@ function goalBarModel(c) {
 }
 
 /** Parar: rodando em segundo plano, quem para é o executor (ele grava o fim); aqui, para na hora. */
+function pauseGoal(c) {
+  const g = c.goal;
+  if (g?.status !== 'active') return;
+  if (c.bg && !EXECUTOR) {
+    return api('/api/jobs/answer', { coordAct: { conv: c.id, action: 'pauseGoal' } })
+      .then(() => toast(L('Pausa solicitada.'))).catch(e => toast(e.message, 'err'));
+  }
+  g.status = 'paused';
+  g.endedAt = Date.now();
+  g.why = L('Pausada por você.');
+  const run = EXEC.running.get(c.id);
+  if (run) run.stopped = true;
+  if (running(c)) stop(c);
+  saveConvs(); salvarMeta(c); scheduleRender(); coordPageSoon();
+}
+
+function adjustGoal(c) {
+  const g = c.goal;
+  formDialog({
+    title: L('Ajustar meta'), submit: L('Salvar'),
+    values: { ...taskBudget(g), goal: g.text, check: g.check || '', rounds: g.max || 0 },
+    fields: [
+      { key: 'goal', label: L('Objetivo'), type: 'textarea', attrs: { required: true, rows: 4 } },
+      { key: 'check', label: L('Comando de conferência'), type: 'text' },
+      { key: 'rounds', label: L('Máximo de rodadas'), type: 'number', attrs: { min: 0, max: 1000 }, hint: L('0 = sem limite') },
+      ...budgetFields(false),
+    ],
+    save(values, close) {
+      const max = goalClamp(values.rounds);
+      if (!values.goal.trim()) throw new Error(L('Escreva o objetivo.'));
+      if (max && max <= g.round) throw new Error(L('Reserve pelo menos mais uma rodada ou use 0.'));
+      if (c.goal !== g || teamBusy(c) || g.status === 'active') return false;
+      Object.assign(g, { ...taskBudget(values), text: values.goal.trim(), check: values.check.trim(), max });
+      saveConvs(); salvarMeta(c); close(); renderCoordPage(); return true;
+    },
+  });
+}
+
 function goalStopBtn(c, btn) {
   if (c.bg) { toast(L('Parando a meta...')); return bgStop(c, btn); }
   goalEnd(c, 'stopped', L('Parada por você.'));
-  if (running(c)) stop();
+  if (running(c)) stop(c);
 }

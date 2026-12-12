@@ -271,6 +271,7 @@ function initChatComposer() {
   initComposerNotices();
   initBackgroundNotices();
   chatComposer = window.StudioChat.mountChatComposer($('#composer'), {
+    reasoning: thinkLengthBlock('composer'),
     controls: { send: composerSend, requests: requestMeter, context: contextMeter },
     labels: liveLabels(() => ({
       editor: L('Mensagem'), placeholder: L('Pergunte algo ou peça uma tarefa'), insert: L('Inserir'),
@@ -634,7 +635,12 @@ function escalateWhy(conv, msg, st) {
   if (st.fails >= cfg.after) return L('{0} falhas seguidas', st.fails);
   return '';
 }
-function normArgs(a) { const o = parseArgs(a); return o ? JSON.stringify(o, Object.keys(o).sort()) : String(a || ''); }
+function normArgs(a) {
+  const o = parseArgs(a);
+  if (!o) return String(a || '');
+  return JSON.stringify(o, (_, v) => v && typeof v === 'object' && !Array.isArray(v)
+    ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v);
+}
 async function escalate(conv, why, st, signal) {
   const cfg = escalateCfg(); st.done = true;
   const big = modelById(cfg.model); const small = modelById(S.models.active);
@@ -1080,7 +1086,7 @@ const promptSlug = (t) => String(t || '').toLowerCase().normalize('NFD').replace
 function promptItems(q) {
   const f = promptSlug(q);
   return [...PROMPTS.filter((p) => !f || p.id.includes(f) || promptSlug(p.title).includes(f))
-    .map((p) => ({ kind: 'prompt', id: p.id, name: p.title, desc: p.text.replace(/\s+/g, ' ').slice(0, 90), prompt: p })), ...plugCommandItems(f), ...goalItems(f), ...coordItems(f), ...specItems(f)].slice(0, 12);
+    .map((p) => ({ kind: 'prompt', id: p.id, name: p.title, desc: p.text.replace(/\s+/g, ' ').slice(0, 90), prompt: p })), ...plugCommandItems(f), ...goalItems(f), ...orchItems(f), ...specItems(f)].slice(0, 12);
 }
 
 function promptVars(text) {

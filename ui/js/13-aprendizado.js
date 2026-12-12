@@ -145,20 +145,21 @@ function jumpTo(start, toolId) {
 
 /* ------------------------------------------------------------ pedidos laterais ao modelo */
 /** Uma pergunta curta ao modelo, sem ferramentas nem raciocínio, num slot que não estraga o cache da conversa. */
-async function sideAsk(conv, system, user, { maxTokens = 300, temperature = 0, signal, provider = apiFor('background'), withFinish = false, timeout } = {}) {
+async function sideAsk(conv, system, user, { maxTokens = 300, temperature = 0, signal, provider = apiFor('background'), withFinish = false, timeout, onProgress } = {}) {
   const extra = { chat_template_kwargs: { enable_thinking: false }, reasoning_budget: 0, temperature, max_tokens: maxTokens, _fixed: true };
   let m = { content: '', reasoning: '', tool_calls: [] };
   const msgs = [{ role: 'system', content: system }, { role: 'user', content: user }];
   const sig = signal || new AbortController().signal;
+  const delta = onProgress ? () => onProgress('receiving', m.content?.length || 0) : null;
   const reply = () => {
     const text = splitThink(m.content || '').text.trim();
     return withFinish ? { text, finish: m.finish } : text;
   };
   if (provider) {
-    try { await streamApi(msgs, [], m, sig, null, { _p: provider, temperature, max_tokens: maxTokens, ...(withFinish ? { _think: 'off' } : {}), ...(timeout ? { _timeout: timeout } : {}) }); return reply(); }
-    catch (e) { if (sig.aborted) throw e; m = { content: '', reasoning: '', tool_calls: [] }; } // cai para o local
+    try { await streamApi(msgs, [], m, sig, delta, { _p: provider, ...(onProgress && timeout ? { _idle: timeout } : {}), temperature, max_tokens: maxTokens, ...(withFinish ? { _think: 'off' } : {}), ...(timeout ? { _timeout: timeout } : {}) }); return reply(); }
+    catch (e) { if (sig.aborted) throw e; onProgress?.('fallback', 0); m = { content: '', reasoning: '', tool_calls: [] }; } // cai para o local
   }
-  await sideRun(conv, extra, () => streamRaw(msgs, [], m, sig, null, extra));
+  await sideRun(conv, extra, () => streamRaw(msgs, [], m, sig, delta, extra));
   return reply();
 }
 const clipText = (t, n) => { t = String(t ?? ''); return t.length > n ? t.slice(0, n) + ` [... +${t.length - n}]` : t; };

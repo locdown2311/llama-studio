@@ -218,7 +218,11 @@ pub fn run(app: Arc<App>, url: String, start_hidden: bool) {
             }
             Event::WindowEvent { event: WindowEvent::Resized(_), .. } => {
                 if let Some(u) = &ui {
-                    let _ = u.webview.evaluate_script(&format!("window.studioWinMax&&studioWinMax({})", u.window.is_maximized()));
+                    let _ = u.webview.evaluate_script(&format!(
+                        "window.studioWinMax&&studioWinMax({},{})",
+                        u.window.is_maximized(),
+                        u.window.is_minimized()
+                    ));
                 }
             }
             Event::UserEvent(UiMsg::Win(c)) if c != "close" => {

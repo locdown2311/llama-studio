@@ -1,4 +1,5 @@
 <script setup>
+import LlamaMark from '../LlamaMark.vue';
 import AssistantBubble from '../AssistantBubble.vue';
 import MessageActions from '../MessageActions.vue';
 import Timeline from '../timeline/Timeline.vue';
@@ -17,7 +18,8 @@ defineProps({
 <template>
   <div class="msg msg-ai" :data-start="turn.start" data-kind="ai">
     <div class="ai-head">
-      <div class="ai-avatar" :style="turn.head.color ? { background: turn.head.color, color: '#fff', borderColor: turn.head.color } : null">{{ turn.head.initial }}</div>
+      <LlamaMark v-if="turn.head.studio" class="ai-avatar" />
+      <div v-else class="ai-avatar" :style="turn.head.color ? { background: turn.head.color, color: '#fff', borderColor: turn.head.color } : null">{{ turn.head.initial }}</div>
       <span class="ai-name">{{ turn.head.name }}</span>
       <span v-if="turn.head.activity" class="ai-activity" :data-kind="turn.head.activity.kind" role="status">
         {{ turn.head.activity.label }}<span class="ai-dots" aria-hidden="true"><i></i><i></i><i></i></span>
@@ -37,12 +39,14 @@ defineProps({
         </span>
         <span v-if="turn.status.cache" class="muted" :class="{ 'cache-low': turn.status.cache.low }" :title="turn.status.cache.title">{{ turn.status.cache.text }}</span>
       </div>
-      <button v-if="turn.summary" type="button" class="turn-sum" :class="{ 'has-err': turn.summary.err, open: turn.summary.open }"
-        :title="turn.summary.title" :aria-expanded="turn.summary.open" @click="turn.summary.toggle()">
-        <span class="turn-sum-ico" v-html="icons[turn.summary.open ? 'list' : 'check']"></span>
-        <span>{{ turn.summary.text }}</span>
-        <span class="turn-sum-chev" aria-hidden="true" v-html="icons.down"></span>
-      </button>
+      <Transition name="task-finish">
+        <button v-if="turn.summary" type="button" class="turn-sum" :class="{ 'has-err': turn.summary.err, open: turn.summary.open }"
+          :title="turn.summary.title" :aria-expanded="turn.summary.open" @click="turn.summary.toggle()">
+          <span class="turn-sum-ico" v-html="icons[turn.summary.open ? 'list' : 'check']"></span>
+          <span>{{ turn.summary.text }}</span>
+          <span class="turn-sum-chev" aria-hidden="true" v-html="icons.down"></span>
+        </button>
+      </Transition>
       <Transition name="activity-reveal">
         <div v-if="turn.timeline" class="tl-host"><Timeline :timeline="turn.timeline" :icons="icons" /></div>
       </Transition>
@@ -50,6 +54,10 @@ defineProps({
         <AgentGroupCard v-for="g in turn.agentGroups" :key="g.key" :card="g" :icons="icons" />
       </div>
       <div v-if="turn.final" class="tw:contents" data-chat-bubble="assistant"><AssistantBubble :content="turn.final" /></div>
+      <button v-if="turn.review" type="button" class="review-changes btn ghost sm" @click="turn.review.run">
+        <span class="tw:contents" aria-hidden="true" v-html="icons.filePen"></span>{{ turn.review.label }}
+        <span class="tw:contents" aria-hidden="true" v-html="icons.chev"></span>
+      </button>
       <div v-if="turn.interrupted" class="muted">{{ turn.interrupted }}</div>
       <div v-if="turn.foot" class="ai-foot"><span v-for="t in turn.foot" :key="t">{{ t }}</span></div>
     </div>

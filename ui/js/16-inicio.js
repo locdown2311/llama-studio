@@ -7,6 +7,8 @@ let workspacePanel;
 
 function refreshStudioLocale() {
   chatLocaleDirty = true;
+  if (S.view === 'bots' && botsPage) renderBotsPage();
+  if (workspacePanel) renderWsPath();
   closePops();
   closeMention();
   $('#chat-history-rail').setAttribute('aria-label', L('Histórico da conversa'));
@@ -36,7 +38,7 @@ function initNavigation() {
   navigation = window.StudioChat.mountNavigation($('#side'), {
     initialMore: store.get('navMore', false),
     labels: liveLabels(() => ({
-      menu: L('Menu'), more: L('Mais'), settings: L('Configurações'), search: L('Pesquisar tarefas'),
+      menu: L('Menu'), more: L('Mais'), settings: L('Configurações'), search: L('Pesquisar tarefas e comandos'), customize: L('Personalizar atalhos'),
       closeMenu: L('Fechar o menu'), collapse: L('Recolher a barra'), resize: L('Arraste para mudar a largura'),
       gettingStarted: { title: L('Primeiros passos'), progress: (done, total) => L('{0} de {1}', done, total),
         done: L('Concluído'), dismiss: L('Dispensar') },
@@ -46,10 +48,18 @@ function initNavigation() {
     items: liveLabels(() => ({
       main: [['chat', 'newtask', L('Nova tarefa')], ['bots', 'bot' in ICONS ? 'bot' : 'sparkles', L('Robôs')],
         ['addons', 'puzzle', L('Plugins')], ['artifacts', 'layers', L('Artefatos')], ['coord', 'users', L('Equipes')]].map(makeItem),
-      more: [['calendar', 'calendar', L('Calendário')], ['procs', 'cpu', L('Processos')], ['publicar', 'git', L('Publicar')],
+      searchOnly: [
+        ['model-stats', 'scale', L('Desempenho dos modelos')],
+        ['bots-agenda', 'calendar', L('Robôs') + ' · ' + L('Agenda')],
+        ['bots-inbox', 'mail', L('Robôs') + ' · ' + L('Caixa de entrada')],
+        ['bots-history', 'clock', L('Robôs') + ' · ' + L('Histórico')],
+      ].map(makeItem),
+      more: [['procs', 'cpu', L('Processos')], ['publicar', 'git', L('Publicar no Git')],
         ['videos', 'film', L('Vídeos')]].map(makeItem),
     })),
     actions: {
+      favorites: () => [...new Set(store.get('navFavorites', ['bots', 'coord', 'artifacts', 'addons']).map(id => id === 'calendar' ? 'bots' : id))],
+      saveFavorites: (ids) => store.set('navFavorites', ids),
       update: openUpdate,
       startServer: startLlama,
       collapse: () => MQ_SIDE.matches ? toggleSide(false) : setSideCollapsed(true),
@@ -57,6 +67,9 @@ function initNavigation() {
       more: () => { navigation.more = !navigation.more; store.set('navMore', navigation.more); },
       dismissGettingStarted: () => { store.set('gsHide', true); drawGettingStarted(); },
       navigate: (view) => {
+        if (view === 'model-stats') { if (S.sideDrawer) toggleSide(false); showModelStats(); return; }
+        if (view === 'bots-agenda' || view === 'bots-history') { setView('bots'); showBotTab(view.slice(5)); return; }
+        if (view === 'bots-inbox') { setView('bots'); showBotTab('inbox'); return; }
         if (view === 'chat') {
           const c = cur();
           if (!c || c.messages.length || (S.info.conversationWorkspaces && !usesConversationWorkspace(c))) newConv();
@@ -190,6 +203,8 @@ async function init() {
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault(); if (MQ_SIDE.matches && !S.sideDrawer) toggleSide(true);
+      if (document.body.classList.contains('side-collapsed')) setSideCollapsed(false);
+      navigation.commands = !simpleMode();
       $('#search').focus(); $('#search').select();
     }
   });
@@ -253,7 +268,29 @@ if (document.readyState === 'loading') {
    faixas de cabeçalho e redimensiona pelas bordas. Tudo chega ao programa por window.ipc. */
 (function frameless() {
   if (!window.__studioFrameless || !window.ipc) return;
-  const send = (c) => { try { window.ipc.postMessage('win:' + c); } catch {} };
+  const dispatch = (c) => { try { window.ipc.postMessage('win:' + c); } catch {} };
+  const app = document.getElementById('app');
+  let motion, pendingMin = 0, minimized = false;
+  function animateWindow(id, frames, duration) {
+    motion?.cancel();
+    if (!app?.animate || prefersReducedMotion() || document.hidden) return;
+    motion = window.StudioChat.playMotion(app, frames, { id, duration, easing: 'cubic-bezier(.2,.75,.3,1)' });
+  }
+  function send(c) {
+    if (pendingMin) {
+      if (c === 'min') return;
+      clearTimeout(pendingMin);
+      pendingMin = 0;
+      motion?.cancel();
+    }
+    if (c !== 'min' || prefersReducedMotion() || !app?.animate || document.hidden) return dispatch(c);
+    animateWindow('studio-minimize', [
+      { transform: 'none', opacity: 1 },
+      { transform: 'translateY(2.5%) scale(.95)', opacity: .42 },
+    ], 120);
+    // O comando nativo independe dos frames da WebView, que pode ser suspensa ao minimizar.
+    pendingMin = setTimeout(() => { pendingMin = 0; dispatch('min'); }, 105);
+  }
   document.body.classList.add('frameless');
   const host = document.createElement('div');
   host.className = 'tw:contents';
@@ -262,9 +299,18 @@ if (document.readyState === 'loading') {
     labels: liveLabels(() => ({ min: L('Minimizar'), max: L('Maximizar'), restore: L('Restaurar'), close: L('Fechar') })),
     actions: { send },
   });
-  window.studioWinMax = (m) => {
+  window.studioWinMax = (m, hidden = false) => {
+    if (hidden) { minimized = true; return; }
+    const restored = minimized;
+    minimized = false;
+    const changed = win.max !== !!m;
     document.body.classList.toggle('win-max', !!m);
     win.max = !!m;
+    if (!changed && !restored) return;
+    animateWindow(restored ? 'studio-restore' : m ? 'studio-maximize' : 'studio-unmaximize', [
+      { opacity: restored ? .5 : .8, transform: restored ? 'translateY(12px) scale(.968)' : m ? 'scale(.985)' : 'scale(1.012)' },
+      { opacity: 1, transform: 'none' },
+    ], restored ? 235 : 190);
   };
   // arrastar pelos cabeçalhos (fora de botões e campos); duplo clique maximiza
   const DRAG = '.side-top, .chat-head, .ws-head, .page-head, #win-drag';

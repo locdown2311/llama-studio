@@ -31,6 +31,7 @@ import CoordinationChanges from './CoordinationChanges.vue';
 import FolderMapDialog from './FolderMapDialog.vue';
 import SignatureEditor from './SignatureEditor.vue';
 import SignatureList from './SignatureList.vue';
+import ResumeDialog from './ResumeDialog.vue';
 import ModelStatsDialog from './ModelStatsDialog.vue';
 import AttachmentDialog from './AttachmentDialog.vue';
 import ForkReviewDialog from './ForkReviewDialog.vue';
@@ -48,7 +49,7 @@ const editors = {
   modelCatalog: ModelCatalog, modelBenchmark: ModelBenchmark, serverUpdate: ServerUpdate,
   pluginCatalog: PluginCatalog, pluginPermissions: PluginPermissions,
   coordinationTask: CoordinationTaskDialog, coordinationChanges: CoordinationChanges,
-  folderMap: FolderMapDialog, signatureEditor: SignatureEditor, signatureList: SignatureList, modelStats: ModelStatsDialog,
+  folderMap: FolderMapDialog, signatureEditor: SignatureEditor, signatureList: SignatureList, modelStats: ModelStatsDialog, resume: ResumeDialog,
   attachments: AttachmentDialog, forkReview: ForkReviewDialog, processOutput: ProcessOutputDialog,
 };
 </script>

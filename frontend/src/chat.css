@@ -47,7 +47,9 @@
 @source "./ServerCatalog.vue";
 @source "./BotMemory.vue";
 @source "./BotDetails.vue";
+@source "./BotInbox.vue";
 @source "./BotsPage.vue";
+@source "./BotDesigner.vue";
 @source "./VideoProjectForm.vue";
 @source "./VideoStage.vue";
 @source "./VideoMedia.vue";
@@ -112,6 +114,8 @@
 @source './SignatureEditor.vue';
 @source './SignatureList.vue';
 @source './ModelStatsDialog.vue';
+@source './ResumeDialog.vue';
+@source './ModelPerformance.vue';
 @source './AttachmentDialog.vue';
 @source './ForkReviewDialog.vue';
 @source './PreviewDialog.vue';

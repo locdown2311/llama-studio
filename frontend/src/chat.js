@@ -1,3 +1,4 @@
+export { playMotion, slidePane, finishIfReduced } from './motion.js';
 import { computed, createApp, h, nextTick, reactive, ref, render, shallowReactive, watch, watchEffect } from 'vue';
 import ChatHeader from './ChatHeader.vue';
 import ChatComposer from './ChatComposer.vue';
@@ -19,7 +20,6 @@ import StudioDialog from './StudioDialog.vue';
 import ToastList from './ToastList.vue';
 import ArtifactsPage from './ArtifactsPage.vue';
 import PersonasPage from './PersonasPage.vue';
-import CalendarPage from './CalendarPage.vue';
 import SkillsPage from './SkillsPage.vue';
 import ConnectorsPage from './ConnectorsPage.vue';
 import SettingsNavigation from './SettingsNavigation.vue';
@@ -160,12 +160,6 @@ export function mountPersonasPage(element, props) {
   return state;
 }
 
-export function mountCalendarPage(element, props) {
-  const state = shallowReactive({ month: '', days: [], loading: false, error: '' });
-  createApp(CalendarPage, { ...props, state }).mount(element);
-  return state;
-}
-
 export function mountSkillsPage(element, props) {
   const state = shallowReactive({ items: [], dirs: [], loading: false });
   createApp(SkillsPage, { ...props, state }).mount(element);
@@ -227,7 +221,7 @@ export function mountProcessesPage(element, { initialView, entries, ...props }) 
 }
 
 export function mountCoordinationPage(element, props) {
-  const state = shallowReactive({ items: [], selected: null, selectedActions: [], archive: [], archived: false, goal: null, board: null });
+  const state = shallowReactive({ items: [], selected: null, selectedActions: [], archive: [], archived: false, goal: null, board: null, orch: null });
   createApp(CoordinationPage, { ...props, state }).mount(element);
   return state;
 }
@@ -243,7 +237,7 @@ export function mountServerPage(element, props) {
 }
 
 export function mountBotsPage(element, props) {
-  const state = shallowReactive({ actions: [], notices: [], bots: [], selected: null, templates: null, quietFrom: '', quietTo: '' });
+  const state = shallowReactive({ tab: 'mine', inbox: [], posts: [], loading: false, error: '', schedules: [], history: [], actions: [], notices: [], bots: [], selected: null, starter: null, designer: null, quietFrom: '', quietTo: '' });
   createApp(BotsPage, { ...props, state }).mount(element);
   return state;
 }
@@ -318,7 +312,7 @@ export function mountInternalBrowser(element, { mode, ...props }) {
 
 export function mountNavigation(element, { initialMore, ...props }) {
   const state = shallowReactive({
-    active: 'chat', more: initialMore, badges: reactive({}), videos: false, compact: false, query: '', rows: [],
+    active: 'chat', commands: false, more: initialMore, badges: reactive({}), videos: false, compact: false, query: '', rows: [],
     version: null, gettingStarted: null, serverStatus: null, update: null,
   });
   createApp(SideNavigation, { ...props, state }).mount(element);

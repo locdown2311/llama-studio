@@ -431,7 +431,7 @@ function coordinationData(conv) {
   })) : [];
   const busy = live && phase !== 'idle';
   return {
-    id: conv.id, title: co.text || conv.title, icon: svg('layers'), stats,
+    id: conv.id, ...teamObjective(conv, co.text || conv.title), icon: svg('layers'), stats,
     duration: coordDur((co.endedAt || Date.now()) - co.at),
     progress: (tasks.length ? Math.round(done * 100 / tasks.length) : 0) + '%',
     boss: {

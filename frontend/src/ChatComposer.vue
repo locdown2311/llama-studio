@@ -2,7 +2,8 @@
 import ComposerUsage from './ComposerUsage.vue';
 import ComposerMenu from './ComposerMenu.vue';
 import MentionMenu from './MentionMenu.vue';
-import { ref } from 'vue';
+import { playMotion } from './motion.js';
+import { onMounted, onBeforeUnmount, ref } from 'vue';
 import AttachmentTray from './AttachmentTray.vue';
 import { useAttachments } from './useAttachments.js';
 import { useHoldWhilePressing } from './useHoldWhilePressing.js';
@@ -10,6 +11,7 @@ import { useCompletionGhost } from './useCompletionGhost.js';
 
 const props = defineProps({
   state: { type: Object, required: true },
+  reasoning: { type: Object, required: true },
   attachments: { type: Object, required: true },
   editorEvents: { type: Object, required: true },
   actions: { type: Object, required: true },
@@ -17,6 +19,21 @@ const props = defineProps({
   icons: { type: Object, required: true },
 });
 const editor = ref(null);
+let observer, growth;
+onMounted(() => {
+  let height;
+  observer = new ResizeObserver(([entry]) => {
+    const next = entry.contentRect.height;
+    const delta = next - height;
+    height = next;
+    if (!(delta > 1) || document.activeElement !== editor.value) return;
+    growth?.cancel();
+    growth = playMotion(editor.value, [{ clipPath: 'inset(' + Math.min(delta, 25) + 'px 0 0)' },
+      { clipPath: 'inset(0)' }], { duration: 135, id: 'editor-grow' });
+  });
+  observer.observe(editor.value);
+});
+onBeforeUnmount(() => observer?.disconnect());
 const { items: attachmentItems } = useAttachments(editor, props.attachments);
 // toque fora do texto em andamento: a caixa só encolhe depois que o clique chegou ao destino
 const holdOpen = useHoldWhilePressing(editor);
@@ -34,7 +51,7 @@ function keepEditorFocus(e) {
 <template>
   <AttachmentTray @pointerdown="keepEditorFocus" :items="attachmentItems" :icons="icons" :labels="labels.attachments" :actions="attachments" />
   <!-- O navegador mantém o DOM editável. As funções de edição usam Range e etiquetas inline. -->
-  <div id="input" ref="editor" class="editor tw:min-h-[76px] tw:max-h-[300px] tw:overflow-y-auto tw:px-[20px] tw:pt-[16px] tw:pb-[8px] tw:leading-[1.9]
+  <div id="input" ref="editor" class="editor tw:min-h-[54px] tw:max-h-[300px] tw:overflow-y-auto tw:px-[20px] tw:pt-[16px] tw:pb-[8px] tw:leading-[1.9]
     tw:mobile:min-h-[38px] tw:mobile:max-h-[38px] tw:mobile:px-[12px] tw:mobile:py-[8px] tw:mobile:leading-[22px]
     tw:mobile:not-focus:overflow-y-hidden tw:mobile:focus:min-h-[76px] tw:mobile:focus:max-h-[max(76px,min(200px,30dvh))]
     tw:mobile:motion-safe:not-focus:transition-[min-height,max-height] tw:mobile:motion-safe:not-focus:duration-180
@@ -58,7 +75,8 @@ function keepEditorFocus(e) {
       <ComposerMenu id="pop-plus" :menu="menuFor(state, 'pop-plus')" :icons="icons" @close="actions.closeMenu" />
       <button id="pick-model" class="bar-btn" type="button" :title="state.model.title"
         aria-controls="pop-model" :aria-expanded="['pop-model', 'pop-think'].includes(state.menu?.id)" @click="actions.model">
-        <span class="dot" :class="state.model.dot"></span><b>{{ state.model.label }}</b>
+        <span class="dot" :class="state.model.dot"></span><b :key="state.model.label">{{ state.model.label }}</b>
+        <span class="model-effort" :title="reasoning.label">{{ reasoning.options[reasoning.value] }}</span>
         <span class="tw:contents" aria-hidden="true" v-html="icons.caret"></span>
       </button>
       <ComposerMenu id="pop-model" :menu="menuFor(state, 'pop-model')" :icons="icons" @close="actions.closeMenu" />

@@ -1892,13 +1892,14 @@ checksum = "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
 
 [[package]]
 name = "llama-studio"
-version = "3.3.154"
+version = "3.3.184"
 dependencies = [
  "ab_glyph",
  "async-imap",
  "axum",
  "base64 0.22.1",
  "bytes",
+ "dom_query",
  "flate2",
  "futures-util",
  "image",

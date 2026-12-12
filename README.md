@@ -34,19 +34,23 @@ Choose **English**, **Português (Brasil)**, or **简体中文** in the welcome 
 
 <table>
   <tr>
-    <td width="50%"><img src="assets/screenshots/primeiro-uso.png" alt="The first-run model setup and language picker"><br><sub>First-run setup and language selection.</sub></td>
-    <td width="50%"><img src="assets/screenshots/motor-e-modelos.png" alt="The Server page with engine and model controls"><br><sub>Engines, models, and server controls.</sub></td>
+    <td width="50%"><img src="assets/screenshots/home.png" alt="New task in the light theme"><br><sub>Start a conversation in the light theme.</sub></td>
+    <td width="50%"><img src="assets/screenshots/settings.png" alt="Appearance and language controls"><br><sub>Customize the interface and language.</sub></td>
   </tr>
   <tr>
-    <td colspan="2"><img src="assets/screenshots/escuro.png" alt="The dark interface with the workspace explorer and Git controls"><br><sub>Dark theme and the workspace explorer.</sub></td>
+    <td colspan="2"><img src="assets/screenshots/bots.png" alt="Bot list with a selected bot, its schedule, tools, approvals and request field"><br><sub>Review a bot’s schedule and permissions, run it, or adjust it in plain language.</sub></td>
   </tr>
 </table>
+
+Screenshots show the Vue interface with sample conversations and bot data.
 
 ## Features
 
 ### Chat and workspace
 
+- **Flat interface.** Light and dark themes share a compact sidebar, icon actions and a workspace panel you can hide to focus on the conversation.
 - **Responsive chat.** The composer collapses when it loses focus on narrow screens. The history rail and history dialog let you jump to messages, inspect tool activity, and review changes from the conversation.
+- **Reasoning loop recovery.** If the model keeps repeating itself, Studio asks it to move forward, then temporarily reduces reasoning effort. After a third loop, you can continue or switch models without losing the conversation.
 - **Workspace per conversation.** Start without choosing a project folder. Studio creates a conversation workspace under `dados\cadernos`. You can switch to an existing folder or group conversations in a project with shared instructions.
 - **Files and Git.** The workspace panel combines the file tree, agent changes, previews, and diffs. Git repositories show added (`A`), modified (`M`), and deleted (`D`) files. You can stage or unstage files and create a commit from the panel.
 - **Message queue and background replies.** Write or queue another request while a reply is running. Use the composer to change the model, reasoning mode and budget, connectors, or skills. Context and request meters stay visible.
@@ -60,25 +64,43 @@ Choose **English**, **Português (Brasil)**, or **简体中文** in the welcome 
 - **Skills and plugins.** Import `SKILL.md` skills, select them in chat, or turn a completed conversation into a draft skill. Plugin settings show executable hooks and connectors before you enable them.
 - **Approvals and isolation.** Control which actions ask for permission. Use the optional auditor, convert a correction into a reusable rule, or isolate workspace commands with WSL2.
 - **Plans, goals, and teams.** Start in plan mode, use `/goal` for multi-round work, or create a coordination team. Follow tasks and review their results, logs, and proposed changes.
-- **Bots and scheduled tasks.** Create bots from templates, give them files to work on, and see when requests are queued or running. Run work on demand or schedule it, with optional email and Telegram integration.
+- **Bots and scheduled tasks.** Describe a bot in plain language, answer follow-up questions and review its tools, schedule and permissions before saving. You can simulate a run, attach files or refine the bot by chat. Email and Telegram integrations are optional.
+- **YouTube live alerts.** Try “Notify me when this channel goes live https://www.youtube.com/@example”. Choose an interval in the preview and test page access before saving. Studio checks public video metadata and asks the model to verify new or ambiguous streams with the browser. Streams that start and end between checks can be missed.
+- **Page monitoring.** Try “Notify me when this page changes https://example.org/news every 15 minutes”. For public HTTPS pages, Studio can compare a fingerprint of the page text before calling a model. The first reading establishes a baseline. Pages that require JavaScript or sign-in may need the browser instead.
+- **Schedules and diagnostics.** Keep Studio running for automatic checks. In **Bots**, use **My bots** to manage automation, **Agenda** to review schedules and planned posts by day, week or month, and **History** to filter recent runs by bot or failure. Minute intervals are separate from daily model budgets. Simulation describes a plan without running its tools. The page access test makes a real read-only request to the selected URL.
 - **Project knowledge and memory.** Index project documents and sites, keep notes in the project notebook, share work between project conversations, and review the preferences or rules Studio remembers.
 
 ### Models and APIs
 
 - **Local model management.** Install and switch llama.cpp engines, browse Hugging Face quantizations, resume interrupted model downloads, and optionally include a vision projector.
 - **Model profiles.** Choose a model per conversation, edit server arguments, and run `llama-bench` to compare batch and thread settings on your PC.
+- **Model performance.** Compare response times, reported tokens, tool outcomes, reasoning loops, and user ratings by model, period, and performance profile. The dashboard uses local conversation history. Older steps without a recorded profile stay unclassified.
 - **External providers.** Configure one or more OpenAI-compatible APIs and route auditing, exploration, summaries, or background work to them. Set request limits and review model performance. Vision-capable providers can describe images for a text-only model.
 - **Settings, backup, and sharing.** Export selected settings, projects, connectors, models, and skills as a `.studio.json` package. Connector secrets are omitted from shared packages. Back up and restore your Studio data from Settings.
 
 ### Utilities and media
 
-- **File organization and publishing.** Create folder rules with a preview and undo, plan content on the calendar, and use the publication workflow for supported Git providers.
+- **File organization and publishing.** Create folder rules with a preview and undo, plan posts in **Bots → Agenda**, and use the publication workflow for supported Git providers.
 - **Optional tools.** Manage utilities such as ripgrep, fd, uv, Bun, and 7-Zip from Studio. Choose optional instruction packs, including [Ponytail](https://github.com/DietrichGebert/ponytail) and [Caveman](https://github.com/JuliusBrussee/caveman).
 - **Video projects.** Enable Videos under optional apps to open a [Remotion](https://github.com/remotion-dev/remotion) project, preview edits, transcribe recordings with Whisper, correct captions, and render MP4s. The agent can build scenes or use an edit list for cuts, layouts, overlays, and thumbnails. Check the [Remotion license](https://remotion.dev/license) before commercial use.
 
 ## Cloud and mobile web
 
 Host `studio-hub` on an ARM64 or x86_64 server and open Studio in a mobile or desktop browser. When your PC is online, the hub can route work to your local models, files, and tools. When the PC is offline, your synchronized chats remain available with cloud-hosted workspaces and configured APIs. See the [cloud setup guide](cloud/README.md).
+
+## Reading web sources
+
+Use `web_fetch` with a URL and a question to find relevant passages locally. The reader supports HTML, plain text, JSON and PDFs with a text layer. It can retry dynamic pages in a background browser. Scanned PDFs require OCR.
+
+```json
+{"url":"https://docs.example.org/guide","query":"CUDA configuration","mode":"relevant","max_chars":6000}
+```
+
+- **auto** uses the query when provided and keeps JSON intact. **full** reads the extracted document in order. **relevant** ranks passages using BM25 and includes offsets into the full text.
+- **outline**, **links**, **code** and **tables** select specific parts of the page. Continue with the same query and mode using the returned offset. Set **refresh** to true to bypass a cached copy.
+- Deep research shares its context budget across questions. Expand the research card to review sources and character counts. Differences between numeric fields are prompts to verify the source.
+
+After building the desktop binary, run `node tests/web-reader.cjs` for a local retrieval comparison using synthetic pages and a PDF. Run `node tests/interface/run.cjs --web-research` for the research flow in Chromium.
 
 ## How it saves tokens
 
@@ -90,6 +112,20 @@ Host `studio-hub` on an ARM64 or x86_64 server and open Studio in a mobile or de
 | Reasoning modes | Choose direct answers, an economical mode, or a reasoning budget per conversation. |
 | Long conversations | Automatic compaction summarizes earlier turns near the context limit. The chat shows cache reuse and can explain why the server reread context. |
 | Project learning | Studio can learn which tools a project uses and restore tools on demand. This work draws on [TokenEconomizer](https://github.com/microsoft/TokenEconomizer). |
+
+### Performance profiles
+
+Choose a profile under **Settings → Token savings**. Balanced is the default and uses your existing settings.
+
+| Profile | What changes |
+| --- | --- |
+| Maximum quality | Suspends speculative reads, unused tool pruning, and automatic shortening of older tool results before summarization. This can increase token usage. |
+| Balanced | Uses the configured compaction threshold and optional read optimizations. |
+| Speed | Shortens older subagent results sooner and caps the automatic compaction threshold at 60% when enabled. |
+
+The **context A/B test** sends two synthetic requests to the selected model. API charges may apply. The test places a code at the beginning, middle, and end of a log. The shortened version omits the middle code. Compare the number of codes sent and recovered to see whether missing information was removed before inference. Timing depends on cache reuse and server load.
+
+For an offline regression test, run `node tests/interface/run.cjs --benchmark-optimizations` after building the frontend and installing the interface test dependencies and Chromium. This uses simulated model and tool responses. It checks read ordering, summary recovery, and profile behavior without contacting a provider.
 
 ## Updates
 

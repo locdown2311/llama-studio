@@ -545,7 +545,7 @@ function convState(c) {
   if (running(c) || c.bg) return w("run", c.goal?.status === "active" ? L("meta {0}", c.goal.round + 1) : L("rodando"));
   // agentes da conversa ainda trabalhando (ela mesma parada)
   const liveAgents = (c.agents || []).filter((a) => { const k = S.convs.find((x) => x.id === a.id); return k && (running(k) || k.bg || ["queued", "running"].includes(k.agentOf?.state)); }).length;
-  if (liveAgents) return w("run", L("{0} agente(s)", liveAgents), L("Agentes desta conversa trabalhando"));
+  if (liveAgents) return w("run", liveAgents === 1 ? L("1 agente") : L("{0} agentes", liveAgents), L("Agentes desta conversa trabalhando"));
   if (c.goal?.status === "review" || c.goal?.status === "stuck") return w("wait", L("conferir"), c.goal.why || "");
   const last = [...c.messages].reverse().find((m) => m.role !== "notice");
   if (last?.role === "error" && !last.limit) return w("err", L("erro"), String(last.content || "").slice(0, 200));
@@ -582,8 +582,7 @@ function renderConvList() {
   }
   if (!q && !tf) {
     const priorities = priorityItems();
-    const open = addSection("priority", L("Prioridade"), null, priorities.length);
-    if (open && !priorities.length) addText("no-priority", L("Nada requer atenção"), "side-empty prio-none");
+    const open = priorities.length && addSection("priority", L("Prioridade"), null, priorities.length);
     if (open) priorities.forEach((item, i) => rows.push({
       kind: "priority", key: "priority:" + i, name: item.t, sub: item.sub, icon: svg(item.ico), run: item.go,
     }));
@@ -902,6 +901,9 @@ function conversationHeaderMenu() {
     } },
     { id: 'markdown', icon: svg('download'), label: L('Exportar como Markdown'), action: () => exportConv(c) },
   ];
+  if (memOn() && c.messages.length) items.push({
+    id: 'resume', icon: svg('clock'), label: L('Retomar conversa'), action: () => showResume(c),
+  });
   if (S.settings.tools.ask) {
     items.push({
       id: 'questions', icon: svg('chat'), label: L('Perguntas com sugestões'),
@@ -1117,6 +1119,30 @@ function nearBottom() {
   return el.scrollHeight - el.scrollTop - el.clientHeight < 60;
 }
 
+let followFrame = 0;
+function followStream() {
+  const box = $('#messages');
+  const gap = box.scrollHeight - box.clientHeight - box.scrollTop;
+  // Saltos grandes (histórico, imagem ou bloco de código) não formam fila de animações.
+  if (gap <= 1 || gap > 180 || prefersReducedMotion() || document.hidden) {
+    if (gap > 0) box.scrollTop = box.scrollHeight;
+    return;
+  }
+  if (followFrame) return;
+  function step() {
+    followFrame = 0;
+    if (!pinned() || !box.isConnected) return;
+    const remaining = box.scrollHeight - box.clientHeight - box.scrollTop;
+    if (remaining <= 2 || remaining > 180 || prefersReducedMotion()) {
+      box.scrollTop = box.scrollHeight;
+      return;
+    }
+    const before = box.scrollTop;
+    box.scrollTop += Math.ceil(remaining * .45);
+    if (box.scrollTop > before) followFrame = requestAnimationFrame(step);
+  }
+  followFrame = requestAnimationFrame(step);
+}
 function toBottom() {
   const el = $("#messages");
   el.scrollTop = el.scrollHeight;
@@ -1170,7 +1196,7 @@ function watchSizes() {
   if (!box || typeof ResizeObserver === "undefined") return;
   if (!sizeObs) {
     sizeObs = new ResizeObserver(() => {
-      if (pinned()) { box.scrollTop = box.scrollHeight; return; }
+      if (pinned()) { followStream(); return; }
       restoreAnchor(scrollAnchor);
       scrollAnchor = captureAnchor();
       drawToEnd();
@@ -1208,6 +1234,8 @@ function initScrollFollow() {
   }
 
   const mark = () => {
+    cancelAnimationFrame(followFrame);
+    followFrame = 0;
     userScrollAt = Date.now();
   };
 
@@ -1263,7 +1291,7 @@ function initScrollFollow() {
       // só gestos da pessoa mudam o modo; as rolagens do próprio app não contam
 
       // arrastando a barra de rolagem (botão pressionado) também conta, por mais que demore
-      if (pressing || Date.now() - userScrollAt < 800) followBottom = nearBottom();
+      if (pressing || (!followFrame && Date.now() - userScrollAt < 800)) followBottom = nearBottom();
       scrollAnchor = captureAnchor();
       drawToEnd();
     },
@@ -1515,10 +1543,42 @@ function blockSig(b, gsig) {
 }
 
 let renderedConv;
+let previousTail, conversationMotion;
+
+// Só a troca de conversa e a primeira aparição de um bloco animam. Fragmentos do streaming,
+// atualizações de tempo e "Mostrar anteriores" mantêm a posição e a identidade do texto.
+function revealChat(box, tail, previous) {
+  if (!previous || !box.animate || S.view !== 'chat' || prefersReducedMotion() || document.body.classList.contains('vt-home')) return;
+  const easing = 'cubic-bezier(.2,.78,.23,1)';
+  if (previous.conv !== renderedConv) {
+    conversationMotion?.cancel();
+    conversationMotion = window.StudioChat.playMotion(box, [
+      { opacity: .18, transform: 'translateY(7px)' },
+      { opacity: 1, transform: 'none' },
+    ], { duration: 205, easing, id: 'conversation-switch' });
+    return;
+  }
+  if (tail.start == null || tail.start < previous.start) return;
+  const added = previous.start !== tail.start || previous.kind !== tail.kind;
+  const response = tail.kind === 'ai' && tail.final && (added || !previous.final);
+  if (!response && !added) return;
+  const el = box.lastElementChild;
+  if (!el || el.dataset.kind !== tail.kind) return;
+  const target = response ? el.querySelector('[data-chat-bubble="assistant"] .md')
+    : tail.kind === 'ai' ? el.querySelector('.ai-head') : ['error', 'notice'].includes(tail.kind) ? el : null;
+  window.StudioChat.playMotion(target, [
+    { opacity: 0, transform: 'translateY(7px)' },
+    { opacity: 1, transform: 'none' },
+  ], { duration: response ? 265 : 185, easing, id: response ? 'reply-appear' : 'chat-event' });
+}
+
 function drawMessageList(box, items, more) {
   // primeira vez: o que o HTML trouxe sai, a lista passa a ser do Vue
   if (!box._vnode) box.replaceChildren();
   window.StudioChat.renderMessageList(box, { items, more, icons: menuIcons() });
+  const tail = items.at(-1);
+  if (tail) revealChat(box, tail, previousTail);
+  previousTail = { conv: renderedConv, start: tail?.start, kind: tail?.kind, final: !!tail?.final };
 }
 
 // itens prontos dos blocos que não mudaram (pela assinatura): o Vue nem redesenha o componente deles
@@ -1531,9 +1591,12 @@ function errorItem(b, conv, isLast) {
   const m = b.msgs[0];
   return {
     kind: "error", key: "e" + b.start, start: b.start, text: m.content,
+    switchModel: m.reasoningLoop && isLast && !running(conv) ? {
+      label: L("Trocar de modelo"), run: () => togglePop('#pop-model', () => ({ ...modelMenu(), focus: true })),
+    } : null,
     action: isLast && !running(conv) ? {
-      icon: m.limit || m.loop ? "play" : "refresh",
-      label: m.loop ? L("Continuar mesmo assim") : m.limit ? L("Continuar") : L("Tentar de novo"),
+      icon: m.limit || m.loop || m.reasoningLoop ? "play" : "refresh",
+      label: m.loop ? L("Continuar mesmo assim") : m.limit || m.reasoningLoop ? L("Continuar") : L("Tentar de novo"),
       run: () => { conv.messages.splice(b.start, 1); runAgent(conv); },
     } : null,
   };
@@ -1542,6 +1605,17 @@ function errorItem(b, conv, isLast) {
 function noticeItem(b, conv) {
   const nm = b.msgs[0];
   const item = { kind: "notice", key: "n" + b.start, start: b.start, icon: nm.icon || (nm.skill ? "sparkles" : "arrowUp"), text: nm.content, actions: [], note: "" };
+  if (nm.research) {
+    const r = nm.research;
+    item.research = {
+      active: r.stage !== 'done',
+      status: r.stage === 'search' ? L('Pesquisando {0}', r.current) : r.stage === 'read' ? L('Lendo {0}', r.current) : nm.content,
+      count: L('{0} resultados · {1} fontes', r.found, r.sources.length),
+      summary: L('{0} caracteres analisados · {1} selecionados', r.analyzed.toLocaleString(LOCALE), r.kept.toLocaleString(LOCALE)),
+      warning: r.conflicts.length ? L('Confira as diferenças entre fontes sobre {0}.', r.conflicts.join(', ')) : '',
+      web: webData('web_search', { data: { results: r.sources.filter(s => researchUrl(s.url)) } }),
+    };
+  }
   if (nm.skill) {
     const draft = conv.skillDraft;
     item.actions.push({ label: L("Revisar"), run: () => { if (draft) editSkill(null, draft); } });
@@ -1653,7 +1727,8 @@ function renderMessages() {
   const tail = lastAiTurn(box);
   if (tail) for (const e of $$(".think-body", tail)) if (inner.get(e.dataset.key) !== false) e.scrollTop = e.scrollHeight;
 
-  if (stick) toBottom();
+  if (switched) toBottom();
+  else if (stick) followStream();
   else { restoreAnchor(anchor); scrollAnchor = captureAnchor(); drawToEnd(); }
   watchSizes();
   coordTick();
@@ -1661,7 +1736,7 @@ function renderMessages() {
 
   window.StudioChat.afterChatUpdate(() => {
     if (cur() !== conv) return;
-    if (pinned()) toBottom();
+    if (pinned()) followStream();
     else { restoreAnchor(scrollAnchor); scrollAnchor = captureAnchor(); drawToEnd(); }
     markVisibleHistory();
   });
@@ -1693,12 +1768,10 @@ function homeWelcome() {
   ].map(([icon, text]) => ({ icon, text })) : null;
   return {
     key: 'empty', kind: 'empty', starters, use: setEditorText,
-    title: simple ? L('Pergunte o que quiser') : L('O llama studio facilita o seu trabalho.'),
+    title: simple ? L('Pergunte o que quiser') : L('O que vamos fazer hoje?'),
     description: simple
       ? L('Escreva do jeito que você falaria com uma pessoa. Se quiser, toque no microfone e fale.')
-      : S.info?.cloud
-        ? L('Peça do seu jeito. Ele planeja, faz e mostra o resultado, na sua nuvem.')
-        : L('Peça do seu jeito. Ele planeja, faz e mostra o resultado, no seu computador.'),
+      : '',
   };
 }
 
@@ -1848,8 +1921,8 @@ function agentsSig(b) {
 function agentCardRow(id) {
   const c = agentConv(id);
   const st = agentState(c);
-  const status = st === "running" ? "running" : st === "queued" ? "queued" : st === "done" ? "ok" : "error";
-  const icon = svg(status === "running" ? "loader" : status === "queued" ? "clock" : status === "error" ? "alert" : "check", status === "running" ? "spin" : "");
+  const status = st === "running" ? "running" : st === "queued" ? "queued" : st === "done" ? "ok" : st === "stopped" ? "stopped" : "error";
+  const icon = svg(status === "running" ? "loader" : status === "queued" ? "clock" : status === "stopped" ? "stop" : status === "error" ? "alert" : "check", status === "running" ? "spin" : "");
   const name = c?.agentOf?.name || id;
   if (!c) return { key: id, status: "error", icon, task: name, sub: L("a conversa do agente foi apagada"), stepText: "", steps: [], open: false, toggle() {} };
   const calls = new Map();
@@ -1858,13 +1931,13 @@ function agentCardRow(id) {
   const steps = tools.slice(-12).map((m) => {
     const tc = calls.get(m.tool_call_id);
     const s = m.status === "approval" ? "queued" : m.status === "running" ? "running" : m.status === "error" || m.isError ? "error" : "ok";
-    return { status: s, icon: svg(s === "running" ? "loader" : s === "queued" ? "clock" : s === "error" ? "alert" : "check", s === "running" ? "spin" : ""), name: m.name, summary: tc ? toolSummary(m.name, parseArgs(tc.function.arguments) || {}) : "" };
+    return { status: s, icon: svg(s === "running" ? "loader" : s === "queued" ? "clock" : s === "error" ? "alert" : "check", s === "running" ? "spin" : ""), name: m.name || tc?.function?.name || "", summary: tc ? toolSummary(m.name || tc.function.name, parseArgs(tc.function.arguments) || {}) : "" };
   });
   const asking = tools.some((m) => m.status === "approval");
   const lastStep = steps.at(-1);
   const sub = asking ? L("esperando sua aprovação") : st === "queued" ? L("na fila") : st === "running" ? (lastStep ? lastStep.name + (lastStep.summary ? " · " + lastStep.summary : "") : L("começando")) : st === "done" ? L("concluído") : st === "stopped" ? L("parado") : L("deu erro");
   return {
-    key: id, status, icon, task: name, sub, stepText: tools.length ? L("{0} passos", tools.length) : "",
+    key: id, status, icon, task: name, sub, stepText: tools.length === 1 ? L("1 passo") : tools.length ? L("{0} passos", tools.length) : "",
     steps, open: !!c.agentOf?._open, toggle: (on) => { c.agentOf._open = on; },
     openLabel: L("Abrir"), openTitle: L("Abrir a conversa do agente"), openConv: () => selectConv(id), asking,
   };
@@ -2437,11 +2510,11 @@ function aiItem(b, conv, isLast) {
     const imgs = S.settings.answerThumbs !== false ? turnImages(assistants, results, conv) : [];
     if (imgs.length) finalResponse.thumbnail = {
       src: imgs[0].src, title: imgs.length > 1 ? L('{0} imagens', imgs.length) : imgs[0].title || L('Abrir imagem'),
-      more: imgs.length - 1, open: () => imgGallery(imgs, 0),
+      more: imgs.length - 1, open: (event) => imgGallery(imgs, 0, event?.currentTarget?.getBoundingClientRect()),
     };
   }
 
-  const interrupted = !live && !assistants.some((m) => splitThink(m.content).text.trim() || m.tool_calls?.length);
+  const interrupted = !live && !assistants.some((m) => m.looped || splitThink(m.content).text.trim() || m.tool_calls?.length);
 
   // o rastro de ferramentas já mostra cada chamada: o rodapé só aparece quando arquivos mudaram
   const foot = !live && toolCount && writes && !collapsed ? [
@@ -2465,8 +2538,17 @@ function aiItem(b, conv, isLast) {
   const pp = personaOf(conv);
   return {
     kind: "ai", key: "b" + b.start, start: b.start,
-    head: { color: pp?.color || "", initial: pp ? (pp.name[0] || "L").toUpperCase() : "L", name: pp ? pp.name : "llama", stamp: fmtStamp(t0), activity },
+    head: { studio: !pp, color: pp?.color || "", initial: pp ? (pp.name[0] || "L").toUpperCase() : "L", name: pp ? pp.name : "Llama", stamp: fmtStamp(t0), activity },
     rateLimit: rateLimitWait ? L("Rate limit NIM") : "",
+    review: toolMsgs.some(m => !m.undone && !m.isError && (!m.status || m.status === 'ok') &&
+      (m.cps?.length || FILE_MUT.has(m.name))) ? {
+        label: L('Ver mudanças'),
+        run() {
+          if (cur()?.id !== conv.id) return;
+          if (workspacePanel.inert || workspacePanel.hidden) toggleWs();
+          setWsTab('results');
+        },
+      } : null,
     status, summary, timeline, agentGroups: agentGroupCards(conv, b, assistants, results), final: finalResponse,
     interrupted: interrupted ? L("Execução interrompida.") : "",
     foot,
@@ -2901,6 +2983,8 @@ function forkConv(conv, idx) {
   });
   delete c.pinned;
   delete c.forkWs;
+  delete c.resume;
+  if (upto < conv.messages.length - 1) delete c.todos;
   if (usesConversationWorkspace(conv)) c.workspace = wsOf(conv);
   S.convs.unshift(c);
   saveConvs();
@@ -3092,6 +3176,6 @@ function turnImages(assistants, results, conv) {
 }
 
 /** Visualizador das imagens da resposta: a grande em cima, as outras embaixo; Esc ou clique fora fecha. */
-function imgGallery(imgs, i0) {
-  overlays().gallery = { items: imgs, index: i0 || 0, reveal: (path) => api('/api/reveal', { path, ws: S.ws.path }).catch(() => {}) };
+function imgGallery(imgs, i0, origin) {
+  overlays().gallery = { origin, items: imgs, index: i0 || 0, reveal: (path) => api('/api/reveal', { path, ws: S.ws.path }).catch(() => {}) };
 }
