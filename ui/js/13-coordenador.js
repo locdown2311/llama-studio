@@ -50,6 +50,7 @@ function coordStart(conv, g) {
 /** Nota no prompt de sistema enquanto a conversa coordena. */
 function coordNote(conv) {
   return L('# Modo coordenador\nVocê coordena trabalhadores; você mesmo não tem ferramentas de escrita nem de comandos. Fluxo: pesquisar → planejar → implementar → testar, com revisão independente de cada implementação. Tarefas independentes que não dividem arquivos rodam juntas: prefira várias tarefas pequenas a uma grande. Os relatórios dos trabalhadores são a sua fonte; confira o quadro antes de declarar pronto.')
+    + teamReplanNote(conv.coord)
     + (conv.coord?.text ? '\n' + L('Objetivo: {0}', conv.coord.text) : '');
 }
 
@@ -75,10 +76,11 @@ function coordBoardText(conv) {
 function coordPlan(conv, args) {
   if (!conv.coord) conv.coord = { text: '', at: Date.now(), tasks: [], status: 'active' };
   const tasks = conv.coord.tasks;
+  const preserved = t => conv.coord.replans?.length && t?.status === 'feita';
   let list = args?.tasks;
   if (typeof list === 'string') { try { list = JSON.parse(list); } catch { list = null; } }
   const rm = (Array.isArray(args?.remove) ? args.remove : []).map(String);
-  if (rm.length) conv.coord.tasks = tasks.filter((t) => !rm.includes(t.id));
+  if (rm.length) conv.coord.tasks = tasks.filter((t) => preserved(t) || !rm.includes(t.id));
   const errs = [];
   for (const x of Array.isArray(list) ? list : []) {
     const id = String(x?.id || '').trim().replace(/\s+/g, '-').slice(0, 24);
@@ -88,6 +90,7 @@ function coordPlan(conv, args) {
     if (role === 'implementar' && !files.length) errs.push(L('{0}: implementar precisa de files', id));
     const deps = (Array.isArray(x.deps) ? x.deps : []).map(String).filter((d) => d !== id);
     const old = coordFind(conv, id);
+    if (preserved(old)) continue;
     const detail = String(x.detail || '').trim();
     if (old) {
       const changed = detail && detail !== old.detail;
@@ -123,6 +126,8 @@ function coordWorkerTask(conv, t, feedback) {
     manualNote(conv),
     L('Sua tarefa [{0}] {1}:\n{2}', t.id, t.title, t.detail),
     feedback ? L('A revisão anterior reprovou o trabalho:\n{0}\nCorrija isso.', feedback) : '',
+    t.replanReason ? L('Falha anterior: {0}. Confira o estado atual e mude a abordagem.', t.replanReason) : '',
+    conv.coord.replans?.at(-1)?.keys.includes('coord:' + t.id) ? conv.coord.replans.at(-1).guidance : '',
     t.userFix ? L('O usuário viu o resultado anterior e pediu esta correção (prioridade): {0}', t.userFix) + (t.report ? '\n' + L('Relatório anterior: {0}', clipText(t.report, 1500)) : '') : '',
   ].filter(Boolean).join('\n\n');
 }
@@ -207,7 +212,7 @@ async function coordRun(args, tctx, tmsg) {
     tctx.signal.addEventListener('abort', onStop);
     COORD_ACS.set(conv.id + ':' + t.id, tac);
     const ctx = { ...(iso ? { ...wctx, ws: iso.ws } : wctx), signal: tac.signal };
-    try { await runTaskIn(t, apiId, ctx); if (t.status === 'feita') delete t.userFix; }
+    try { await runTaskIn(t, apiId, ctx); if (t.status === 'feita') { delete t.userFix; delete t.replanReason; } }
     catch (e) { if (tctx.signal.aborted) throw e; }
     finally {
       tctx.signal.removeEventListener('abort', onStop);
@@ -270,6 +275,10 @@ async function coordRun(args, tctx, tmsg) {
   };
   const tasksNow = () => conv.coord.tasks; // você pode reordenar, editar ou refazer pelo painel enquanto roda
   for (let guard = 0; guard < 500 && !tctx.signal.aborted; guard++) {
+    if (enforceTeamBudget(conv)) {
+      await Promise.allSettled([...inflight.values()].map(x => x.p));
+      break;
+    }
     for (const t of tasksNow()) if (t.status === 'fila' && (t.deps || []).some((d) => ['falhou', 'reprovada', 'bloqueada', 'cancelada'].includes(coordFind(conv, d)?.status))) { t.status = 'bloqueada'; t.why = L('depende de uma tarefa que não deu certo'); }
     for (const t of tasksNow()) {
       if (t.status !== 'fila' || inflight.has(t) || (only && !only.has(t.id))) continue;

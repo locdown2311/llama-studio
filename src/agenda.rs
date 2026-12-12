@@ -323,12 +323,19 @@ fn cloud_off(app: &App, s: &Value) -> bool {
     ui_get(app, "bots").and_then(|v| v.as_array().cloned()).unwrap_or_default().iter().any(|b| b["id"].as_str() == Some(id) && b["cloudOff"].as_bool() == Some(true))
 }
 
+pub fn automations_paused(app: &App) -> bool {
+    crate::uistate::get(app, "pauseAutomations").is_some_and(|w| w["v"] == true)
+}
+
 fn bots_paused(app: &App, t: u64) -> bool {
     crate::uistate::get(app, "settings").and_then(|w| w["v"]["botsPausedUntil"].as_u64()).is_some_and(|u| u > t)
 }
 
 /// Cria a conversa (ou acrescenta o pedido na mesma) e põe na fila do executor.
 pub fn fire(app: &App, s: &Value) -> Result<String, String> {
+    if automations_paused(app) {
+        return Err(L!("Automações pausadas em Processos.", "Automations paused in Processes.").into());
+    }
     let id = s["id"].as_str().ok_or("tarefa sem id")?;
     let name = s["name"].as_str().filter(|n| !n.trim().is_empty()).unwrap_or(L!("Tarefa agendada", "Scheduled task"));
     let prompt = s["prompt"].as_str().unwrap_or("").trim();
@@ -537,6 +544,10 @@ pub fn wake_cancel(app: &App, v: &Value) -> usize {
 
 /// Os retornos que venceram viram um pedido na conversa do robô. Se ela estiver rodando, espera a próxima passada
 /// (até 6 h; depois desiste e avisa).
+fn wake_ready(w: &Value, t: u64, paused: bool) -> bool {
+    !paused && t >= w["at"].as_u64().unwrap_or(0)
+}
+
 fn tick_wakes(app: &App, t: u64, errors: &mut Vec<(String, String)>) {
     let list = wakes(app);
     if list.is_empty() {
@@ -544,9 +555,10 @@ fn tick_wakes(app: &App, t: u64, errors: &mut Vec<(String, String)>) {
     }
     let mut keep = vec![];
     let mut changed = false;
+    let paused = bots_paused(app, t);
     for w in list {
         let at = w["at"].as_u64().unwrap_or(0);
-        if t < at {
+        if !wake_ready(&w, t, paused) {
             keep.push(w);
             continue;
         }
@@ -559,7 +571,7 @@ fn tick_wakes(app: &App, t: u64, errors: &mut Vec<(String, String)>) {
         match fire(app, &s) {
             Ok(_) => changed = true,
             Err(err) => {
-                if t - at < 6 * 3_600_000 && err.contains(L!("já está rodando", "already running")) {
+                if automations_paused(app) || t - at < 6 * 3_600_000 && err.contains(L!("já está rodando", "already running")) {
                     keep.push(w);
                 } else {
                     changed = true;
@@ -575,6 +587,8 @@ fn tick_wakes(app: &App, t: u64, errors: &mut Vec<(String, String)>) {
 
 /// Uma passada: roda o que venceu e recalcula as próximas.
 fn tick(app: &App) -> Vec<(String, String)> {
+    // Não consumir horários, retornos ou tentativas durante a pausa.
+    if automations_paused(app) { return vec![]; }
     let mut st = load_state(app);
     let list = schedules(app);
     let t = now();
@@ -659,7 +673,7 @@ fn tick(app: &App) -> Vec<(String, String)> {
         });
         let active = schedules(app);
         for (s, result) in readings {
-            if bots_paused(app, now()) || !active.contains(&s) || cloud_off(app, &s) { continue; }
+            if automations_paused(app) || bots_paused(app, now()) || !active.contains(&s) || cloud_off(app, &s) { continue; }
             let Some(e) = s["id"].as_str().and_then(|id| st.get_mut(id)) else { continue };
             e["checks"] = json!(e["checks"].as_u64().unwrap_or(0) + 1);
             e["checked"] = json!(t);
@@ -730,6 +744,16 @@ mod tests {
 
     // 20/11/2026 03:00 em Brasília = 06:00 UTC (sexta-feira)
     const T: u64 = 1_795_154_400_000;
+
+    #[test]
+    fn pausa_preserva_retorno_e_tentativa() {
+        for kind in ["wake", "retry"] {
+            let w = json!({"kind":kind, "at":T});
+            assert!(!wake_ready(&w, T - 1, false));
+            assert!(!wake_ready(&w, T + 1, true));
+            assert!(wake_ready(&w, T + 1, false));
+        }
+    }
 
     #[test]
     fn todo_dia_no_horario_local() {

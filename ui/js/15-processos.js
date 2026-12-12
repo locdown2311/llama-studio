@@ -3,7 +3,7 @@
    conhecimento e tarefas agendadas, com Parar e Ver em cada um. O número no menu é o que está rodando agora. */
 'use strict';
 
-const PROCS = observeState({ shell: [], media: {}, sched: {}, now: Date.now() });
+const PROCS = observeState({ scope: '', shell: [], media: {}, sched: {}, now: Date.now() });
 let processesLoad;
 
 function procAgo(ms) {
@@ -52,13 +52,15 @@ async function renderProcsPage() {
   processesPage ||= window.StudioChat.mountProcessesPage(host, {
     initialView: store.get('procsView', 'board'),
     entries(view) {
+      if (view === 'permissions') return permissionPanel();
       const data = { ...PROCS, jobs: BG.snapshot.list, executor: BG.snapshot.executor };
       return view === 'board' ? procsBoard(data) : procsList(data);
     },
     labels: liveLabels(() => ({
       title: L('Processos'), lead: L('O que está rodando agora e o que vai rodar: respostas, tarefas e metas em segundo plano, comandos, transcrições e tarefas agendadas.'),
-      views: [['board', L('Quadro')], ['list', L('Lista')]],
+      views: [['board', L('Quadro')], ['list', L('Lista')], ['permissions', L('Permissões')]],
     })),
+    scope(id) { PROCS.scope = id; },
     select(view) {
       store.set('procsView', view);
       processesPage.view = view;
@@ -226,4 +228,78 @@ function procsBoard(d) {
     ['you', L('Precisa de você'), L('Nada pendente com você.')],
     ['done', L('Pronto'), L('Nada terminado nas últimas 24 h.')],
   ].map(([id, title, empty]) => ({ id, title, empty, rows: cols[id] }));
+}
+
+
+function permissionPanel() {
+  const scopes = [{ id: '', name: L('Conversa atual') }, ...S.bots.map(b => ({ id: b.id, name: b.name }))];
+  const selected = S.bots.find(b => b.id === PROCS.scope);
+  const c = selected ? botConv(selected) || { botId: selected.id } : cur();
+  const bot = botOf(c);
+  const origins = {
+    conversation: L('Conversa'), settings: L('Configurações'), autonomous: L('Modo autônomo'),
+    exception: L('Exceção'), profile: L('Perfil do robô'), connector: L('Conector confiável'),
+    internal: L('Navegador interno'), simulation: L('Simulação'),
+  };
+  const paused = S.pauseAutomations;
+  const rows = [], recent = [];
+  const config = [procRow('pause', 'clock', paused ? L('Automações pausadas') : L('Novas automações'),
+    L('Agenda, robôs, retornos, Telegram, email e monitoramento. Trabalhos em curso continuam.'),
+    paused ? 'warn' : '', [procBtn(paused ? L('Retomar automações') : L('Pausar automações'), async () => {
+      if (paused && !await confirmBox(L('Retomar automações? Tarefas vencidas poderão iniciar agora.'), L('Retomar'))) return;
+      S.pauseAutomations = !paused;
+      store.set('pauseAutomations', S.pauseAutomations);
+      await uiFlush();
+      if (UI.timers.has('pauseAutomations')) toast(L('Pausa ainda não sincronizada com o servidor.'));
+    })])];
+  if (c) {
+    const groups = bot ? bot.groups || [] : [...new Set([...enabledGroups(), ...(c.auto?.groups || []), ...(c.confirmChanges || [])])]
+      .filter(g => TOOL_GROUPS.includes(g) && !c.auto?.block?.includes(g));
+    const servers = bot ? bot.mcp || [] : [...new Set([...activeSel(c).mcp, ...(c.auto?.mcp || []), ...(S.settings.trustedMcp || [])])];
+    const tools = [
+      ...groups.filter(g => ['browser','code','computer','edit','email','interface','schedule','shell','video','write'].includes(g)).map(group => ({ source:'builtin', group, mutating:true })),
+      ...servers.map(server => ({ source:'mcp', server, mutating:true })),
+    ];
+    for (const info of tools) {
+      const key = permissionKey(info);
+      const d = permissionDecision(info, c);
+      const title = info.server ? 'MCP · ' + info.server : TOOL_INFO[key]?.title || key;
+      const validity = bot ? L('Neste robô') : L('Nesta conversa');
+      const mode = d.explicit ? L('Confirmação obrigatória') : shouldAudit(info, c) ? L('Auditoria') :
+        d.ask ? L('Pedir aprovação') : L('Automático');
+      const action = procBtn(d.explicit ? L('Remover exceção') : L('Exigir confirmação'), async () => {
+        if (d.explicit && !await confirmBox(L('Remover a confirmação obrigatória? A regra padrão poderá liberar esta ação automaticamente.'), L('Remover'), true)) return;
+        if (bot) {
+          if (!S.bots.includes(bot)) return;
+          bot.rules = { ...bot.rules, [key]: 'ask' };
+          if (d.explicit) delete bot.rules[key];
+          if (bot.probe && (key === 'browser' || key === 'web')) botSyncSchedule(bot);
+          saveBots();
+        } else {
+          if (!S.convs.includes(c)) return;
+          c.confirmChanges = d.explicit ? c.confirmChanges.filter(k => k !== key) : [...new Set([...(c.confirmChanges || []), key])];
+          saveConvs();
+        }
+        PROCS.now = Math.max(Date.now(), PROCS.now + 1);
+        return uiFlush();
+      });
+      rows.push(procRow(key, d.explicit || d.ask ? 'lock' : 'unlock', title,
+        [mode, origins[d.origin], validity].join(' · '), '', [action]));
+    }
+    for (let i = (c.messages?.length || 0) - 1; i >= 0 && recent.length < 20; i--) {
+      const m = c.messages[i], p = m.permission;
+      if (m.role !== 'tool' || !p) continue;
+      const result = m.status === 'denied' ? L('Negado') : m.isError ? L('Erro') :
+        m.status === 'ok' ? L('Concluído') : L('Em andamento');
+      recent.push(procRow('event-' + i, 'history', TOOL_INFO[p.group]?.title || (p.group === 'mcp' ? 'MCP' : L('Ferramenta')),
+        [fmtStamp(p.at), result, p.manual ? L('Confirmação manual') : m.audit ? L('Auditoria') : origins[p.origin]].join(' · '), '', []));
+    }
+  }
+  return { scopes, selected: selected?.id || '', label:L('Ver permissões de'),
+    note:L('Regras para ações que alteram dados. A confirmação obrigatória vale até a regra ser removida. Plugins ainda podem bloquear ações.'),
+    sections: [
+      { id:'pause', title:L('Automações'), rows:config },
+      { id:'rules', title:L('Permissões'), rows, empty:L('Nenhuma regra para exibir.') },
+      { id:'recent', title:L('Ações sensíveis recentes'), rows:recent, empty:L('Nenhuma ação registrada.') },
+    ] };
 }

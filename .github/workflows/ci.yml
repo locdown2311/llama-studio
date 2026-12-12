@@ -43,6 +43,10 @@ jobs:
       - working-directory: tests/interface
         run: node run.cjs --teams
       - working-directory: tests/interface
+        run: node run.cjs --replan
+      - working-directory: tests/interface
+        run: node run.cjs --permissions
+      - working-directory: tests/interface
         run: node run.cjs --bot-prompts
       - working-directory: tests/interface
         run: node run.cjs --resume
@@ -56,3 +60,4 @@ jobs:
       - run: 'cargo test --locked web::'
       - run: 'cargo test --locked agenda::'
       - run: 'cargo test --locked checkpoint::'
+      - run: 'cargo test --locked team::'

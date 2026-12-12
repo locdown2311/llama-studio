@@ -388,6 +388,16 @@ async function run() {
       assert.deepEqual(errors, []);
       return;
     }
+    if (require('node:process').argv.includes('--permissions')) {
+      await require('./permissions.cjs')(page);
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (require('node:process').argv.includes('--replan')) {
+      await require('./replan.cjs')(page);
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (require('node:process').argv.includes('--teams')) {
       await require('./teams.cjs')(page);
       assert.deepEqual(errors, []);

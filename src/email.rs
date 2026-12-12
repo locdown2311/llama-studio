@@ -898,6 +898,7 @@ fn trig_file(app: &App) -> std::path::PathBuf {
 }
 
 fn email_schedules(app: &App) -> Vec<Value> {
+    if crate::agenda::automations_paused(app) { return vec![]; }
     crate::agenda::schedules(app).into_iter().filter(|s| s["when"]["kind"].as_str() == Some("email") && s["on"].as_bool() != Some(false)).collect()
 }
 

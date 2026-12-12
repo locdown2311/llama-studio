@@ -32,6 +32,7 @@ import FolderMapDialog from './FolderMapDialog.vue';
 import SignatureEditor from './SignatureEditor.vue';
 import SignatureList from './SignatureList.vue';
 import ResumeDialog from './ResumeDialog.vue';
+import TeamReplan from './TeamReplan.vue';
 import ModelStatsDialog from './ModelStatsDialog.vue';
 import AttachmentDialog from './AttachmentDialog.vue';
 import ForkReviewDialog from './ForkReviewDialog.vue';
@@ -50,6 +51,7 @@ const editors = {
   pluginCatalog: PluginCatalog, pluginPermissions: PluginPermissions,
   coordinationTask: CoordinationTaskDialog, coordinationChanges: CoordinationChanges,
   folderMap: FolderMapDialog, signatureEditor: SignatureEditor, signatureList: SignatureList, modelStats: ModelStatsDialog, resume: ResumeDialog,
+  teamReplan: TeamReplan,
   attachments: AttachmentDialog, forkReview: ForkReviewDialog, processOutput: ProcessOutputDialog,
 };
 </script>

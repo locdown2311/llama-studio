@@ -574,7 +574,7 @@ async function runAgent(conv) {
     // robô: só as ferramentas e os conectores da função dele, mais o caderno; e o limite do dia
     if (bot) {
       const lm = [...conv.messages].reverse().find((m) => m.role === 'user' && !m.hidden);
-      const paused = typeof botsPaused === 'function' && botsPaused() && lm?.sched && lm.via !== 'telegram';
+      const paused = lm?.sched && (S.pauseAutomations || (botsPaused() && lm.via !== 'telegram'));
       if (bot.on === false || paused || !botBudget(conv, bot, lm)) {
         conv.messages.push({ role: 'notice', icon: 'alert', content: bot.on === false ? L('{0} está desligado.', bot.name) : paused ? L('Os robôs estão pausados; esta execução automática não rodou.') : conv.botStop === 'tok' ? L('{0} chegou ao limite de {1} tokens hoje. Aumente em Robôs › Editar, ou espere amanhã.', bot.name, Number(bot.tokDay).toLocaleString(LOCALE)) : L('{0} chegou ao limite de {1} execuções hoje. Aumente em Robôs › Editar, ou espere amanhã.', bot.name, bot.perDay) });
         saveConvs(); return;
@@ -1026,6 +1026,11 @@ async function runAgent(conv) {
         if (ac.signal.aborted) throw new DOMException('abort', 'AbortError');
         const info = meta[tc.function.name] || { source: tc.function.name.includes('__') ? 'mcp' : 'builtin', mutating: true };
         const tmsg = { role: 'tool', tool_call_id: tc.id, name: tc.function.name, content: '', status: 'pending', source: info.source, server: info.server };
+        // Histórico mínimo: nenhum argumento, URL, nome de servidor ou saída.
+        if (info.mutating || info.group === 'computer' || info.group === 'browser') {
+          tmsg.permission = { at: Date.now(), group: info.source === 'mcp' ? 'mcp' : TOOL_GROUPS.includes(info.group) ? info.group : 'other',
+            origin: permissionDecision(info, conv).origin };
+        }
         conv.messages.push(tmsg);
         if (pcFailed && tc.function.name.startsWith('computer_')) { tmsg.status = 'error'; tmsg.isError = true; tmsg.content = L('Não executado: uma ação anterior no computador falhou neste passo.'); saveConvs(); scheduleRender(); continue; }
         if (tc.fix) noteOn(tmsg, L('[Nota do studio: ajustei esta chamada ({0}). Da próxima vez use os nomes e tipos do esquema.]', tc.fix.join('; ')));
@@ -1090,7 +1095,11 @@ async function runAgent(conv) {
           if (ac.signal.aborted) { tmsg.status = 'denied'; tmsg.content = L('Cancelado pelo usuário.'); throw new DOMException('abort', 'AbortError'); }
           audited = tmsg.audit.approve;
         }
-        if (hookAsk || (!audited && ((needsApproval(info, conv) && !hookAllow) || tmsg.audit || forceAsk))) {
+        const decision = permissionDecision(info, conv);
+        if (tmsg.permission) tmsg.permission.origin = decision.origin;
+        if (hookAsk || decision.explicit || (!audited && ((decision.ask && !hookAllow) || tmsg.audit || forceAsk))) {
+          if (decision.explicit) tmsg.explicitApproval = true;
+          if (tmsg.permission) tmsg.permission.manual = true;
           tmsg.status = 'approval'; scheduleRender();
           plugHook('Notification', conv, { message: L('O agente precisa da sua permissão para usar {0}', tc.function.name) });
           S.waiting.add(conv.id); renderConvList();
@@ -1101,7 +1110,7 @@ async function runAgent(conv) {
           if (ans === 'deny') { tmsg.status = 'denied'; tmsg.isError = true; tmsg.content = L('O usuário negou a execução desta ferramenta. Pergunte como ele prefere seguir.'); scheduleRender(); continue; }
           // no computador, "sempre" libera só o controle do PC nesta conversa (abrir, clicar, digitar seguem sozinhos);
           // gravar arquivos e comandos continuam pedindo
-          if (ans === 'always') { if (info.group === 'computer') conv.trustComputer = true; else conv.autoApprove = true; }
+          if (ans === 'always' && !decision.explicit) { if (info.group === 'computer') conv.trustComputer = true; else conv.autoApprove = true; }
         }
         // em paralelo, na medida do possível: arquivos diferentes juntos; comandos independentes juntos;
         // trocar de tipo (arquivo -> comando) ou repetir um arquivo espera o que está rodando

@@ -303,6 +303,7 @@ async fn check_site(app: &App, url: &str) -> (bool, String) {
 }
 
 fn watch_schedules(app: &App) -> Vec<Value> {
+    if crate::agenda::automations_paused(app) { return vec![]; }
     crate::agenda::schedules(app).into_iter().filter(|s| s["when"]["kind"].as_str() == Some("watch") && s["on"].as_bool() != Some(false)).collect()
 }
 

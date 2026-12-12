@@ -185,6 +185,10 @@ function coordinationPageActions(conv) {
     if (conv.coord) coordResume(conv);
     else { goalCommand(conv, '/meta continuar'); setTimeout(renderCoordPage, 500); }
   }));
+  if (teamReplanAvailable(conv)) {
+    actions.push(coordinationAction('replan', L('Replanejar'), 'refresh', () => showTeamReplan(conv)));
+    if (replanLimit(conv)) actions.push(coordinationAction('adjust', L('Ajustar meta'), 'edit', () => adjustGoal(conv)));
+  }
   if (idle) {
     const archived = !!conv.coordArchived;
     actions.push(coordinationAction('archive', archived ? L('Desarquivar') : L('Arquivar'), 'archive', () => coordArchive(conv, !archived),
@@ -384,4 +388,129 @@ function approvalQueue(parent) {
     }
   }
   return requests;
+}
+
+// Replanejamento assistido. Apenas prepara o próximo plano, sem iniciar agentes.
+function teamReplanAvailable(c) {
+  const team = c.orch || c.coord;
+  if (!team || team.status === 'active' || (c.orch && team.status === 'done') || teamBusy(c) || c._orchBusy || c._teamBusy) return false;
+  return c.orch
+    ? !(team.board || []).some(t => t.status === 'claimed') && ((team.board || []).some(t => t.status === 'blocked') ||
+      (team.ledger?.plan || []).some(t => ['failed','blocked'].includes(t.status)))
+    : c.goal && !['active','done'].includes(c.goal.status) &&
+      team.tasks.some(t => ['falhou','reprovada','bloqueada'].includes(t.status));
+}
+
+function replanLimit(c) {
+  const task = c.orch || c.goal;
+  const usage = teamUsage(c);
+  if ((task.minutes && usage.elapsed >= task.minutes * 60000) ||
+      (task.tokens && usage.tokens >= task.tokens) ||
+      (!c.orch && task.max && task.round >= task.max) ||
+      (c.orch && (task.spawned || 0) >= orchMaxAgents(c))) {
+    return L('Limite de execução atingido. Ajuste os limites para continuar.');
+  }
+  return '';
+}
+
+function teamReplanPreview(c) {
+  const team = c.orch || c.coord;
+  const groups = c.orch ? [['board', team.board || []], ['plan', team.ledger?.plan || []]] : [['coord', team.tasks]];
+  const retry = [], kept = [], skipped = [];
+  for (const [scope, tasks] of groups) {
+    const done = t => ['done','feita'].includes(t.status);
+    const queued = t => ['open','pending','fila'].includes(t.status);
+    const failed = t => ['falhou','reprovada','failed','blocked','bloqueada'].includes(t.status);
+    const title = t => '[' + t.id + '] ' + (t.title || t.text || t.id);
+    const ready = new Set(tasks.filter(done).map(t => t.id));
+    const used = new Set();
+    const affected = new Set();
+    const duplicates = new Set();
+    for (const t of tasks) {
+      if (used.has(t.id)) duplicates.add(t.id);
+      used.add(t.id);
+      if (done(t)) kept.push(title(t));
+    }
+    // Ordenação topológica. Ciclos, dependências ausentes e cancelamentos
+    // nunca liberam seus dependentes. A fila independente fica como está.
+    for (let pass = 0; pass < tasks.length; pass++) {
+      let changed = false;
+      for (const t of tasks) {
+        const deps = t.deps || [];
+        if (ready.has(t.id) || duplicates.has(t.id) || !deps.every(id => ready.has(id) && !duplicates.has(id))) continue;
+        const key = scope + ':' + t.id;
+        const attempt = (team.replans || []).filter(r => r.keys.includes(key)).length + 1;
+        if (failed(t)) {
+          if (t.pending || attempt > 2 || (t.status === 'bloqueada' && !deps.length)) continue;
+          retry.push({ key, scope, id:t.id, title:title(t), deps, attempt,
+            reason:clipText(t.why || t.result || t.review || '', 220) });
+          affected.add(t.id);
+        } else if (!queued(t)) continue;
+        ready.add(t.id);
+        changed = true;
+      }
+      if (!changed) break;
+    }
+    for (const t of tasks) if (failed(t) && !affected.has(t.id)) skipped.push(title(t));
+  }
+  const snapshot = JSON.stringify([team.status, groups, team.replans?.length]);
+  return { retry, kept, skipped, snapshot };
+}
+
+function teamReplanNote(team) {
+  const plan = team.replans?.at(-1);
+  if (!plan) return '';
+  return '\n' + L('Replanejamento: priorize {0}. Preserve as tarefas concluídas. Confira os efeitos das tentativas anteriores antes de repetir ações.', plan.keys.join(', '))
+    + (plan.guidance ? '\n' + plan.guidance : '');
+}
+
+function showTeamReplan(c) {
+  if (!teamReplanAvailable(c)) return;
+  const team = c.orch || c.coord;
+  const plan = teamReplanPreview(c);
+  const stale = L('O plano mudou. Reabra o replanejamento para conferir.');
+  const valid = () => S.convs.includes(c) && (c.orch || c.coord) === team && teamReplanAvailable(c) &&
+    teamReplanPreview(c).snapshot === plan.snapshot;
+  const labels = {
+    retry:L('Voltam para a fila'), kept:L('Concluídas e preservadas'), skipped:L('Exigem revisão manual'),
+    attempt:L('Tentativa'), deps:L('Depende de'), guidance:L('Orientação para a próxima tentativa (opcional)'),
+    hint:L('Confira possíveis alterações da tentativa anterior. Aplicar atualiza o plano. Use Continuar para executar.'),
+    manual:L('Confira dependências, cancelamentos ou o limite de duas retomadas por tarefa.'),
+    apply:L('Aplicar plano'), cancel:L('Cancelar'),
+  };
+  modal({ title:L('Replanejar'), editor: {
+    type:'teamReplan', labels, ...plan, limit:replanLimit(c), budget:budgetLabel(c),
+    async apply(guidance, close) {
+      if (!valid() || !plan.retry.length) return stale;
+      if (replanLimit(c)) return replanLimit(c);
+      const board = plan.retry.filter(t => t.scope === 'board');
+      if (board.length) {
+        const r = await teamApi(c.id, 'replan', { expected:team.board, ids:board.map(t => t.id) });
+        if (!valid()) { if (c.orch === team) { team.board = r.tasks; saveConvs(); } return stale; }
+        team.board = r.tasks;
+      }
+      const record = { at:Date.now(), keys:plan.retry.map(t => t.key), guidance:guidance.trim().slice(0, 800) };
+      (team.replans ||= []).push(record);
+      for (const item of plan.retry) {
+        if (item.scope === 'coord') {
+          const t = coordFind(c, item.id);
+          t.status = 'fila';
+          t.tries = 0;
+          t.replanReason = item.reason;
+          delete t.why;
+        } else if (item.scope === 'plan') {
+          const t = team.ledger.plan.find(t => t.id === item.id);
+          t.status = 'pending';
+          delete t.agent;
+        }
+      }
+      const summary = L('Replanejamento aplicado. Na fila: {0}. Concluídas preservadas: {1}.', plan.retry.map(t => t.id).join(', '), plan.kept.length);
+      if (c.orch) { orchSyncTodos(c); orchEvent(c, 'replan', summary); }
+      else coordSyncTodos(c);
+      c.messages.push({ role:'notice', icon:'refresh', content:summary, ts:Date.now() });
+      saveConvs(); close(); scheduleRender(); renderCoordPage();
+      toast(summary);
+      return '';
+    },
+  } });
 }
