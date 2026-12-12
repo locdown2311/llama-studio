@@ -105,7 +105,18 @@ function usesConversationWorkspace(c) {
     !c?.workspace && (!c || c.privateWorkspace);
 }
 
+// Identidade portátil. A pasta absoluta é resolvida em cada dispositivo.
+function workspaceSyncId(c) {
+  if (!c?.id || c.forkWs?.dir) return '';
+  if (projectOf(c)?.dir) return 'project-' + c.projectId;
+  return c.privateWorkspace || c.workspace ? 'conv-' + c.id : '';
+}
+
 function wsOf(c) {
+  if (S.info.cloud) {
+    const path = S.info.cloudFolders?.[workspaceSyncId(c)];
+    if (path) return path;
+  }
   if (usesConversationWorkspace(c)) {
     const id = c?.id || (draftWorkspaceId ||= uid());
     return `${S.info.conversationWorkspaces}${S.info.sep || "\\"}conv-${id}`;
@@ -901,6 +912,9 @@ function conversationHeaderMenu() {
     } },
     { id: 'markdown', icon: svg('download'), label: L('Exportar como Markdown'), action: () => exportConv(c) },
   ];
+  if (c.messages.length && !c.botId && !c.agentOf) items.push({
+    id: 'transfer', icon: svg('cloud'), label: transferLabel(c), action: () => transferConversation(c),
+  });
   if (memOn() && c.messages.length) items.push({
     id: 'resume', icon: svg('clock'), label: L('Retomar conversa'), action: () => showResume(c),
   });
@@ -3066,6 +3080,8 @@ function forkConv(conv, idx) {
   delete c.pinned;
   delete c.forkWs;
   delete c.resume;
+  delete c.transfer;
+  delete c.stepBudget;
   if (upto < conv.messages.length - 1) delete c.todos;
   if (usesConversationWorkspace(conv)) c.workspace = wsOf(conv);
   S.convs.unshift(c);

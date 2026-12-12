@@ -222,6 +222,9 @@ function renderSettings() {
     })),
   });
 
+  section('portable', L('Dados portáteis'), 'cloud', L('Publique uma versão na conta e revise antes de importar em outro dispositivo.'), {
+    kind: 'portable', model: portableSettings(), search: [],
+  });
   const backup = backupSettings();
   section('backup', L('Backup'), 'archive', L('Uma cópia das conversas, personalidades, projetos, prompts, configurações, habilidades e conectores numa pasta. Use a pasta do Google Drive para computador e ela vai para a nuvem sozinha.'), {
     kind: 'backup', model: backup, search: ['folder', 'every', 'keep', 'keys'].map((name) => ({
@@ -288,7 +291,7 @@ localizeData(() => {
 });
 let SET_GROUPS;
 localizeData(() => {
-  SET_GROUPS = [[L('Conversa'), ['set:model', 'set:replies', 'set:memory', 'set:schedules', 'set:tools', 'set:auto', 'set:context', 'set:economy']], [L('Modelos e recursos'), ['set:api', 'v:server', 'v:mcp', 'v:plugins', 'v:skills', 'set:workflows', 'v:personas', 'v:tools']], [L('Segurança'), ['set:safety', 'set:auditor', 'set:sandbox']], [L('Sistema'), ['set:look', 'set:window', 'set:backup', 'set:cloud', 'set:share', 'set:updates', 'set:advanced', 'set:tests']]];
+  SET_GROUPS = [[L('Conversa'), ['set:model', 'set:replies', 'set:memory', 'set:schedules', 'set:tools', 'set:auto', 'set:context', 'set:economy']], [L('Modelos e recursos'), ['set:api', 'v:server', 'v:mcp', 'v:plugins', 'v:skills', 'set:workflows', 'v:personas', 'v:tools']], [L('Segurança'), ['set:safety', 'set:auditor', 'set:sandbox']], [L('Sistema'), ['set:look', 'set:window', 'set:backup', 'set:portable', 'set:cloud', 'set:share', 'set:updates', 'set:advanced', 'set:tests']]];
 });
 let SET_PAGES = [];
 let setPage = null;
@@ -991,6 +994,18 @@ function refreshNoticeSettings() {
 
 /* ------------------------------------------------------------ backup */
 /* ------------------------------------------------------------ nuvem (studio-hub) */
+function workspaceSyncSummary(r) {
+  if (!r) return L('Aguardando sincronização');
+  if (r.sleeping) return L('Nuvem em repouso. Sincronize agora para verificar.');
+  if (r.error === 'workspace_git') return L('Git indisponível. Confira a instalação e as permissões.');
+  if (r.error === 'workspace_limit') return L('A pasta excedeu o limite de 1.200 arquivos ou 16 MiB.');
+  if (r.error === 'workspace_changed') return L('Os arquivos mudaram. Sincronize novamente.');
+  if (r.error === 'workspace_invalid') return L('Confira a pasta e os nomes dos arquivos.');
+  if (r.error) return L('Falha ao sincronizar. Confira a conexão, o Hub e a pasta.');
+  if (r.conflicts?.length) return L('Conflitos preservados nos dois lados: {0}', r.conflicts.slice(0, 5).join(', '));
+  return L('{0} arquivos · {1} recebidos · {2} enviados', r.files, r.pulled, r.pushed);
+}
+
 function cloudSettings() {
   return {
     labels: {
@@ -1000,6 +1015,8 @@ function cloudSettings() {
       codeHint: L('O código do app autenticador, ou um de recuperação.'),
       link: L('Vincular este PC'), linking: L('Vinculando...'), account: L('Conta'), enabled: L('Receber o chat de outros aparelhos'),
       enabledHint: L('Ligado, quem entra na sua conta usa este PC por inteiro: modelo, ferramentas, comandos e arquivos. Desligue quando não quiser acesso remoto.'),
+      folders: L('Pastas sincronizadas'), addFolder: L('Sincronizar esta pasta'), stopFolder: L('Parar sincronização'),
+      folderHint: L('Abra uma conversa com caderno ou projeto para escolher uma pasta.'),
       sync: L('Sincronizar agora'), pushApis: L('Enviar minhas APIs para a nuvem'), unlink: L('Desvincular'),
     },
     icons: { cloud: svg('cloud'), sync: svg('refresh') },
@@ -1009,8 +1026,15 @@ function cloudSettings() {
       const r = await api('/api/cloud');
       const status = r.connected ? '● ' + L('Conectado') + (r.secs != null ? ' · ' + cloudAgo(r.secs) : '')
         : r.enabled ? '● ' + (r.error || L('Conectando...')) : '○ ' + L('Desligado');
-      return { ...r, status, deviceText: L('Este PC: {0}', r.device || '-'), poll: r.linked ? 5000 : 0,
+      const id = workspaceSyncId(cur());
+      const folders = Object.entries(r.folders || {}).map(([key, path]) => {
+        const report = r.workspaceReport?.[key];
+        return { id:key, path, summary:workspaceSyncSummary(report), warning: !!(report?.error || report?.conflicts?.length) };
+      });
+      const currentFolder = id && !r.folders?.[id] ? { id, path:wsOf(cur()) } : null;
+      return { ...r, folders, currentFolder, hasFolder:!!id, status, deviceText: L('Este PC: {0}', r.device || '-'), poll: r.linked ? 5000 : 0,
         requestsText: r.connected ? L('{0} pedidos pelo túnel', r.requests) : '',
+        pendingText: r.pendingChats ? L('Conversas com sincronização pendente: {0}. As cópias foram preservadas.', r.pendingChats) : '',
         syncText: r.syncAgo != null ? L('Última sincronização há {0}', cloudAgo(r.syncAgo)) : '',
       };
     },
@@ -1018,9 +1042,26 @@ function cloudSettings() {
       await api('/api/cloud/link', { url: url.trim(), email: email.trim(), password, code: code.trim(), device: device.trim() });
       toast(L('PC vinculado à nuvem'));
     },
+    async folder(item, on) {
+      if (on && !await confirmBox(L('Sincronizar {0} nos dois sentidos? Código, documentos e imagens de até 2 MiB poderão ser enviados e substituídos. Revise dados privados antes de continuar. O histórico Git será mantido.', item.path), L('Sincronizar esta pasta'))) return;
+      await uiFlush();
+      await api('/api/cloud/workspace', { id:item.id, path:item.path, on }).catch(e => {
+        if (e.message.startsWith('workspace_')) throw new Error(workspaceSyncSummary({error:e.message}));
+        throw e;
+      });
+      if (on) await api('/api/cloud/sync', {});
+    },
     enable: (on) => api('/api/cloud/enable', { on }),
     async sync() {
       const result = await api('/api/cloud/sync', {});
+      if (result.pendingChats) {
+        toast(L('Conversas com sincronização pendente: {0}. As cópias foram preservadas.', result.pendingChats), 'err');
+        return;
+      }
+      if (Object.values(result.workspaceReport || {}).some(v => v.error || v.conflicts?.length)) {
+        toast(L('Confira as pendências em Pastas sincronizadas.'), 'err');
+        return;
+      }
       toast(L('Sincronizado: {0} trazidas, {1} enviadas', result.pulled, result.pushed));
     },
     async pushApis() {
@@ -1205,6 +1246,136 @@ function workflowSettings() {
       if (!await confirmBox(L('Apagar o workflow "{0}"?', entry.name), L('Apagar'), true)) return;
       try { await api('/api/workflows/delete', { name: entry.name }); refresh(); }
       catch (e) { error(e); }
+    },
+  };
+}
+
+/* Dados portáteis. A mesma projeção é aplicada antes de publicar e de importar. */
+function portableData(kind, item) {
+  const invalid = () => { throw new Error(L('Versão inválida ou incompatível.')); };
+  if (!item || typeof item !== 'object') invalid();
+  const read = (field, optional = false) => {
+    const value = item[field] ?? '';
+    if (typeof value !== 'string' || (!optional && !value.trim())) invalid();
+    return value;
+  };
+  let data;
+  switch (kind) {
+    case 'look': {
+      data = {};
+      const choices = { theme: ['auto','dark','light'], palette: ['teal','cobalt'],
+        motion: ['off','subtle','fluid','expressive'], density: ['comfortable','compact'] };
+      for (const [key, values] of Object.entries(choices)) {
+        if (values.includes(item[key])) data[key] = item[key];
+      }
+      if (!Object.keys(data).length) invalid();
+      break;
+    }
+    case 'memory': data = { text: read('text'), scope: read('scope') }; break;
+    case 'personas': data = { name: read('name'), prompt: read('prompt'),
+      color: /^#[a-f0-9]{6}$/i.test(item.color) ? item.color : '#2f9e58' }; break;
+    case 'bots': data = { name: read('name'), role: read('role', true), task: read('task') }; break;
+    case 'skills': data = { name: read('name'), description: read('description', true), body: read('body') }; break;
+    default: invalid();
+  }
+  if (JSON.stringify(data).length > 100000) invalid();
+  const secret = /(?:bearer\s+\S+|(?:api[_ -]?key|token|password|senha|secret|authorization|access_token)["']?\s*[:=]\s*\S|(?:sk-|gh[pousr]_|github_pat_|AIza)[\w-]{12,}|-----BEGIN [\w ]*PRIVATE KEY|https?:\/\/[^/\s]+:[^/\s]+@)/i;
+  if (Object.values(data).some(v => secret.test(v))) throw new Error(L('Possível credencial. Remova o segredo antes de publicar.'));
+  return data;
+}
+
+function portableSettings() {
+  const kinds = { look: L('Aparência'), memory: L('Memória'), personas: L('Personalidades'), bots: L('Robôs'), skills: L('Habilidades') };
+  const prefix = async () => S.info.cloud ? 'port-' : (await api('/api/cloud')).portablePrefix || '';
+  const randomId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2, '0')).join('');
+  const invalid = () => { throw new Error(L('Versão inválida ou incompatível.')); };
+  function snapshot(key, account) {
+    const item = UI.srv[key];
+    if (!account || !key.startsWith(account) || !/^[a-f0-9]{32}$/.test(key.slice(account.length)) ||
+        item?.del || item?.v?.version !== 1) invalid();
+    const { kind, data } = item.v;
+    return { key, account, kind, data: portableData(kind, data) };
+  }
+  return {
+    kinds,
+    fields: { name: L('Nome'), text: L('Texto'), scope: L('Escopo'), role: L('Função'), task: L('Tarefa'),
+      prompt: L('Instruções'), color: L('Cor'), description: L('Descrição'), body: L('Instruções'),
+      theme: L('Tema'), palette: L('Paleta'), motion: L('Animações'), density: L('Densidade') },
+    labels: {
+      loading: L('Carregando…'), link: L('Vincule o PC ao Cloud para trocar versões.'),
+      review: L('Revisar'), publish: L('Publicar versão'), apply: L('Aprovar e importar'),
+      history: L('Versões da conta'), cancel: L('Cancelar'), remove: L('Excluir versão'),
+      empty: L('Nenhuma versão disponível.'), choose: L('Escolha um item'),
+      warning: L('Confira o texto e remova segredos. Robôs chegam pausados, sem agenda ou permissões. Habilidades incluem apenas instruções.'),
+      hint: L('A aparência substitui as preferências exibidas. Os demais itens são importados como cópias.'),
+    },
+    active: () => S.view === 'settings' && !!$('#set-portable'),
+    error: e => toast(e.message, 'err'),
+    async load() {
+      const account = await prefix();
+      if (!account) return { account, poll: 6000 };
+      const options = [{ kind: 'look', id: 'look', label: kinds.look }];
+      for (const kind of ['memory','personas','bots','skills']) {
+        for (const item of S[kind] || []) {
+          options.push({ kind, id: item.id, label: kinds[kind] + ' · ' + String(item.name || item.text || item.id).slice(0, 64) });
+        }
+      }
+      const rows = [];
+      for (const [key, item] of Object.entries(UI.srv)) {
+        if (!key.startsWith(account) || item.del) continue;
+        try {
+          const { kind, data } = snapshot(key, account);
+          rows.push({ key, t: item.t, date: new Date(item.t).toLocaleString(),
+            label: [kinds[kind], data.name || data.text?.slice(0, 64)].filter(Boolean).join(' · ') });
+        } catch { /* ignore unknown or unsafe versions */ }
+      }
+      return { account, options, rows: rows.sort((a,b) => b.t - a.t), poll: 6000 };
+    },
+    async review(account, { key, kind, id }) {
+      if (key) return snapshot(key, account);
+      const item = kind === 'look' ? { palette: 'teal', motion: 'fluid', density: 'comfortable', ...S.settings }
+        : kind === 'skills' ? await api('/api/skills/get?id=' + encodeURIComponent(id))
+        : S[kind].find(x => x.id === id);
+      return { account, kind, data: portableData(kind, item) };
+    },
+    async confirm(draft, remove = false) {
+      const { account, key, kind } = draft;
+      if (remove && (!key || !await confirmBox(L('Excluir versão'), L('Excluir'), true))) return;
+      if (!account || account !== await prefix()) invalid();
+      const data = portableData(kind, draft.data);
+      if (key && JSON.stringify(snapshot(key, account)) !== JSON.stringify(draft)) invalid();
+      if (!key || remove) {
+        const dest = key || account + randomId();
+        const t = Math.max(Date.now(), (UI.srv[dest]?.t || 0) + 1);
+        const record = remove ? { t, del: true } : { t, v: { version: 1, kind, data } };
+        const result = await api('/api/ui', { key: dest, ...record });
+        if (!result.saved) invalid();
+        UI.srv[dest] = record;
+        toast(remove ? L('Versão excluída.') : L('Versão salva para sincronização.'));
+        return;
+      }
+      if (kind === 'look') {
+        Object.assign(S.settings, data);
+        store.set('settings', S.settings);
+        applyTheme();
+      } else if (kind === 'memory') {
+        if (data.scope !== 'global' && !S.projects.some(p => p.id === data.scope)) throw new Error(L('Projeto indisponível neste dispositivo.'));
+        if (!S.memory.some(m => m.scope === data.scope && m.text === data.text)) {
+          S.memory.push({ ...data, id: 'm' + uid(), ts: Date.now(), conv: null });
+          saveMemory();
+        }
+      } else if (kind === 'personas') {
+        S.personas.push({ ...data, id: uid() });
+        savePersonas();
+      } else if (kind === 'bots') {
+        S.bots.push({ ...data, id: 'b' + uid(), on: false, approve: 'all', groups: [], mcp: [], rules: {}, when: null, perDay: 24 });
+        saveBots();
+      } else if (kind === 'skills') {
+        await api('/api/skills/save', { ...data, createOnly: true, copyId: randomId(), triggers: '' });
+        await loadSkills();
+      }
+      await uiFlush();
+      toast(L('Versão importada.'));
     },
   };
 }

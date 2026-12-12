@@ -40,8 +40,19 @@ pub fn put(app: &App, key: &str, t: u64, v: &Value) -> Result<bool, String> {
     if !valid_key(key) {
         return Err("chave inválida".into());
     }
+    let _lock = crate::chat_delta::lock(&dir(app)).map_err(|e|e.to_string())?;
+    put_locked(app,key,t,v)
+}
+
+pub fn put_if_current(app:&App,key:&str,expected:Option<&Value>,t:u64,v:&Value)->Result<bool,String>{
+    if !valid_key(key) {return Err("chave inválida".into())}
+    let _lock=crate::chat_delta::lock(&dir(app)).map_err(|e|e.to_string())?;
+    if get(app,key).as_ref()!=expected || tombs(app).contains_key(key){return Ok(false)}
+    put_locked(app,key,t,v)
+}
+
+fn put_locked(app:&App,key:&str,t:u64,v:&Value)->Result<bool,String>{
     let d = dir(app);
-    std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
     let path = d.join(format!("{key}.json"));
     let old_t = std::fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()).and_then(|o| o["t"].as_u64()).unwrap_or(0);
     if t < old_t {
@@ -128,6 +139,7 @@ pub fn remove(app: &App, key: &str, t: u64) -> Result<bool, String> {
     if !valid_key(key) {
         return Err("chave inválida".into());
     }
+    let _lock=crate::chat_delta::lock(&dir(app)).map_err(|e|e.to_string())?;
     let path = dir(app).join(format!("{key}.json"));
     let old_t = std::fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()).and_then(|o| o["t"].as_u64()).unwrap_or(0);
     if t < old_t {

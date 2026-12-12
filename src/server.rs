@@ -86,6 +86,9 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/cloud/link", post(cloud_link))
         .route("/api/cloud/enable", post(cloud_enable))
         .route("/api/cloud/unlink", post(cloud_unlink))
+        .route("/api/cloud/transfer", post(cloud_transfer))
+        .route("/api/cloud/workspace", post(cloud_workspace))
+        .route("/api/cloud/workspace/exchange", post(cloud_exchange).layer(DefaultBodyLimit::max(crate::workspace_sync::MAX_BODY)))
         .route("/api/cloud/sync", post(cloud_sync))
         .route("/api/cloud/push-apis", post(cloud_push_apis))
         .route("/api/jobs", get(jobs_list))
@@ -862,6 +865,7 @@ async fn state(State(app): S) -> Res {
     let c = app.cfg();
     ok(json!({
         "workspace": c.workspace,
+        "cloudFolders": crate::workspace_sync::cloud_paths(&app.root),
         "conversationWorkspaces": conversation_workspaces(&app),
         "recentWorkspaces": c.recent_workspaces,
         "llamaUrl": c.llama_url,
@@ -946,13 +950,28 @@ async fn cloud_push_apis(State(app): S) -> Res {
     ok(crate::cloud::push_apis(&app).await.map_err(bad)?)
 }
 
+async fn cloud_transfer(State(app): S, b: Bytes) -> Res {
+    ok(crate::transfer::check(app,body(&b)).await.map_err(bad)?)
+}
+
+async fn cloud_workspace(State(app): S, b: Bytes) -> Res {
+    let v = body(&b);
+    let path = if v["on"] == true { Some(Path::new(st(&v, "path"))) } else { None };
+    crate::workspace_sync::configure(&app, st(&v, "id"), path).await.map_err(bad)?;
+    ok(crate::cloud::status(&app))
+}
+
+async fn cloud_exchange(State(app): S, b: Bytes) -> Res {
+    ok(crate::workspace_sync::exchange(&app, body(&b)).await.map_err(bad)?)
+}
+
 async fn cloud_sync(State(app): S) -> Res {
     let c = app.cfg().cloud;
     if c.token.is_empty() {
         return Err(bad(L!("Este PC não está vinculado.", "This PC isn't linked.")));
     }
-    let (pulled, pushed) = crate::cloud::sync(&app, &c.url, &c.token).await.map_err(bad)?;
-    ok(json!({ "pulled": pulled, "pushed": pushed }))
+    let (pulled, pushed) = crate::cloud::sync(&app, &c.url, &c.token, false).await.map_err(bad)?;
+    ok(json!({ "pulled": pulled, "pushed": pushed, "pendingChats":crate::cloud::status(&app)["pendingChats"], "workspaceReport": crate::workspace_sync::status() }))
 }
 
 async fn set_config(State(app): S, b: Bytes) -> Res {
@@ -1501,7 +1520,9 @@ async fn wake_cancel(State(app): S, b: Bytes) -> Res {
 }
 async fn sched_run(State(app): S, b: Bytes) -> Res {
     let v = body(&b);
-    ok(crate::agenda::run_now(&app, st(&v, "id"), st(&v, "extra")).map_err(bad)?)
+    let result = tokio::task::spawn_blocking(move || crate::agenda::run_now(&app, st(&v, "id"), st(&v, "extra"), st(&v, "event")))
+        .await.map_err(|e| bad(e.to_string()))?;
+    ok(result.map_err(bad)?)
 }
 async fn os_notify(State(app): S, b: Bytes) -> Res {
     let v = body(&b);
@@ -1700,6 +1721,14 @@ async fn skills_save(State(app): S, b: Bytes) -> Res {
     if !id.is_empty() && !skills::get(&app, id).is_some_and(|s| s.editable) {
         return Err(bad(L!("Essa habilidade fica fora da pasta do studio; importe-a para editar.", "That skill is outside the studio folder; import it to edit it.")));
     }
+    // Reservar a pasta antes de importar para nunca sobrescrever uma habilidade existente.
+    let folder;
+    let id = if v["createOnly"] == true {
+        folder = format!("import-{}", crate::app::slug(st(&v, "copyId")));
+        std::fs::create_dir_all(app.skills_dir()).map_err(|e| bad(e.to_string()))?;
+        std::fs::create_dir(app.skills_dir().join(&folder)).map_err(|e| bad(e.to_string()))?;
+        folder.as_str()
+    } else { id };
     let id = skills::write_full(&app, (!id.is_empty()).then_some(id), st(&v, "name").trim(), st(&v, "description").trim(), st(&v, "body"), v.get("triggers").and_then(Value::as_str), v.get("tools").and_then(Value::as_str)).map_err(bad)?;
     // scripts das ferramentas (caminho relativo à pasta da skill -> conteúdo; null apaga)
     if let (Some(sc), Some(sk)) = (v.get("scripts").and_then(Value::as_object), skills::get(&app, &id)) {

@@ -70,6 +70,7 @@
 @source './PostEditor.vue';
 @source './ScheduleEditor.vue';
 @source './SettingsBackup.vue';
+@source './SettingsPortable.vue';
 @source './SettingsUpdates.vue';
 @source './SettingsWorkflows.vue';
 @source './SettingsCloud.vue';
