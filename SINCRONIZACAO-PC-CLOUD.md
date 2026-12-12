@@ -32,9 +32,13 @@ A etapa 3 está em ramo próprio. Testes locais em [chat_delta.rs](src/chat_delt
 
 ## 4. Dados portáteis
 
-- [ ] Separar configurações da conta das específicas do dispositivo.
-- [ ] Versionar skills, memórias, personalidades e perfis de robôs sem credenciais.
-- [ ] Exigir aprovação para ativar código ou permissões em outro dispositivo.
+- [x] Separar configurações da conta das específicas do dispositivo.
+- [x] Versionar skills, memórias, personalidades e perfis de robôs sem credenciais.
+- [x] Exigir aprovação para ativar código ou permissões em outro dispositivo.
+
+- [ ] Validar a troca de versões em dois dispositivos reais.
+
+Testes locais em [sync_policy.rs](src/sync_policy.rs) e [portable.cjs](tests/interface/portable.cjs). A publicação é explícita. Só as instruções das habilidades são portáteis. Revise textos livres e veja os [limites da transferência](cloud/README.md#dados-portáteis).
 
 ## 5. Coordenação
 

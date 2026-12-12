@@ -15,6 +15,7 @@ mod team;
 mod bins;
 mod checkpoint;
 mod chat_delta;
+mod sync_policy;
 mod chat_sync;
 mod cloud;
 mod compact;

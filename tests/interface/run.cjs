@@ -100,6 +100,7 @@ function testBackend() {
           return { models: this.savedModelProfiles || (downloaded ? [model] : []), active: ready ? model.id : '' };
         case '/api/models/activate': ready = true; return { state: 'ready', config: {} };
         case '/api/skills': return { skills: this.skills };
+        case '/api/ui': return { saved: true };
         case '/api/skills/save': this.savedSkills.push(request); return { id: request.name };
         case '/api/skills/test-tool': this.skillToolTest = request; return { content: 'Ferramenta de teste concluída.', ms: 12, isError: false };
         case '/api/email/accounts': return this.mailAccounts || [];
@@ -392,6 +393,11 @@ async function run() {
     }
     if (require('node:process').argv.includes('--file-review')) {
       await require('./file-review.cjs')(page, backend);
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (require('node:process').argv.includes('--portable')) {
+      await require('./portable.cjs')(page, backend);
       assert.deepEqual(errors, []);
       return;
     }

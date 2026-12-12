@@ -107,7 +107,8 @@ pub async fn exchange(
     {
         return Err("stale");
     }
-    let next = chat_delta::apply(&full, &reply.delta)?;
+    let mut next = chat_delta::apply(&full, &reply.delta)?;
+    crate::sync_policy::localize(&mut next, value);
     let pulled = next != *value;
     if !uistate::put_if_current(app, key, snapshot.as_ref(), reply.t, &next).map_err(|_| "write")? {
         return Err("stale");

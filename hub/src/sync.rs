@@ -50,7 +50,7 @@ pub async fn index(State(h): State<H>, headers: HeaderMap) -> Response {
         for e in rd.flatten() {
             let n = e.file_name().to_string_lossy().to_string();
             let Some(k) = n.strip_suffix(".json") else { continue };
-            if !valid_key(k) {
+            if !valid_key(k) || !crate::sync_policy::shared(k) {
                 continue;
             }
             if let Some(t) = read(&e.path()).and_then(|v| v["t"].as_u64()) {
@@ -58,17 +58,22 @@ pub async fn index(State(h): State<H>, headers: HeaderMap) -> Response {
             }
         }
     }
-    Json(json!({ "items": items, "tombs": tombs(&d), "chatDelta": 1 })).into_response()
+    let mut deleted = tombs(&d);
+    deleted.retain(|k,_| crate::sync_policy::shared(k));
+    Json(json!({ "items": items, "tombs": deleted, "chatDelta": 1 })).into_response()
 }
 
 pub async fn get_item(State(h): State<H>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
     let Some(uid) = device_user(&h, &headers) else { return err(StatusCode::UNAUTHORIZED, "token") };
     let k = q.get("k").cloned().unwrap_or_default();
-    if !valid_key(&k) {
+    if !valid_key(&k) || !crate::sync_policy::shared(&k) {
         return err(StatusCode::BAD_REQUEST, "chave");
     }
     match read(&ui_dir(&h, uid).join(format!("{k}.json"))) {
-        Some(v) => Json(v).into_response(),
+        Some(mut v) => {
+            if k.starts_with("c-") { crate::sync_policy::localize(&mut v["v"], &Value::Null); }
+            Json(v).into_response()
+        },
         None => err(StatusCode::NOT_FOUND, "sem"),
     }
 }
@@ -77,7 +82,7 @@ pub async fn put_item(State(h): State<H>, headers: HeaderMap, Json(v): Json<Valu
     let Some(uid) = device_user(&h, &headers) else { return err(StatusCode::UNAUTHORIZED, "token") };
     let k = v["k"].as_str().unwrap_or("").to_string();
     let t = v["t"].as_u64().unwrap_or(0);
-    if !valid_key(&k) || t == 0 {
+    if !valid_key(&k) || !crate::sync_policy::shared(&k) || t == 0 {
         return err(StatusCode::BAD_REQUEST, "chave");
     }
     let d = ui_dir(&h, uid);
@@ -97,7 +102,9 @@ pub async fn put_item(State(h): State<H>, headers: HeaderMap, Json(v): Json<Valu
             false
         }
     } else if t > cur && t > tomb {
-        let ok = write_owned(&path, &json!({ "t": t, "v": v["v"] }).to_string());
+        let mut data = v["v"].clone();
+        if k.starts_with("c-") { crate::sync_policy::localize(&mut data, &read(&path).unwrap_or_default()["v"]); }
+        let ok = write_owned(&path, &json!({ "t": t, "v": data }).to_string());
         if tomb > 0 {
             tb.remove(&k);
             write_owned(&d.join(".tombs.json"), &Value::Object(tb).to_string());
@@ -207,7 +214,8 @@ fn apply_messages(d:&Path,batch:MessageBatch)->Result<Value,&'static str>{
     let original=stored.as_ref().map(|v|&v["v"]).unwrap_or(&empty);
     let cloud=encode(original,&Index::new())?;
     if cloud.header["id"].as_str()!=Some(id) {return Err("conversation")}
-    let merged=merge(&base,&delta,&cloud,time>remote)?;
+    let mut merged=merge(&base,&delta,&cloud,time>remote)?;
+    crate::sync_policy::localize(&mut merged,original);
     let reply=encode(&merged,&delta.revisions)?;
     let t=if &merged==original && (remote>time || (remote==time && delta.revisions==cloud.revisions && delta.order==cloud.order && delta.header==cloud.header)){remote}else{
         let next=time.max(remote).checked_add(1).ok_or("time")?;

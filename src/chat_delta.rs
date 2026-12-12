@@ -30,6 +30,7 @@ pub fn encode(value: &Value, known: &Index) -> Result<Delta> {
         revisions: Index::new(),
         changes: Rows::new(),
     };
+    crate::sync_policy::localize(&mut d.header, &Value::Null);
     for (i, row) in messages.as_array().ok_or("messages")?.iter().enumerate() {
         if !row.is_object() {
             return Err("message");
@@ -165,6 +166,19 @@ mod tests {
     fn full(messages: Value) -> Delta {
         encode(&json!({"id":"abc","messages":messages}), &Index::new()).unwrap()
     }
+    #[test]
+    fn chat_permissions_stay_local() {
+        let local = json!({"id":"abc","messages":[],"approval":"all","autoApprove":false});
+        let pc = encode(&local, &Index::new()).unwrap();
+        assert_eq!(pc.header, json!({"id":"abc"}));
+        let mut remote = full(json!([]));
+        remote.header["autoApprove"] = json!(true);
+        remote.header["approval"] = json!("never");
+        let mut updated = apply(&pc, &remote).unwrap();
+        crate::sync_policy::localize(&mut updated, &local);
+        assert_eq!(updated, local);
+    }
+
     #[test]
     fn concurrent_appends_and_replayed_batch() {
         let old = json!({"role":"user","content":"origem"});

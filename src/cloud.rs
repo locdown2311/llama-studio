@@ -91,6 +91,12 @@ fn wake() -> &'static tokio::sync::Notify {
     N.get_or_init(tokio::sync::Notify::new)
 }
 
+fn portable_prefix(token: &str) -> String {
+    use sha2::{Digest, Sha256};
+    if token.is_empty() { return String::new(); }
+    format!("port-{:.16}-", format!("{:x}", Sha256::digest(token.as_bytes())))
+}
+
 pub fn status(app: &App) -> Value {
     let c = app.cfg().cloud;
     let s = st().lock().unwrap();
@@ -99,6 +105,7 @@ pub fn status(app: &App) -> Value {
         "email": c.email,
         "device": c.device,
         "linked": !c.token.is_empty(),
+        "portablePrefix": portable_prefix(&c.token),
         "enabled": c.enabled,
         "connected": s.connected,
         "secs": s.since.map(|t| t.elapsed().as_secs()),
@@ -447,8 +454,14 @@ pub async fn sync(app: &App, url: &str, token: &str, passive: bool) -> Result<(u
     let remote: Value = web().get(format!("{b}/hub/sync/index")).header("authorization", &auth).send().await.map_err(|e| e.to_string())?.bytes().await.ok().and_then(|b| serde_json::from_slice(&b).ok()).ok_or("índice")?;
     let incremental = remote["chatDelta"] == 1;
     let mut pending = 0;
-    let r_items: HashMap<String, u64> = remote["items"].as_object().map(|o| o.iter().filter_map(|(k, v)| Some((k.clone(), v.as_u64()?))).collect()).unwrap_or_default();
-    let r_tombs: HashMap<String, u64> = remote["tombs"].as_object().map(|o| o.iter().filter_map(|(k, v)| Some((k.clone(), v.as_u64()?))).collect()).unwrap_or_default();
+    let prefix = portable_prefix(token);
+    if prefix.is_empty() { return Err("token".into()); }
+    let local_key = |k: &str| -> Option<String> {
+        if !crate::sync_policy::shared(k) { return None; }
+        Some(k.strip_prefix("port-").map_or_else(|| k.to_owned(), |id| format!("{prefix}{id}")))
+    };
+    let r_items: HashMap<String, u64> = remote["items"].as_object().map(|o| o.iter().filter_map(|(k, v)| Some((local_key(k)?, v.as_u64()?))).collect()).unwrap_or_default();
+    let r_tombs: HashMap<String, u64> = remote["tombs"].as_object().map(|o| o.iter().filter_map(|(k, v)| Some((local_key(k)?, v.as_u64()?))).collect()).unwrap_or_default();
     let l_items = crate::uistate::index(app);
     let l_tombs: HashMap<String, u64> = crate::uistate::tombs(app).into_iter().filter_map(|(k, v)| Some((k, v.as_u64()?))).collect();
     let mut keys: Vec<&String> = r_items.keys().chain(r_tombs.keys()).chain(l_items.keys()).chain(l_tombs.keys()).collect();
@@ -459,6 +472,14 @@ pub async fn sync(app: &App, url: &str, token: &str, passive: bool) -> Result<(u
         if !crate::uistate::valid_key(k) {
             continue;
         }
+        let wire = if let Some(id) = k.strip_prefix(&prefix) {
+            format!("port-{id}")
+        } else if k.starts_with("port-") {
+            continue;
+        } else {
+            k.clone()
+        };
+        if !crate::sync_policy::shared(&wire) { continue; }
         let (li, lt) = (l_items.get(k).copied().unwrap_or(0), l_tombs.get(k).copied().unwrap_or(0));
         let (ri, rt) = (r_items.get(k).copied().unwrap_or(0), r_tombs.get(k).copied().unwrap_or(0));
         let (local, remote) = (li.max(lt), ri.max(rt));
@@ -478,10 +499,11 @@ pub async fn sync(app: &App, url: &str, token: &str, passive: bool) -> Result<(u
         }
         if local > remote {
             let body = if li >= lt {
-                let Some(v) = crate::uistate::get(app, k) else { continue };
-                json!({ "k": k, "t": li, "v": v["v"] })
+                let Some(mut v) = crate::uistate::get(app, k) else { continue };
+                if k.starts_with("c-") { crate::sync_policy::localize(&mut v["v"], &Value::Null); }
+                json!({ "k": wire, "t": li, "v": v["v"] })
             } else if ri > 0 {
-                json!({ "k": k, "t": lt, "del": true })
+                json!({ "k": wire, "t": lt, "del": true })
             } else {
                 continue;
             };
@@ -491,10 +513,14 @@ pub async fn sync(app: &App, url: &str, token: &str, passive: bool) -> Result<(u
             }
         } else if remote > local {
             if ri >= rt {
-                let r = web().get(format!("{b}/hub/sync/item?k={k}")).header("authorization", &auth).send().await.map_err(|e| e.to_string())?;
+                let r = web().get(format!("{b}/hub/sync/item?k={wire}")).header("authorization", &auth).send().await.map_err(|e| e.to_string())?;
                 if let Some(v) = r.bytes().await.ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) {
                     if let Some(t) = v["t"].as_u64() {
-                        if crate::uistate::put(app, k, t, &v["v"]).unwrap_or(false) {
+                        let mut data = v["v"].clone();
+                        if k.starts_with("c-") {
+                            crate::sync_policy::localize(&mut data, &crate::uistate::get(app,k).unwrap_or_default()["v"]);
+                        }
+                        if crate::uistate::put(app, k, t, &data).unwrap_or(false) {
                             pulled += 1;
                         }
                     }

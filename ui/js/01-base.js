@@ -270,6 +270,7 @@ async function uiPoll(force) {
       }
     }
     for (const [k, t] of Object.entries(j.tombs || {})) {
+      if (k.startsWith('port-') && (UI.srv[k]?.t || 0) <= t && !UI.timers.has(k)) UI.srv[k] = { t, del: true };
       if (!k.startsWith('c-') || UI.srv[k]?.del || (UI.srv[k]?.t || 0) > t || UI.timers.has(k)) continue;
       const id = k.slice(2);
       const i = S.convs.findIndex((c) => c.id === id);

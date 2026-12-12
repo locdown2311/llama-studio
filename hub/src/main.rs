@@ -8,6 +8,8 @@
 
 #[path = "../../src/chat_delta.rs"]
 mod chat_delta;
+#[path = "../../src/sync_policy.rs"]
+mod sync_policy;
 mod admin;
 mod auth;
 mod boxes;

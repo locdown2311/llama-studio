@@ -2,6 +2,7 @@
 import { computed, useId } from 'vue';
 import SettingsMemory from './SettingsMemory.vue';
 import SettingsSchedules from './SettingsSchedules.vue';
+import SettingsPortable from './SettingsPortable.vue';
 import SettingsBackup from './SettingsBackup.vue';
 import SettingsUpdates from './SettingsUpdates.vue';
 import SettingsWorkflows from './SettingsWorkflows.vue';
@@ -81,6 +82,7 @@ function choose(value) {
   </button>
   <SettingsMemory v-else-if="item.kind === 'memory'" :model="item.model" />
   <SettingsSchedules v-else-if="item.kind === 'schedules'" :model="item.model" />
+  <SettingsPortable v-else-if="item.kind === 'portable'" :model="item.model" />
   <SettingsBackup v-else-if="item.kind === 'backup'" :model="item.model" />
   <SettingsUpdates v-else-if="item.kind === 'updates'" :model="item.model" />
   <SettingsWorkflows v-else-if="item.kind === 'workflows'" :model="item.model" />

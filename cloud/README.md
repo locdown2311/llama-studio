@@ -98,7 +98,7 @@ Depois, no `.env`, ponha `HUB_IMAGE=llama-studio-cloud:local` e `HUB_HUB_IMAGE=s
 No studio do PC, vá em **Configurações → Nuvem** e preencha o endereço, o e-mail e a senha da conta. O PC recebe um token próprio e a senha não fica guardada.
 
 - **Receber o chat de outros aparelhos** liga e desliga o acesso remoto. Ligado, quem entra na conta usa o PC por inteiro.
-- As conversas, os projetos e as personalidades sincronizam a cada 30 s enquanto o PC está conectado.
+- As conversas e os projetos sincronizam a cada 30 s enquanto o PC está conectado.
 
 No celular, uma etiqueta no topo mostra onde o studio está rodando (**PC** ou **Nuvem**). Se o PC conecta ou cai, aparece um aviso para trocar.
 
@@ -174,3 +174,11 @@ docker ps --filter label=studio-hub=1                 # studios ligados agora
 - Na nuvem não há modelo local, navegador do studio nem controle do computador. Executar binários x86 num servidor ARM precisa de emulação, então a análise estática funciona e a dinâmica fica para o PC.
 - As pastas do PC só ficam disponíveis no Cloud após ativar a sincronização da pasta e concluir a primeira transferência.
 - Metadados da conversa ainda seguem a gravação mais recente. Com um Hub antigo, vale a cópia mais recente da conversa inteira.
+
+## Dados portáteis
+
+Atualize o Studio e o Hub juntos. Em **Configurações → Dados portáteis**, escolha a aparência, uma memória, uma personalidade, um perfil de robô ou as instruções de uma habilidade. Confira o conteúdo e clique em **Publicar versão**. A cópia entra na próxima sincronização. Em outro dispositivo, abra **Versões da conta**, revise e clique em **Aprovar e importar**. Excluir uma versão não apaga cópias já importadas.
+
+- Cada publicação é independente. A aparência aplica os campos exibidos. Memórias de projeto exigem o mesmo projeto no destino. Robôs são criados pausados, sem ferramentas, conectores ou agenda. Habilidades recebem pasta nova e não incluem scripts, ferramentas ou gatilhos.
+- A sincronização automática deixa de copiar configurações gerais, permissões da conversa, agendas e perfis ativos. Dados já enviados por versões antigas permanecem onde estão. O envio manual de APIs continua separado.
+- O filtro bloqueia padrões comuns de credenciais. Revise textos livres antes de publicar, pois podem conter segredos não reconhecidos. Se desvincular o PC antes da sincronização, versões locais pendentes não passam para o próximo vínculo.

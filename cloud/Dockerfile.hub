@@ -1,7 +1,7 @@
 # studio-hub: a central (contas, PC vinculado, um contêiner por usuário).
 FROM rust:1-bookworm AS build
 WORKDIR /src/hub
-COPY src/chat_delta.rs /src/src/chat_delta.rs
+COPY src/chat_delta.rs src/sync_policy.rs /src/src/
 COPY hub/Cargo.toml hub/Cargo.lock ./
 COPY hub/src src
 COPY hub/assets assets

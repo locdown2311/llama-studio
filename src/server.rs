@@ -1714,6 +1714,14 @@ async fn skills_save(State(app): S, b: Bytes) -> Res {
     if !id.is_empty() && !skills::get(&app, id).is_some_and(|s| s.editable) {
         return Err(bad(L!("Essa habilidade fica fora da pasta do studio; importe-a para editar.", "That skill is outside the studio folder; import it to edit it.")));
     }
+    // Reservar a pasta antes de importar para nunca sobrescrever uma habilidade existente.
+    let folder;
+    let id = if v["createOnly"] == true {
+        folder = format!("import-{}", crate::app::slug(st(&v, "copyId")));
+        std::fs::create_dir_all(app.skills_dir()).map_err(|e| bad(e.to_string()))?;
+        std::fs::create_dir(app.skills_dir().join(&folder)).map_err(|e| bad(e.to_string()))?;
+        folder.as_str()
+    } else { id };
     let id = skills::write_full(&app, (!id.is_empty()).then_some(id), st(&v, "name").trim(), st(&v, "description").trim(), st(&v, "body"), v.get("triggers").and_then(Value::as_str), v.get("tools").and_then(Value::as_str)).map_err(bad)?;
     // scripts das ferramentas (caminho relativo à pasta da skill -> conteúdo; null apaga)
     if let (Some(sc), Some(sk)) = (v.get("scripts").and_then(Value::as_object), skills::get(&app, &id)) {
