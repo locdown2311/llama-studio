@@ -358,53 +358,24 @@ let CAL_ST;
 localizeData(() => {
   CAL_ST = [['ideia', L('Ideia')], ['rascunho', L('Rascunho')], ['pronto', L('Pronto')], ['publicado', L('Publicado')]];
 });
-S.calMonth = (() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1); })();
-const isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const isoDay = d => [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
 async function calData() { return nbLoad(CAL_KEY); }
-async function calSave() { await nbSave(CAL_KEY); if (S.view === 'calendar') renderCalendar(); }
-let calendarPage;
+async function calSave() {
+  await nbSave(CAL_KEY);
+  if (botsPage?.tab === 'agenda') await renderCalendar();
+}
 let calendarLoad = 0;
 async function renderCalendar() {
-  const host = $('#calendar-page');
-  if (!host) return;
-  calendarPage ||= window.StudioChat.mountCalendarPage(host, {
-    labels: liveLabels(() => ({
-      title: L('Calendário'), lead: L('Posts planejados por dia. Cada post pode ter a própria conversa com o modelo.'),
-      previous: L('Mês anterior'), next: L('Próximo mês'), suggest: L('Sugerir temas'),
-      week: [L('Dom'), L('Seg'), L('Ter'), L('Qua'), L('Qui'), L('Sex'), L('Sáb')],
-      statuses: CAL_ST, hint: L('Clique num dia para criar um post.'),
-    })),
-    icons: { suggest: svg('sparkles') },
-    actions: {
-      move: (direction) => {
-        const month = S.calMonth;
-        S.calMonth = new Date(month.getFullYear(), month.getMonth() + direction, 1);
-        renderCalendar();
-      },
-      edit: editPost, suggest: calSuggest,
-    },
-  });
   const request = ++calendarLoad;
-  const month = S.calMonth;
-  Object.assign(calendarPage, { loading: true, error: '' });
+  Object.assign(botsPage, { loading: true, error: '' });
   try {
     const nb = await calData();
-    if (request !== calendarLoad) return;
-    const name = month.toLocaleDateString(LOCALE, { month: 'long', year: 'numeric' });
-    const start = new Date(month.getFullYear(), month.getMonth(), 1 - month.getDay());
-    const today = isoDay(new Date());
-    const days = [];
-    for (let i = 0; i < 42; i++) {
-      const day = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
-      const outside = day.getMonth() !== month.getMonth();
-      if (i >= 35 && outside) break;
-      const key = isoDay(day);
-      days.push({ key, outside, today: key === today, number: day.getDate(),
-        label: day.toLocaleDateString(LOCALE, { dateStyle: 'long' }), posts: nb.cards.filter((post) => post.date === key) });
-    }
-    Object.assign(calendarPage, { month: name[0].toUpperCase() + name.slice(1), days });
-  } catch (error) { if (request === calendarLoad) calendarPage.error = error.message; }
-  finally { if (request === calendarLoad) calendarPage.loading = false; }
+    if (request === calendarLoad) botsPage.posts = [...nb.cards];
+  } catch (error) {
+    if (request === calendarLoad) botsPage.error = error.message;
+  } finally {
+    if (request === calendarLoad) botsPage.loading = false;
+  }
 }
 async function editPost(p, date) {
   const nb = await calData();

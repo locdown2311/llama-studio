@@ -20,7 +20,6 @@ import StudioDialog from './StudioDialog.vue';
 import ToastList from './ToastList.vue';
 import ArtifactsPage from './ArtifactsPage.vue';
 import PersonasPage from './PersonasPage.vue';
-import CalendarPage from './CalendarPage.vue';
 import SkillsPage from './SkillsPage.vue';
 import ConnectorsPage from './ConnectorsPage.vue';
 import SettingsNavigation from './SettingsNavigation.vue';
@@ -161,12 +160,6 @@ export function mountPersonasPage(element, props) {
   return state;
 }
 
-export function mountCalendarPage(element, props) {
-  const state = shallowReactive({ month: '', days: [], loading: false, error: '' });
-  createApp(CalendarPage, { ...props, state }).mount(element);
-  return state;
-}
-
 export function mountSkillsPage(element, props) {
   const state = shallowReactive({ items: [], dirs: [], loading: false });
   createApp(SkillsPage, { ...props, state }).mount(element);
@@ -244,7 +237,7 @@ export function mountServerPage(element, props) {
 }
 
 export function mountBotsPage(element, props) {
-  const state = shallowReactive({ actions: [], notices: [], bots: [], selected: null, starter: null, designer: null, quietFrom: '', quietTo: '' });
+  const state = shallowReactive({ tab: 'mine', posts: [], loading: false, error: '', schedules: [], history: [], actions: [], notices: [], bots: [], selected: null, starter: null, designer: null, quietFrom: '', quietTo: '' });
   createApp(BotsPage, { ...props, state }).mount(element);
   return state;
 }

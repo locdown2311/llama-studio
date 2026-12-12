@@ -7,6 +7,7 @@ let workspacePanel;
 
 function refreshStudioLocale() {
   chatLocaleDirty = true;
+  if (S.view === 'bots' && botsPage) renderBotsPage();
   if (workspacePanel) renderWsPath();
   closePops();
   closeMention();
@@ -47,11 +48,15 @@ function initNavigation() {
     items: liveLabels(() => ({
       main: [['chat', 'newtask', L('Nova tarefa')], ['bots', 'bot' in ICONS ? 'bot' : 'sparkles', L('Robôs')],
         ['addons', 'puzzle', L('Plugins')], ['artifacts', 'layers', L('Artefatos')], ['coord', 'users', L('Equipes')]].map(makeItem),
-      more: [['calendar', 'calendar', L('Calendário')], ['procs', 'cpu', L('Processos')], ['publicar', 'git', L('Publicar')],
+      searchOnly: [
+        ['bots-agenda', 'calendar', L('Robôs') + ' · ' + L('Agenda')],
+        ['bots-history', 'clock', L('Robôs') + ' · ' + L('Histórico')],
+      ].map(makeItem),
+      more: [['procs', 'cpu', L('Processos')], ['publicar', 'git', L('Publicar no Git')],
         ['videos', 'film', L('Vídeos')]].map(makeItem),
     })),
     actions: {
-      favorites: () => store.get('navFavorites', ['bots', 'coord', 'artifacts', 'addons']),
+      favorites: () => [...new Set(store.get('navFavorites', ['bots', 'coord', 'artifacts', 'addons']).map(id => id === 'calendar' ? 'bots' : id))],
       saveFavorites: (ids) => store.set('navFavorites', ids),
       update: openUpdate,
       startServer: startLlama,
@@ -60,6 +65,7 @@ function initNavigation() {
       more: () => { navigation.more = !navigation.more; store.set('navMore', navigation.more); },
       dismissGettingStarted: () => { store.set('gsHide', true); drawGettingStarted(); },
       navigate: (view) => {
+        if (view === 'bots-agenda' || view === 'bots-history') { setView('bots'); showBotTab(view.slice(5)); return; }
         if (view === 'chat') {
           const c = cur();
           if (!c || c.messages.length || (S.info.conversationWorkspaces && !usesConversationWorkspace(c))) newConv();
