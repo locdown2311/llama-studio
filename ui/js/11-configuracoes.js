@@ -991,6 +991,18 @@ function refreshNoticeSettings() {
 
 /* ------------------------------------------------------------ backup */
 /* ------------------------------------------------------------ nuvem (studio-hub) */
+function workspaceSyncSummary(r) {
+  if (!r) return L('Aguardando sincronização');
+  if (r.sleeping) return L('Nuvem em repouso. Sincronize agora para verificar.');
+  if (r.error === 'workspace_git') return L('Git indisponível. Confira a instalação e as permissões.');
+  if (r.error === 'workspace_limit') return L('A pasta excedeu o limite de 1.200 arquivos ou 16 MiB.');
+  if (r.error === 'workspace_changed') return L('Os arquivos mudaram. Sincronize novamente.');
+  if (r.error === 'workspace_invalid') return L('Confira a pasta e os nomes dos arquivos.');
+  if (r.error) return L('Falha ao sincronizar. Confira a conexão, o Hub e a pasta.');
+  if (r.conflicts?.length) return L('Conflitos preservados nos dois lados: {0}', r.conflicts.slice(0, 5).join(', '));
+  return L('{0} arquivos · {1} recebidos · {2} enviados', r.files, r.pulled, r.pushed);
+}
+
 function cloudSettings() {
   return {
     labels: {
@@ -1000,6 +1012,8 @@ function cloudSettings() {
       codeHint: L('O código do app autenticador, ou um de recuperação.'),
       link: L('Vincular este PC'), linking: L('Vinculando...'), account: L('Conta'), enabled: L('Receber o chat de outros aparelhos'),
       enabledHint: L('Ligado, quem entra na sua conta usa este PC por inteiro: modelo, ferramentas, comandos e arquivos. Desligue quando não quiser acesso remoto.'),
+      folders: L('Pastas sincronizadas'), addFolder: L('Sincronizar esta pasta'), stopFolder: L('Parar sincronização'),
+      folderHint: L('Abra uma conversa com caderno ou projeto para escolher uma pasta.'),
       sync: L('Sincronizar agora'), pushApis: L('Enviar minhas APIs para a nuvem'), unlink: L('Desvincular'),
     },
     icons: { cloud: svg('cloud'), sync: svg('refresh') },
@@ -1009,8 +1023,15 @@ function cloudSettings() {
       const r = await api('/api/cloud');
       const status = r.connected ? '● ' + L('Conectado') + (r.secs != null ? ' · ' + cloudAgo(r.secs) : '')
         : r.enabled ? '● ' + (r.error || L('Conectando...')) : '○ ' + L('Desligado');
-      return { ...r, status, deviceText: L('Este PC: {0}', r.device || '-'), poll: r.linked ? 5000 : 0,
+      const id = workspaceSyncId(cur());
+      const folders = Object.entries(r.folders || {}).map(([key, path]) => {
+        const report = r.workspaceReport?.[key];
+        return { id:key, path, summary:workspaceSyncSummary(report), warning: !!(report?.error || report?.conflicts?.length) };
+      });
+      const currentFolder = id && !r.folders?.[id] ? { id, path:wsOf(cur()) } : null;
+      return { ...r, folders, currentFolder, hasFolder:!!id, status, deviceText: L('Este PC: {0}', r.device || '-'), poll: r.linked ? 5000 : 0,
         requestsText: r.connected ? L('{0} pedidos pelo túnel', r.requests) : '',
+        pendingText: r.pendingChats ? L('Conversas com sincronização pendente: {0}. As cópias foram preservadas.', r.pendingChats) : '',
         syncText: r.syncAgo != null ? L('Última sincronização há {0}', cloudAgo(r.syncAgo)) : '',
       };
     },
@@ -1018,9 +1039,26 @@ function cloudSettings() {
       await api('/api/cloud/link', { url: url.trim(), email: email.trim(), password, code: code.trim(), device: device.trim() });
       toast(L('PC vinculado à nuvem'));
     },
+    async folder(item, on) {
+      if (on && !await confirmBox(L('Sincronizar {0} nos dois sentidos? Código, documentos e imagens de até 2 MiB poderão ser enviados e substituídos. Revise dados privados antes de continuar. O histórico Git será mantido.', item.path), L('Sincronizar esta pasta'))) return;
+      await uiFlush();
+      await api('/api/cloud/workspace', { id:item.id, path:item.path, on }).catch(e => {
+        if (e.message.startsWith('workspace_')) throw new Error(workspaceSyncSummary({error:e.message}));
+        throw e;
+      });
+      if (on) await api('/api/cloud/sync', {});
+    },
     enable: (on) => api('/api/cloud/enable', { on }),
     async sync() {
       const result = await api('/api/cloud/sync', {});
+      if (result.pendingChats) {
+        toast(L('Conversas com sincronização pendente: {0}. As cópias foram preservadas.', result.pendingChats), 'err');
+        return;
+      }
+      if (Object.values(result.workspaceReport || {}).some(v => v.error || v.conflicts?.length)) {
+        toast(L('Confira as pendências em Pastas sincronizadas.'), 'err');
+        return;
+      }
       toast(L('Sincronizado: {0} trazidas, {1} enviadas', result.pulled, result.pushed));
     },
     async pushApis() {

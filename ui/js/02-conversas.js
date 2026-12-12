@@ -105,7 +105,18 @@ function usesConversationWorkspace(c) {
     !c?.workspace && (!c || c.privateWorkspace);
 }
 
+// Identidade portátil. A pasta absoluta é resolvida em cada dispositivo.
+function workspaceSyncId(c) {
+  if (!c?.id || c.forkWs?.dir) return '';
+  if (projectOf(c)?.dir) return 'project-' + c.projectId;
+  return c.privateWorkspace || c.workspace ? 'conv-' + c.id : '';
+}
+
 function wsOf(c) {
+  if (S.info.cloud) {
+    const path = S.info.cloudFolders?.[workspaceSyncId(c)];
+    if (path) return path;
+  }
   if (usesConversationWorkspace(c)) {
     const id = c?.id || (draftWorkspaceId ||= uid());
     return `${S.info.conversationWorkspaces}${S.info.sep || "\\"}conv-${id}`;

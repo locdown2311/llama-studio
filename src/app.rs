@@ -69,6 +69,7 @@ pub struct Config {
 #[derive(Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CloudCfg {
+    pub folders: std::collections::BTreeMap<String, PathBuf>,
     pub url: String,
     /// token deste PC na central (a senha da conta não fica guardada); nunca volta para a interface
     pub token: String,

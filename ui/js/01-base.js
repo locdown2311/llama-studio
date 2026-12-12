@@ -609,7 +609,10 @@ const CONV_SAVED = new Map(); // id -> JSON da última versão gravada
 const DEFAULT_SETTINGS = { systemPrompt: '', temperature: '', topP: '', maxTokens: '', maxSteps: 40, approval: 'writes', auditor: false, auditMax: 'baixo', auditMcp: false, auditPolicy: '', theme: 'light', showThinking: true, vision: 'auto', explorerSteps: 20, maxConcurrentExplorers: 0, performanceProfile: 'balanced', autoCompact: true, compactAt: 75, compactMode: 'meio', lazyLoad: true, autoRoute: true, autoLevel: 'equilibrado', autoSkill: 'ask', projMap: false, projSummary: false, tools: Object.fromEntries(TOOL_GROUPS.map((g) => [g, g !== 'interface' && g !== 'email' && g !== 'monitor' && g !== 'image' && g !== 'image_ai'])) };
 const observeState = window.StudioChat.observeState;
 const planPreferences = observeState({ collapsed: store.get('todosShut', {}) });
+// Mensagens antigas recebem identidade determinística na primeira sincronização.
+const restoredMessages = new WeakSet();
 function observeConversation(conversation) {
+  for (const m of conversation.messages || []) if (m && !m.syncId) restoredMessages.add(m);
   conversation.messages = observeState(conversation.messages);
   if (conversation.bg) conversation.bg = observeState(conversation.bg);
   if (conversation.goal) conversation.goal = observeState(conversation.goal);
@@ -685,6 +688,8 @@ function saveConvsNow(full) {
   for (const c of S.convs) {
     ids.push(c.id);
     if (quick && !S.runs.has(c.id) && c.id !== S.curId && CONV_SAVED.has(c.id)) continue;
+    // O ID sobrevive ao streaming e a edições sem depender da posição.
+    for (const m of c.messages) if (!m.syncId && !restoredMessages.has(m)) m.syncId = uid();
     const obj = { ...strip(c), messages: c.messages.map(strip) };
     const js = JSON.stringify(obj);
     if (CONV_SAVED.get(c.id) !== js) { CONV_SAVED.set(c.id, js); store.set('c-' + c.id, obj); }
