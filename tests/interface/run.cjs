@@ -4822,9 +4822,15 @@ async function run() {
 
     await page.evaluate(() => {
       const original = sideAsk;
-      sideAsk = () => new Promise((resolve) => {
-        window.finishRuleSuggestion = () => { sideAsk = original; resolve('Sugestão que chegou depois.'); };
+      // Uma consulta em segundo plano não pode substituir a promessa da regra.
+      const suggestion = new Promise(resolve => {
+        window.finishRuleSuggestion = () => resolve('Sugestão que chegou depois.');
       });
+      sideAsk = (...args) => {
+        if (args[3]?.maxTokens !== 80 || !args[3].signal) return original(...args);
+        sideAsk = original;
+        return suggestion;
+      };
       ruleFrom(cur(), {}, { function: { name: 'write_file', arguments: '{"path":"nota.txt"}' } }, 'negou');
     });
     const learnedRule = page.getByRole('dialog', { name: 'Transformar em regra' });
