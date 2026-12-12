@@ -1289,10 +1289,34 @@ function renderBotsPage() {
   if (!host) return;
   botsPage ||= window.StudioChat.mountBotsPage(host, {
     labels: liveLabels(() => ({
-      title: L('Robôs'), lead: L('Cada robô tem um trabalho só e trabalha sozinho, no horário dele ou quando você chama, inclusive com a janela fechada (o studio fica na bandeja). Ele posta o resultado na conversa dele; responda ali para corrigir, e ele anota no caderno.'),
+      designer: {
+        title: L('O que seu robô vai fazer?'),
+        hint: L('Descreva a tarefa e quando ela deve acontecer.'),
+        change: L('O que você quer mudar?'),
+        manual: L('Editor manual'),
+        templates: L('Modelos prontos'),
+        plan: L('Gerar prévia'),
+        busy: L('Preparando a prévia…'),
+        news: L('Notícias de IA'),
+        newsText: L('Todo dia às 8h, resuma as notícias de IA com links das fontes.'),
+        files: L('Revisar arquivos'),
+        filesText: L('Quando eu pedir, leia os arquivos anexados e destaque pendências e prazos.'),
+        week: L('Planejar a semana'),
+        weekText: L('Toda segunda às 9h, pergunte minhas prioridades e monte um plano semanal.'),
+        review: L('Confira antes de salvar'),
+        accept: L('Confirmo a tarefa, os acessos e a programação acima.'),
+        test: L('Salvar e simular'),
+        more: L('Preferências dos robôs'),
+        refine: L('Atualizar prévia'),
+        warn: L('A simulação salva o robô e mantém a programação indicada.'),
+        privacy: L('Evite senhas e chaves de API.'),
+        restart: L('Recomeçar'), answer: L('Responda à pergunta acima'),
+        create: L('Criar robô'), save: L('Salvar'), cancel: L('Cancelar'), stop: L('Parar'),
+      },
+      title: L('Robôs'),
       quietFrom: L('Silêncio das'), quietTo: L('às'),
       quietHelp: L('De madrugada os robôs trabalham, mas não tocam notificação. O resultado fica na conversa deles.'),
-      yes: L('Sim'), no: L('Não'), empty: L('Nenhum robô ainda. Comece por um modelo:'),
+      yes: L('Sim'), no: L('Não'),
       details: {
         send: L('Enviar pedido ao robô'), upload: L('Mandar arquivos'), drop: L('Arraste arquivos para cá ou clique para escolher'),
         choose: L('Escolher arquivos'), results: L('Últimos resultados'), more: L('Mostrar tudo'), less: L('Mostrar menos'),
@@ -1333,7 +1357,7 @@ function renderBotsPage() {
     ],
     quietFrom: S.settings.quietFrom || '23:00', quietTo: S.settings.quietTo || '07:30',
     notices: botNotices(), bots: S.bots.map(botRow), selected: selected ? botDetails(selected) : null,
-    templates: selected ? null : botTemplateData((template) => botEditDialog(null, template)),
+    starter: selected ? null : (botsPage.starter?.source === botDesignerProvider() ? botsPage.starter : botDesigner(null)),
   });
 }
 
@@ -1391,6 +1415,7 @@ function botRow(bot) {
   return {
     id: bot.id, name: bot.name, status, statusLabel, avatar: botAvatar(bot), unread: botUnread(bot),
     description: last ? clipText(splitThink(String(last.content)).text.replace(/\s+/g, ' '), 90) : bot.role || L('ainda não trabalhou'),
+    trigger: bot.on !== false && bot.when ? describeWhen(bot.when) : '',
     dropLabel: L('Solte os arquivos para {0}', bot.name), select: () => selectBot(bot.id, true),
     bindDrop: (element) => botDropZone(element, bot.id), moveFrom: (id) => moveBot(id, bot.id),
   };
@@ -1421,14 +1446,20 @@ function botDetails(bot) {
         short: L('Testar'), title: L('Roda a tarefa sem mudar nada: criar, mover, apagar e enviar viram simulação. Você vê o que ele faria.'), disabled: !!busy,
       }),
       botPageAction('chat', L('Abrir a conversa'), 'chat', () => { const chat = ensureBotConv(bot); selectConv(chat.id); setView('chat'); botMarkSeen(chat); }),
+      botPageAction('prompt', L('Ajustar por texto'), 'chat', () => botNewDialog(bot)),
       botPageAction('edit', L('Editar'), 'edit' in ICONS ? 'edit' : 'gear', () => botEditDialog(bot)),
       botPageAction('power', bot.on === false ? L('Ligar') : L('Desligar'), bot.on === false ? 'play' : 'stop', () => {
         bot.on = bot.on === false; saveBots(); botSyncSchedule(bot); renderBotsPage();
       }),
       botPageAction('delete', L('Apagar'), 'trash', () => botDelete(bot), { class: 'danger' }),
     ],
+    revisionLabel: L('Alterações do robô'),
+    revisions: (bot.revisions || []).slice().reverse().map(r => ({
+      at: fmtStamp(r.at), changes: r.fields.map(k => k === 'created' ? L('Criado') : botFields()[k]).join(', ') || L('Mais opções'),
+    })),
     facts: [
-      { label: L('Quando'), value: bot.when ? describeWhen(bot.when) : L('Só quando você chama') },
+      conv?.botLog?.length && { label: L('Última execução'), value: fmtStamp(conv.botLog.at(-1).at) },
+      { label: bot.on !== false && bot.when ? L('Próximo gatilho') : L('Quando'), value: bot.when ? describeWhen(bot.when) : L('Só quando você chama') },
       { label: L('Hoje'), value: [bot.perDay ? L('{0} de {1} execuções', runs, bot.perDay) : L('{0} execuções', runs),
         bot.tokDay ? L('{0} de {1} tokens', capacity(tokens), capacity(Number(bot.tokDay))) : tokens ? L('{0} tokens', capacity(tokens)) : ''].filter(Boolean).join(' · ') },
       { label: L('Ferramentas'), value: [...(bot.groups || []).map((key) => BOT_GROUPS().find(([id]) => id === key)?.[1] || key), ...(bot.mcp || [])].join(', ') || L('só caderno e outros robôs') },
@@ -1458,7 +1489,141 @@ async function botDelete(b) {
   renderBotsPage(); renderConvList();
 }
 
-function botNewDialog() {
+function botNewDialog(bot = null) {
+  if (S.view !== 'bots') setView('bots');
+  botsPage.designer = botDesigner(bot);
+}
+
+function botFields() {
+  return { name: L('Nome'), role: L('Função'), task: L('Tarefa'), when: L('Quando'), groups: L('Ferramentas'), approve: L('Aprovação'), on: L('Ativo') };
+}
+
+function botDesignerProvider() {
+  return apiFor('background') || mainApiForChat(null)?.id || null;
+}
+
+function botDesigner(original) {
+  const provider = botDesignerProvider();
+  const base = original || { groups: [], when: null, approve: 'sensitive', on: true };
+  const fields = ['name', 'role', 'task', 'groups', 'when'];
+  const initial = Object.fromEntries(fields.map(k => [k, base[k]]));
+  const current = () => {
+    if (original && !S.bots.includes(original)) throw new Error(L('O robô mudou. Abra a edição novamente.'));
+  };
+  return {
+    id: uid(), source: provider, name: original?.name, provider: provider ? S.info.apis.find(a => a.id === provider)?.name || provider : L('Modelo local'),
+    close() { botsPage.designer = null; },
+    templates: botTemplatesDialog,
+    manual(draft, message) {
+      if (original && !S.bots.includes(original)) return toast(L('O robô mudou. Abra a edição novamente.'), 'err');
+      const seed = draft || (!original && message.trim() ? { ...BOT_TEMPLATES().at(-1), task: message.trim() } : null);
+      botEditDialog(original, seed);
+    },
+    async plan(request, draft, signal) {
+      current();
+      const previous = draft || initial;
+      const system = 'Design a Llama Studio bot. Return ONLY JSON in the user language. Ask one concrete question as {"question":"..."} if necessary details are missing, a schedule lacks a time or a capability is unsupported. Never request secrets. Otherwise return {"name":"short","role":"one sentence","task":"complete standalone instructions","groups":[],"when":{"kind":"manual"}}. For edits return only changed fields. Use minimal groups from ' +
+        BOT_GROUPS().map(([id]) => id).join(', ') +
+        '. Schedule only if explicitly requested. Supported kinds: manual (default), daily (time HH:MM), weekly (time HH:MM and days array 0 Sunday to 6 Saturday), hours (every integer 1-720), boot (bootDaily boolean), taskdone (all projects), email (filter string, default account), watch (type folder for new file or site for outage, target absolute path or URL supplied by user). No external delivery, only post in bot chat. Never invent targets.';
+      const context = { ...previous };
+      // Nunca envie identificadores internos, filtros de email ou caminhos de monitoramento ao gerador.
+      if (['watch', 'email', 'taskdone'].includes(context.when?.kind)) context.when = { kind: context.when.kind };
+      const { text, finish } = await sideAsk(null, system, JSON.stringify({ current: context, request }), {
+        provider, signal, maxTokens: 1100, timeout: 60000, withFinish: true,
+      }).catch(() => { throw new Error(L('Não foi possível gerar a prévia. Confira o modelo ou use o editor manual.')); });
+      const invalid = () => { throw new Error(L('Prévia inválida. Reformule o pedido ou use o editor manual.')); };
+      if (finish === 'length') invalid();
+      let result;
+      try { result = JSON.parse(text.replace(/^\s*```(?:json)?\s*|\s*```\s*$/gi, '')); } catch { invalid(); }
+      if (!result || typeof result !== 'object' || Array.isArray(result)) invalid();
+      if (typeof result.question === 'string' && result.question.trim()) return { question: result.question.slice(0, 400) };
+      if (Object.keys(result).some(k => !fields.includes(k))) invalid();
+      const next = { ...previous, ...result };
+      const changedWhen = 'when' in result && JSON.stringify(result.when) !== JSON.stringify(context.when);
+      if (!changedWhen) next.when = previous.when;
+      if (original && !('role' in result) && !previous.role) next.role = '';
+      if (!('groups' in result)) next.groups ??= [];
+      for (const key of ['name', 'role', 'task']) {
+        if (key === 'role' && original && !previous.role && next.role === '') continue;
+        if (typeof next[key] !== 'string' || !next[key].trim() || (key === 'name' && next[key].length > 90)) invalid();
+        next[key] = next[key].trim();
+      }
+      if (!Array.isArray(next.groups) || next.groups.some(k => !BOT_GROUPS().some(([id]) => id === k))) invalid();
+      const groups = new Set(next.groups);
+      if (changedWhen) {
+        const w = result.when ?? { kind: 'manual' };
+        const schedule = { kind: w.kind };
+        switch (w.kind) {
+          case 'manual': break;
+          case 'weekly':
+            if (!Array.isArray(w.days) || !w.days.length || w.days.some(d => !Number.isInteger(d) || d < 0 || d > 6)) return { question: L('Em quais dias da semana?') };
+            schedule.days = [...new Set(w.days)];
+            // falls through
+          case 'daily':
+            if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(w.time) || typeof w.time !== 'string') return { question: L('Qual horário devo usar?') };
+            schedule.time = w.time;
+            break;
+          case 'hours':
+            if (!Number.isInteger(w.every) || w.every < 1 || w.every > 720) invalid();
+            schedule.every = w.every;
+            break;
+          case 'boot': schedule.bootDaily = w.bootDaily === true; break;
+          case 'taskdone': break;
+          case 'email':
+            if (S.emailAccounts?.length !== 1) throw new Error(L('Configure ou escolha uma conta de email no editor manual.'));
+            schedule.account = S.emailAccounts[0].id;
+            schedule.filter = typeof w.filter === 'string' ? w.filter : '';
+            break;
+          case 'watch': {
+            if (!['folder', 'site'].includes(w.type)) invalid();
+            const target = typeof w.target === 'string' ? w.target.trim() : '';
+            if (!target || !request.includes(target) || (w.type === 'site' ? !/^https?:\/\/[^\s]+$/i.test(target) : !/^(?:[a-z]:[\\/]|\/)/i.test(target)))
+              return { question: w.type === 'site' ? L('Qual é a URL completa do site?') : L('Qual é o caminho completo da pasta?') };
+            schedule.checks = [{ type: w.type, target }];
+            break;
+          }
+          default: invalid();
+        }
+        next.when = robotEditorWhen(base.when, schedule, groups);
+      }
+      if (next.when?.kind === 'email' || groups.has('email')) {
+        if (!S.emailAccounts?.length) throw new Error(L('Adicione uma conta de email primeiro.'));
+        groups.add('email');
+      }
+      if (next.when?.checks?.some(x => x.type === 'folder')) groups.add('read');
+      if (next.when?.checks?.some(x => !['folder', 'site'].includes(x.type))) groups.add('monitor');
+      next.groups = [...groups];
+      if (original && fields.every(k => JSON.stringify(next[k]) === JSON.stringify(base[k]))) throw new Error(L('Nenhuma alteração encontrada.'));
+      return next;
+    },
+    rows(next) {
+      const labels = botFields();
+      const show = (k, value) => {
+        if (k === 'when') return value ? describeWhen(value) : L('Só quando você chama');
+        if (k === 'groups') return [...(value || []).map(g => BOT_GROUPS().find(([id]) => id === g)?.[1]), ...(base.mcp || [])].join(', ') || L('só caderno e outros robôs');
+        return value || '—';
+      };
+      const overrides = next.groups.filter(k => base.rules?.[k]).map(k =>
+        BOT_GROUPS().find(([id]) => id === k)?.[1] + ' · ' + (base.rules[k] === 'auto' ? L('Pode sozinho') : L('Pergunta antes')));
+      return fields.map(k => ({ label: labels[k], value: show(k, next[k]), before: original && show(k, base[k]) !== show(k, next[k]) ? show(k, base[k]) : '' }))
+        .concat({ label: labels.approve, value: BOT_APPROVE().find(([id]) => id === (base.approve || 'sensitive'))?.[1] })
+        .concat(overrides.length ? [{ label: L('Exceções de aprovação'), value: overrides.join(', ') }] : []);
+    },
+    confirm(next, accepted, test) {
+      current();
+      if (!accepted) return;
+      const bot = original ? { ...original, ...next } : {
+        id: 'b' + uid().slice(0, 8), created: Date.now(), color: BOT_COLORS[S.bots.length % BOT_COLORS.length],
+        on: true, approve: 'sensitive', perDay: 24, mcp: [], ...next,
+      };
+      saveBotDefinition(bot, original);
+      if (test && bot.on) void botRunNow(bot, '', { dry: true });
+    },
+    canTest: base.on !== false && !botCloudOff(base),
+  };
+}
+
+function botTemplatesDialog() {
   modal({ title: L('Novo robô'), wide: true, editor: {
     type: 'botTemplates', gallery: botTemplateData((template) => botEditDialog(null, template)),
   } });
@@ -1566,8 +1731,25 @@ function robotEditorWhen(initial, schedule, groups) {
   return initial;
 }
 
+function saveBotDefinition(b, b0) {
+  const changed = Object.keys(botFields()).filter(k => JSON.stringify(b0?.[k]) !== JSON.stringify(b[k]));
+  b.revisions = [...(b0?.revisions || []), { at: Date.now(), fields: b0 ? changed : ['created'] }].slice(-12);
+  const index = S.bots.findIndex((entry) => entry.id === b.id);
+  if (index >= 0) S.bots[index] = b;
+  else { S.bots.push(b); api('/api/nivel/sinal', { sinal: 'robo' }).catch(() => {}); }
+  const conv = ensureBotConv(b);
+  conv.title = b.name;
+  if (b.modelId) conv.modelId = b.modelId;
+  saveConvs(); saveBots(); botSyncSchedule(b);
+  S.botSel = b.id;
+  if (botsPage) botsPage.designer = null;
+  if (S.view !== 'bots') setView('bots');
+  else renderBotsPage();
+  toast(b0 ? L('Robô salvo.') : L('{0} criado. Clique em Rodar agora para testar.', b.name));
+}
+
 function botEditDialog(b0, tpl) {
-  const b = b0 ? JSON.parse(JSON.stringify(b0)) : { id: 'b' + uid().slice(0, 8), created: Date.now(), on: true, approve: 'sensitive', perDay: 24, mcp: [], ...JSON.parse(JSON.stringify(tpl || BOT_TEMPLATES().at(-1))) };
+  const b = b0 ? JSON.parse(JSON.stringify({ ...b0, ...tpl })) : { id: 'b' + uid().slice(0, 8), created: Date.now(), on: true, approve: 'sensitive', perDay: 24, mcp: [], ...JSON.parse(JSON.stringify(tpl || BOT_TEMPLATES().at(-1))) };
   if (!b0 && tpl?.key && tpl.key !== 'blank') b.kind = tpl.key;
   delete b.key;
   if (!b0) b.color = tpl?.color || BOT_COLORS[S.bots.length % BOT_COLORS.length];
@@ -1631,18 +1813,8 @@ function botEditDialog(b0, tpl) {
           tgTag: draft.tgTag.trim().split(/[,\s]+/).filter(Boolean).map((s) => (s.startsWith('#') ? s : '#' + s).toLowerCase()).join(', ') || undefined,
           imageAi: enabled.has('image') ? { ...image } : undefined, when,
         });
-        const index = S.bots.findIndex((entry) => entry.id === b.id);
-        if (index >= 0) S.bots[index] = b;
-        else { S.bots.push(b); api('/api/nivel/sinal', { sinal: 'robo' }).catch(() => {}); }
-        const conv = ensureBotConv(b);
-        conv.title = b.name;
-        if (b.modelId) conv.modelId = b.modelId;
-        saveConvs(); saveBots(); botSyncSchedule(b);
-        S.botSel = b.id;
         close();
-        if (S.view !== 'bots') setView('bots');
-        else renderBotsPage();
-        toast(b0 ? L('Robô salvo.') : L('{0} criado. Clique em Rodar agora para testar.', b.name));
+        saveBotDefinition(b, b0);
       },
     },
   });

@@ -48,6 +48,7 @@
 @source "./BotMemory.vue";
 @source "./BotDetails.vue";
 @source "./BotsPage.vue";
+@source "./BotDesigner.vue";
 @source "./VideoProjectForm.vue";
 @source "./VideoStage.vue";
 @source "./VideoMedia.vue";

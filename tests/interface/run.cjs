@@ -358,6 +358,11 @@ async function run() {
     assert(await page.evaluate(() => !!document.activeElement.closest('[role=dialog]')));
     await dialog.getByRole('button', { name: 'Configurar depois' }).tap();
     await dialog.waitFor({ state: 'hidden' });
+    if (require('node:process').argv.includes('--bot-prompts')) {
+      await require('./bot-prompts.cjs')(page);
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (require('node:process').argv.includes('--teams')) {
       await require('./teams.cjs')(page);
       assert.deepEqual(errors, []);
@@ -2335,7 +2340,7 @@ async function run() {
     console.log('Faixas Vue acima da caixa: plano, fila reordenável, limite e ramo: ok.');
 
     await page.setViewportSize({ width: 320, height: 740 });
-    for (const [view, selector] of [['bots', '.bot-tpls'], ['videos', '.vid-new'], ['settings', '.set-nav-select']]) {
+    for (const [view, selector] of [['bots', '.bot-designer'], ['videos', '.vid-new'], ['settings', '.set-nav-select']]) {
       await page.evaluate((v) => setView(v), view);
       // A atualização periódica de Robôs pode substituir a galeria entre localizar e medir.
       // Vídeos também pode demorar a montar enquanto carrega os dados.
@@ -4786,7 +4791,7 @@ async function run() {
     await mobileArtifact.getByText('Conteúdo da versão 1', { exact: true }).waitFor();
     await mobileArtifact.getByRole('button', { name: 'Fechar', exact: true }).tap();
 
-    await page.evaluate(() => botNewDialog());
+    await page.evaluate(() => botTemplatesDialog());
     const botTemplateDialog = page.getByRole('dialog', { name: 'Novo robô' });
     await botTemplateDialog.getByRole('button', { name: /^Leitor de email/ }).tap();
     assert.equal(await botTemplateDialog.getByLabel('Nome', { exact: true }).inputValue(), 'Leitor de email');
@@ -4854,7 +4859,7 @@ async function run() {
       const message = { name: 'team_message' };
       return [coordStepCounts([message]), coordStepCounts([message, message])];
     }), ['1 step · 1 message', '2 steps · 2 messages']);
-    await page.evaluate(() => botNewDialog());
+    await page.evaluate(() => botTemplatesDialog());
     const englishTemplates = page.getByRole('dialog', { name: 'New bot' });
     await englishTemplates.getByRole('group', { name: 'Filter templates' }).waitFor();
     await englishTemplates.getByRole('button', { name: 'Close', exact: true }).tap();
@@ -4868,7 +4873,7 @@ async function run() {
     assert.equal(backend.lang, 'zh-CN');
     assert.equal(await page.locator('#view-settings .settings-page > .page-head h1').textContent(), '设置');
     assert.equal(await page.evaluate(() => LOCALE), 'zh-CN');
-    await page.evaluate(() => botNewDialog());
+    await page.evaluate(() => botTemplatesDialog());
     const chineseTemplates = page.getByRole('dialog', { name: '新建机器人' });
     await chineseTemplates.getByRole('group', { name: '筛选模板' }).waitFor();
     await chineseTemplates.getByRole('button', { name: '关闭', exact: true }).tap();

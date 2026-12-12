@@ -41,6 +41,10 @@ function toggle(key) {
     <div class="bot-facts">
       <div v-for="fact in model.facts" :key="fact.label"><span class="muted">{{ fact.label }}</span><b>{{ fact.value }}</b></div>
     </div>
+    <details v-if="model.revisions.length" class="small muted">
+      <summary>{{ model.revisionLabel }}</summary>
+      <div v-for="(entry, i) in model.revisions" :key="i">{{ entry.at }} · {{ entry.changes }}</div>
+    </details>
     <form class="bot-ask" @submit.prevent="act('request', () => model.send(draft))">
       <input v-model="draft" class="input bot-request-input" :aria-label="model.requestLabel" :placeholder="model.requestHint" @input="model.setDraft($event.target.value)">
       <button type="submit" class="btn sm" :disabled="model.disabled || busy.has('request')" :aria-label="labels.send" v-html="icons.send"></button>
