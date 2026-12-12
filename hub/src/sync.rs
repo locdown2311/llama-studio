@@ -16,7 +16,7 @@ fn device_user(h: &crate::Hub, headers: &HeaderMap) -> Option<i64> {
     crate::db::user_by_device(&h.db.lock().unwrap(), &tok).map(|(u, _, _)| u.id)
 }
 
-fn ui_dir(h: &crate::Hub, uid: i64) -> PathBuf {
+pub(crate) fn ui_dir(h: &crate::Hub, uid: i64) -> PathBuf {
     crate::boxes::dir(h, uid).join("ui")
 }
 

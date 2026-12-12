@@ -119,7 +119,7 @@ pub fn status(app: &App) -> Value {
     })
 }
 
-fn base(url: &str) -> String {
+pub(crate) fn base(url: &str) -> String {
     let u = url.trim().trim_end_matches('/');
     if u.starts_with("http://") || u.starts_with("https://") { u.to_string() } else { format!("https://{u}") }
 }

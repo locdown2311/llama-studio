@@ -42,8 +42,12 @@ Testes locais em [sync_policy.rs](src/sync_policy.rs) e [portable.cjs](tests/int
 
 ## 5. Coordenação
 
-- [ ] Reservar a execução por tarefa no Hub, com expiração e identificador de tentativa.
-- [ ] Deduplicar gatilhos e respeitar a pausa geral durante quedas de conexão.
+- [x] Reservar a execução por tarefa no Hub, com expiração e identificador de tentativa.
+- [x] Deduplicar disparos com a mesma identidade e conferir a pausa geral no Studio e no Hub.
+- [ ] Validar PC e Cloud reais com uma agenda de mesmo ID, queda de rede, reinicialização e pausa.
+- [ ] Verificar recuperação após falha entre a confirmação no Hub e a entrada na fila local na etapa 6.
+
+Testes do [Hub](hub/src/coordination.rs) com SQLite e do [Studio](src/coordination.rs) com HTTP local. Consulte os [limites e cenários de teste](cloud/README.md#coordenação-das-automações).
 
 ## 6. Transferência e retomada
 

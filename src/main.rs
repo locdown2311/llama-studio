@@ -18,6 +18,7 @@ mod chat_delta;
 mod sync_policy;
 mod chat_sync;
 mod cloud;
+mod coordination;
 mod compact;
 mod automacao;
 mod entender;

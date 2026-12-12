@@ -182,3 +182,13 @@ Atualize o Studio e o Hub juntos. Em **Configurações → Dados portáteis**, e
 - Cada publicação é independente. A aparência aplica os campos exibidos. Memórias de projeto exigem o mesmo projeto no destino. Robôs são criados pausados, sem ferramentas, conectores ou agenda. Habilidades recebem pasta nova e não incluem scripts, ferramentas ou gatilhos.
 - A sincronização automática deixa de copiar configurações gerais, permissões da conversa, agendas e perfis ativos. Dados já enviados por versões antigas permanecem onde estão. O envio manual de APIs continua separado.
 - O filtro bloqueia padrões comuns de credenciais. Revise textos livres antes de publicar, pois podem conter segredos não reconhecidos. Se desvincular o PC antes da sincronização, versões locais pendentes não passam para o próximo vínculo.
+
+## Coordenação das automações
+
+Instale o Hub com suporte a reservas antes de atualizar os executores. Um Studio sem vínculo continua executando localmente. Um PC vinculado com a conexão desativada ou sem resposta do Hub mantém horários e retornos pendentes. Os disparos manuais podem exigir nova tentativa. Monitoramentos locais mantêm o aviso pendente em memória enquanto o processo estiver aberto.
+
+O Hub reserva uma tarefa por conta durante 120 segundos. Enquanto a conversa está na fila ou em execução, o Studio tenta renovar a reserva a cada 30 segundos. A reserva usa um identificador de tentativa e hashes da tarefa e do disparo. O Hub registra o início por 90 dias para evitar repetição. A pausa geral impede novos inícios quando chega ao Hub. Uma pausa feita em um PC sem conexão só chega ao outro ambiente depois de sincronizar.
+
+A coordenação depende de IDs comuns nos dois lados. Uma cópia importada ganha outro ID e continua independente. O controle também não interrompe uma execução já iniciada se a conexão cair. Após expirar a reserva, outro disparo pode começar. Uma falha entre a confirmação do início e a entrada na fila pode deixar o evento registrado sem execução. Confira o histórico antes de repetir manualmente.
+
+Para testar em ambiente descartável, use uma agenda com o mesmo ID e horário nos dois lados. Confira uma única entrada na fila, pause no Cloud e aguarde o próximo horário. Desconecte o PC, retome no Cloud e reconecte o PC após a execução. Confira se o mesmo horário não gera nova entrada e se o horário seguinte continua disponível.

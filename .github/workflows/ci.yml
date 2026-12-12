@@ -65,6 +65,8 @@ jobs:
       - run: cargo check --locked
       - run: 'cargo test --locked web::'
       - run: 'cargo test --locked agenda::'
+      - run: 'cargo test --locked coordination'
+      - run: 'cargo test --locked --manifest-path hub/Cargo.toml coordination'
       - run: 'cargo test --locked checkpoint::'
       - run: 'cargo test --locked team::'
       - run: 'cargo test --locked workspace_'

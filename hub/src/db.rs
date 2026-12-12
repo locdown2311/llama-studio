@@ -13,6 +13,11 @@ pub fn open(path: &std::path::Path) -> rusqlite::Result<Connection> {
          CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY, uid INTEGER NOT NULL, expires INTEGER NOT NULL);
          CREATE TABLE IF NOT EXISTS devices(id INTEGER PRIMARY KEY, uid INTEGER NOT NULL, name TEXT NOT NULL,
             hash TEXT UNIQUE NOT NULL, created INTEGER NOT NULL, last_seen INTEGER NOT NULL DEFAULT 0);
+         CREATE TABLE IF NOT EXISTS task_leases(uid INTEGER NOT NULL, task TEXT NOT NULL, event TEXT NOT NULL,
+            owner INTEGER NOT NULL, attempt TEXT NOT NULL, expires INTEGER NOT NULL, PRIMARY KEY(uid,task));
+         CREATE TABLE IF NOT EXISTS task_events(uid INTEGER NOT NULL, task TEXT NOT NULL, event TEXT NOT NULL,
+            attempt TEXT NOT NULL, started INTEGER NOT NULL, PRIMARY KEY(uid,task,event));
+         CREATE INDEX IF NOT EXISTS task_history ON task_events(started);
          CREATE TABLE IF NOT EXISTS signups(ip TEXT NOT NULL, day INTEGER NOT NULL, n INTEGER NOT NULL, PRIMARY KEY(ip, day));",
     )?;
     // colunas novas (bancos de versões anteriores)

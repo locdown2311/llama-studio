@@ -1515,7 +1515,9 @@ async fn wake_cancel(State(app): S, b: Bytes) -> Res {
 }
 async fn sched_run(State(app): S, b: Bytes) -> Res {
     let v = body(&b);
-    ok(crate::agenda::run_now(&app, st(&v, "id"), st(&v, "extra")).map_err(bad)?)
+    let result = tokio::task::spawn_blocking(move || crate::agenda::run_now(&app, st(&v, "id"), st(&v, "extra"), st(&v, "event")))
+        .await.map_err(|e| bad(e.to_string()))?;
+    ok(result.map_err(bad)?)
 }
 async fn os_notify(State(app): S, b: Bytes) -> Res {
     let v = body(&b);

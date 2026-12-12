@@ -19,6 +19,7 @@ mod pages;
 mod proxy;
 mod push;
 mod sync;
+mod coordination;
 mod totp;
 
 use axum::body::Body;
@@ -161,6 +162,7 @@ async fn main() {
         .route("/hub/api/cloud/stop", post(stop_cloud))
         .route("/hub/link", get(link::ws))
         .route("/hub/sync/workspace", post(sync::workspace).layer(axum::extract::DefaultBodyLimit::max(28 * 1024 * 1024)))
+        .route("/hub/sync/claim", post(coordination::claim))
         .route("/hub/sync/index", get(sync::index))
         .route("/hub/sync/messages", post(sync::messages))
         .route("/hub/sync/item", get(sync::get_item).post(sync::put_item))

@@ -332,7 +332,45 @@ fn bots_paused(app: &App, t: u64) -> bool {
 }
 
 /// Cria a conversa (ou acrescenta o pedido na mesma) e põe na fila do executor.
+pub fn pending_error() -> &'static str {
+    L!("Aguardando autorização do Hub ou liberação da tarefa.", "Waiting for the Hub or the task to become available.")
+}
+
 pub fn fire(app: &App, s: &Value) -> Result<String, String> {
+    let event = s["_event"].as_str().map(str::to_owned).unwrap_or_else(|| format!("manual:{}", now()));
+    dispatch(app, s, &event)
+}
+
+// Uma repetição já aceita avança a agenda, mas não cria outra conversa.
+fn dispatch(app: &App, s: &Value, event: &str) -> Result<String, String> {
+    use crate::coordination::Decision;
+    if automations_paused(app) { return Err(pending_error().into()); }
+    if cloud_off(app,s) || (s["botId"].is_string() && s["via"] != "telegram" && bots_paused(app,now())) {
+        return fire_local(app,s);
+    }
+    let lease = match crate::coordination::acquire(app,s,event) {
+        Decision::Local => return fire_local(app,s),
+        Decision::Duplicate => return Ok(String::new()),
+        Decision::Pending => return Err(pending_error().into()),
+        Decision::Granted(lease) => lease,
+    };
+    if automations_paused(app) || cloud_off(app,s) || (s["botId"].is_string() && s["via"] != "telegram" && bots_paused(app,now())) {
+        lease.abort();
+        return Err(pending_error().into());
+    }
+    if s["reuse"] == true && s["convId"].as_str().is_some_and(crate::jobs::active) {
+        lease.abort();
+        return Err(pending_error().into());
+    }
+    let result = fire_local(app,s);
+    match &result {
+        Ok(cid) if !cid.is_empty() => lease.follow(cid.clone()),
+        _ => lease.abort(),
+    }
+    result
+}
+
+fn fire_local(app: &App, s: &Value) -> Result<String, String> {
     if automations_paused(app) {
         return Err(L!("Automações pausadas em Processos.", "Automations paused in Processes.").into());
     }
@@ -433,10 +471,13 @@ pub fn state(app: &App) -> Value {
 }
 
 /// "Rodar agora" e os gatilhos que vêm da interface (tarefa do chat terminada): `extra` vai no fim do pedido.
-pub fn run_now(app: &App, id: &str, extra: &str) -> Result<Value, String> {
+pub fn run_now(app: &App, id: &str, extra: &str, event: &str) -> Result<Value, String> {
     let mut s = schedules(app).into_iter().find(|s| s["id"].as_str() == Some(id)).ok_or(L!("Tarefa não encontrada.", "Task not found."))?;
     if cloud_off(app, &s) {
         return Err(L!("Este robô está desligado na versão cloud (só roda no studio do PC).", "This bot is turned off in the cloud version (it only runs on the PC studio).").into());
+    }
+    if !event.is_empty() && event.len() <= 256 {
+        s["_event"] = json!(format!("taskdone:{event}"));
     }
     if !extra.trim().is_empty() {
         let p = s["prompt"].as_str().unwrap_or("").trim().to_string();
@@ -470,6 +511,7 @@ fn boot_due(s: &Value, e: &Value, t: u64) -> bool {
 pub fn fire_and_record(app: &App, s: &Value) -> Result<String, String> {
     let id = s["id"].as_str().unwrap_or("");
     let cid = fire(app, s)?;
+    if cid.is_empty() { return Ok(cid); }
     let mut st = load_state(app);
     let e = st.entry(id.to_string()).or_insert(json!({}));
     e["last"] = json!(now());
@@ -568,10 +610,10 @@ fn tick_wakes(app: &App, t: u64, errors: &mut Vec<(String, String)>) {
             continue;
         }
         let s = json!({ "id": w["id"], "name": w["name"], "prompt": w["prompt"], "reuse": true, "convId": w["conv"], "botId": w["bot"], "wake": w["kind"] });
-        match fire(app, &s) {
+        match dispatch(app, &s, &format!("wake:{at}")) {
             Ok(_) => changed = true,
             Err(err) => {
-                if automations_paused(app) || t - at < 6 * 3_600_000 && err.contains(L!("já está rodando", "already running")) {
+                if err == pending_error() || automations_paused(app) || t - at < 6 * 3_600_000 && err.contains(L!("já está rodando", "already running")) {
                     keep.push(w);
                 } else {
                     changed = true;
@@ -605,8 +647,19 @@ fn tick(app: &App) -> Vec<(String, String)> {
         // ao ligar o PC: um minuto depois de o studio abrir (o executor e a rede já subiram)
         if s["when"]["kind"].as_str() == Some("boot") {
             if t >= started_at() + 60_000 && boot_due(s, e, t) {
+                let slot = if s["when"]["daily"] == true {
+                    let tz = s["when"]["tz"].as_i64().unwrap_or(0).clamp(-840,840);
+                    (t as i64 - tz * 60_000).max(0) as u64 / DAY
+                } else { started_at() };
+                let result = dispatch(app,s,&format!("boot:{slot}"));
+                if matches!(&result, Err(err) if err == pending_error()) {
+                    e["lastError"] = json!(pending_error());
+                    changed = true;
+                    continue;
+                }
                 e["bootAt"] = json!(started_at());
-                match fire(app, s) {
+                match result {
+                    Ok(cid) if cid.is_empty() => { e["lastError"] = Value::Null; }
                     Ok(cid) => {
                         e["lastConv"] = json!(cid);
                         e["lastError"] = Value::Null;
@@ -637,11 +690,22 @@ fn tick(app: &App) -> Vec<(String, String)> {
         if s["botId"].is_string() && s["probe"].is_object() {
             e["next"] = json!(next_after(s, t));
             changed = true;
-            if !bots_paused(app, t) && !cloud_off(app, s) && !s["convId"].as_str().is_some_and(crate::jobs::active) { probes.push(s.clone()); }
+            if !bots_paused(app, t) && !cloud_off(app, s) && !s["convId"].as_str().is_some_and(crate::jobs::active) { probes.push((s.clone(),next)); }
             continue;
         }
         // venceu (ou venceu enquanto o PC estava desligado): roda uma vez e marca a próxima a partir de agora
-        match fire(app, s) {
+        match dispatch(app, s, &format!("time:{next}")) {
+            Err(err) if err == pending_error() => {
+                e["lastError"] = json!(err);
+                changed = true;
+                continue;
+            }
+            Ok(cid) if cid.is_empty() => {
+                e["lastError"] = Value::Null;
+                e["next"] = json!(next_after(s, t));
+                changed = true;
+                continue;
+            }
             Ok(cid) => {
                 e["lastConv"] = json!(cid);
                 e["lastError"] = Value::Null;
@@ -659,10 +723,10 @@ fn tick(app: &App) -> Vec<(String, String)> {
         // O tick já roda fora do executor assíncrono. As consultas vencidas correm juntas.
         let readings = tokio::runtime::Handle::current().block_on(async {
             let mut tasks = tokio::task::JoinSet::new();
-            for schedule in probes {
+            for (schedule,due) in probes {
                 tasks.spawn(async move {
                     let result = probe::check(&schedule["probe"]).await;
-                    (schedule, result)
+                    (schedule, due, result)
                 });
             }
             let mut results = Vec::new();
@@ -672,7 +736,7 @@ fn tick(app: &App) -> Vec<(String, String)> {
             results
         });
         let active = schedules(app);
-        for (s, result) in readings {
+        for (s, due, result) in readings {
             if automations_paused(app) || bots_paused(app, now()) || !active.contains(&s) || cloud_off(app, &s) { continue; }
             let Some(e) = s["id"].as_str().and_then(|id| st.get_mut(id)) else { continue };
             e["checks"] = json!(e["checks"].as_u64().unwrap_or(0) + 1);
@@ -693,7 +757,8 @@ fn tick(app: &App) -> Vec<(String, String)> {
                 if changed {
                     let mut request = s.clone();
                     if value != "browser" { request["probeKey"] = json!(value); }
-                    let cid = fire(app, &request)?;
+                    let cid = dispatch(app, &request, &format!("time:{due}"))?;
+                    if cid.is_empty() { return Ok(()); }
                     e["lastConv"] = json!(cid);
                     e["last"] = json!(t);
                     if value != "browser" { e["pending"] = json!(value); }
@@ -705,6 +770,10 @@ fn tick(app: &App) -> Vec<(String, String)> {
                     e["success"] = json!(t);
                     e["lastError"] = Value::Null;
                     e["failures"] = json!(0);
+                }
+                Err(err) if err == pending_error() => {
+                    e["next"] = json!(due);
+                    e["lastError"] = json!(err);
                 }
                 Err(err) => {
                     let failures = e["failures"].as_u64().unwrap_or(0) + 1;
