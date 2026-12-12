@@ -636,7 +636,7 @@ fn out(r: Result<(String, Vec<String>), String>) -> ToolOut {
 }
 
 /// Executa uma ferramenta do servidor (arquivos, shell, navegador, computador ou MCP).
-pub async fn call(app: &Arc<App>, ws: PathBuf, name: &str, args: Value, allow: &[String]) -> ToolOut {
+pub async fn call(app: &Arc<App>, ws: PathBuf, name: &str, args: Value, allow: &[String], marker: Option<PathBuf>) -> ToolOut {
     // a versão cloud não tem o editor de vídeo (mesmo que o modelo chame pelo nome)
     if crate::app::cloud() && def(name).is_some_and(|d| d.group == "video") {
         return out(Err(L!("o editor de vídeo não existe na versão cloud; use pelo studio do PC.", "the video editor isn't available in the cloud version; use it from the PC studio.").into()));
@@ -774,7 +774,7 @@ pub async fn call(app: &Arc<App>, ws: PathBuf, name: &str, args: Value, allow: &
         let app2 = app.clone();
         let name = name.to_string();
         let r = tokio::task::spawn_blocking(move || {
-            run_builtin(&app2, &ws, &name, &args, &allow, &allow_w).map_err(|err| {
+            run_builtin(&app2, &ws, &name, &args, &allow, &allow_w, marker.as_deref()).map_err(|err| {
                 // caminho que não existe: aponta os parecidos (o modelo costuma errar a pasta ou uma letra)
                 let p = s(&args, "path");
                 if matches!(name.as_str(), "read_file" | "list_directory" | "edit_file" | "search_files") && !p.is_empty() && !err.contains("Acesso negado") && !err.contains("Access denied") {
@@ -1267,7 +1267,7 @@ fn wildcard(pat: &str) -> regex_lite::Regex {
     regex_lite::Regex::new(&format!("(?i){}{}{}", if anchored { "^" } else { "" }, r, if anchored { "$" } else { "" })).unwrap()
 }
 
-fn run_builtin(app: &App, ws: &Path, name: &str, a: &Value, allow: &[PathBuf], allow_w: &[PathBuf]) -> Result<String, String> {
+fn run_builtin(app: &App, ws: &Path, name: &str, a: &Value, allow: &[PathBuf], allow_w: &[PathBuf], marker: Option<&Path>) -> Result<String, String> {
     let e = |x: std::io::Error| x.to_string();
     match name {
         "list_directory" => {
@@ -1309,7 +1309,7 @@ fn run_builtin(app: &App, ws: &Path, name: &str, a: &Value, allow: &[PathBuf], a
                 }
                 let mut out = Vec::new();
                 for p in &many {
-                    let one = run_builtin(app, ws, "read_file", &json!({"path": p}), allow, allow_w);
+                    let one = run_builtin(app, ws, "read_file", &json!({"path": p}), allow, allow_w, None);
                     out.push(match one {
                         Ok(t) => format!("===== {p} =====\n{t}"),
                         Err(x) => format!("===== {p} =====\n{}: {x}", L!("Erro", "Error")),
@@ -1323,7 +1323,7 @@ fn run_builtin(app: &App, ws: &Path, name: &str, a: &Value, allow: &[PathBuf], a
             if md.is_dir() {
                 let mut al = allow.to_vec();
                 al.push(file.clone());
-                return run_builtin(app, ws, "list_directory", &json!({"path": file.to_string_lossy()}), &al, allow_w);
+                return run_builtin(app, ws, "list_directory", &json!({"path": file.to_string_lossy()}), &al, allow_w, None);
             }
             if md.len() > 20 * 1024 * 1024 {
                 return Err(LF!("Arquivo grande demais ({}). Procure dentro dele com search_files (content=regex, path=o arquivo) ou use run_command para filtrar.", "File too large ({}). Search inside it with search_files (content=regex, path=the file) or use run_command to filter.", fmt_size(md.len())));
@@ -1342,6 +1342,7 @@ fn run_builtin(app: &App, ws: &Path, name: &str, a: &Value, allow: &[PathBuf], a
             let crlf_content;
             let content = if before.as_deref().is_some_and(|b| b.contains("\r\n")) && !content.contains('\r') { crlf_content = content.replace('\n', "\r\n"); crlf_content.as_str() } else { content };
             std::fs::write(&file, content).map_err(e)?;
+            crate::checkpoint::record(marker, Some(content.as_bytes()));
             let hint = before.map(|b| rewrite_hint(&b, content)).unwrap_or_default();
             Ok(format!("{}: {} ({}){hint}", if existed { L!("Substituído", "Replaced") } else { L!("Criado", "Created") }, rel_to(ws, &file), fmt_size(content.len() as u64)))
         }
@@ -1377,7 +1378,9 @@ fn run_builtin(app: &App, ws: &Path, name: &str, a: &Value, allow: &[PathBuf], a
                 if tail_cr { if let Some(last) = nl.last_mut() { *last = last.trim_end_matches('\r').to_string(); } }
                 let refs: Vec<&str> = nl.iter().map(|x| x.as_str()).collect();
                 lines.splice(start - 1..end, refs);
-                std::fs::write(&file, lines.join("\n")).map_err(e)?;
+                let joined = lines.join("\n");
+                std::fs::write(&file, &joined).map_err(e)?;
+                crate::checkpoint::record(marker, Some(joined.as_bytes()));
                 let what = if end < start { LF!("{added} linha(s) inserida(s) antes da {start}", "{added} line(s) inserted before line {start}") } else { LF!("linhas {start}-{end} trocadas por {added}", "lines {start}-{end} replaced by {added}") };
                 let first = before.first().map(|l| cut(l.trim(), 70)).unwrap_or_default();
                 return Ok(LF!("Editado: {} ({what}{})", "Edited: {} ({what}{})", rel_to(ws, &file), if first.is_empty() { String::new() } else { LF!("; antes começava com: {first}", "; it used to start with: {first}") }));
@@ -1414,6 +1417,7 @@ fn run_builtin(app: &App, ws: &Path, name: &str, a: &Value, allow: &[PathBuf], a
                 out = if all { n += count; out.replace(old_f.as_str(), &new_f) } else { n += 1; out.replacen(old_f.as_str(), &new_f, 1) };
             }
             std::fs::write(&file, &out).map_err(e)?;
+            crate::checkpoint::record(marker, Some(out.as_bytes()));
             let big_old = pairs.iter().map(|(o, _)| o.lines().count()).max().unwrap_or(0) > 25;
             let fz = if fuzzy { L!(" [o trecho foi achado ignorando diferenças de espaço e indentação; a indentação do arquivo foi mantida]", " [the text was found ignoring whitespace and indentation differences; the file's indentation was kept]") } else { "" };
             Ok(LF!("Editado: {} ({n} substituição(ões)){fz}{}", "Edited: {} ({n} replacement(s)){fz}{}", rel_to(ws, &file), if big_old { L!("\n[dica: para trocar um bloco grande, use start_line/end_line com só o texto novo; não precisa repetir o antigo]", "\n[tip: to replace a large block, use start_line/end_line with only the new text; no need to repeat the old one]") } else { "" }))
@@ -1421,6 +1425,7 @@ fn run_builtin(app: &App, ws: &Path, name: &str, a: &Value, allow: &[PathBuf], a
         "create_directory" => {
             let dir = resolve_write_in(ws, s(a, "path"), allow_w)?;
             std::fs::create_dir_all(&dir).map_err(e)?;
+            crate::checkpoint::record(marker, None);
             Ok(LF!("Pasta criada: {}", "Folder created: {}", rel_to(ws, &dir)))
         }
         "search_files" => {

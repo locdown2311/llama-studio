@@ -253,7 +253,7 @@ function testBackend() {
           return { path: 'C:/teste/anexos/' + name };
         }
         case '/api/checkpoints': return reverted ? {} : {
-          teste: { path: 'C:/teste/relatorio.md', at: 1, existed: true },
+          teste: { path: 'C:/teste/relatorio.md', at: 1, existed: true, revision:this.externalEdit ? 'external' : 'current', verified:!this.externalEdit },
           removido: { path: 'C:/teste/apagado.txt', at: 0, existed: true, missing: true },
         };
         case '/api/checkpoints/diff': return { before: { text: 'Antes' }, after: { text: 'Depois' } };
@@ -375,6 +375,11 @@ async function run() {
     }
     if (require('node:process').argv.includes('--bot-prompts')) {
       await require('./bot-prompts.cjs')(page);
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (require('node:process').argv.includes('--file-review')) {
+      await require('./file-review.cjs')(page, backend);
       assert.deepEqual(errors, []);
       return;
     }
