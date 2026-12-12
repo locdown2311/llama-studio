@@ -1583,18 +1583,95 @@ const ITEM_CACHE = new Map();
 // blocos que precisam ser refeitos mesmo com a mesma assinatura (ex.: abrir um subagente no meio da conversa)
 const ITEM_STALE = new Set();
 
+// O diagnóstico é local. O histórico de execução guarda códigos e nomes,
+// nunca uma segunda cópia de argumentos, saídas ou credenciais.
+function failureKind(m) {
+  const text = String(m.content || '').slice(0, 3000);
+  if (m.reasoningLoop || m.loop) return 'loop';
+  if (m.limit) return 'steps';
+  const code = text.match(/(?:^|\bHTTP(?:\/\d(?:\.\d)?)?\s*|\bstatus\s*[:=]?\s*|\()([45]\d\d)(?=\b)/i)?.[1];
+  if (/plugin|não tem pedido|has no request/i.test(text)) return 'setup';
+  if (code === '401' || /unauthorized|invalid.api.key|chave (?:de api )?inválida|鉴权失败/i.test(text)) return 'auth';
+  if (/insufficient_quota|exceeded your current quota|billing|créditos insuficientes|余额不足/i.test(text)) return 'quota';
+  if (code === '403' || /forbidden|access denied|permission denied|permissão negada|acesso negado|EACCES|拒绝访问/i.test(text)) return 'access';
+  if (/context_length|context (?:window|length)|contexto (?:excedido|cheio)|too many tokens|上下文长度/i.test(text)) return 'context';
+  if (/out of memory|\bOOM\b|memória insuficiente|内存不足/i.test(text)) return 'memory';
+  if (code === '404' || /ENOENT|not found|não encontrad[oa]|找不到/i.test(text)) return 'missing';
+  if (code === '429' || /rate.limit|too many requests|limite de pedidos|请求过多/i.test(text)) return 'rate';
+  if (['408','504'].includes(code) || /\bETIMEDOUT\b|time[ -]?out|timed out|tempo (?:limite|esgotado)|超时/i.test(text)) return 'timeout';
+  if (['500','502','503'].includes(code) || /\b(?:ECONNRESET|EAI_AGAIN|ECONNREFUSED)\b|failed to fetch|service unavailable|conexão interrompida|temporarily unavailable|网络错误/i.test(text)) return 'network';
+  return 'unknown';
+}
+
+function failureHint(kind) {
+  switch (kind) {
+    case 'auth': return L('Falha de autenticação. Confira a chave e o provedor em API externa.');
+    case 'quota': return L('Cota esgotada. Confira o saldo do provedor ou escolha outro modelo.');
+    case 'access': return L('Acesso negado. Confira a permissão para o recurso solicitado.');
+    case 'context': return L('Contexto excedido. Compacte a conversa ou reduza os anexos.');
+    case 'memory': return L('Memória insuficiente. Reduza o contexto ou use um modelo menor.');
+    case 'missing': return L('Recurso não encontrado. Confira o caminho, a URL ou o modelo solicitado.');
+    case 'rate': return L('Limite de pedidos atingido. Aguarde a renovação do limite.');
+    case 'timeout': return L('Tempo esgotado. Confira se o serviço concluiu o pedido antes de repetir.');
+    case 'network': return L('Serviço indisponível. Verifique a conexão e o servidor antes de tentar novamente.');
+    case 'loop': return L('Repetição detectada. Reformule o objetivo ou troque de modelo.');
+    case 'steps': return L('Limite de passos atingido. Confira o progresso antes de continuar.');
+    case 'setup': return L('Confira a configuração da tarefa e os plugins ativos.');
+    default: return L('Causa não identificada. Confira o último passo e a mensagem de erro.');
+  }
+}
+
+const RETRY_READS = new Set(['read_file', 'list_directory', 'search_files', 'system_status']);
+function failureDetails(c, index, live = false) {
+  const error = c.messages[index];
+  let start = index;
+  while (start > 0) {
+    const m = c.messages[--start];
+    if (m.role === 'user' && !m.note && (!m.hidden || m.sched || m.botManual || m.wake)) break;
+  }
+  const run = c.messages.slice(start, index);
+  const last = run.findLast(m => !m.hidden && !m.note && m.role !== "notice");
+  const tool = last?.role === 'tool' && (last.isError || last.status === 'error') ? last.name : '';
+  const assistant = run.findLast(m => m.role === 'assistant');
+  // Mesmo interrompida, uma ação desconhecida pode já ter produzido efeitos.
+  const risky = run.some(m => m.role === 'tool'
+    ? (m.source && m.source !== 'builtin') || !RETRY_READS.has(m.name) || m.cps?.length
+    : m.tool_calls?.some(t => !RETRY_READS.has(t?.function?.name)));
+  return {
+    kind: failureKind(error), tool, risky, step: run.filter(m => m.role === 'assistant').length,
+    model: assistant?.via || assistant?._fallbackModel || assistant?.perf?.model || (live ? mainApiForChat(c)?.model || convModel(c)?.name || '' : ''),
+  };
+}
+
+function describeFailure(info) {
+  const stage = info.tool ? L('Ferramenta') : info.step ? L('Geração') : L('Preparação');
+  return {
+    where: [stage, info.step && L('Passo {0}', info.step), info.tool, info.model].filter(Boolean).join(' · '),
+    hint: failureHint(info.kind),
+    warning: info.risky ? L('Uma ação pode já ter sido executada. Confira o resultado antes de repetir.') : '',
+  };
+}
+
 /** Erro e aviso viram dados para os componentes Vue (ErrorBlock e NoticeLine). */
 function errorItem(b, conv, isLast) {
   const m = b.msgs[0];
+  const info = m.failure || failureDetails(conv, b.start);
+  const diagnosis = describeFailure(info);
   return {
+    diagnosis,
     kind: "error", key: "e" + b.start, start: b.start, text: m.content,
     switchModel: m.reasoningLoop && isLast && !running(conv) ? {
       label: L("Trocar de modelo"), run: () => togglePop('#pop-model', () => ({ ...modelMenu(), focus: true })),
     } : null,
-    action: isLast && !running(conv) ? {
+    action: isLast && !running(conv) && !conv.bg ? {
       icon: m.limit || m.loop || m.reasoningLoop ? "play" : "refresh",
       label: m.loop ? L("Continuar mesmo assim") : m.limit || m.reasoningLoop ? L("Continuar") : L("Tentar de novo"),
-      run: () => { conv.messages.splice(b.start, 1); runAgent(conv); },
+      run: async () => {
+        if (info.risky && !await confirmBox(diagnosis.warning, L('Continuar mesmo assim'), true)) return;
+        if (cur()?.id !== conv.id || running(conv) || conv.bg || conv.messages.at(-1) !== m) return;
+        conv.messages.splice(b.start, 1);
+        runAgent(conv);
+      },
     } : null,
   };
 }
@@ -2858,6 +2935,7 @@ function toolItem(tc, res, live) {
       out.md = md(content); out.report = true;
     } else { out.pre = content; out.term = name === "run_command"; }
     sec(out);
+    if (res.isError || status === 'error') sec({ label: L('Diagnóstico'), pre: failureHint(failureKind(res)) });
   }
 
   if (status === "denied" && /^O usuário negou/.test(res?.content || "")) {

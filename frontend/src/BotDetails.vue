@@ -109,10 +109,19 @@ function toggle(key) {
       <table v-if="model.history.length" class="bot-log">
         <thead><tr><th v-for="title in labels.historyColumns" :key="title" scope="col">{{ title }}</th></tr></thead>
         <tbody>
-          <tr v-for="entry in model.history" :key="entry.id">
+          <template v-for="entry in model.history" :key="entry.id">
+          <tr>
             <td>{{ entry.at }}</td><td>{{ entry.via }}</td><td>{{ entry.time }}</td><td>{{ entry.tools }}</td>
             <td :title="entry.api">{{ entry.tokens }}</td><td><span class="bot-dot" :class="entry.status" :title="entry.label"></span></td>
           </tr>
+          <tr v-if="entry.diagnosis">
+            <td colspan="6" class="tw:whitespace-normal tw:break-words">
+              <small class="muted">{{ entry.diagnosis.where }}</small>
+              <div>{{ entry.diagnosis.hint }}</div>
+              <div v-if="entry.diagnosis.warning">{{ entry.diagnosis.warning }}</div>
+            </td>
+          </tr>
+          </template>
         </tbody>
       </table>
       <div v-else class="muted small">{{ labels.noHistory }}</div>

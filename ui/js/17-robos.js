@@ -690,7 +690,7 @@ function botAfterRun(conv) {
   }
   if (!last || last.notified || !['assistant', 'error'].includes(last.role) || last.tool_calls?.length) return;
   const text = last.role === 'error' ? L('Erro: {0}', String(last.content || '')) : splitThink(String(last.content || '')).text.trim();
-  const trig = [...conv.messages].reverse().find((m) => m.role === 'user');
+  const trig = conv.messages.findLast(m => m.role === 'user' && !m.note && (!m.hidden || m.sched || m.botManual || m.wake || m.dry));
   if (!text) return;
   last.notified = true;
   // histórico: uma linha por execução (quando, quanto durou, de onde veio, tokens, deu certo)
@@ -700,7 +700,9 @@ function botAfterRun(conv) {
   const day = new Date().toDateString();
   if (conv.botRuns?.day === day) conv.botRuns.tok = (conv.botRuns.tok || 0) + tokens;
   const via = trig?.dry ? 'test' : trig?.via === 'telegram' ? 'telegram' : trig?.sched ? 'auto' : 'manual';
-  (conv.botLog ||= []).push({ at: Date.now(), ms: trig?.ts ? Date.now() - trig.ts : 0, ok: last.role !== 'error', via, tokens, steps: run.filter((m) => m.role === 'tool').length, api: mainApiForChat(conv)?.name || (convModel(conv)?.name || '') });
+  const failure = last.role === 'error' ? (last.failure ||= failureDetails(conv, conv.messages.length - 1, true)) : null;
+  if (failure) failure.id ||= uid();
+  (conv.botLog ||= []).push({ failure, at: Date.now(), ms: trig?.ts ? Date.now() - trig.ts : 0, ok: last.role !== 'error', via, tokens, steps: run.filter((m) => m.role === 'tool').length, api: mainApiForChat(conv)?.name || (convModel(conv)?.name || '') });
   if (trig?.probeKey && via === 'auto' && last.role !== 'error' && !conv.botStop) conv.botProbeAck = trig.probeKey;
   if (conv.botLog.length > 60) conv.botLog.splice(0, conv.botLog.length - 60);
   saveConvs();
@@ -708,7 +710,12 @@ function botAfterRun(conv) {
   if (trig?.dry) return;
   // falha passageira: tenta de novo sozinho e só avisa quando desistir; trava, limite ou desistência viram lição
   if (last.role === 'error') {
-    if (b.retry !== false && botTransient(last) && botRetryLater(conv, b, trig, last)) return;
+    if (b.retry !== false && trig && botTransient(last) && botRetryLater(conv, b, trig, last)) return;
+    if (conv.botRetry || conv.botModelBack !== undefined) {
+      conv.botRetry = null;
+      botModelRestore(conv);
+      saveConvs();
+    }
     botLesson(conv, b, 'fail').catch(() => {});
   } else if (conv.botRetry || conv.botModelBack !== undefined) {
     conv.botRetry = null; botModelRestore(conv); saveConvs();
@@ -835,7 +842,8 @@ async function botProposalGo(c, q) {
 
 /** Erro que vale tentar de novo: não é trava, limite de passos, plugin, nem falta de pedido. */
 function botTransient(last) {
-  return last?.role === 'error' && !last.loop && !last.reasoningLoop && !last.limit && !/plugin|não tem pedido|has no request/i.test(String(last.content || ''));
+  return last?.role === 'error' && !last.failure?.risky &&
+    ['rate', 'network', 'timeout'].includes(last.failure?.kind || failureKind(last));
 }
 /** Outra API pronta (e não esfriando) para a próxima tentativa: o perfil de modelo "remote:<id>" dela. */
 function botAltModel(conv) {
@@ -863,14 +871,18 @@ function botRetryLater(conv, b, trig, last) {
   const mins = BOT_RETRY_MIN[n - 1];
   const alt = n >= 2 ? botAltModel(conv) : null;
   if (alt) { if (conv.botModelBack === undefined) conv.botModelBack = conv.modelId ?? null; conv.modelId = alt.m.id; }
-  conv.botRetry = { n, at: Date.now() + mins * 60000 };
+  const retryAt = Date.now() + mins * 60000;
+  conv.botRetry = { n, at: retryAt };
   BOT_RETRYING.add(conv.id);
   conv.messages.push({ role: 'notice', icon: 'refresh', retry: n, content: alt
     ? L('Deu erro. Tento de novo em {0} min com {1} (tentativa {2} de {3}).', mins, alt.a.name || alt.m.name, n + 1, BOT_RETRY_MIN.length + 1)
     : L('Deu erro. Tento de novo em {0} min (tentativa {1} de {2}).', mins, n + 1, BOT_RETRY_MIN.length + 1) });
   saveConvs();
-  api('/api/schedules/wakes', { bot: b.id, conv: conv.id, name: L('{0}: nova tentativa', b.name), prompt: L('Continue a tarefa de onde parou. O erro foi: {0}', clipText(String(last.content || ''), 400)), at: conv.botRetry.at, kind: 'retry', n }).catch((e) => {
+  api('/api/schedules/wakes', { bot: b.id, conv: conv.id, name: L('{0}: nova tentativa', b.name), prompt: L('Continue a tarefa de onde parou. O erro foi: {0}', failureHint(failureKind(last))), at: conv.botRetry.at, kind: 'retry', n }).catch((e) => {
+    if (conv.botRetry?.at !== retryAt) return;
     BOT_RETRYING.delete(conv.id);
+    conv.botRetry = null;
+    botModelRestore(conv);
     conv.messages.push({ role: 'notice', icon: 'alert', content: L('Não consegui marcar a nova tentativa: {0}', e.message) });
     saveConvs();
   });
@@ -998,6 +1010,15 @@ function botMemoryData(bot, conv) {
 function botHistoryData(conv, limit = 12) {
   const sources = { auto: L('automático'), manual: L('você'), telegram: 'Telegram', test: L('teste') };
   return (conv?.botLog || []).slice(-limit).reverse().map((run, index) => ({
+    diagnosis: run.failure ? describeFailure(run.failure) : null,
+    locate: run.failure?.id ? () => {
+      const index = conv.messages.findIndex(m => m.role === 'error' && m.failure?.id === run.failure.id);
+      if (index < 0) return false;
+      selectConv(conv.id);
+      setView('chat');
+      jumpTo(index);
+      return true;
+    } : null,
     timestamp: run.at, id: run.at + ':' + index, at: fmtStamp(run.at), via: sources[run.via] || run.via,
     time: run.ms >= 60000 ? L('{0} min', Math.round(run.ms / 60000)) : L('{0} s', Math.max(1, Math.round(run.ms / 1000))),
     tools: run.steps || 0, api: run.api, tokens: run.tokens ? run.tokens.toLocaleString(LOCALE) : '—',
@@ -1088,6 +1109,7 @@ function botRequestState(b) {
       } else if (last || (job?.state === 'error' && job.finished >= messages[sent].ts)) {
         kind = 'error';
         text = last?.content || job?.note || L('O robô não conseguiu concluir o pedido.');
+        if (last?.failure) text += ' · ' + failureHint(last.failure.kind);
       } else if (age < BOT_DONE_MS) { kind = 'sent'; text = L('Pedido registrado na conversa.'); botFeedbackLater(BOT_DONE_MS - age); }
     }
   }
@@ -1333,7 +1355,7 @@ function botWorkspaceData() {
     schedules.push({ id: 'bot-' + bot.id, name: bot.name, summary: describeWhen(bot.when), paused: true, open: () => selectBot(bot.id) });
   }
   const history = S.bots.flatMap(bot => botHistoryData(botConv(bot), 60).map(run => ({
-    ...run, id: bot.id + ':' + run.id, name: bot.name, botId: bot.id, open: () => selectBot(bot.id),
+    ...run, id: bot.id + ':' + run.id, name: bot.name, botId: bot.id, open: () => { if (!run.locate?.()) selectBot(bot.id); },
   }))).sort((a, b) => b.timestamp - a.timestamp);
   return { schedules, history };
 }

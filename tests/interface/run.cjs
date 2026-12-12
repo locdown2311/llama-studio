@@ -368,6 +368,11 @@ async function run() {
       assert.deepEqual(errors, []);
       return;
     }
+    if (require('node:process').argv.includes('--failures')) {
+      await require('./failures.cjs')(page);
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (require('node:process').argv.includes('--bot-prompts')) {
       await require('./bot-prompts.cjs')(page);
       assert.deepEqual(errors, []);

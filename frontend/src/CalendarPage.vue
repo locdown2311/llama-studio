@@ -86,7 +86,13 @@ const visible = computed(() => days.value.filter(d => d.runs.length || d.posts.l
     <p v-if="!history.length" class="muted">{{ labels.emptyLog }}</p>
     <button v-for="run in history.slice(0,limit)" :key="run.id" class="bot-agenda-row" @click="run.open">
       <time>{{ run.at }}</time>
-      <span><b>{{ run.name }}</b><small>{{ [run.via,run.time,run.api].filter(Boolean).join(' · ') }}</small></span>
+      <span><b>{{ run.name }}</b><small>{{ [run.via,run.time,run.api].filter(Boolean).join(' · ') }}</small>
+        <template v-if="run.diagnosis">
+          <small>{{ run.diagnosis.where }}</small>
+          <small class="err">{{ run.diagnosis.hint }}</small>
+          <small v-if="run.diagnosis.warning">{{ run.diagnosis.warning }}</small>
+        </template>
+      </span>
       <span :class="run.status === 'err' ? 'err' : 'ok'">{{ run.label }}</span>
     </button>
     <button v-if="history.length > limit" class="btn" @click="limit += 30">{{ labels.more }}</button>
