@@ -50,7 +50,7 @@ let timer;
 const history = ref([]);
 const log = ref(null);
 let submitted = '';
-let thread = '';
+let thread = [];
 
 function append(entry) {
   history.value.push({ ...entry, local: local.value });
@@ -110,7 +110,8 @@ function restart() {
   stop();
   stage.value = '';
   history.value = [];
-  thread = message.value = error.value = question.value = '';
+  thread = [];
+  message.value = error.value = question.value = '';
   preview.value = null;
   accepted.value = false;
   input.value.focus();
@@ -130,14 +131,17 @@ async function generate() {
   const controller = new AbortController();
   pending.value = controller;
   submitted = message.value;
-  const request = thread + submitted.trim();
+  // Uma falha não apaga respostas anteriores. Tentar novamente não duplica a última.
+  const text = submitted.trim();
+  const turns = thread.at(-1)?.failed && thread.at(-1).user === text ? thread.slice(0, -1) : thread;
+  const request = [...turns.map(turn => turn.user), text].join('\n');
   message.value = '';
   append({ user: true, text: submitted.trim() });
   try {
-    const answer = await props.model.plan(request, preview.value, controller.signal, track(controller));
+    const answer = await props.model.plan(request, preview.value, controller.signal, track(controller), turns);
     if (controller.signal.aborted) return;
     question.value = answer.question || '';
-    thread = question.value ? request + '\n' + question.value + '\n' : '';
+    thread = question.value ? [...turns, { user: text, question: question.value }] : [];
     append(question.value ? { text: question.value, seconds: seconds.value } : {
       label: preview.value ? 'updated' : 'ready', text: answer.name, seconds: seconds.value,
     });
@@ -149,6 +153,7 @@ async function generate() {
     else input.value?.closest('.bot-designer').querySelector('.robot-preview')?.scrollIntoView({ block: 'nearest' });
   } catch (e) {
     if (!controller.signal.aborted) {
+      thread = [...turns, { user: text, failed: true }];
       message.value = submitted;
       error.value = e.message;
       append({ text: e.message, failed: true });

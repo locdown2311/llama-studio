@@ -97,6 +97,38 @@ module.exports = async function botPrompts(page) {
   await panel.getByText('Cancelar', { exact: true }).click();
   assert.equal(await page.evaluate(() => S.bots.length), 1);
 
+  const channelUrl = 'https://www.youtube.com/@Bijanbowen';
+  await page.evaluate(() => botNewDialog());
+  await input.fill('Um bot para avisar quando o canal https://youtu.be/Vxc5N9nhoVI postar video');
+  await send.click();
+  await panel.getByText(/Envie o link do canal/).waitFor({ timeout: 3000 });
+  await input.fill(channelUrl);
+  await send.click();
+  await panel.getByRole('button', { name: '08:00', exact: true }).click({ timeout: 3000 });
+  await preview.waitFor({ timeout: 3000 });
+  assert((await preview.innerText()).includes(channelUrl + '/videos'));
+  assert.match(await preview.innerText(), /08:00/);
+  assert.doesNotMatch(await preview.innerText(), /youtu\.be|\/live/);
+  assert.equal(await accept.isChecked(), false);
+  await panel.getByText('Cancelar', { exact: true }).click();
+
+  // A resposta que precedeu uma geração inválida continua no próximo pedido.
+  await page.evaluate(() => {
+    botNewDialog();
+    plans.push({ question: 'Qual projeto?' }, null, null, { question: 'Qual horário devo usar?' });
+  });
+  await input.fill('Quero um resumo do projeto');
+  await send.click();
+  await log.getByText('Qual projeto?').waitFor({ timeout: 3000 });
+  await input.fill('Projeto Aurora');
+  await send.click();
+  await log.getByRole('alert').waitFor({ timeout: 3000 });
+  await input.fill('08:00');
+  await send.click();
+  await log.getByText('Qual horário devo usar?').waitFor({ timeout: 3000 });
+  assert.equal(await page.evaluate(() => request.request), 'Quero um resumo do projeto\nProjeto Aurora\n08:00');
+  await panel.getByText('Cancelar', { exact: true }).click();
+
   const channel = 'https://www.youtube.com/@Semlimitesnigth';
   await page.evaluate(() => botNewDialog());
   await input.fill('Quero criar um bot que me avise de lives do canal ' + channel);
@@ -147,6 +179,10 @@ module.exports = async function botPrompts(page) {
     plans.push({ ...plan, groups: ['foo'] }, { ...plan, groups: ['read'] });
     const repaired = await designer.plan('Ler documentos', null, signal);
     if (repaired.groups.join() !== 'read') throw Error('Correção');
+    const wrapped = parseBotProposal('Segue a proposta: {"instructions":"Revisar as notas","tools":["read_file"]}\nPronto.');
+    plans.push(wrapped);
+    const notes = await designer.plan('Revisar as notas', null, signal);
+    if (notes.role !== 'Revisar as notas' || notes.name !== notes.role || notes.groups.join() !== 'read' || notes.when) throw Error('Metadados da proposta');
     const savedApi = api;
     try {
       api = async path => { if (path !== '/api/telegram') throw Error(path); return { paired: true }; };

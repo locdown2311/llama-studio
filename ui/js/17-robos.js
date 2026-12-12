@@ -1596,6 +1596,56 @@ function botInterval(text) {
   return robotEditorWhen(null, { kind, every: Number(m[1]) }, new Set());
 }
 
+// Só as mensagens do usuário podem definir o canal e o horário.
+function youtubeUploadDraft(request) {
+  const links = request.match(/https?:\/\/[^\s<>"']+/gi) || [];
+  const channels = [];
+  for (const link of links) {
+    let url;
+    try { url = new URL(link.replace(/[,.!)]*$/, '')); } catch { return null; }
+    if (url.username || url.password || url.port) return null;
+    if (url.hostname === 'youtu.be') continue;
+    if (!['youtube.com', 'www.youtube.com', 'm.youtube.com'].includes(url.hostname)) return null;
+    const channel = url.pathname.match(/^\/(@[\p{L}\p{N}_.-]{1,65}|channel\/UC[\w-]{1,55})(?:\/(?:videos|featured)?)?\/?$/u);
+    if (channel) channels.push(channel[1]);
+    else if (!/^\/(?:watch|shorts\/|live\/)/.test(url.pathname)) return null;
+  }
+  const intent = request.replace(/https?:\/\/\S+/gi, ' ').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  if (!links.length && !/youtube/.test(intent)) return null;
+  if (!/\b(?:videos?|uploads?)\b|视频/.test(intent) ||
+      !/\b(?:avis\w*|notifi\w*|notify|alert\w*|monitor\w*)\b|提醒|通知/.test(intent) ||
+      !/\b(?:post\w*|public\w*|lancar|nov[oa]s?|new|uploads?)\b|发布|新视频/.test(intent)) return null;
+  // Não descarte filtros, destinos ou calendários mais complexos.
+  const rest = intent.replace(/\b(?:quero|crie|criar|um|uma|o|a|bot|robo|que|para|pra|me|avisar|avise|notificar|notifique|alerta|quando|assim|canal|youtube|de|do|os|no|na|videos?|novos?|postar|poste|publicar|publique|lancar|todo|todos|dia|dias|diariamente|as|a cada|every|daily|at|notify|when|this|channel|uploads?|posts?|new|on|the|please|monitorar|monitore)\b/g, '')
+    .replace(/(?:请|当|频道|发布|新视频|时|通知|提醒|我|每天)/g, '')
+    .replace(/\b\d{1,2}:\d{2}\b|\b\d+\s*(?:minutos?|minutes?|min|horas?|hours?|h)\b/g, '');
+  if (/[^\s,.!?]/.test(rest) || new Set(channels).size > 1) return null;
+  if (!channels.length) return { question: L('Envie o link do canal do YouTube, como https://www.youtube.com/@canal. O link de um vídeo não identifica o canal para este monitor.') };
+  const url = 'https://www.youtube.com/' + channels[0] + '/videos';
+  const time = intent.match(/\b(\d{1,2}:\d{2})\b/g)?.at(-1);
+  const interval = intent.match(/\b\d+\s*(?:minutos?|minutes?|min|horas?|hours?|h)\b/g)?.at(-1);
+  if (time && interval) return null;
+  if (!time && !interval) return { question: L('Quando devo verificar se há vídeos novos? Escolha um horário diário ou um intervalo.') };
+  if (time && !/^([01]?\d|2[0-3]):[0-5]\d$/.test(time)) return { question: L('Qual horário devo usar?') };
+  return {
+    name: L('Vídeos novos · {0}', channels[0]),
+    role: L('Avisar quando o canal publicar vídeos novos.'),
+    task: L('Abra {0} no navegador. Na primeira consulta, registre no caderno os IDs dos vídeos publicados sem avisar sobre os antigos. Depois, avise na conversa apenas sobre vídeos novos, com título e link. Atualize os IDs no caderno. Ignore lives, estreias futuras e repetições. Sem novidades, responda “Nada novo.” Se a leitura falhar, informe o erro e preserve o registro.', url),
+    when: time ? { kind: 'daily', time: time.padStart(5, '0') } : botInterval(interval),
+    groups: ['browser'], onlyNews: true, telegram: false,
+  };
+}
+
+function parseBotProposal(text) {
+  const raw = text.trim();
+  try { return JSON.parse(raw); } catch {
+    // Uma única proposta com introdução ou cercas Markdown. Nunca juntar objetos parciais.
+    const start = raw.indexOf('{'), end = raw.lastIndexOf('}');
+    if (start < 0 || end < start || raw.startsWith('[')) return null;
+    return JSON.parse(raw.slice(start, end + 1));
+  }
+}
+
 function botCapabilityPlan(request) {
   const url = botPublicUrl(request);
   if (!url) return null;
@@ -1685,12 +1735,13 @@ function botDesigner(original) {
       return botProbeAllowed({ ...base, ...next, probe: { mode: 'page', url: next.pageUrl } });
     },
     choices(question) {
+      if (question === L('Quando devo verificar se há vídeos novos? Escolha um horário diário ou um intervalo.')) return ['08:00', '12:00', '18:00', '15 min', '1 h'];
       if (/interval|frequ[eê]ncia|quanto tempo|how often|frequency|频率|间隔/i.test(question)) return ['5 min','15 min','30 min','1 h'];
       if (/horário|what time|几点|时刻/i.test(question)) return ['08:00','12:00','18:00'];
       return [];
     },
     simulate: (draft, signal) => simulateBotPlan(draft, provider, signal),
-    async plan(request, draft, signal, onProgress) {
+    async plan(request, draft, signal, onProgress, turns = []) {
       current();
       const previous = draft || { ...initial, probe: base.probe, pageUrl: base.pageUrl, telegram: original ? base.telegram !== false : false };
       // O modelo não decide canais externos. Só o pedido explícito pode ativar o Telegram.
@@ -1703,12 +1754,17 @@ function botDesigner(original) {
         const schedule = botInterval(simple);
         if (previous.task && (!rest || (schedule && ['minutes','hours'].includes(previous.when?.kind)))) return { ...previous, telegram: true, when: schedule || previous.when };
         if (!rest) return { question: L('O que seu robô vai fazer?') };
-        const proposal = await this.plan(rest, draft, signal, onProgress);
+        const proposal = await this.plan(rest, draft, signal, onProgress, turns);
         return proposal.question ? proposal : { ...proposal, telegram: true };
+      }
+      if (previous.task && /^([01]?\d|2[0-3]):[0-5]\d$/.test(request.trim()) && previous.when?.kind === 'daily') {
+        return { ...previous, when: { ...previous.when, time: request.trim().padStart(5, '0') } };
       }
       const interval = botInterval(request);
       if (interval && previous.task && (!original || draft || ['hours', 'minutes'].includes(previous.when?.kind))) return { ...previous, when: interval };
       if (!original && !draft) {
+        const uploads = youtubeUploadDraft(request);
+        if (uploads) return uploads;
         const parts = request.match(/^(.*?)(?:\s+(?:a cada|every|每)\s*(\d+\s*(?:minutos?|minutes?|min|horas?|hours?|h|分钟|小时)))[.!]?$/i);
         const preset = botCapabilityPlan(parts ? parts[1] : request);
         if (preset) {
@@ -1717,16 +1773,16 @@ function botDesigner(original) {
           return preset;
         }
       }
-      const system = 'Design a Llama Studio bot. Return ONLY JSON in the user language. Ask one concrete question as {"question":"..."} if necessary details are missing, a schedule lacks a time or a capability is unsupported. Never request secrets. Otherwise return {"name":"short","role":"one sentence","task":"complete standalone instructions","groups":[],"when":{"kind":"manual"}}. For edits return only changed fields. Use minimal groups from ' +
+      const system = 'Design a Llama Studio bot. User messages in request are chronological. Later corrections override earlier details. Use turns to interpret short answers. Never ask again for details already supplied. Return ONLY JSON in the user language. Ask one concrete question as {"question":"..."} if necessary details are missing, a schedule lacks a time or a capability is unsupported. Never request secrets. Otherwise return {"name":"short","role":"one sentence","task":"complete standalone instructions","groups":[],"when":{"kind":"manual"}}. For edits return only changed fields. Use minimal groups from ' +
         BOT_GROUPS().map(([id, label]) => id + ' (' + label + ')').join(', ') +
         '. Schedule only if explicitly requested. Supported kinds: manual (default), daily (time HH:MM), weekly (time HH:MM and days array 0 Sunday to 6 Saturday), minutes (every integer 1-1440), hours (every integer 1-720), boot (bootDaily boolean), taskdone (all projects), email (filter string, default account), watch (type folder for new file or site for outage, target absolute path or URL supplied by user). No external delivery, only post in bot chat. Never invent targets. Prefer web for static pages, feeds and prices, browser for interactive pages and live status, read for local files, email for mail, monitor for PC health. Never use a site outage watch for content changes. Ask for a missing URL or interval. Never add permissions just to fix formatting.';
       const context = Object.fromEntries(fields.map(k => [k, previous[k]]));
       // Nunca envie identificadores internos, filtros de email ou caminhos de monitoramento ao gerador.
       if (['watch', 'email', 'taskdone'].includes(context.when?.kind)) context.when = { kind: context.when.kind };
-      const ask = (instructions, maxTokens) => sideAsk(null, instructions, JSON.stringify({ current: context, request }), {
+      const ask = (instructions, maxTokens) => sideAsk(null, instructions, JSON.stringify({ current: context, request, turns }), {
         provider, signal, onProgress, maxTokens, timeout: 60000, withFinish: true,
       }).catch(() => { throw new Error(L('Não foi possível gerar a prévia. Confira o modelo ou use o editor manual.')); });
-      const invalid = () => { throw new Error(L('Prévia inválida. Reformule o pedido ou use o editor manual.')); };
+      const invalid = () => { throw new Error(L('O modelo não retornou uma configuração completa. Mantive suas respostas. Tente novamente ou acrescente detalhes.')); };
       let result, correction = 'Incomplete or malformed JSON. Return one short JSON object.';
       for (let attempt = 0; attempt < 2; attempt++) {
         const { text, finish } = await ask(attempt ? system + ' Correct the previous proposal. ' + correction : system, attempt ? 2200 : 1100);
@@ -1734,10 +1790,17 @@ function botDesigner(original) {
         onProgress?.('validating');
         if (finish === 'length' || typeof text !== 'string') continue;
         try {
-          result = JSON.parse(text.replace(/^\s*```(?:json)?\s*|\s*```\s*$/gi, ''));
+          result = parseBotProposal(text);
           result = normalizeBotPlan(result);
           if (!result || typeof result !== 'object' || Array.isArray(result)) continue;
           if (result.question || Object.keys(result).some(k => !fields.includes(k))) break;
+          // Título e descrição são apresentação. Nunca inferir permissões ou horário de campos ausentes.
+          if (!previous.task && typeof result.task === 'string' && result.task.trim()) {
+            const summary = botFirstSentence(result.task.replace(/https?:\/\/\S+/g, '').trim());
+            if (result.role == null || result.role === '') result.role = summary;
+            if (result.name == null || result.name === '') result.name = summary.slice(0, 65).trim();
+          }
+          if (typeof result.name === 'string' && result.name.length > 90) result.name = result.name.slice(0, 89).trim() + '…';
           const proposal = { ...previous, ...result };
           const missing = ['name','role','task'].filter(k => !(k === 'role' && original) && !String(proposal[k] || '').trim());
           const invalidInterval = ['minutes','hours'].includes(proposal.when?.kind) &&
@@ -1793,7 +1856,7 @@ function botDesigner(original) {
             schedule.every = w.every;
             break;
           case 'hours':
-            if (!Number.isInteger(w.every) || w.every < 1 || w.every > 720) invalid();
+            if (!Number.isInteger(w.every) || w.every < 1 || w.every > 720) return { question: L('Qual intervalo devo usar entre verificações?') };
             schedule.every = w.every;
             break;
           case 'boot': schedule.bootDaily = w.bootDaily === true; break;
@@ -1811,7 +1874,7 @@ function botDesigner(original) {
             schedule.checks = [{ type: w.type, target }];
             break;
           }
-          default: invalid();
+          default: return { question: L('Qual intervalo devo usar entre verificações?') };
         }
         next.when = robotEditorWhen(base.when, schedule, groups);
       }
