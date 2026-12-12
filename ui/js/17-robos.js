@@ -721,7 +721,7 @@ function botAfterRun(conv) {
     conv.botLastAlert = key.length <= 4096 ? key : null;
     saveConvs();
   }
-  const looking = !EXECUTOR && document.hasFocus() && ((S.view === 'bots' && S.botSel === b.id) || (S.view === 'chat' && S.curId === conv.id));
+  const looking = !EXECUTOR && document.hasFocus() && ((S.view === 'bots' && botsPage?.tab === 'mine' && S.botSel === b.id) || (S.view === 'chat' && S.curId === conv.id));
   if (b.notify !== false && !looking && trig?.via !== 'telegram' && !quietNow()) api('/api/os-notify', { title: b.name, body: botPlain(text) }).catch(() => {});
   // artefatos desta execução (o último de cada um) vão junto para o Telegram
   const from = trig ? conv.messages.lastIndexOf(trig) : 0;
@@ -995,10 +995,10 @@ function botMemoryData(bot, conv) {
   };
 }
 
-function botHistoryData(conv) {
+function botHistoryData(conv, limit = 12) {
   const sources = { auto: L('automático'), manual: L('você'), telegram: 'Telegram', test: L('teste') };
-  return (conv?.botLog || []).slice(-12).reverse().map((run, index) => ({
-    id: run.at + ':' + index, at: fmtStamp(run.at), via: sources[run.via] || run.via,
+  return (conv?.botLog || []).slice(-limit).reverse().map((run, index) => ({
+    timestamp: run.at, id: run.at + ':' + index, at: fmtStamp(run.at), via: sources[run.via] || run.via,
     time: run.ms >= 60000 ? L('{0} min', Math.round(run.ms / 60000)) : L('{0} s', Math.max(1, Math.round(run.ms / 1000))),
     tools: run.steps || 0, api: run.api, tokens: run.tokens ? run.tokens.toLocaleString(LOCALE) : '—',
     status: run.ok ? 'ok' : 'err', label: run.ok ? L('deu certo') : L('deu erro'),
@@ -1294,13 +1294,16 @@ let botTemplateFilter;
 
 let botCheckRequest = false;
 async function updateBotChecks() {
-  if (botCheckRequest || S.view !== 'bots' || !botsPage || !S.bots.some(b => b.on !== false && b.when)) return;
+  if (botCheckRequest || S.view !== 'bots' || !botsPage) return;
+  if (botsPage.tab === 'history') Object.assign(botsPage, botWorkspaceData());
+  if (!S.schedules.length) return;
   botCheckRequest = true;
   try {
     const data = await api('/api/schedules/state');
     if (!data || S.view !== 'bots') return;
     scheduleResults = data;
     botsPage.bots = S.bots.map(botRow);
+    if (botsPage.tab === 'agenda') Object.assign(botsPage, botWorkspaceData());
     const selected = S.bots.find(b => b.id === botsPage.selected?.id);
     if (selected) botsPage.selected = botDetails(selected);
   } catch { /* mantém a leitura anterior enquanto reconecta */ }
@@ -1310,6 +1313,41 @@ if (!EXECUTOR) setInterval(updateBotChecks, 15000);
 
 function botChecks(bot) {
   return bot.on !== false && bot.when ? scheduleResults['bot-' + bot.id] || {} : {};
+}
+
+function botWorkspaceData() {
+  const byId = new Map(S.bots.map(bot => [bot.id, bot]));
+  const schedules = S.schedules.map(s => {
+    const bot = byId.get(s.botId);
+    const status = scheduleResults[s.id] || {};
+    const paused = s.on === false || (bot && (botsPaused() || bot.on === false || botCloudOff(bot)));
+    return {
+      id: s.id, name: s.name, when: s.when, created: s.created, next: status.next,
+      summary: describeWhen(s.when), paused, error: status.lastError,
+      open: () => bot ? selectBot(bot.id) : editSchedule(s),
+    };
+  });
+  // Desligar o robô remove o agendamento no servidor, mas preserva sua configuração.
+  for (const bot of S.bots) {
+    if (bot.on !== false || !bot.when || schedules.some(s => s.id === 'bot-' + bot.id)) continue;
+    schedules.push({ id: 'bot-' + bot.id, name: bot.name, summary: describeWhen(bot.when), paused: true, open: () => selectBot(bot.id) });
+  }
+  const history = S.bots.flatMap(bot => botHistoryData(botConv(bot), 60).map(run => ({
+    ...run, id: bot.id + ':' + run.id, name: bot.name, botId: bot.id, open: () => selectBot(bot.id),
+  }))).sort((a, b) => b.timestamp - a.timestamp);
+  return { schedules, history };
+}
+
+function showBotTab(tab) {
+  if (!botsPage) return;
+  setBotFileTarget(null);
+  if (botsPage.tab !== tab) $('#view-bots').scrollTop = 0;
+  botsPage.tab = tab;
+  if (tab === 'agenda') renderCalendar();
+  if (tab !== 'mine') {
+    Object.assign(botsPage, botWorkspaceData());
+    void updateBotChecks();
+  }
 }
 
 function renderBotsPage() {
@@ -1355,6 +1393,16 @@ function renderBotsPage() {
         restart: L('Recomeçar'), answer: L('Responda à pergunta acima'),
         create: L('Criar robô'), save: L('Salvar'), cancel: L('Cancelar'), stop: L('Parar'),
       },
+      tabs: { mine: L('Meus robôs'), agenda: L('Agenda'), history: L('Histórico') },
+      agenda: {
+        locale: LOCALE, week: WEEKDAYS(), day: L('Dia'), weekly: L('Semana'), month: L('Mês'),
+        schedule: L('Nova tarefa agendada'), today: L('Hoje'), back: L('Anterior'), forward: L('Próximo'),
+        previous: L('Mês anterior'), next: L('Próximo mês'), add: L('Novo post'), suggest: L('Sugerir temas'),
+        event: L('Por evento'), paused: L('Pausado'), empty: L('Nenhum horário ou post neste período.'),
+        post: L('Post'), statuses: Object.fromEntries(CAL_ST), loading: L('Carregando...'),
+        all: L('Todos os robôs'), errors: L('Só falhas'), emptyLog: L('Nenhuma execução encontrada.'),
+        more: L('Mostrar mais'), count: n => L('{0} horários', n), retry: L('Tentar novamente'),
+      },
       title: L('Robôs'),
       quietFrom: L('Silêncio das'), quietTo: L('às'),
       quietHelp: L('De madrugada os robôs trabalham, mas não tocam notificação. O resultado fica na conversa deles.'),
@@ -1377,6 +1425,12 @@ function renderBotsPage() {
     })),
     icons: { more: svg('more'), bot: svg('bot' in ICONS ? 'bot' : 'users'), send: svg('send'), download: svg('download'), close: svg('x'), add: svg('plus') },
     actions: {
+      schedule(day) {
+        const d = new Date(day);
+        d.setHours(9, 0, 0, 0);
+        editSchedule(null, cur(), d > new Date() ? d : new Date(Date.now() + 3600000));
+      },
+      switchTab: showBotTab, edit: editPost, suggest: calSuggest, reload: renderCalendar,
       quiet(key, value) {
         S.settings[key] = value || (key === 'quietFrom' ? '23:00' : '07:30');
         S.settings.quietTz = new Date().getTimezoneOffset();
@@ -1398,6 +1452,7 @@ function renderBotsPage() {
       botPageAction('email', L('Contas de email'), 'mail' in ICONS ? 'mail' : 'link', () => emailAccountsDialog()),
       botPageAction('new', L('Novo robô'), 'plus', () => botNewDialog(), { class: 'primary' }),
     ],
+    ...(botsPage.tab !== 'mine' ? botWorkspaceData() : {}),
     quietFrom: S.settings.quietFrom || '23:00', quietTo: S.settings.quietTo || '07:30',
     notices: botNotices(), bots: S.bots.map(botRow), selected: selected ? botDetails(selected) : null,
     starter: selected ? null : (botsPage.starter?.source === botDesignerProvider() ? botsPage.starter : botDesigner(null)),
@@ -1442,6 +1497,7 @@ function botStatus(b) {
 }
 
 function selectBot(id, scroll = false) {
+  showBotTab('mine');
   S.botSel = id;
   renderBotsPage();
   if (scroll) narrowScrollTo('#view-bots .bot-pane');
@@ -1546,6 +1602,7 @@ async function botDelete(b) {
 
 function botNewDialog(bot = null) {
   if (S.view !== 'bots') setView('bots');
+  showBotTab('mine');
   botsPage.designer = botDesigner(bot);
 }
 

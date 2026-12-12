@@ -748,6 +748,8 @@ function narrowScrollTo(sel) {
 const paneScroll = new Map();
 const paneKey = view => view === 'settings' ? 'set:' + store.get('setPage') : view;
 function setView(v) {
+  const legacyCalendar = v === 'calendar';
+  if (legacyCalendar) v = 'bots';
   const previous = S.view;
   const active = $('.view.active');
   if (previous !== v && active?.id === 'view-settings') paneScroll.set(paneKey(previous), $('#view-settings').scrollTop);
@@ -776,11 +778,10 @@ function setView(v) {
   if (v === 'personas') renderPersonasPage();
   if (v === 'tools') renderToolsPage();
   if (v === 'server') renderServerPage();
-  if (v === 'calendar') renderCalendar();
   if (v === 'artifacts') renderArtifactsPage();
   if (v === 'procs') renderProcsPage();
   if (v === 'coord') renderCoordPage();
-  if (v === 'bots') renderBotsPage();
+  if (v === 'bots') { renderBotsPage(); showBotTab(legacyCalendar ? 'agenda' : 'mine'); }
   if (v === 'publicar') renderPublicarPage();
   if (v === 'addons') renderAddonsPage();
   if (v === 'videos') renderVideos();

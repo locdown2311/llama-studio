@@ -67,7 +67,7 @@ Screenshots show the Vue interface with sample conversations and bot data.
 - **Bots and scheduled tasks.** Describe a bot in plain language, answer follow-up questions and review its tools, schedule and permissions before saving. You can simulate a run, attach files or refine the bot by chat. Email and Telegram integrations are optional.
 - **YouTube live alerts.** Try “Notify me when this channel goes live https://www.youtube.com/@example”. Choose an interval in the preview and test page access before saving. Studio checks public video metadata and asks the model to verify new or ambiguous streams with the browser. Streams that start and end between checks can be missed.
 - **Page monitoring.** Try “Notify me when this page changes https://example.org/news every 15 minutes”. For public HTTPS pages, Studio can compare a fingerprint of the page text before calling a model. The first reading establishes a baseline. Pages that require JavaScript or sign-in may need the browser instead.
-- **Schedules and diagnostics.** Keep Studio running for automatic checks. Review the next check, the last successful check and consecutive failures in Bots. Minute intervals are separate from daily model budgets. Simulation describes a plan without running its tools. The page access test makes a real read-only request to the selected URL.
+- **Schedules and diagnostics.** Keep Studio running for automatic checks. In **Bots**, use **My bots** to manage automation, **Agenda** to review schedules and planned posts by day, week or month, and **History** to filter recent runs by bot or failure. Minute intervals are separate from daily model budgets. Simulation describes a plan without running its tools. The page access test makes a real read-only request to the selected URL.
 - **Project knowledge and memory.** Index project documents and sites, keep notes in the project notebook, share work between project conversations, and review the preferences or rules Studio remembers.
 
 ### Models and APIs
@@ -80,7 +80,7 @@ Screenshots show the Vue interface with sample conversations and bot data.
 
 ### Utilities and media
 
-- **File organization and publishing.** Create folder rules with a preview and undo, plan content on the calendar, and use the publication workflow for supported Git providers.
+- **File organization and publishing.** Create folder rules with a preview and undo, plan posts in **Bots → Agenda**, and use the publication workflow for supported Git providers.
 - **Optional tools.** Manage utilities such as ripgrep, fd, uv, Bun, and 7-Zip from Studio. Choose optional instruction packs, including [Ponytail](https://github.com/DietrichGebert/ponytail) and [Caveman](https://github.com/JuliusBrussee/caveman).
 - **Video projects.** Enable Videos under optional apps to open a [Remotion](https://github.com/remotion-dev/remotion) project, preview edits, transcribe recordings with Whisper, correct captions, and render MP4s. The agent can build scenes or use an edit list for cuts, layouts, overlays, and thumbnails. Check the [Remotion license](https://remotion.dev/license) before commercial use.
 

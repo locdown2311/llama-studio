@@ -1,5 +1,6 @@
 <script setup>
 import { ref } from 'vue';
+import CalendarPage from './CalendarPage.vue';
 import BotAvatar from './BotAvatar.vue';
 import BotDetails from './BotDetails.vue';
 import BotDesigner from './BotDesigner.vue';
@@ -34,7 +35,7 @@ function drop(event, bot) {
 <template>
   <header class="page-head">
     <div><h1>{{ labels.title }}</h1></div>
-    <div class="page-actions bots-actions">
+    <div v-if="state.tab === 'mine'" class="page-actions bots-actions">
       <button class="btn sm" :aria-expanded="prefs" @click="prefs = !prefs">{{ labels.designer.more }}</button>
       <button v-for="action in state.actions.filter(a => a.id === 'new' ? state.selected && !state.designer : prefs || (state.selected && a.id === 'pause'))" :key="action.id" type="button" class="btn" :class="action.class" :title="action.title"
         @click="action.run($event.currentTarget)">
@@ -42,13 +43,19 @@ function drop(event, bot) {
       </button>
     </div>
   </header>
-  <div v-if="prefs" class="inline bot-quiet tw:mb-3.5 tw:items-center">
+  <div v-if="prefs && state.tab === 'mine'" class="inline bot-quiet tw:mb-3.5 tw:items-center">
     <label for="bot-quiet-from">{{ labels.quietFrom }}</label>
     <input id="bot-quiet-from" type="time" class="input tw:max-w-[110px]" :value="state.quietFrom" @change="actions.quiet('quietFrom', $event.target.value)">
     <label for="bot-quiet-to">{{ labels.quietTo }}</label>
     <input id="bot-quiet-to" type="time" class="input tw:max-w-[110px]" :value="state.quietTo" @change="actions.quiet('quietTo', $event.target.value)">
     <span class="muted small">{{ labels.quietHelp }}</span>
   </div>
+  <nav class="robot-tabs" :aria-label="labels.title">
+    <button v-for="(label, key) in labels.tabs" :key="key" type="button" :aria-pressed="state.tab === key"
+      @click="actions.switchTab(key)">{{ label }}</button>
+  </nav>
+  <CalendarPage v-if="state.tab !== 'mine'" :state="state" :labels="labels.agenda" :actions="actions" />
+  <div v-show="state.tab === 'mine'">
   <div v-for="notice in state.notices" :key="notice.id" class="bot-asks">
     <b>{{ notice.title }}</b>
     <div v-for="ask in notice.items" :key="ask.id" class="bot-ask-row">
@@ -81,5 +88,6 @@ function drop(event, bot) {
       </button>
     </div>
     <BotDetails :key="state.selected.id" :model="state.selected" :labels="labels.details" :icons="icons" />
+  </div>
   </div>
 </template>

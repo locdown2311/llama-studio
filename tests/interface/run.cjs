@@ -3921,15 +3921,18 @@ async function run() {
     const sidebar = page.locator('#side[data-v-app]');
     const search = sidebar.locator('#search');
     await page.keyboard.press('Control+k');
+    await search.fill('Agenda');
+    await sidebar.locator('#command-0').getByText('Robôs · Agenda').waitFor();
     await search.fill('Robôs');
     await sidebar.locator('#command-0').getByText('Robôs').waitFor();
     await search.press('Escape');
     await sidebar.locator('#nav-more').click();
     await sidebar.getByRole('button', { name: 'Personalizar atalhos' }).click();
-    const calendarShortcut = sidebar.getByRole('checkbox', { name: 'Calendário' });
-    await calendarShortcut.check();
-    await sidebar.locator('.nav > [data-view="calendar"]').waitFor();
-    await calendarShortcut.uncheck();
+    assert.equal(await sidebar.getByRole('checkbox', { name: 'Calendário' }).count(), 0);
+    const processShortcut = sidebar.getByRole('checkbox', { name: 'Processos' });
+    await processShortcut.check();
+    await sidebar.locator('.nav > [data-view="procs"]').waitFor();
+    await processShortcut.uncheck();
     await sidebar.locator('#nav-more').click();
     await search.fill('navegação vue');
     const matching = sidebar.locator('.conv').filter({ hasText: 'Conversa de navegação Vue' });
@@ -4027,12 +4030,14 @@ async function run() {
     assert(await toolSearch.evaluate((element) => element.closest('details').open));
 
     await page.evaluate(() => setView('calendar'));
-    const calendar = page.locator('#calendar-page[data-v-app]');
+    const calendar = page.locator('#view-bots #calendar-page');
+    assert.equal(await page.locator('#view-calendar').count(), 0);
     await calendar.locator('.cal-n').first().waitFor();
     const currentMonth = await calendar.locator('.cal-month').textContent();
     await calendar.getByRole('button', { name: 'Próximo mês' }).tap();
     await calendar.locator('.cal-month').filter({ hasNotText: currentMonth }).waitFor();
     await calendar.locator('.cal-n').first().tap();
+    await calendar.getByRole('button', { name: 'Novo post' }).tap();
     await dialog.getByRole('textbox', { name: 'Tema', exact: true }).fill('Post de teste Vue');
     await dialog.getByRole('combobox', { name: 'Situação', exact: true }).selectOption('pronto');
     await dialog.getByRole('button', { name: 'Salvar', exact: true }).tap();
