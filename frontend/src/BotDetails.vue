@@ -1,5 +1,5 @@
 <script setup>
-import { reactive, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import BotAvatar from './BotAvatar.vue';
 import BotMemory from './BotMemory.vue';
 import { vBotDrop } from './bot-drop.js';
@@ -9,6 +9,27 @@ const props = defineProps({ model: Object, labels: Object, icons: Object });
 const upload = ref(null);
 const draft = ref(props.model.draft);
 const expanded = reactive(new Set());
+const overflow = ref(null);
+const primaryIds = new Set(['run', 'chat', 'prompt']);
+const primary = computed(() => props.model.actions.filter(a => primaryIds.has(a.id)));
+const secondary = computed(() => props.model.actions.filter(a => !primaryIds.has(a.id)));
+
+function closeMenu() {
+  overflow.value.open = false;
+  overflow.value.querySelector('summary').focus();
+}
+function leaveMenu(event) {
+  if (event.relatedTarget && !overflow.value.contains(event.relatedTarget)) overflow.value.open = false;
+}
+function outside(event) {
+  if (!overflow.value.contains(event.target)) overflow.value.open = false;
+}
+onMounted(() => document.addEventListener('pointerdown', outside));
+onBeforeUnmount(() => document.removeEventListener('pointerdown', outside));
+function runMore(action) {
+  closeMenu();
+  act(action.id, action.run);
+}
 const { busy, act } = useBusyAction();
 watch(() => props.model.draft, (value) => { draft.value = value; });
 
@@ -27,15 +48,25 @@ function toggle(key) {
 <template>
   <section class="bot-pane" v-bot-drop="model.bindDrop">
     <div class="bot-head">
-      <BotAvatar :avatar="model.avatar" :size="44" /><div><h2>{{ model.name }}</h2><div class="muted">{{ model.role }}</div></div>
-      <span class="spacer"></span><span class="bot-state" :class="model.status">{{ model.statusLabel }}</span>
+      <BotAvatar :avatar="model.avatar" :size="36" />
+      <h2>{{ model.name }}</h2>
+      <span class="bot-state" :class="model.status">{{ model.statusLabel }}</span>
+      <span class="spacer"></span>
+      <details ref="overflow" class="bot-overflow" @keydown.esc.prevent="closeMenu" @focusout="leaveMenu">
+        <summary :aria-label="labels.more" :title="labels.more" v-html="icons.more"></summary>
+        <div>
+          <button v-for="action in secondary" :key="action.id" type="button" class="btn ghost" :class="action.class"
+            :title="action.title || action.label" :disabled="action.disabled || busy.has(action.id)" @click="runMore(action)">
+            <span class="tw:contents" aria-hidden="true" v-html="action.icon"></span>{{ action.label }}
+          </button>
+        </div>
+      </details>
     </div>
+    <div v-if="model.role" class="muted bot-role">{{ model.role }}</div>
     <div class="bot-acts">
-      <button v-for="action in model.actions" :key="action.id" type="button" class="btn sm" :class="action.class" :title="action.title"
+      <button v-for="action in primary" :key="action.id" type="button" class="btn" :class="action.class" :title="action.title || action.label"
         :disabled="action.disabled || busy.has(action.id)" @click="act(action.id, action.run)">
-        <span class="tw:contents" aria-hidden="true" v-html="action.icon"></span>
-        <template v-if="action.short"><span class="lbl-full">{{ action.label }}</span><span class="lbl-short">{{ action.short }}</span></template>
-        <template v-else>{{ action.label }}</template>
+        <span class="tw:contents" aria-hidden="true" v-html="action.icon"></span>{{ action.label }}
       </button>
     </div>
     <div class="bot-facts">
@@ -45,19 +76,21 @@ function toggle(key) {
       <summary>{{ model.revisionLabel }}</summary>
       <div v-for="(entry, i) in model.revisions" :key="i">{{ entry.at }} · {{ entry.changes }}</div>
     </details>
-    <form class="bot-ask" @submit.prevent="act('request', () => model.send(draft))">
-      <input v-model="draft" class="input bot-request-input" :aria-label="model.requestLabel" :placeholder="model.requestHint" @input="model.setDraft($event.target.value)">
-      <button type="submit" class="btn sm" :disabled="model.disabled || busy.has('request')" :aria-label="labels.send" v-html="icons.send"></button>
-    </form>
-    <div class="bot-request-status" :data-kind="model.feedback.kind" role="status">
-      <template v-if="model.feedback.kind"><span class="tw:contents" aria-hidden="true" v-html="model.feedback.icon"></span><span>{{ model.feedback.text }}</span></template>
+    <div class="bot-composer">
+      <form class="bot-ask" @submit.prevent="act('request', () => model.send(draft))">
+        <input v-model="draft" class="input bot-request-input" :aria-label="model.requestLabel" :placeholder="model.requestHint" @input="model.setDraft($event.target.value)">
+        <button type="submit" class="btn sm" :disabled="model.disabled || busy.has('request')" :aria-label="labels.send" v-html="icons.send"></button>
+      </form>
+      <div class="bot-request-status" :data-kind="model.feedback.kind" role="status">
+        <template v-if="model.feedback.kind"><span class="tw:contents" aria-hidden="true" v-html="model.feedback.icon"></span><span>{{ model.feedback.text }}</span></template>
+      </div>
+      <button type="button" class="bot-drop-box" :disabled="model.disabled" :aria-label="labels.upload" @click="upload?.click()">
+        <span class="tw:contents" aria-hidden="true" v-html="icons.download"></span>
+        <span class="bot-drop-idle">{{ labels.drop }}</span><span class="bot-drop-touch">{{ labels.choose }}</span>
+        <span class="bot-drop-active">{{ model.dropLabel }}</span>
+      </button>
+      <input ref="upload" type="file" multiple hidden @change="files">
     </div>
-    <button type="button" class="bot-drop-box" :disabled="model.disabled" :aria-label="labels.upload" @click="upload?.click()">
-      <span class="tw:contents" aria-hidden="true" v-html="icons.download"></span>
-      <span class="bot-drop-idle">{{ labels.drop }}</span><span class="bot-drop-touch">{{ labels.choose }}</span>
-      <span class="bot-drop-active">{{ model.dropLabel }}</span>
-    </button>
-    <input ref="upload" type="file" multiple hidden @change="files">
     <div class="cv-sec">
       <div class="cv-sec-label">{{ labels.results }}</div>
       <div v-if="model.results.length" class="bot-results">

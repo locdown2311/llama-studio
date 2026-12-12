@@ -1,4 +1,5 @@
 <script setup>
+import LlamaMark from './LlamaMark.vue';
 import { durationFor, playMotion } from './motion.js';
 import { computed, nextTick, ref, watch } from 'vue';
 import { listMotion } from './listMotion.js';
@@ -75,7 +76,7 @@ function dismissGettingStarted() {
 
 <template>
   <div class="side-top">
-    <div class="logo"><span class="logo-mark">L</span>llama studio</div>
+    <div class="logo"><LlamaMark class="logo-mark" />Llama Studio</div>
     <span id="app-ver" class="ver" :title="state.version?.title">{{ state.version?.text }}</span>
     <button id="side-collapse" class="icon-btn sm" type="button"
       :title="state.compact ? labels.closeMenu : labels.collapse" :aria-label="state.compact ? labels.closeMenu : labels.collapse"

@@ -358,6 +358,11 @@ async function run() {
     assert(await page.evaluate(() => !!document.activeElement.closest('[role=dialog]')));
     await dialog.getByRole('button', { name: 'Configurar depois' }).tap();
     await dialog.waitFor({ state: 'hidden' });
+    if (require('node:process').argv.includes('--reasoning-loops')) {
+      await require('./reasoning-loops.cjs')(page);
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (require('node:process').argv.includes('--bot-prompts')) {
       await require('./bot-prompts.cjs')(page);
       assert.deepEqual(errors, []);

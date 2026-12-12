@@ -17,7 +17,7 @@ defineProps({
 </script>
 
 <template>
-  <div class="tw:min-w-0 tw:flex-1">
+  <div class="tw:min-w-0 tw:flex-1" :class="{ 'project-title': state.details.length === 1 && state.details[0].id === 'project' }">
     <div id="chat-title" class="chat-title tw:truncate">{{ state.title }}</div>
     <div v-if="state.details.length" id="chat-sub" class="chat-sub">
       <component :is="detail.action ? 'button' : 'span'" v-for="detail in state.details" :key="detail.id"

@@ -757,7 +757,7 @@ async function thinkCapFinish(msgs, tools, msg, signal, extra) {
   }
 }
 
-async function streamCompletion(conv, system, tools, msg, signal) {
+async function streamCompletion(conv, system, tools, msg, signal, recoverLight = false) {
   const msgs = apiMessages(conv, system);
   const print = reqPrint(conv, system, tools, msgs);
   msg._why = cacheWhy(conv._req, print).why;
@@ -765,7 +765,7 @@ async function streamCompletion(conv, system, tools, msg, signal) {
   conv.ctxSys = Math.ceil(((system || '').length + JSON.stringify(tools || []).length) * tokR(conv));
   // várias ferramentas no mesmo passo (dois explore em paralelo, ler e editar...): o llama-server só aceita
   // mais de uma chamada por resposta quando o pedido diz; sem isso vale o que ele acha do template
-  const extra = requestExtras(conv);
+  const extra = requestExtras(conv, recoverLight);
   if (tools?.length) extra.parallel_tool_calls = true;
   const mainApi = mainApiForChat(conv);
   if (mainApi) {

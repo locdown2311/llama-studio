@@ -7,6 +7,7 @@ let workspacePanel;
 
 function refreshStudioLocale() {
   chatLocaleDirty = true;
+  if (workspacePanel) renderWsPath();
   closePops();
   closeMention();
   $('#chat-history-rail').setAttribute('aria-label', L('Histórico da conversa'));

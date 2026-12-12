@@ -827,7 +827,7 @@ async function botProposalGo(c, q) {
 
 /** Erro que vale tentar de novo: não é trava, limite de passos, plugin, nem falta de pedido. */
 function botTransient(last) {
-  return last?.role === 'error' && !last.loop && !last.limit && !/plugin|não tem pedido|has no request/i.test(String(last.content || ''));
+  return last?.role === 'error' && !last.loop && !last.reasoningLoop && !last.limit && !/plugin|não tem pedido|has no request/i.test(String(last.content || ''));
 }
 /** Outra API pronta (e não esfriando) para a próxima tentativa: o perfil de modelo "remote:<id>" dela. */
 function botAltModel(conv) {
@@ -1327,6 +1327,7 @@ function renderBotsPage() {
       quietHelp: L('De madrugada os robôs trabalham, mas não tocam notificação. O resultado fica na conversa deles.'),
       yes: L('Sim'), no: L('Não'),
       details: {
+        more: L('Mais opções'),
         send: L('Enviar pedido ao robô'), upload: L('Mandar arquivos'), drop: L('Arraste arquivos para cá ou clique para escolher'),
         choose: L('Escolher arquivos'), results: L('Últimos resultados'), more: L('Mostrar tudo'), less: L('Mostrar menos'),
         noResults: L('Ainda não trabalhou. Clique em Rodar agora para ver como ele se sai.'),
@@ -1341,7 +1342,7 @@ function renderBotsPage() {
         },
       },
     })),
-    icons: { bot: svg('bot' in ICONS ? 'bot' : 'users'), send: svg('send'), download: svg('download'), close: svg('x'), add: svg('plus') },
+    icons: { more: svg('more'), bot: svg('bot' in ICONS ? 'bot' : 'users'), send: svg('send'), download: svg('download'), close: svg('x'), add: svg('plus') },
     actions: {
       quiet(key, value) {
         S.settings[key] = value || (key === 'quietFrom' ? '23:00' : '07:30');
@@ -1390,7 +1391,9 @@ function botTemplateData(pick) {
 }
 
 function botAvatar(bot) {
-  return { color: bot.color || '#5b5bd6', initial: String(bot.name || '?').trim().charAt(0).toUpperCase() };
+  const symbols = { email: 'mail', news: 'globe', review: 'code', downloads: 'folder', pc: 'cpu', site: 'globe', imgedit: 'image', planner: 'calendar', expenses: 'dollar', backup: 'archive', weekly: 'calendar', reader: 'book', models: 'layers', cloud: 'cloud', chief: 'users', price: 'tag' };
+  const symbol = symbols[bot.key || botKind(bot)];
+  return { icon: symbol ? svg(symbol) : '', color: bot.color || '#5b5bd6', initial: String(bot.name || '?').trim().charAt(0).toUpperCase() };
 }
 
 function botStatus(b) {
@@ -1511,6 +1514,27 @@ function botDesignerProvider() {
   return apiFor('background') || mainApiForChat(null)?.id || null;
 }
 
+// Uma transmissão não é uma queda de site. Monte uma proposta revisável
+// para pedidos simples e deixe restrições adicionais para o planejador.
+function youtubeLiveDraft(request) {
+  const match = request.match(/https?:\/\/(?:(?:www|m)\.)?youtube\.com\/(@[\p{L}\p{N}_.-]*[\p{L}\p{N}_-]|channel\/UC[\w-]+)(?:\/(?:live|streams)?)?(?=$|[\s,!]|\.(?:\s|$))/iu);
+  if (!match || match[1].length > 65) return null;
+  const intent = request.replace(match[0], '').toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
+  if (!/(?:\blives?\b|\blivestreams?\b|ao vivo|直播)/.test(intent) ||
+      !/(?:\b(?:avise|avisar|alerta|notifique|notify|alert|tell me)\b|提醒|通知)/.test(intent)) return null;
+  const extra = intent.replace(/\b(?:quero|criar|um|uma|o|a|robo|bot|que|me|avise|avisar|alerta|notifique|de|das?|dos?|quando|estiver|entrar|em|fizer|canal|lives?|ao vivo|youtube|use|usar|navegador|talvez|por favor|please|create|notify|alert|tell|when|this|the|channel|goes|is|livestreams?|on|using|browser)\b/gu, '')
+    .replace(/(?:请|提醒|通知|我|频道|开始|直播|时|这个)/g, '');
+  if (/[^\s,!.?]/u.test(extra)) return null;
+  const url = 'https://www.youtube.com/' + match[1] + '/live';
+  return {
+    name: L('Ao vivo · {0}', match[1]),
+    role: L('Verificar o canal a cada hora. Lives curtas podem passar entre verificações.'),
+    task: L('Abra {0} no navegador. Confirme que a transmissão está ao vivo agora, não agendada ou gravada. Se for nova, avise na conversa com título e link e anote o ID no caderno. Se estiver offline ou já tiver avisado desse ID, responda apenas “Nada novo.” Se não conseguir verificar, explique o erro.', url),
+    groups: ['browser'], onlyNews: true,
+    when: robotEditorWhen(null, { kind: 'hours', every: 1 }, new Set()),
+  };
+}
+
 function botDesigner(original) {
   const provider = botDesignerProvider();
   const base = original || { groups: [], when: null, approve: 'sensitive', on: true };
@@ -1530,24 +1554,37 @@ function botDesigner(original) {
     },
     async plan(request, draft, signal, onProgress) {
       current();
+      if (!original && !draft) {
+        const preset = youtubeLiveDraft(request);
+        if (preset) return preset;
+      }
       const previous = draft || initial;
       const system = 'Design a Llama Studio bot. Return ONLY JSON in the user language. Ask one concrete question as {"question":"..."} if necessary details are missing, a schedule lacks a time or a capability is unsupported. Never request secrets. Otherwise return {"name":"short","role":"one sentence","task":"complete standalone instructions","groups":[],"when":{"kind":"manual"}}. For edits return only changed fields. Use minimal groups from ' +
         BOT_GROUPS().map(([id]) => id).join(', ') +
-        '. Schedule only if explicitly requested. Supported kinds: manual (default), daily (time HH:MM), weekly (time HH:MM and days array 0 Sunday to 6 Saturday), hours (every integer 1-720), boot (bootDaily boolean), taskdone (all projects), email (filter string, default account), watch (type folder for new file or site for outage, target absolute path or URL supplied by user). No external delivery, only post in bot chat. Never invent targets.';
-      const context = { ...previous };
+        '. Schedule only if explicitly requested. Supported kinds: manual (default), daily (time HH:MM), weekly (time HH:MM and days array 0 Sunday to 6 Saturday), hours (every integer 1-720), boot (bootDaily boolean), taskdone (all projects), email (filter string, default account), watch (type folder for new file or site for outage, target absolute path or URL supplied by user). No external delivery, only post in bot chat. Never invent targets. For YouTube live alerts use browser and hourly checks, never a site outage watch. Ask for the interval when unclear.';
+      const context = Object.fromEntries(fields.map(k => [k, previous[k]]));
       // Nunca envie identificadores internos, filtros de email ou caminhos de monitoramento ao gerador.
       if (['watch', 'email', 'taskdone'].includes(context.when?.kind)) context.when = { kind: context.when.kind };
-      const { text, finish } = await sideAsk(null, system, JSON.stringify({ current: context, request }), {
-        provider, signal, onProgress, maxTokens: 1100, timeout: 60000, withFinish: true,
+      const ask = (instructions, maxTokens) => sideAsk(null, instructions, JSON.stringify({ current: context, request }), {
+        provider, signal, onProgress, maxTokens, timeout: 60000, withFinish: true,
       }).catch(() => { throw new Error(L('Não foi possível gerar a prévia. Confira o modelo ou use o editor manual.')); });
       const invalid = () => { throw new Error(L('Prévia inválida. Reformule o pedido ou use o editor manual.')); };
-      onProgress?.('validating');
-      if (finish === 'length') invalid();
       let result;
-      try { result = JSON.parse(text.replace(/^\s*```(?:json)?\s*|\s*```\s*$/gi, '')); } catch { invalid(); }
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const { text, finish } = await ask(attempt ? system + ' Previous output was incomplete or malformed. Use one short JSON object without commentary.' : system, attempt ? 2200 : 1100);
+        if (signal?.aborted) return;
+        onProgress?.('validating');
+        if (finish === 'length' || typeof text !== 'string') continue;
+        try {
+          result = JSON.parse(text.replace(/^\s*```(?:json)?\s*|\s*```\s*$/gi, ''));
+          break;
+        } catch { /* Repete uma vez sem reenviar a saída inválida. */ }
+      }
       if (!result || typeof result !== 'object' || Array.isArray(result)) invalid();
       if (typeof result.question === 'string' && result.question.trim()) return { question: result.question.slice(0, 400) };
-      if (Object.keys(result).some(k => !fields.includes(k))) invalid();
+      if (Object.keys(result).some(k => !fields.includes(k))) {
+        throw new Error(L('A proposta inclui configurações que exigem o editor manual. Nenhuma alteração foi salva.'));
+      }
       const next = { ...previous, ...result };
       const changedWhen = 'when' in result && JSON.stringify(result.when) !== JSON.stringify(context.when);
       if (!changedWhen) next.when = previous.when;
@@ -1558,7 +1595,9 @@ function botDesigner(original) {
         if (typeof next[key] !== 'string' || !next[key].trim() || (key === 'name' && next[key].length > 90)) invalid();
         next[key] = next[key].trim();
       }
-      if (!Array.isArray(next.groups) || next.groups.some(k => !BOT_GROUPS().some(([id]) => id === k))) invalid();
+      if (!Array.isArray(next.groups) || next.groups.some(k => !BOT_GROUPS().some(([id]) => id === k))) {
+        throw new Error(L('O modelo sugeriu uma ferramenta indisponível. Tente novamente ou escolha as ferramentas no editor manual.'));
+      }
       const groups = new Set(next.groups);
       if (changedWhen) {
         const w = result.when ?? { kind: 'manual' };

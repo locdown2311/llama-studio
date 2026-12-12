@@ -1,11 +1,12 @@
 <script setup>
+import LlamaMark from '../LlamaMark.vue';
 defineProps({ welcome: { type: Object, required: true }, icons: { type: Object, required: true } });
 </script>
 
 <template>
   <div class="msg-block" data-kind="empty">
     <div class="empty" :class="welcome.starters ? 'simple-empty' : 'home-hero'">
-      <div class="empty-mark" aria-hidden="true">L</div>
+      <LlamaMark class="empty-mark" />
       <h2>{{ welcome.title }}</h2>
       <p v-if="welcome.description">{{ welcome.description }}</p>
       <div v-if="welcome.starters" class="starters">
