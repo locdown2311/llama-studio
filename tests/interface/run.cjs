@@ -793,6 +793,11 @@ async function run() {
     const spawn = cards.nth(1);
     assert.equal(await spawn.locator('.agc-title').innerText(), 'fault, janela');
     assert.match(await spawn.locator('.agc-meta').innerText(), /Agentes\s+2 agentes/);
+    assert.equal(await page.locator('#messages .tl .agc').count(), 2);
+    assert.equal(await page.locator('#messages .sec-subs').count(), 0);
+    assert.equal(await flow.locator('.agc-head').getAttribute('aria-expanded'), 'true');
+    await flow.locator('.agc-head').click();
+    assert.equal(await flow.locator('.agc-head').getAttribute('aria-expanded'), 'false');
     await flow.locator('.agc-head').click();
     await flow.locator('.agc-body .substep').first().waitFor();
     assert.equal(await flow.locator('.agc-body > .substeps > .substep').count(), 5);
@@ -806,9 +811,18 @@ async function run() {
     assert.equal(await spawn.locator('.agc-time').innerText(), await spawn.locator('.agc-time').innerText());
     await page.evaluate(() => renderChat());
     assert.equal(await page.locator('#messages .agc').first().locator('.agc-head').getAttribute('aria-expanded'), 'true');
-    // presos acima da caixa enquanto trabalham, e o cartão da resposta antiga acompanha o agente
+    // A faixa flutuante só acompanha grupos que saíram da área visível.
     const dock = page.locator('#agents-strip.agents-dock .agc');
-    await dock.first().waitFor();
+    await page.setViewportSize({ width: 1100, height: 1100 });
+    await flow.scrollIntoViewIfNeeded();
+    await dock.first().waitFor({ state: 'detached' });
+    await page.evaluate(() => {
+      cur().messages.at(-1).content = 'Texto longo. '.repeat(2500);
+      renderChat();
+    });
+    await page.locator('#messages').evaluate(el => el.scrollTop = el.scrollHeight);
+    await page.waitForFunction(() => document.querySelectorAll('#agents-strip.agents-dock .agc').length === 2);
+    await dock.nth(1).waitFor();
     assert.equal(await dock.count(), 2);
     assert.match(await dock.nth(1).locator('.agc-now').innerText(), /fault/);
     await page.evaluate(() => {
@@ -817,7 +831,6 @@ async function run() {
         { role: 'tool', tool_call_id: 'rf1', name: 'read_file', status: 'running', content: '' });
       renderChat();
     });
-    await page.locator('#messages .agc').nth(1).locator('.agc-head').click();
     assert.match(await page.locator('#messages .agc').nth(1).locator('.agc-body .substep').first().innerText(), /read_file/, 'sem cartão parado em "começando"');
     assert.match(await dock.nth(1).locator('.agc-now').innerText(), /read_file/);
     await page.setViewportSize({ width: 1100, height: 900 });
@@ -827,10 +840,46 @@ async function run() {
     await page.waitForTimeout(450);
     await page.locator('#agents-strip').screenshot({ path: '/tmp/agentes-preso-320.png' });
     await page.waitForTimeout(450);
-    await page.locator('#messages .agc-list').screenshot({ path: '/tmp/agentes-cartao-320.png' });
+    await flow.scrollIntoViewIfNeeded();
+    await dock.filter({ hasText: 'oth-postgame-plan' }).waitFor({ state: 'detached' });
+    await flow.screenshot({ path: '/tmp/agentes-cartao-320.png' });
     await page.setViewportSize({ width: 1100, height: 900 });
     await page.waitForTimeout(450);
-    await page.locator('#messages .msg-ai').last().screenshot({ path: '/tmp/agentes-cartao-pc.png' });
+    await page.evaluate(() => {
+      const tool = cur().messages.find(m => m.name === 'coord_run');
+      tool.subs.forEach(s => s.status = 'ok');
+      S.convs.find(c => c.agentOf?.name === 'fault').agentOf.state = 'done';
+      renderChat();
+    });
+    await spawn.locator('.agc-head[aria-expanded="false"]').waitFor();
+    assert.equal(await flow.locator('.agc-head').getAttribute('aria-expanded'), 'true', 'respeita abertura manual');
+    await flow.screenshot({ path: '/tmp/agentes-cartao-pc.png' });
+    await page.evaluate(() => {
+      const c = cur();
+      const ids = c.messages.find(m => m.name === 'agent_spawn').agents;
+      c.messages.push({ role: 'user', content: 'Verifique o progresso' },
+        { role: 'assistant', content: '', tool_calls: [
+          { id: 'check', type: 'function', function: { name: 'agent_wait', arguments: '{}' } },
+          { id: 'search', type: 'function', function: { name: 'multi_explore', arguments: '{"task":"Pesquisar"}' } },
+        ] },
+        { role: 'tool', tool_call_id: 'check', name: 'agent_wait', agents: ids, content: 'ok', status: 'ok' },
+        { role: 'tool', tool_call_id: 'search', name: 'multi_explore', status: 'running', content: '',
+          asks: [{ id: 'approve', who: 'Busca', name: 'edit_file', summary: 'notas.md' }],
+          subs: [{ task: 'Uma tarefa com descrição suficientemente longa para expandir', status: 'running' },
+            { task: 'Dados', status: 'ok' }, { task: 'Análise', status: 'error' }] });
+      renderChat();
+    });
+    const searchStep = page.locator('#messages [data-k="t:search"]');
+    await searchStep.locator('.agc-body').waitFor();
+    assert.equal(await cards.count(), 3, 'agent_wait não duplica os dois agentes anteriores');
+    assert.match(await page.locator('#messages .grp-head').last().textContent(), /3 subagentes/);
+    const agentTask = searchStep.locator('.substep').first();
+    await agentTask.click();
+    assert.equal(await agentTask.getAttribute('aria-expanded'), 'true');
+    await searchStep.locator('.agc-head').click();
+    assert.match(await searchStep.locator('.agc-alert').innerText(), /esperando sua aprovação/);
+    assert.match(await searchStep.locator('.agc-error').innerText(), /1 erro/);
+    assert.ok(await searchStep.locator('.approval').isVisible(), 'aprovação acessível com a lista fechada');
     await page.setViewportSize({ width: 320, height: 740 });
     assert.ok(await page.locator('#messages .agc').first().evaluate((e) => e.scrollWidth <= e.clientWidth + 1), 'cabe em 320 px');
     await page.evaluate(() => { S.convs = S.convs.filter((c) => !(c.coord?.text === 'oth-postgame-plan' || c.agentOf?.name === 'fault' || c.agentOf?.name === 'janela')); S.curId = window._agcPrev; renderChat(); });
@@ -1530,6 +1579,8 @@ async function run() {
       const vpA = page.viewportSize();
       await page.setViewportSize({ width: vp.width, height: vp.height });
       await page.evaluate((id) => { selectConv(id); renderChat(); }, agents.parentId);
+      const loaderHead = page.locator('#messages .agc-head', { hasText: 'loader' }).first();
+      if (await loaderHead.getAttribute('aria-expanded') === 'false') await loaderHead.click();
       const card = page.locator('#messages .substep', { hasText: 'loader' }).first();
       await card.scrollIntoViewIfNeeded();
       assert.match(await card.textContent(), /concluído/);
@@ -3372,6 +3423,10 @@ async function run() {
       renderChat();
     });
     const multiStep = page.locator('#messages [data-k="t:m1"]');
+    await multiStep.locator('.agc').waitFor();
+    assert.equal(await page.locator('#messages .agc').count(), 1);
+    assert.equal(await multiStep.locator('.agc-body > .substeps > .substep').count(), 3);
+    assert.equal(await multiStep.locator('.agc-title').innerText(), 'Pesquisa em paralelo');
     await multiStep.locator('svg .rb').nth(2).waitFor({ state: 'attached' });
     assert.equal(await multiStep.locator('svg .rb').count() >= 3, true);
     assert.match(await multiStep.getAttribute('class'), /s-running/);
@@ -5103,13 +5158,20 @@ async function run() {
       window.editorBeforeLocale = editor();
     });
     await page.waitForFunction(() => $('#messages').scrollHeight - $('#messages').clientHeight > 240);
-    const transcriptBeforeLocale = await page.evaluate(() => {
+    const transcriptBeforeLocale = await page.evaluate(async () => {
       const messages = $('#messages');
+      // O evento de rolagem atualiza a âncora no próximo quadro. Não oculte a conversa antes disso.
+      await document.fonts.ready;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       followBottom = false;
-      messages.scrollTop = 240;
+      if (messages.scrollTop !== 240) {
+        const scrolled = new Promise(resolve => messages.addEventListener('scroll', resolve, { once: true }));
+        messages.scrollTop = 240;
+        await scrolled;
+      }
       return messages.scrollTop;
     });
-    assert(transcriptBeforeLocale > 0);
+    assert.equal(transcriptBeforeLocale, 240);
     await page.evaluate(() => openSettings('look'));
     await page.getByRole('button', { name: 'English', exact: true }).tap();
     await page.waitForFunction(() => document.documentElement.lang === 'en' && window.StudioChat && typeof S !== 'undefined');

@@ -1249,7 +1249,6 @@ body.tree-dragging, body.tree-dragging * { cursor: grabbing !important; user-sel
 .think-length-caption { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
 .think-length-caption label { color: var(--text-2); }
 .think-length-value { color: var(--accent-ink); font-weight: 600; white-space: nowrap; }
-.agc-list { display: grid; gap: 8px; margin: 6px 0 10px; }
 .agc { max-width: 520px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); overflow: hidden; }
 .agc-head { display: flex; align-items: center; gap: 12px; width: 100%; padding: 11px 14px 10px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .agc-head:hover { background: var(--hover, rgba(127,127,127,.06)); }
@@ -4100,6 +4099,24 @@ svg.llama-mark { flex: none; background: transparent; border: 0; border-radius: 
 .orch-events li.k-finish { border-color: var(--ok); }
 .orch-events li:is(.k-breaker,.k-stuck) { border-color: var(--warn); }
 .orch-notes { grid-template-columns: repeat(auto-fit, minmax(min(220px,100%),1fr)); overflow-wrap: anywhere; }
+.agent-tool .agc:not(.agc-dock), .agent-tool .agc:not(.agc-dock) .agc-head {
+  background: transparent; border: 0; border-radius: 6px;
+}
+.agent-tool .agc:not(.agc-dock) .agc-head { padding: 6px 8px; gap: 8px; }
+.agent-tool .agc:not(.agc-dock) .agc-head:hover { background: var(--hover); }
+.agent-tool .agc-title { font-size: 13px; font-weight: 600; }
+.agent-tool .agc-meta { gap: 2px 10px; font-size: 12px; }
+.agent-tool .agc-dots { margin-top: 2px; }
+.agent-tool .agc-body { padding: 0 6px 4px; border: 0; }
+.agent-tool .tool-body { display: block; }
+.agent-details > summary { cursor: pointer; padding: 6px; font-size: 12px; color: var(--text-2); }
+.agc-alert { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; color: var(--warn); font-size: 12px; }
+.agc-error { color: var(--err); }
+.agc-body .substep.expandable .ss-name:not(.expanded) { -webkit-line-clamp: 1; }
+.agc-body .substep .ss-name.expanded { -webkit-line-clamp: unset; }
+.agc-body .substep .ss-name { min-width: 0; overflow-wrap: anywhere; }
+.agc-body .substep .ss-sub:empty { display: none; }
+.agc-body .substeps-nested { margin-left: 12px; }
 .agents-dock { max-height: min(32dvh,340px); overflow-y: auto; }
 @media (prefers-reduced-motion: no-preference) {
   .agc-body, .orch-pane .substeps-nested { animation: studio-enter var(--motion-fast) var(--motion-ease); }
