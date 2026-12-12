@@ -4,7 +4,7 @@ const { join, resolve } = require('node:path');
 const { chromium } = require('playwright-core');
 
 const ui = resolve(__dirname, '..', '..', 'ui');
-const contentTypes = { html: 'text/html', css: 'text/css', js: 'application/javascript' };
+const contentTypes = { html: 'text/html', css: 'text/css', js: 'application/javascript', woff2: 'font/woff2' };
 
 function testBackend() {
   const model = { id: 'local', model: 'C:/teste/modelo.gguf', name: 'Modelo de teste', context: 32768 };
@@ -609,6 +609,46 @@ async function run() {
     backend.requests = 0;
     await page.evaluate(() => { delete S.settings.canal; CANAL.down = Date.now() + 3600000; });
     console.log('Canal único: 16 respostas ao mesmo tempo sem vagas, cancelar avisa o servidor e a queda volta ao HTTP: ok.');
+
+    // Paleta Cobalto: cores, fonte Inter e estilos; troca e volta sem recarregar
+    const palShots = page.viewportSize();
+    await page.setViewportSize({ width: 1100, height: 820 });
+    await page.evaluate(() => {
+      window._palPrev = S.curId;
+      const c = newConv(); c.title = 'Paleta';
+      c.messages.push({ role: 'user', content: 'Compare as duas opções e mostre o código.' },
+        { role: 'assistant', content: '## Comparação\n\nA opção **Cobalto** usa `Inter` no texto e código sem caixa.\n\n| Opção | Cor | Fonte |\n|---|---|---|\n| Verde-petróleo | #0f9d7a | Segoe UI |\n| Cobalto | #2563eb | Inter |\n\n- Leitura em branco\n- Barra lateral recuada\n\n```js\nconst paleta = "cobalto";\nconsole.log(paleta);\n```\n\n> Dá para voltar a qualquer momento.' });
+      selectConv(c.id); renderChat();
+    });
+    const shot = async (name) => { await page.waitForTimeout(400); await page.screenshot({ path: `/tmp/paleta-${name}.png` }); };
+    await shot('verde-claro');
+    const pal = await page.evaluate(async () => {
+      const keep = { palette: S.settings.palette, theme: S.settings.theme };
+      const read = () => ({ accent: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(), font: getComputedStyle(document.body).fontFamily });
+      const out = { before: read() };
+      S.settings.palette = 'cobalt'; S.settings.theme = 'light'; applyTheme();
+      await document.fonts.load('14px Inter'); await document.fonts.load('13px "JetBrains Mono"');
+      out.cobalt = { ...read(), inter: document.fonts.check('14px Inter'), mono: document.fonts.check('13px "JetBrains Mono"'), attr: document.documentElement.dataset.palette };
+      window._palKeep = keep;
+      return out;
+    });
+    assert.equal(pal.cobalt.accent, '#2563eb');
+    assert.match(pal.cobalt.font, /^"?Inter/);
+    assert.deepEqual([pal.cobalt.inter, pal.cobalt.mono, pal.cobalt.attr], [true, true, 'cobalt']);
+    assert.notEqual(pal.before.accent, '#2563eb');
+    await shot('cobalto-claro');
+    await page.evaluate(() => { S.settings.theme = 'dark'; applyTheme(); });
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()), '#4c8dff');
+    await shot('cobalto-escuro');
+    await page.evaluate(() => { S.settings.palette = 'teal'; applyTheme(); });
+    await shot('verde-escuro');
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.palette), undefined);
+    await page.evaluate(() => {
+      Object.assign(S.settings, window._palKeep); if (window._palKeep.palette === undefined) delete S.settings.palette; applyTheme();
+      S.convs = S.convs.filter((c) => c.title !== 'Paleta'); S.curId = window._palPrev; renderChat();
+    });
+    await page.setViewportSize(palShots);
+    console.log('Paleta Cobalto: cores claro e escuro, Inter e JetBrains Mono carregadas, troca e volta sem recarregar: ok.');
 
     // Cartão de grupo de agentes: nome, tipo, quantos, tempo e um ponto por agente; abre a lista; fica visível
     // com os passos recolhidos

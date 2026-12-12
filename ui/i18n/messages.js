@@ -4903,4 +4903,9 @@ const STUDIO_MESSAGES = {
   "lista da equipe: {0} tarefa(s)": { "en": "team list: {0} task(s)", "zh-CN": "团队列表：{0} 个任务" },
   "o juiz acha que desviou: {0}": { "en": "the judge thinks it drifted: {0}", "zh-CN": "评判认为它偏离了：{0}" },
   "{0} mensagem(ns) dos agentes": { "en": "{0} message(s) from the agents", "zh-CN": "代理发来 {0} 条消息" },
+
+  "Paleta": { "en": "Palette", "zh-CN": "配色" },
+  "Verde-petróleo": { "en": "Teal", "zh-CN": "青绿" },
+  "Cobalto": { "en": "Cobalt", "zh-CN": "钴蓝" },
+  "Cobalto: azul, leitura em branco, fonte Inter e código sem caixa (inspirada no OpenWorker).": { "en": "Cobalt: blue, white reading area, Inter font and borderless code (inspired by OpenWorker).", "zh-CN": "钴蓝：蓝色、白色阅读区、Inter 字体和无边框代码（灵感来自 OpenWorker）。" },
 };

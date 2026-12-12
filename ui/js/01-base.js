@@ -735,6 +735,8 @@ function applyTheme() {
     themeTimer = setTimeout(() => root.classList.remove('theme-switch'), 350);
   }
   root.dataset.theme = t;
+  // paleta (cores, fontes e estilos): a de sempre (verde-petróleo) ou Cobalto, adaptada do OpenWorker
+  if (S.settings.palette === 'cobalt') root.dataset.palette = 'cobalt'; else delete root.dataset.palette;
   document.documentElement.classList.toggle('clean', S.settings.cleanUI !== false);
 }
 

@@ -204,7 +204,9 @@ function renderSettings() {
     field(L('Animações'), select([['off', L('Desativado')], ['subtle', L('Discreto')], ['fluid', L('Fluido')], ['expressive', L('Expressivo')]],
       st.motion || 'fluid', (x) => { put({ motion: x.value }); applyTheme(); }), L('A opção de reduzir movimento do sistema tem prioridade.')),
     field(L('Densidade'), seg([['comfortable', L('Confortável')], ['compact', L('Compacta')]], st.density || 'comfortable', (v) => { put({ density: v }); applyTheme(); })),
-    field(L('Tema'), seg([['auto', L('Automático')], ['dark', L('Escuro')], ['light', L('Claro')]], st.theme, (v) => { put({ theme: v }); applyTheme(); })));
+    field(L('Tema'), seg([['auto', L('Automático')], ['dark', L('Escuro')], ['light', L('Claro')]], st.theme, (v) => { put({ theme: v }); applyTheme(); })),
+    field(L('Paleta'), seg([['teal', L('Verde-petróleo')], ['cobalt', L('Cobalto')]], st.palette === 'cobalt' ? 'cobalt' : 'teal', (v) => { put({ palette: v }); applyTheme(); }),
+      L('Cobalto: azul, leitura em branco, fonte Inter e código sem caixa (inspirada no OpenWorker).')));
 
   if (S.info.native) section('window', L('Janela'), 'monitor', L('Como a janela do studio usa o sistema.'),
     sw(L('Usar a placa de vídeo para desenhar a janela'), L('Desligado, a janela não ocupa VRAM do modelo. Vale na próxima vez que a janela abrir.'), S.info.windowGpu, async (v) => { await api('/api/config', { windowGpu: v }); S.info.windowGpu = v; saved(); }),
