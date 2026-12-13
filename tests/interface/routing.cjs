@@ -120,7 +120,20 @@ module.exports = async function routing(page) {
   });
   assert.deepEqual(results,{result:[['google-drive'],[],[],[],[],[],[],[]],calls:6,leaked:false});
   await page.evaluate(() => openSettings('auto'));
-  const select = page.getByRole('combobox',{name:/Classificação semântica/});
+  const select = page.getByRole('combobox',{name:'Classificação semântica', exact:true});
+  for (const [width,theme] of [[320,'light'],[1366,'dark']]) {
+    await page.setViewportSize({width,height:800});
+    await page.evaluate(value => { S.settings.theme = value; applyTheme(); }, theme);
+    await select.scrollIntoViewIfNeeded();
+    const layout = await select.evaluate(el => {
+      const field = el.closest('.field');
+      const label = el.labels[0].getBoundingClientRect();
+      const box = el.getBoundingClientRect();
+      return { fits: field.scrollWidth <= field.clientWidth + 1 && box.right <= innerWidth,
+        inline: box.left >= label.right, rounded: parseFloat(getComputedStyle(el).borderRadius) > 0 };
+    });
+    assert.deepEqual(layout,{fits:true,inline:width > 320,rounded:true},theme);
+  }
   await select.selectOption('');
   assert.equal(await page.evaluate(() => S.settings.routeModel),'');
   console.log('Roteamento por pedido, indicador a 320 px, escolhas manuais, negativas e classificação opcional: ok.');

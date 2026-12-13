@@ -96,7 +96,10 @@ pub async fn transcribe(app: &App, wav: &[u8], lang: &str, model: &str) -> Resul
     if wav.len() < 44 || &wav[..4] != b"RIFF" {
         return Err(L!("Áudio inválido.", "Invalid audio.").into());
     }
-    let tmp = std::env::temp_dir().join(format!("llama-studio-ditado-{}.wav", std::process::id()));
+    // um nome por pedido: o ditado ao vivo pode ter a prévia e a frase fechada transcrevendo juntas
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = std::env::temp_dir().join(format!("llama-studio-ditado-{}-{n}.wav", std::process::id()));
     std::fs::write(&tmp, wav).map_err(|e| e.to_string())?;
     let lang: String = lang.chars().filter(|c| c.is_ascii_alphabetic()).take(5).collect::<String>().to_lowercase();
     let threads = std::thread::available_parallelism().map(|n| (n.get() / 2).clamp(2, 8)).unwrap_or(4).to_string();
