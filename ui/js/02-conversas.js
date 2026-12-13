@@ -1765,7 +1765,7 @@ function noticeItem(b, conv) {
     item.actions.push({ label: L("Revisar"), run: () => { if (draft) editSkill(null, draft); } });
     if (draft?.verified) item.actions.push({ label: L("Ativar"), primary: true, run: async () => {
       try {
-        await api('/api/skills/save', { name: draft.name, description: draft.description, body: draft.body });
+        await api('/api/skills/save', { name: draft.name, description: draft.description, body: draft.body, triggers: (draft.triggers || routeCues(draft)).join(', ') });
         toast(L('Habilidade criada: {0}', draft.name));
         conv.skillDraft = null; nm.skill = false; nm.content = L('Habilidade criada: {0}', draft.name);
         saveConvs(); scheduleRender(); renderSkillsPage?.();

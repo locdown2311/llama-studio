@@ -128,7 +128,7 @@ function renderSettings() {
       sw(L('Catálogo de skills'), L('O modelo vê uma linha de cada skill instalada (nome e quando usar) e carrega sozinho a que servir com use_skill, sem você precisar ativar. Desligado, só entram as skills que você ativa ou que o pedido cita.'), st.skillCatalog !== false, (v) => put({ skillCatalog: v }))));
 
   const routing = routingSettings(put);
-  section('auto', L('Recursos automáticos'), 'signpost', L('Pelo pedido, o studio liga sozinho ferramentas, conectores, habilidades e o raciocínio da conversa, sem gastar tokens. Este é o padrão das conversas novas; cada conversa pode mudar pelo botão de placa na barra do chat.'), { kind: 'routing', model: routing });
+  section('auto', L('Recursos automáticos'), 'signpost', L('A seleção automática vale por pedido. As regras locais respeitam conectores desligados e mantêm suas escolhas manuais.'), { kind: 'routing', model: routing });
 
   const economy = economySettings();
   section('economy', L('Economia de tokens'), 'dollar', L('O studio aprende com as conversas anteriores do mesmo projeto para gastar menos nas próximas, sem mexer no modelo. Adaptado do TokenEconomizer (Microsoft Research).'),
@@ -895,13 +895,19 @@ let routeSettingsState, economySettingsState, noticeSettingsState;
 
 function routingSettings(put) {
   routeSettingsState ||= window.StudioChat.settingsItem({ level: '', entries: [] });
+  routeSettingsState.provider = S.settings.routeModel || '';
   routeSettingsState.level = S.settings.autoRoute === false ? 'desligado' : (S.settings.autoLevel || 'equilibrado');
   refreshRoutingSettings();
   return {
     state: routeSettingsState, levels: AUTO_LEVELS, levelLabel: L('Recursos automáticos'),
+    providerLabel: L('Classificação semântica'),
+    providers: [['', L('Desligado')], ...(!S.info.cloud ? [['local', L('Modelo local ativo')]] : []),
+      ...(S.info.apis || []).filter(a => a.ready).map(a => [a.id, apiLabel(a)])],
+    providerHint: L('Opcional nos modos Equilibrado e Liberal. Sem correspondência, envia parte do pedido e do catálogo ao modelo escolhido. Uma API externa pode cobrar pelo uso. Limite de 3 segundos.'),
+    setProvider(id) { put({ routeModel: id }); routeSettingsState.provider = id; },
     title: L('Erros do roteador'),
     hint: L('Frases em que o roteador errou, para virarem teste em tests/rotas (copie a linha e cole no arquivo).'),
-    empty: L('Nenhum erro registrado. No chip "Ativado" da mensagem, o + marca o que faltou ligar; o × marca o que ligou sem precisar.'),
+    empty: L('Nenhum erro registrado. Expanda os recursos abaixo da mensagem para ajustar ou desfazer a seleção.'),
     copy: L('Copiar como teste'), copyIcon: svg('copy'), remove: L('Apagar'), removeIcon: svg('trash'),
     set(value) { put({ autoLevel: value, autoRoute: value !== 'desligado' }); routeSettingsState.level = value; },
   };

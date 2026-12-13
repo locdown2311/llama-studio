@@ -383,7 +383,7 @@ async function draftSkill(c, signal) {
     const prompt = attempt ? source + '\n\n' + L('A primeira versão ficou incompleta. Reescreva o documento inteiro no formato pedido, com passos compactos e todas as seções até a última linha.') : source;
     const reply = await sideAsk(c, system, prompt, { ...options, maxTokens: attempt ? maxOutput : Math.min(2600, maxOutput) });
     const draft = parseSkillDraft(reply);
-    if (draft) return draft;
+    if (draft) return { ...draft, triggers: routeCues(draft) };
   }
   throw new Error(L('O modelo não entregou uma habilidade completa, mesmo após uma nova tentativa.'));
 }
@@ -405,7 +405,7 @@ async function maybeAutoSkill(conv, g) {
     const existe = (S.skills || []).some((s) => s.id === d.name);
     if (mode === 'auto') {
       if (!existe) {
-        await api('/api/skills/save', { name: d.name, description: d.description, body: d.body });
+        await api('/api/skills/save', { name: d.name, description: d.description, body: d.body, triggers: d.triggers.join(', ') });
         conv.messages.push({ role: 'notice', icon: 'sparkles', content: L('Habilidade criada: {0} (Configurações › Habilidades).', d.name) });
         loadSkills?.();
       }

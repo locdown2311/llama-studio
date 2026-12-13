@@ -568,8 +568,13 @@ async function runAgent(conv) {
   renderComposer(); renderConvList();
   const t0 = Date.now();
   try {
-    const act = activeSel(conv);
-    const au = conv.auto || {};
+    const request = routeMessage(conv);
+    if (request?.routePending) {
+      await semanticRoute(conv, request, ac.signal);
+      ac.signal.throwIfAborted();
+      saveConvs(); scheduleRender();
+    }
+    let au = currentRoute(conv);
     const bot = botOf(conv);
     // robô: só as ferramentas e os conectores da função dele, mais o caderno; e o limite do dia
     if (bot) {
@@ -584,13 +589,12 @@ async function runAgent(conv) {
     }
     const groups = bot
       ? [...(bot.groups || []).filter((g) => TOOL_GROUPS.includes(g)), 'bot']
-      : [...new Set([...enabledGroups(), ...(au.groups || [])])].filter((g) => TOOL_GROUPS.includes(g) && !(au.block || []).includes(g) && !(g === 'ask' && conv.noAsk));
-    if (bot) { act.mcp = [...(bot.mcp || [])]; act.skills = [...(bot.skills || [])]; }
+      : [...new Set([...enabledGroups(), ...(au.groups || [])])].filter((g) => TOOL_GROUPS.includes(g) && !(g === 'ask' && conv.noAsk));
     // gerar e editar com IA só entram com um serviço escolhido (Imagens com IA)
     { const gi = groups.indexOf('image_ai'); if (gi >= 0) groups.splice(gi, 1); if (groups.includes('image') && imageAiReady(imageAiCfg(conv))) groups.push('image_ai'); }
     // pedido de navegador (painel aberto, ou a mensagem fala de site/página/link): o navegador interno entra
     // mesmo que o roteamento automático não tenha escolhido (só fica de fora se você desligou o grupo)
-    if (!bot && !groups.includes('browser') && S.settings.tools.browser !== false && browserWanted(conv)) groups.push('browser');
+    if (!bot && !groups.includes('browser') && S.settings.tools.browser !== false && !au.block.includes('browser') && browserWanted(conv)) groups.push('browser');
     // conversa de um projeto de vídeo: a equipe escreve as cenas (video_scenes)
     if (projectOf(conv)?.video && !groups.includes('video') && !S.info?.cloud) groups.push('video');
     // o modelo pode esquecer resultados já aproveitados (forget); no modo "só o terminal", é só isso e o shell
@@ -598,7 +602,7 @@ async function runAgent(conv) {
     if (hmode === 'bash') groups.splice(0, groups.length, 'shell', 'context');
     else if ((selfPruneOn() || hmode) && !groups.includes('context')) groups.push('context');
     // coordenador: os trabalhadores usam todos os grupos; ele mesmo fica só com ler, pesquisar e o quadro
-    const allGroups = [...groups];
+    const allGroups = groups.filter(g => !au.block.includes(g));
     if (coordOn(conv)) { for (let i = groups.length - 1; i >= 0; i--) if (!COORD_KEEP_GROUPS.includes(groups[i])) groups.splice(i, 1); if (!groups.includes('coord')) groups.push('coord'); }
     // orquestrador: ler, pesquisar, o registro e os agentes (que usam todos os grupos)
     if (orchOn(conv)) { for (let i = groups.length - 1; i >= 0; i--) if (!ORCH_KEEP_GROUPS.includes(groups[i])) groups.splice(i, 1); for (const g of ['coord', 'explore']) if (!groups.includes(g)) groups.push(g); }
@@ -610,19 +614,23 @@ async function runAgent(conv) {
     }
     // agente sob medida (persona com ferramentas escolhidas): só esses grupos
     if (conv.agentOf?.groups?.length) for (let i = groups.length - 1; i >= 0; i--) if (!conv.agentOf.groups.includes(groups[i])) groups.splice(i, 1);
-    act.mcp = [...new Set([...act.mcp, ...(au.mcp || [])])];
-    act.skills = [...new Set([...act.skills, ...(au.skills || [])])].filter((id) => S.skills.some((s) => s.id === id));
-    const sel = { groups, mcp: act.mcp.filter((n) => S.mcp.some((s) => s.name === n && s.status === 'connected')), skills: act.skills };
+    // As restrições do projeto, do robô e do agente são aplicadas antes das do pedido.
+    const permittedGroups = [...groups];
+    const sel = { groups, mcp: [], skills: [] };
+    function selectResources() {
+      groups.splice(0, groups.length, ...permittedGroups.filter(g => !au.block.includes(g)));
+      const chosen = bot || activeSel(conv);
+      const ids = k => [...new Set([...(chosen[k] || []), ...(bot ? [] : au[k])])].filter(id => !au.deny[k]?.includes(id));
+      sel.mcp.splice(0, sel.mcp.length, ...ids('mcp').filter(n => S.mcp.some(s => s.name === n && s.status === 'connected' && routeEligible(s))));
+      sel.skills = ids('skills').filter(id => S.skills.some(s => s.id === id && !s.disabled && s.enabled !== false));
+    }
+    selectResources();
     const refs = collectRefs(conv);
     // zona de Testes: conectores só pelo código (execute_code). As ferramentas deles ficam no catálogo, não na lista
     const codeMode = codeModeOn() && !bot && sel.mcp.length > 0;
-    if (codeMode && !groups.includes('code')) groups.push('code');
+    if (codeMode && !groups.includes('code')) { groups.push('code'); permittedGroups.push('code'); }
     const lazy = codeMode || S.settings.lazyLoad !== false;
-    const lastUserMsg = [...conv.messages].reverse().find((m) => m.role === 'user' && !m.hidden);
-    const mentioned = (lastUserMsg?.parts || []).filter((p) => p.kind === 'mcp').map((p) => p.id);
-    // conector citado continua completo até o fim da conversa: se voltasse ao catálogo na mensagem
-    // seguinte, a lista de ferramentas mudaria e o llama-server releria a conversa inteira
-    if (mentioned.some((n) => !(conv.auto?.eager || []).includes(n))) conv.auto = { groups: [], mcp: [], skills: [], ...conv.auto, eager: [...new Set([...(conv.auto?.eager || []), ...mentioned])] };
+    const lastUserMsg = request;
     // skills que entram no meio da conversa vão como nota na mensagem do usuário, não no prompt de sistema:
     // mudar o prompt faria o llama-server reler a conversa inteira
     const started = conv.messages.some((m) => m.role === 'assistant');
@@ -682,15 +690,18 @@ async function runAgent(conv) {
       }
       scheduleRender();
     }
-    const base = started && Array.isArray(conv.skillBase) ? conv.skillBase.filter((id) => sel.skills.includes(id)) : sel.skills.slice();
-    conv.skillBase = base;
-    const noted = new Set(conv.messages.flatMap((m) => m.skillIds || []));
-    const late = sel.skills.filter((id) => !base.includes(id) && !noted.has(id));
-    const askMsg = [...conv.messages].reverse().find((m) => m.role === 'user' && !m.hidden);
-    if (late.length && askMsg) {
+    // Instruções automáticas pertencem só ao pedido atual. A base manual continua estável.
+    const base = sel.skills.filter(id => !request?.auto?.skills?.includes(id));
+
+    async function attachSkills(message) {
+      const late = sel.skills.filter(id => !base.includes(id));
+      if (!message) return;
+      delete message.skillNote;
+      if (!late.length) return;
       const { text } = await api('/api/context', { skillsOnly: true, skills: late, lazy });
-      if (text) { askMsg.skillNote = text; askMsg.skillIds = late; }
+      if (text) message.skillNote = text;
     }
+    await attachSkills(request);
     // skills: o catálogo das instaladas vai no prompt e o modelo carrega a que servir com use_skill; as ferramentas
     // que uma skill traz (tools.json) entram quando ela está ativa ou foi carregada
     const skillCat = S.settings.skillCatalog !== false && S.skills.length > 0;
@@ -701,7 +712,13 @@ async function runAgent(conv) {
     // e é renovado quando o manual mudou desde então (um item novo, ou o estudo que você mandou fazer):
     // custa o cache do prompt uma vez, só quando o texto de fato mudou
     { const mn = manualNote(conv); if (typeof conv.manualNote !== 'string' || (mn && mn !== conv.manualNote)) conv.manualNote = mn; }
-    const fetchTools = () => api('/api/tools', { ...sel, skillCatalog: skillCat, skillTools: [...new Set([...sel.skills, ...(conv.usedSkills || [])])], apis: S.settings.apiTools === true, extra: codeMode ? [] : conv.extraTools || [], lazy, eager: codeMode ? [] : eagerList(sel.mcp, conv.auto?.eager || []), full: codeMode ? [] : sel.mcp.filter((n) => mcpLoadOf(n) === 'eager') })
+    const fetchTools = () => api('/api/tools', {
+      ...sel, skillCatalog: skillCat, apis: S.settings.apiTools === true, lazy,
+      skillTools: [...new Set([...sel.skills, ...(conv.usedSkills || [])])].filter(id => !au.deny.skills?.includes(id)),
+      extra: codeMode ? [] : (conv.extraTools || []).filter(name => !excludedTool(au.deny, name)),
+      eager: codeMode ? [] : eagerList(sel.mcp, [...au.eager, ...(routeMessage(conv)?.parts || []).filter(p => p.kind === 'mcp').map(p => p.id)]),
+      full: codeMode ? [] : sel.mcp.filter(n => mcpLoadOf(n) === 'eager'),
+    })
       .then((r) => {
         // numa API, o explore aponta para o multi_explore (a descrição padrão manda chamar explore várias vezes)
         if (preferMulti(conv)) for (const t of r.tools || []) if (t.function?.name === 'explore') t.function.description = L('Um subagente explorador para UMA investigação pequena (só leitura, contexto próprio, devolve um relatório). Com mais de uma parte, use multi_explore: aqui ele é bem mais rápido.');
@@ -729,20 +746,9 @@ async function runAgent(conv) {
     ]);
     if (!bot) pruneTrack(conv, (offered || []).filter((n) => !(conv.pruned || []).includes(n)));
     if (!started && conv.pruned.length && savedTok) conv.messages.push({ role: 'notice', icon: 'dollar', content: L('Economia: {0} ferramentas sem uso neste projeto ficaram de fora (~{1} tokens a menos por pedido). Se precisar, o modelo traz de volta.', conv.pruned.length, savedTok) });
-    // o catálogo dos conectores também fica congelado por conversa: conector ligado depois entra como nota
-    // na mensagem; desligado continua listado (a chamada só falha) em vez de fazer o servidor reler tudo
+    // O catálogo acompanha a seleção do pedido, inclusive remoções.
     let catalogSys = catalog || '';
-    if (started && typeof conv.catalogBase === 'string') {
-      const secs = (t) => new Map((t || '').split('\n\n').filter((x) => x.startsWith('## ')).map((x) => [x.slice(3).split(/[\s(]/)[0], x]));
-      const old = secs(conv.catalogBase); const now = secs(catalog);
-      const seen = new Set(conv.messages.flatMap((m) => m.catalogIds || []));
-      const fresh = [...now.keys()].filter((k) => !old.has(k) && !seen.has(k));
-      catalogSys = conv.catalogBase;
-      if (fresh.length && askMsg) {
-        askMsg.catalogNote = L('Conectores ligados agora (catálogo; carregue as ferramentas com search_tools names=[...] antes de usar):\n\n{0}', fresh.map((k) => now.get(k)).join('\n\n'));
-        askMsg.catalogIds = fresh;
-      }
-    } else conv.catalogBase = catalogSys;
+    if (request) delete request.catalogNote;
     const tctx = { signal: ac.signal, conv, refs, groups, allGroups, ctxText: ctx.text, ws: wsOf(conv), mcp: sel.mcp || [] };
     const persona = personaOf(conv); const proj = projectOf(conv);
     let system = [
@@ -1034,6 +1040,10 @@ async function runAgent(conv) {
             origin: permissionDecision(info, conv).origin };
         }
         conv.messages.push(tmsg);
+        if (excludedTool(au.deny, tc.function.name, info, tc.function.name.includes('skill') ? parseArgs(tc.function.arguments) : null)) {
+          tmsg.status = 'denied'; tmsg.isError = true; tmsg.content = L('Recurso excluído neste pedido.');
+          saveConvs(); scheduleRender(); continue;
+        }
         if (pcFailed && tc.function.name.startsWith('computer_')) { tmsg.status = 'error'; tmsg.isError = true; tmsg.content = L('Não executado: uma ação anterior no computador falhou neste passo.'); saveConvs(); scheduleRender(); continue; }
         if (tc.fix) noteOn(tmsg, L('[Nota do studio: ajustei esta chamada ({0}). Da próxima vez use os nomes e tipos do esquema.]', tc.fix.join('; ')));
         // chamada que não dá para executar como veio: o erro explica o que a ferramenta espera
@@ -1125,13 +1135,18 @@ async function runAgent(conv) {
         if (wave.length && (!kind || kind !== wave.kind || (pth && wave.paths.has(pth)))) await flushWave();
         tmsg.status = 'running'; tmsg._t0 = Date.now(); scheduleRender();
         const ts = performance.now();
-        const finish = (r) => {
+        const finish = async (r) => {
         if (ac.dead) return;
         tmsg.ms = performance.now() - ts;
         tmsg.content = r.content; tmsg.isError = r.isError; if (r.data) tmsg.data = r.data; tmsg.status = r.isError ? 'error' : 'ok';
         if (r.isError && tc.function.name.startsWith('computer_')) pcFailed = true;
         if (r.data?.artifact) artAfterTool(conv, tmsg);
         if (r.images?.length) { tmsg._images = r.images; images.push({ name: tc.function.name, images: r.images }); }
+        if (tc.function.name === 'enable_tools' && !r.isError) {
+          au = currentRoute(conv);
+          selectResources();
+          await attachSkills(routeMessage(conv));
+        }
         if (tc.function.name === 'search_tools' || tc.function.name === 'restore_tools' || tc.function.name === 'enable_tools') refetch = true;
         // skill carregada: fica marcada na conversa e as ferramentas dela entram no próximo passo
         if (tc.function.name === 'use_skill' && !r.isError) {
@@ -1196,21 +1211,27 @@ async function runAgent(conv) {
       for (const it of urgent) {
         const um = { role: 'user', content: it.content, parts: it.parts, refs: it.refs, ts: Date.now(), steer: true, ...(it.qid ? { qid: it.qid } : {}), ...(conv.plan ? { plan: true } : {}) };
         conv.messages.push(um);
-        const before = JSON.stringify(conv.auto || {});
-        if (autoLevelOf(conv) !== 'desligado') await autoRoute(conv, um);
-        if (JSON.stringify(conv.auto || {}) !== before) {
-          const au = conv.auto || {};
-          sel.groups = [...new Set([...sel.groups, ...(au.groups || [])])].filter((g) => TOOL_GROUPS.includes(g));
-          sel.mcp = [...new Set([...sel.mcp, ...(au.mcp || []).filter((n) => S.mcp.some((s) => s.name === n && s.status === 'connected'))])];
-          sel.skills = [...new Set([...sel.skills, ...(au.skills || [])])];
-          refetch = true;
-        }
+        await autoRoute(conv, um);
+        if (um.routePending) await semanticRoute(conv, routeMessage(conv), ac.signal);
+        ac.signal.throwIfAborted();
+        au = currentRoute(conv);
+        selectResources();
+        await attachSkills(um);
+        refetch = true;
       }
       if (urgent.length) { saveConvs(); scheduleRender(); g.stop = ''; g.seen.clear(); g.errs.clear(); g.warned.clear(); }
       if (g.stop) { conv.messages.push({ role: 'error', loop: true, content: L('Parei: {0}. Diga como prefere seguir, ou continue mesmo assim.', g.stop) }); await finalAnswer(conv, system, ac.signal); break; }
       if (S.view === 'coord' && (conv.agentOf || conv.orch || conv.goal)) coordPageSoon();
       guardBudget(conv, msg, g, step);
-      if (refetch) { ({ tools, meta } = await fetchTools()); conv.ctxParts = ctxBreakdown(system, ctx.text, catalogSys, tools, meta, conv); }
+      if (refetch) {
+        ({ tools, meta, catalog } = await fetchTools());
+        if (!hmode && (catalog || '') !== catalogSys) {
+          if (catalogSys) system = system.replace(catalogSys, () => catalog || '');
+          else if (catalog) system += '\n\n' + catalog;
+          catalogSys = catalog || '';
+        }
+        conv.ctxParts = ctxBreakdown(system, ctx.text, catalogSys, tools, meta, conv);
+      }
       if (step === g.limit - 1) {
         conv.messages.push({ role: 'error', limit: true, content: g.limit > g.base ? L('Parei depois de {0} passos com ferramentas (o limite de {1} foi esticado porque a tarefa estava avançando).', g.limit, g.base) : L('Parei depois de {0} passos com ferramentas.', g.limit) });
         await finalAnswer(conv, system, ac.signal);
@@ -2226,7 +2247,8 @@ function browserWanted(conv) {
 function applyPrune(conv, r) {
   // carregada de propósito (search_tools) não é cortada; as do navegador também não, quando o pedido é de navegador
   const keepNav = browserWanted(conv);
-  const cut = (conv.pruned || []).filter((n) => !(conv.extraTools || []).includes(n) && !(keepNav && n.startsWith('browser_')));
+  const restored = currentRoute(conv).groups;
+  const cut = (conv.pruned || []).filter((n) => !restored.includes(r.meta?.[n]?.group) && !(conv.extraTools || []).includes(n) && !(keepNav && n.startsWith('browser_')));
   r.offered = (r.tools || []).map((t) => t.function?.name).filter(Boolean);
   if (!cut.length) return r;
   const out = (r.tools || []).filter((t) => cut.includes(t.function?.name));

@@ -367,6 +367,11 @@ async function run() {
     assert(await page.evaluate(() => !!document.activeElement.closest('[role=dialog]')));
     await dialog.getByRole('button', { name: 'Configurar depois' }).tap();
     await dialog.waitFor({ state: 'hidden' });
+    if (require('node:process').argv.includes('--routing')) {
+      await require('./routing.cjs')(page);
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (require('node:process').argv.includes('--locale-scroll')) {
       await page.setViewportSize({width:320,height:680});
       await page.evaluate(() => {
@@ -2907,6 +2912,7 @@ async function run() {
     assert(attempts[1].source.includes('Correção no meio da conversa.'));
     assert(attempts[1].maxTokens > attempts[0].maxTokens);
     assert.equal(backend.savedSkills.length, 1);
+    assert.ok(backend.savedSkills[0].triggers?.length, 'a habilidade automática recebe sinais de ativação');
     assert(backend.savedSkills[0].body.endsWith('a validação terminou com código zero.'));
     assert(!backend.savedSkills[0].body.includes('FIM_DA_HABILIDADE'));
 

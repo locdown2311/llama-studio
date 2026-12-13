@@ -39,10 +39,11 @@ function enableTools(tctx, args) {
   const conv = tctx.conv;
   if (!conv) return { content: L('Sem conversa para ligar ferramentas.'), isError: true };
   const list = (v) => (Array.isArray(v) ? v : String(v || '').split(/[\s,]+/)).map((x) => String(x).trim()).filter(Boolean);
-  const groups = list(args.groups).filter((g) => TOOL_GROUPS.includes(g));
-  const mcp = list(args.mcp).filter((n) => S.mcp.some((s) => s.name === n));
-  const skills = list(args.skills).filter((id) => S.skills.some((s) => s.id === id));
-  const auto = conv.auto || { groups: [], mcp: [], skills: [] };
+  const auto = currentRoute(conv);
+  const allowed = (k, id) => tctx.manual || !auto.deny[k]?.includes(id);
+  const groups = list(args.groups).filter(g => TOOL_GROUPS.includes(g) && allowed('groups',g) && (tctx.manual || S.settings.tools[g] !== false));
+  const mcp = list(args.mcp).filter(n => allowed('mcp',n) && S.mcp.some(s => s.name === n && s.status === 'connected' && routeEligible(s)));
+  const skills = list(args.skills).filter(id => allowed('skills',id) && S.skills.some(s => s.id === id && !s.disabled && s.enabled !== false));
   const haveG = new Set([...enabledGroups(), ...(auto.groups || [])]);
   const haveM = new Set([...activeSel(conv).mcp, ...(auto.mcp || [])]);
   const haveS = new Set([...activeSel(conv).skills, ...(auto.skills || [])]);
@@ -53,10 +54,14 @@ function enableTools(tctx, args) {
   if (back.length) { conv.pruned = conv.pruned.filter((n) => !back.includes(n)); pruneUsed(conv, back); }
   for (const n of mcp) if (!haveM.has(n)) { auto.mcp.push(n); added.mcp.push(n); }
   for (const id of skills) if (!haveS.has(id)) { auto.skills.push(id); added.skills.push(id); }
-  conv.auto = auto;
-  // o pedido que precisou disso fica marcado (o chip "Ativado" mostra o que entrou)
-  const msg = [...conv.messages].reverse().find((m) => m.role === 'user');
-  if (msg) msg.auto = { ...(msg.auto && typeof msg.auto === 'object' ? msg.auto : {}), ...added, ...(msg.auto?.undone ? {} : {}) };
+  const msg = routeMessage(conv);
+  if (tctx.manual) {
+    conv.auto ||= {groups:[],mcp:[],skills:[]};
+    for (const k of ['groups','mcp','skills']) conv.auto[k] = [...new Set([...(conv.auto[k] || []), ...added[k]])];
+  } else if (msg) {
+    msg.requested ||= {};
+    for (const k of ['groups','mcp','skills']) msg.requested[k] = [...new Set([...(msg.requested[k] || []), ...added[k]])];
+  }
   saveConvs();
   const names = [
     ...added.groups.map((g) => TOOL_INFO[g]?.short || TOOL_INFO[g]?.title || g),
@@ -73,7 +78,8 @@ function enableTools(tctx, args) {
 
 /** A nota do prompt com os grupos desligados: o modelo sabe o que pode ligar com enable_tools. */
 function offGroupsNote(groups, conv) {
-  const off = TOOL_GROUPS.filter((g) => !groups.includes(g) && g !== 'interface' && g !== 'video' && !(g === 'ask' && conv?.noAsk));
+  const blocked = currentRoute(conv).block;
+  const off = TOOL_GROUPS.filter((g) => S.settings.tools[g] !== false && !blocked.includes(g) && !groups.includes(g) && g !== 'interface' && g !== 'video' && !(g === 'ask' && conv?.noAsk));
   if (!off.length) return '';
   return L('(Ferramentas desligadas nesta conversa: {0}. Se a tarefa precisar de uma delas, chame enable_tools com groups=[...] antes de usar.)', off.join(', '));
 }
@@ -140,6 +146,10 @@ function outlineGiven(conv, path, self) {
 
 async function execTool(name, args, info, tctx, tmsg) {
   try {
+    const deny = tctx.conv && routeMessage(tctx.conv)?.routeDeny;
+    if (excludedTool(deny, name, info, args)) {
+      return { content: L('Recurso excluído neste pedido.'), isError: true };
+    }
     // teste de robô: o que muda algo não executa; devolve uma simulação para ele seguir
     if (tctx.conv?._dry && (info?.mutating || name === 'bot_send' || name.startsWith('email_') && name !== 'email_list' && name !== 'email_read')) {
       return { content: L('[TESTE: {0} NÃO foi executado de verdade. Argumentos: {1}. Siga como se tivesse dado certo.]', name, clipText(JSON.stringify(Object.fromEntries(Object.entries(args || {}).filter(([k]) => !k.startsWith('_')))), 600)), isError: false };
@@ -203,6 +213,7 @@ async function execTool(name, args, info, tctx, tmsg) {
       const names = Array.isArray(args?.names) ? args.names : typeof args?.names === 'string' ? args.names.split(/[\s,]+/).filter(Boolean) : [];
       if (!names.length && !String(args?.query || '').trim()) return { content: L('Passe query (palavras-chave) para procurar, ou names para carregar.'), isError: true };
       const r = await api('/api/tools/search', { query: names.length ? '' : args?.query || '', names });
+      if (deny?.mcp?.length) r.tools = r.tools.filter(t => !deny.mcp.includes(t.server));
       if (!r.tools.length) return { content: L('Nenhuma ferramenta encontrada para essa busca.'), isError: false };
       // a busca só mostra; carregar é com names (um conector grande não entra inteiro no contexto)
       if (!names.length) return { content: L('Encontradas (ainda não carregadas). Para usar, chame search_tools com names=[...] das que precisar:\n') + r.tools.map((t) => `- ${t.name} (${t.server}): ${t.description}`).join('\n'), isError: false };

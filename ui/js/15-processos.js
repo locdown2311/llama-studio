@@ -253,9 +253,10 @@ function permissionPanel() {
       if (UI.timers.has('pauseAutomations')) toast(L('Pausa ainda não sincronizada com o servidor.'));
     })])];
   if (c) {
-    const groups = bot ? bot.groups || [] : [...new Set([...enabledGroups(), ...(c.auto?.groups || []), ...(c.confirmChanges || [])])]
-      .filter(g => TOOL_GROUPS.includes(g) && !c.auto?.block?.includes(g));
-    const servers = bot ? bot.mcp || [] : [...new Set([...activeSel(c).mcp, ...(c.auto?.mcp || []), ...(S.settings.trustedMcp || [])])];
+    const route = currentRoute(c);
+    const groups = bot ? bot.groups || [] : [...new Set([...enabledGroups(), ...route.groups, ...(c.confirmChanges || [])])]
+      .filter(g => TOOL_GROUPS.includes(g) && !route.block.includes(g));
+    const servers = bot ? bot.mcp || [] : [...new Set([...activeSel(c).mcp, ...route.mcp, ...(S.settings.trustedMcp || [])])];
     const tools = [
       ...groups.filter(g => ['browser','code','computer','edit','email','interface','schedule','shell','video','write'].includes(g)).map(group => ({ source:'builtin', group, mutating:true })),
       ...servers.map(server => ({ source:'mcp', server, mutating:true })),
