@@ -24,12 +24,23 @@ onMounted(() => { entering.value = props.turn.enter(); });
       <span class="tw:contents" aria-hidden="true" v-html="icons.image"></span>{{ turn.desc.text }}
     </div>
     <div class="tw:contents" data-chat-bubble="user"><UserBubble v-bind="turn.bubble" /></div>
-    <div v-if="turn.auto" class="auto-chip" :title="turn.auto.title">
-      <span class="tw:contents" aria-hidden="true" v-html="icons.sparkles"></span>
-      <span>{{ turn.auto.text }}</span>
-      <button type="button" :title="turn.auto.missingLabel" :aria-label="turn.auto.missingLabel" @click="turn.auto.missing()" v-html="icons.plus"></button>
-      <button type="button" :title="turn.auto.undoLabel" :aria-label="turn.auto.undoLabel" @click="turn.auto.undo()" v-html="icons.x"></button>
-    </div>
+    <details v-if="turn.auto" class="auto-chip">
+      <summary :title="turn.auto.title">
+        <span aria-hidden="true" v-html="icons.sparkles"></span>
+        {{ turn.auto.text }}
+        <span class="route-chevron" aria-hidden="true" v-html="icons.chev"></span>
+      </summary>
+      <div class="route-body tw:grid tw:gap-2">
+        <div v-for="row in turn.auto.rows" :key="row.key" class="tw:min-w-0">
+          <strong>{{ row.name }}</strong>
+          <div class="muted">{{ row.label }} · {{ row.why }}</div>
+        </div>
+        <div class="tw:flex tw:flex-wrap tw:gap-2">
+          <button type="button" class="btn sm" @click="turn.auto.missing()">{{ turn.auto.missingLabel }}</button>
+          <button type="button" class="btn ghost sm" @click="turn.auto.undo()">{{ turn.auto.undoLabel }}</button>
+        </div>
+      </div>
+    </details>
     <div class="tw:contents" data-message-view="actions"><MessageActions v-bind="turn.actions" /></div>
   </div>
 </template>

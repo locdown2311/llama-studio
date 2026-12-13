@@ -61,6 +61,8 @@ Screenshots show the Vue interface with sample conversations and bot data.
 ### Tools, connectors, and agents
 
 - **Built-in tools and MCP.** Read and edit files, run commands, browse the web, and work with apps. Connect MCP servers over stdio, Streamable HTTP, or SSE. Tools are grouped so you can choose what each conversation can use.
+- **Automatic resources.** Each message can select connected MCP servers and skills by name, trigger, or capability. Expand the count below the message to see why each resource was selected. Manual selections persist across requests.
+- **Optional semantic matching.** In **Settings → Automatic resources**, choose the active local model or a configured API for unmatched requests in Balanced or Liberal mode. This is off by default. An external provider receives part of your typed request and resource catalog and may charge for usage. Matching times out after three seconds.
 - **Skills and plugins.** Import `SKILL.md` skills, select them in chat, or turn a completed conversation into a draft skill. Plugin settings show executable hooks and connectors before you enable them.
 - **Approvals and isolation.** Control which actions ask for permission. Use the optional auditor, convert a correction into a reusable rule, or isolate workspace commands with WSL2.
 - **Plans, goals, and teams.** Start in plan mode, use `/goal` for multi-round work, or create a coordination team. Follow tasks and review their results, logs, and proposed changes.

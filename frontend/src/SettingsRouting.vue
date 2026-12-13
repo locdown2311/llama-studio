@@ -11,6 +11,13 @@ const id = 'routing-level-' + useId();
       <span><b>{{ title }}</b><small>{{ description }}</small></span>
     </label>
   </div>
+  <label class="tw:grid tw:gap-2 tw:mt-4">
+    <b>{{ model.providerLabel }}</b>
+    <select :value="model.state.provider" :disabled="!['equilibrado','liberal'].includes(model.state.level)" @change="model.setProvider($event.target.value)">
+      <option v-for="[value,label] in model.providers" :key="value" :value="value">{{ label }}</option>
+    </select>
+    <small class="muted">{{ model.providerHint }}</small>
+  </label>
   <h4 class="set-sub">{{ model.title }}</h4>
   <p class="muted">{{ model.hint }}</p>
   <div>

@@ -1,5 +1,6 @@
 // Testes dos recursos automáticos: confere que cada frase liga exatamente o esperado.
 // Uso: node tests/rotas/run.mjs   (sai com erro se alguma frase ligar algo a mais ou a menos)
+import assert from 'node:assert/strict';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -8,7 +9,7 @@ const js = path.join(dir, '../../ui/js');
 const src = fs.readdirSync(js).filter((f) => f.endsWith('.js')).sort().map((f) => fs.readFileSync(path.join(js, f), 'utf8')).join('\n');
 const a = src.indexOf('const ROUTES = ['); const b = src.indexOf('async function autoRoute', a);
 // L(): textos de tela (idioma); aqui basta o português
-const { routeProfiles, routeExtras, ROUTES } = new Function('const localizeData = (update) => update();\nconst L = (s, ...a) => s.replace(/\\{(\\d+)\\}/g, (m, i) => a[i] ?? "");\n' + src.slice(a, b) + '; return { routeProfiles, routeExtras, ROUTES };')();
+const { routeProfiles, routeExtras, routeCues, ROUTES } = new Function('const localizeData = (update) => update();\nconst L = (s, ...a) => s.replace(/\\{(\\d+)\\}/g, (m, i) => a[i] ?? "");\n' + src.slice(a, b) + '; return { routeProfiles, routeExtras, routeCues, ROUTES };')();
 // o modo de pensar é do usuário: nenhum recurso automático troca
 const thinking = ROUTES.filter((r) => 'think' in r).map((r) => r.id);
 if (thinking.length) { console.error('Recursos automáticos que trocam o modo de pensar: ' + thinking.join(', ')); process.exit(1); }
@@ -47,4 +48,46 @@ for (const f of ['treino', 'validacao1', 'validacao2', 'validacao4', 'extras', '
 }
 console.log(`cauteloso: ligou a mais ${cautExtra}, faltou ${cautMiss} · liberal: ligou a mais ${libExtra}, faltou ${libMiss} (em ${n} frases)`);
 if (routeProfiles('investigue a função em 0x401000 no x64dbg', 'desligado').length) { console.log('desligado ligou algo'); process.exit(1); }
-process.exit(ok === total && cautExtra === 0 ? 0 : 1);
+if (ok !== total || cautExtra) process.exitCode = 1;
+
+// Correspondências por nome, descrição da ferramenta, sinais e exclusões.
+const catalog = [
+  { name: 'github', status: 'connected', tools: [{name:'list_issues'}] },
+  { name: 'google-drive', status: 'connected' }, { name: 'roblox-studio', status: 'connected' },
+  { name: 'office', status: 'connected', tools: [{name:'lookup', description:'List calendar events'}] },
+];
+const skills = [
+  {id:'rev', name:'Revisão de código', description:'Analisa mudanças e aponta regressões'},
+  {id:'game', name:'Roblox Studio', description:'Desenvolvimento de jogos em Luau'},
+  {id:'doc', name:'Documentação interna', triggers:['parecer técnico']},
+];
+const cases = [
+  ['Mostre as issues', ['github'], []],
+  ['Liste os documentos do Drive', ['google-drive'], []],
+  ['Liste os eventos do calendário', ['office'], []],
+  ['Crie um jogo no Roblox', ['roblox-studio'], ['game']],
+  ['Revise o PR', [], ['rev']],
+  ['Review my pull request', [], ['rev']],
+  ['帮我检查代码', [], ['rev']],
+  ['Preciso de um parecer técnico', [], ['doc']],
+  ['Não use o GitHub', [], []],
+  ['Do not use GitHub', [], []],
+  ['Não use o conector GitHub, use Google Drive', ['google-drive'], []],
+  ['Sem GitHub, mas use Google Drive', ['google-drive'], []],
+  ['Não use a habilidade Revisão de código', [], []],
+  ['Liste os eventos', [], [], 'cauteloso'],
+  ['Use GitHub', [], [], 'desligado'],
+];
+for (const [text,mcp,selected,mode] of cases) {
+  const hit = routeExtras(text,skills,catalog,mode);
+  assert.deepEqual(hit.mcp,mcp,text);
+  assert.deepEqual(hit.skills,selected,text);
+}
+for (const status of ['disabled','error','connecting']) {
+  assert.deepEqual(routeExtras('Use GitHub',[],[{...catalog[0],status}]).mcp,[]);
+}
+assert.deepEqual(routeExtras('Liste issues',[],[{...catalog[0],hidden:['list_issues']}]).mcp,[]);
+assert.deepEqual(routeExtras('Liste issues',[],[catalog[0],{...catalog[0],name:'gitlab'}]).mcp,[]);
+assert.ok(routeCues(skills[0]).includes('revisao de codigo'));
+assert.ok(routeCues({name:'notas',description:'Gera relatórios semanais.'}).includes('relatorios semanais'));
+console.log('Recursos por nome, intenção, exclusões, ferramentas visíveis, empates e sinais gerados: ok.');

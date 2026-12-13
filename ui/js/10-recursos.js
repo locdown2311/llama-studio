@@ -65,7 +65,7 @@ async function editSkill(id, prefill) {
       addIcon: svg('plus'),
       async save(skillId, draft, payload, close) {
         const result = await api('/api/skills/save', { id: skillId, name: draft.name.trim(), description: draft.description.trim(),
-          body: draft.body, triggers: draft.triggers.trim(), tools: payload.toolsText, scripts: payload.scripts });
+          body: draft.body, triggers: draft.triggers.trim() || (!skillId ? routeCues(draft).join(', ') : ''), tools: payload.toolsText, scripts: payload.scripts });
         if (!skillId) { S.sel.skills = [...new Set([...S.sel.skills, result.id])]; saveSel(); }
         if (close) toast(skillId ? L('Habilidade salva') : L('Habilidade criada'));
         renderSkillsPage();
