@@ -897,7 +897,8 @@ async function run() {
       const ids = await page.evaluate(() => {
         const P = newConv(); P.title = 'Mãe com muitos agentes'; P.messages.push({ role: 'user', content: 'x' });
         const kids = ['k1', 'k2', 'k3', 'k4', 'k5'].map((name, i) => {
-          const k = newConv(); k.title = name; k.messages.push({ role: 'user', content: 't' }); k.bg = i === 0 ? { state: 'running' } : null;
+          const k = newConv(); k.title = name; k.messages.push({ role: 'user', content: 't' });
+          // agentOf.state basta para a barra. Um bg sem tarefa no executor dispara reconcileBg e redesenha a lista.
           k.agentOf = { parent: P.id, name, state: i === 0 ? 'running' : i === 1 ? 'error' : 'done', ts: Date.now() };
           return k;
         });
