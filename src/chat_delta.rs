@@ -75,6 +75,8 @@ fn validate(d: &Delta) -> Result<()> {
 }
 
 // Em uma edição simultânea incompatível, nenhuma cópia é sobrescrita.
+// O Hub faz a mesclagem em produção. O Studio só a usa nos testes.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn merge(base: &Index, pc: &Delta, cloud: &Delta, pc_newer: bool) -> Result<Value> {
     validate(pc)?;
     validate(cloud)?;
