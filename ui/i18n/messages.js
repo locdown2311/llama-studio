@@ -5071,4 +5071,5 @@ const STUDIO_MESSAGES = {
   "Ícone": { "en": "Icon", "zh-CN": "图标" },
   "Aparece num selo sobre o símbolo do studio nas respostas.": { "en": "Shown as a badge on the studio's symbol in replies.", "zh-CN": "在回复中以小徽章显示在 studio 标志上。" },
   "Inicial do nome": { "en": "First letter of the name", "zh-CN": "名称首字母" },
+  "[Nota do studio: o caminho era do outro dispositivo; usei a pasta sincronizada daqui: {0}. Use os caminhos desta pasta.]": { "en": "[Studio note: that path was from the other device; I used the synced folder here: {0}. Use paths in this folder.]", "zh-CN": "[Studio 提示：该路径来自另一台设备；已改用本机的同步文件夹：{0}。请使用此文件夹中的路径。]" },
 };

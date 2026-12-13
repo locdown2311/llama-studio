@@ -211,6 +211,9 @@ async function execTool(name, args, info, tctx, tmsg) {
     }
     // IA de imagem: o serviço escolhido (do robô ou de Configurações) vai junto; nada é adivinhado no servidor
     if (/^(image_(generate|ai_edit)|video_generate)$/.test(name) && args && typeof args === 'object') args = { ...args, _image: imageAiCfg(tctx.conv) };
+    // histórico vindo do outro dispositivo: a raiz de lá vira a pasta sincronizada daqui
+    const moved = mapWsPaths(args, tctx.conv);
+    args = moved.value;
     const body = { name, arguments: typeof args === 'string' ? args : JSON.stringify(args ?? {}), allow: allowOf(tctx), ws: tctx.ws };
     // ponto de restauração: o servidor guarda o arquivo antes de mexer
     const owner = tmsg?._cpOwner || tmsg;
@@ -248,6 +251,8 @@ async function execTool(name, args, info, tctx, tmsg) {
     if (r?.isError && typeof r.content === 'string') r.content = r.content.replace(OUTSIDE_RE, '');
     // o painel do navegador interno acompanha o que o agente fez
     if (navRevision !== null && !r?.isError && typeof navAfterTool === 'function') navAfterTool(name, navRevision, tctx.conv?.id || '');
+    if (moved.changed && r && typeof r.content === 'string')
+      r = { ...r, content: r.content + '\n' + L('[Nota do studio: o caminho era do outro dispositivo; usei a pasta sincronizada daqui: {0}. Use os caminhos desta pasta.]', tctx.ws) };
     return r;
   } catch (e) {
     if (e.name === 'AbortError' || tctx.signal?.aborted) return { content: L('Cancelado pelo usuário.'), isError: true };
