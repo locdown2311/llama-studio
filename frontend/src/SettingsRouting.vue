@@ -11,13 +11,14 @@ const id = 'routing-level-' + useId();
       <span><b>{{ title }}</b><small>{{ description }}</small></span>
     </label>
   </div>
-  <label class="tw:grid tw:gap-2 tw:mt-4">
-    <b>{{ model.providerLabel }}</b>
-    <select :value="model.state.provider" :disabled="!['equilibrado','liberal'].includes(model.state.level)" @change="model.setProvider($event.target.value)">
+  <div class="field set-inline" data-setting="route-model">
+    <label :for="id + '-model'">{{ model.providerLabel }}</label>
+    <select :id="id + '-model'" class="select" :aria-describedby="id + '-hint'" :value="model.state.provider"
+      :disabled="!['equilibrado','liberal'].includes(model.state.level)" @change="model.setProvider($event.target.value)">
       <option v-for="[value,label] in model.providers" :key="value" :value="value">{{ label }}</option>
     </select>
-    <small class="muted">{{ model.providerHint }}</small>
-  </label>
+    <small :id="id + '-hint'">{{ model.providerHint }}</small>
+  </div>
   <h4 class="set-sub">{{ model.title }}</h4>
   <p class="muted">{{ model.hint }}</p>
   <div>
