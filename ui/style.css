@@ -152,6 +152,12 @@ svg { display: block; flex: none; width: 16px; height: 16px; }
 .dot.err { background: var(--err); box-shadow: 0 0 0 3px var(--err-soft); }
 .dot.busy { background: var(--warn); animation: pulse 1.2s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: .35; } }
+/* ditado: a frase em andamento aparece logo abaixo do texto, na própria caixa do chat */
+.dict-live { display: flex; align-items: baseline; gap: 8px; min-width: 0; padding: 2px 14px 6px; font-size: 14px; line-height: 1.5; }
+.dict-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--err, #e5484d); transform: translateY(-1px); }
+.dict-live.hearing .dict-dot { animation: pulse 1s ease-in-out infinite; }
+.dict-partial { color: var(--muted); overflow-wrap: anywhere; }
+.dict-hint { color: var(--muted); font-size: 12.5px; }
 
 /* ------------------------------------------------------------ geral */
 .view { display: none; flex: 1; min-width: 0; }

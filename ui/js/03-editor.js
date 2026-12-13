@@ -1192,9 +1192,19 @@ function managePrompts() {
 }
 
 /* ------------------------------------------------------------ ditado por voz */
-// Grava o microfone em PCM (Web Audio), converte para WAV 16 kHz mono e o studio transcreve com o
-// whisper.cpp no próprio PC. O texto entra onde está o cursor. Clique de novo (ou Esc) para parar.
-const VOICE = { on: false, busy: false, ctx: null, stream: null, node: null, chunks: [], rate: 48000, t0: 0, timer: 0 };
+// Grava o microfone em PCM (Web Audio) e o studio transcreve com o whisper.cpp no próprio PC. As palavras aparecem
+// enquanto você fala: cada pausa fecha uma frase, que é transcrita e entra no texto onde está o cursor; a frase em
+// andamento aparece como prévia na caixa do chat. Clique de novo para parar (Esc cancela o que ainda não entrou).
+const VOICE = {
+  on: false, busy: false, ctx: null, stream: null, node: null, rate: 48000, t0: 0, timer: 0,
+  // detecção de fala: energia do sinal com piso de ruído que se adapta (a mesma ideia da conversa por voz)
+  floor: 0.006, voiced: 0, silent: 0, speaking: false, pre: [], phrase: [], phraseAt: 0, gen: 0,
+  queue: [], working: false, interimAt: 0, interimBusy: false, partial: '', got: 0,
+};
+const DICT_SPEECH = 2;        // ~170 ms acima do limiar para começar uma frase
+const DICT_SILENCE = 7;       // ~600 ms de pausa fecham a frase
+const DICT_PHRASE_MS = 15000; // frase longa sem pausa é fechada assim mesmo (a prévia fica rápida)
+const DICT_INTERIM_MS = 1200; // prévia da frase em andamento a cada ~1,2 s, uma de cada vez
 
 function initDictation() {
   drawMic();
@@ -1210,6 +1220,16 @@ function drawMic() {
   };
 }
 
+/** O que a caixa do chat mostra durante o ditado: a prévia da frase em andamento ou o estado. */
+function drawDictation() {
+  const pending = VOICE.queue.length + (VOICE.working ? 1 : 0);
+  chatComposer.dictation = VOICE.on || pending ? {
+    partial: VOICE.partial,
+    hint: pending ? L('Transcrevendo...') : VOICE.speaking ? L('Ouvindo...') : L('Pode falar: as palavras aparecem aqui'),
+    hearing: VOICE.speaking,
+  } : null;
+}
+
 async function startDictation() {
   if (VOICE.busy) return;
   let st;
@@ -1222,12 +1242,103 @@ async function startDictation() {
   VOICE.rate = VOICE.ctx.sampleRate;
   const src = VOICE.ctx.createMediaStreamSource(VOICE.stream);
   VOICE.node = VOICE.ctx.createScriptProcessor(4096, 1, 1);
-  VOICE.chunks = [];
-  VOICE.node.onaudioprocess = (e) => { if (VOICE.on) VOICE.chunks.push(new Float32Array(e.inputBuffer.getChannelData(0))); };
+  Object.assign(VOICE, { floor: 0.006, voiced: 0, silent: 0, speaking: false, pre: [], phrase: [], partial: '', got: 0 });
+  VOICE.node.onaudioprocess = (e) => { if (VOICE.on) dictationFrame(new Float32Array(e.inputBuffer.getChannelData(0))); };
   src.connect(VOICE.node); VOICE.node.connect(VOICE.ctx.destination);
   VOICE.on = true; VOICE.t0 = Date.now();
   VOICE.timer = setInterval(() => { drawMic(); if (Date.now() - VOICE.t0 > 5 * 60 * 1000) stopDictation(); }, 1000);
-  drawMic();
+  drawMic(); drawDictation();
+}
+
+/** Um bloco de áudio (~85 ms): começa uma frase quando há voz, fecha na pausa, pede a prévia de tempos em tempos. */
+function dictationFrame(data) {
+  let sum = 0;
+  for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
+  const rms = Math.sqrt(sum / data.length);
+  const limit = Math.max(VOICE.floor * 3, 0.012);
+  if (!VOICE.speaking) {
+    VOICE.pre.push(data); if (VOICE.pre.length > 3) VOICE.pre.shift();
+    if (rms > limit) {
+      if (++VOICE.voiced >= DICT_SPEECH) {
+        Object.assign(VOICE, { speaking: true, silent: 0, phrase: [...VOICE.pre], phraseAt: Date.now(), interimAt: Date.now(), partial: '' });
+        VOICE.gen++;
+        drawDictation();
+      }
+    } else {
+      VOICE.voiced = 0;
+      VOICE.floor = VOICE.floor * 0.95 + Math.min(rms, 0.05) * 0.05;
+    }
+    return;
+  }
+  VOICE.phrase.push(data);
+  VOICE.silent = rms > limit * 0.7 ? 0 : VOICE.silent + 1;
+  if (VOICE.silent >= DICT_SILENCE || Date.now() - VOICE.phraseAt > DICT_PHRASE_MS) closePhrase();
+  else if (Date.now() - VOICE.interimAt > DICT_INTERIM_MS) dictationInterim();
+}
+
+/** Fecha a frase: vai para a fila de transcrição (em ordem) e a prévia some até a próxima. */
+function closePhrase() {
+  const wav = encodeWav16k(VOICE.phrase, VOICE.rate);
+  Object.assign(VOICE, { speaking: false, voiced: 0, phrase: [], partial: '' });
+  VOICE.gen++;
+  if (wav) { VOICE.queue.push(wav); pumpDictation(); }
+  drawDictation();
+}
+
+async function dictationTranscribe(wav) {
+  const lang = S.settings.whisperLang ?? LANG.split('-')[0];
+  const res = await fetch(`/api/dictate?lang=${encodeURIComponent(lang)}&model=${encodeURIComponent(S.settings.dictModel || '')}`, { method: 'POST', headers: { 'x-studio': '1', 'content-type': 'audio/wav' }, body: wav });
+  const r = await res.json().catch(() => ({}));
+  if (!res.ok || r.error) throw new Error(r.error || res.statusText);
+  if (r.needSetup) throw new Error(L('O Whisper não está instalado.'));
+  const text = String(r.text || '').trim();
+  // ruído que virou "Obrigado." ou pontuação solta não entra
+  return text.replace(/[^\p{L}\p{N}]/gu, '').length < 2 ? '' : text;
+}
+
+/** Prévia da frase que você ainda está falando: só quando nada está transcrevendo, para não pesar o PC. */
+async function dictationInterim() {
+  VOICE.interimAt = Date.now();
+  if (VOICE.working || VOICE.interimBusy || VOICE.phrase.length < 10) return;
+  const wav = encodeWav16k(VOICE.phrase, VOICE.rate);
+  if (!wav) return;
+  const gen = VOICE.gen;
+  VOICE.interimBusy = true;
+  try {
+    const text = await dictationTranscribe(wav);
+    if (gen === VOICE.gen && VOICE.speaking && text) { VOICE.partial = text; drawDictation(); }
+  } catch { /* a prévia é só um adiantamento: a frase fechada é transcrita de novo */ }
+  finally { VOICE.interimBusy = false; }
+}
+
+/** Transcreve as frases fechadas uma de cada vez, na ordem, e põe cada uma no texto assim que fica pronta. */
+async function pumpDictation() {
+  if (VOICE.working) return;
+  VOICE.working = true; drawDictation();
+  try {
+    while (VOICE.queue.length) {
+      const wav = VOICE.queue[0];
+      try {
+        const text = await dictationTranscribe(wav);
+        if (VOICE.queue[0] !== wav) continue; // cancelado (Esc) enquanto transcrevia
+        if (text) { insertDictation(text); VOICE.got++; }
+      } catch (e) { toast(L('O ditado falhou: {0}', e.message), 'err'); VOICE.queue.length = 0; break; }
+      VOICE.queue.shift(); drawDictation();
+    }
+  } finally {
+    VOICE.working = false;
+    if (!VOICE.on && VOICE.busy) {
+      VOICE.busy = false; drawMic();
+      if (!VOICE.got) toast(L('Não entendi nada. Tente falar mais perto do microfone.'));
+    }
+    drawDictation();
+  }
+}
+
+function insertDictation(text) {
+  focusEditor(true);
+  const before = editor().textContent;
+  document.execCommand('insertText', false, (before && !/\s$/.test(before) ? ' ' : '') + text);
 }
 
 async function stopDictation(cancel) {
@@ -1236,24 +1347,19 @@ async function stopDictation(cancel) {
   try { VOICE.node.disconnect(); } catch { /* já desligado */ }
   VOICE.stream?.getTracks().forEach((t) => t.stop());
   VOICE.ctx?.close().catch(() => {});
-  const chunks = VOICE.chunks; VOICE.chunks = [];
-  if (cancel) { drawMic(); return; }
-  const wav = encodeWav16k(chunks, VOICE.rate);
-  if (!wav) { drawMic(); toast(L('Nada gravado.')); return; }
-  VOICE.busy = true; drawMic();
-  try {
-    const lang = S.settings.whisperLang ?? LANG.split('-')[0];
-    const res = await fetch(`/api/dictate?lang=${encodeURIComponent(lang)}&model=${encodeURIComponent(S.settings.dictModel || '')}`, { method: 'POST', headers: { 'x-studio': '1', 'content-type': 'audio/wav' }, body: wav });
-    const r = await res.json();
-    if (!res.ok || r.error) throw new Error(r.error || res.statusText);
-    if (r.needSetup) { toast(L('O Whisper não está instalado.'), 'err'); return; }
-    const text = String(r.text || '').trim();
-    if (!text) { toast(L('Não entendi nada. Tente falar mais perto do microfone.')); return; }
-    focusEditor(true);
-    const before = editor().textContent;
-    document.execCommand('insertText', false, (before && !/\s$/.test(before) ? ' ' : '') + text);
-  } catch (e) { toast(L('O ditado falhou: {0}', e.message), 'err'); }
-  finally { VOICE.busy = false; drawMic(); }
+  if (cancel) {
+    // o que já entrou no texto fica (Ctrl+Z desfaz); o que ainda não foi transcrito é descartado
+    Object.assign(VOICE, { speaking: false, phrase: [], partial: '' });
+    VOICE.queue.length = 0; VOICE.gen++;
+    drawMic(); drawDictation(); return;
+  }
+  if (VOICE.speaking) closePhrase();
+  if (!VOICE.queue.length && !VOICE.working) {
+    drawMic(); drawDictation();
+    if (!VOICE.got) toast(L('Nada gravado.'));
+    return;
+  }
+  VOICE.busy = true; drawMic(); drawDictation();
 }
 
 /** Float32 → WAV 16 kHz mono (o mesmo codificador do modo conversa, em frontend/src/voice/wav.js). */

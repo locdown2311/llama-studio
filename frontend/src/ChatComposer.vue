@@ -60,6 +60,12 @@ function keepEditorFocus(e) {
     :class="{ 'hold-open': holdOpen }"
     contenteditable="true" tabindex="0" role="textbox" :aria-label="labels.editor" aria-multiline="true" spellcheck="true"
     :data-placeholder="labels.placeholder" v-on="editorEvents"></div>
+  <!-- ditado: as frases prontas já entram no texto; aqui fica a frase que você ainda está falando -->
+  <div v-if="state.dictation" class="dict-live" :class="{ hearing: state.dictation.hearing }" role="status" aria-live="polite">
+    <span class="dict-dot" aria-hidden="true"></span>
+    <span v-if="state.dictation.partial" class="dict-partial">{{ state.dictation.partial }}</span>
+    <span v-else class="dict-hint">{{ state.dictation.hint }}</span>
+  </div>
   <!-- sugestão ao digitar: o texto em cinza fica no editor; aqui só o lembrete de como aceitar -->
   <!-- fica acima da caixa (dentro dela cobriria o texto) -->
   <div v-if="state.completion" class="complete-hint tw:pointer-events-none tw:absolute tw:right-[12px] tw:top-[-30px] tw:z-1 tw:flex tw:items-center tw:gap-[5px]

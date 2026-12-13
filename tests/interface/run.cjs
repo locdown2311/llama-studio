@@ -2479,6 +2479,57 @@ async function run() {
     await voicePanel.waitFor({ state: 'detached' });
     assert.equal(await page.locator('#voice-mode-btn').getAttribute('aria-pressed'), 'false');
     await page.setViewportSize(viewportVoice);
+
+    // Ditado ao vivo: cada pausa fecha uma frase, que entra no texto na hora; a frase em andamento aparece como prévia
+    await page.evaluate(() => {
+      const before = window.fetch;
+      window.testDictRestore = before;
+      window.testDictFinal = ['Olá mundo.', 'Tudo bem?'];
+      window.testDictCalls = { interim: 0, final: 0 };
+      // a conversa por voz desligou as faixas do microfone falso ao encerrar: uma saída nova para o ditado
+      const dest = window.testMic.ctx.createMediaStreamDestination();
+      window.testMic.gain.connect(dest);
+      Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: async () => dest.stream } });
+      const json = (v) => new Response(JSON.stringify(v), { headers: { 'content-type': 'application/json' } });
+      window.fetch = async (url, opts) => {
+        const u = String(url);
+        if (u.startsWith('/api/dictate/status')) return json({ installed: true, models: ['base'] });
+        if (!u.startsWith('/api/dictate?')) return before(url, opts);
+        const interim = VOICE.speaking; // ainda falando: é a prévia
+        await new Promise((r) => setTimeout(r, 250));
+        if (interim) { window.testDictCalls.interim++; return json({ text: 'Olá mun' }); }
+        window.testDictCalls.final++;
+        return json({ text: window.testDictFinal.shift() || '' });
+      };
+      editor().innerHTML = '';
+    });
+    await page.setViewportSize({ width: 1366, height: 800 });
+    await page.locator('#mic').click();
+    const dictLive = page.locator('#composer .dict-live');
+    await dictLive.locator('.dict-hint').waitFor();
+    await page.evaluate(() => { window.testMic.gain.gain.value = 0.5; });
+    await dictLive.locator('.dict-partial', { hasText: 'Olá mun' }).waitFor({ timeout: 15000 });
+    assert.equal(await page.evaluate(() => editor().textContent), '', 'a prévia não entra no texto');
+    await page.screenshot({ path: '/tmp/ditado-previa.png' });
+    await page.evaluate(() => { window.testMic.gain.gain.value = 0; });
+    await page.waitForFunction(() => editor().textContent === 'Olá mundo.', null, { timeout: 15000 });
+    await dictLive.locator('.dict-partial').waitFor({ state: 'detached' });
+    assert.equal(await page.locator('#mic').getAttribute('class').then((c) => c.includes('rec')), true, 'continua gravando depois da frase');
+    await page.evaluate(() => { window.testMic.gain.gain.value = 0.5; });
+    await page.waitForFunction(() => VOICE.speaking, null, { timeout: 15000 });
+    await page.waitForTimeout(400);
+    await page.evaluate(() => { window.testMic.gain.gain.value = 0; });
+    await page.waitForFunction(() => editor().textContent === 'Olá mundo. Tudo bem?', null, { timeout: 15000 });
+    await page.screenshot({ path: '/tmp/ditado-texto.png' });
+    await page.locator('#mic').click();
+    await dictLive.waitFor({ state: 'detached' });
+    const dictCalls = await page.evaluate(() => window.testDictCalls);
+    assert.equal(dictCalls.final, 2);
+    assert(dictCalls.interim >= 1);
+    await page.evaluate(() => { window.fetch = window.testDictRestore; editor().innerHTML = ''; document.activeElement?.blur(); });
+    await page.setViewportSize(viewportVoice);
+    console.log('Ditado ao vivo: prévia da frase em andamento e cada frase no texto assim que termina: ok.');
+
     await page.evaluate(() => {
       window.testMic.ctx.close();
       const r = window.testVoiceRestore;
