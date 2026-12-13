@@ -144,6 +144,71 @@ function wsOf(c) {
   return c?.forkWs?.dir || projectOf(c)?.dir || c?.workspace || S.info.workspace || "";
 }
 
+// Caminhos do outro dispositivo. O histórico sincronizado traz caminhos do PC (C:\...\projeto\app.js) para o Cloud
+// e do Cloud (/.../studio-sync/<id>/app.js) para o PC; antes de uma ferramenta rodar, a raiz da outra máquina vira a
+// pasta sincronizada daqui e as barras viram as deste sistema. Caminhos fora da pasta sincronizada não mudam.
+const WS_RE_ESC = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const WS_SEG = String.raw`[\\/]+`;
+// a raiz não pode continuar num nome maior: depois dela vem barra, aspas, o fim ou um operador do shell
+// (C:\proj não casa com C:\proj2, nem "C:\Meu Projeto" com "C:\Meu Projeto 2"); o resto vai até espaço ou aspas
+const WS_TAIL = String.raw`(?=[\\/"'` + "`" + String.raw`]|\s*(?:$|[&|;<>)]))((?:[\\/][^\s"'` + "`" + String.raw`<>|*?]*)?)`;
+// qualquer caminho absoluto, do Windows ou do Linux, que termine no segmento dado
+const wsAnyRoot = (seg) => String.raw`(?:[A-Za-z]:|\\\\[^\\/\s"'` + "`" + String.raw`]+)?(?:[\\/][^\\/\s"'` + "`" + String.raw`]+)*?` + WS_SEG + WS_RE_ESC(seg);
+
+function wsPathRules(c) {
+  const id = workspaceSyncId(c);
+  const here = id && wsOf(c);
+  if (!here) return [];
+  const sep = S.info.sep || (S.info.cloud ? "/" : "\\");
+  const to = here.replace(/[\\/]+$/, "");
+  const rules = [];
+  if (S.info.cloud) {
+    if (!S.info.cloudFolders?.[id]) return [];
+    // a pasta que a conversa ou o projeto têm no PC vem junto com eles na sincronização
+    const pc = (projectOf(c)?.dir || c.workspace || "").replace(/[\\/]+$/, "");
+    if (pc && pc !== to) {
+      const win = /^[a-z]:|^\\\\/i.test(pc);
+      rules.push({ src: pc.split(/[\\/]+/).map(WS_RE_ESC).join(WS_SEG), flags: win ? "gi" : "g" });
+    }
+    // pasta própria da conversa: no PC ela é <pasta das conversas>\conv-<id>
+    if (id.startsWith("conv-")) rules.push({ src: wsAnyRoot(id), flags: "gi" });
+  } else {
+    // no PC, o que o modelo viu no Cloud: /.../studio-sync/<id>
+    rules.push({ src: wsAnyRoot("studio-sync") + WS_SEG + WS_RE_ESC(id), flags: "g" });
+  }
+  return rules.map((r) => ({
+    re: new RegExp(`(${r.src})${WS_TAIL}`, r.flags),
+    // o argumento inteiro é um caminho (path de read_file etc.): aí espaços no nome do arquivo também valem
+    whole: new RegExp(`^(${r.src})((?:[\\\\/][^\\n"'\`<>|*?]*)?)$`, r.flags.replace("g", "")),
+    to, sep,
+  }));
+}
+
+/** Troca, nos argumentos de uma ferramenta, a raiz da outra máquina pela pasta sincronizada daqui. */
+function mapWsPaths(value, c) {
+  const rules = c ? wsPathRules(c) : [];
+  let changed = false;
+  if (!rules.length) return { value, changed };
+  const swap = (r) => (all, root, rest) => {
+    const out = r.to + rest.replace(/[\\/]+/g, r.sep);
+    if (out !== all) changed = true;
+    return out;
+  };
+  const fix = (t) => {
+    const r = rules.find((x) => x.whole.test(t));
+    return r ? t.replace(r.whole, swap(r)) : rules.reduce((acc, x) => acc.replace(x.re, swap(x)), t);
+  };
+  const walk = (v) => typeof v === "string" ? fix(v)
+    : Array.isArray(v) ? v.map(walk)
+    : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]))
+    : v;
+  if (typeof value === "string") {
+    try { const out = walk(JSON.parse(value)); return { value: changed ? JSON.stringify(out) : value, changed }; }
+    catch { const out = fix(value); return { value: out, changed }; }
+  }
+  return { value: walk(value), changed };
+}
+
 /** Painel de arquivos acompanha a pasta da conversa aberta. */
 
 function syncWsRoot(force) {
