@@ -34,6 +34,10 @@ function rosterEntries(conv, pills = []) {
   return [...rows.values()];
 }
 
+function rosterPolicy(row) {
+  return ['specialist', 'autonomous'].includes(row?.policy) ? row.policy : 'assistant';
+}
+
 function agentRosterModel() {
   const conv = cur();
   const entries = rosterEntries(conv, composerDraft.agentOwner === S.curId ? composerDraft.agentPills : []);
@@ -43,8 +47,14 @@ function agentRosterModel() {
     { id: 'persistent', label: L('Persistente'), hint: L('Mantém o contexto. Chame com @ ou deixe o assistente pedir ajuda quando necessário.') },
     { id: 'continuous', label: L('Contínuo'), hint: L('Recebe pedidos sem destinatário. Menções explícitas têm prioridade. Pode aumentar o consumo da API.') },
   ];
+  const policies = [
+    { id: 'assistant', label: L('Assistente'), hint: L('Lê arquivos e sugere mudanças. Não edita nem executa comandos.') },
+    { id: 'specialist', label: L('Especialista'), hint: L('Executa a tarefa recebida dentro da função definida, com as permissões da conversa.') },
+    { id: 'autonomous', label: L('Autônomo'), hint: L('Planeja, executa e valida a tarefa até concluir, respeitando as permissões da conversa.') },
+  ];
   const targets = agentTargets();
   return {
+    policies, policyLabel: L('Autonomia'),
     key: conv?.id || 'draft', title: L('Agentes associados'), remove: L('Remover'),
     roleLabel: L('Função nesta conversa'), roleExample: L('Ex.: documentar as mudanças em Markdown'),
     sourceLabel: L('Receber delegações de'), off: L('Desligado'),
@@ -53,9 +63,13 @@ function agentRosterModel() {
     modes, rows: entries.map(entry => {
       const target = targets.find(t => t.id === entry.id);
       const mode = modes.find(m => m.id === entry.mode) || modes[1];
+      const policy = policies.find(p => p.id === rosterPolicy(entry));
+      const active = conv?.agents?.some(a => a.targetId === entry.id && !a.detached && AGENT_LIVE.has(agentState(agentConv(a.id))));
       const unavailable = !target || target.unavailable || !canMentionAgent(conv);
       return {
-        ...entry, name: target?.name || entry.name, kind: target?.label || '',
+        ...entry, policy: policy.id, policyHint: policy.hint,
+        working: !!active, activity: active ? L('Trabalhando') : entry.paused || unavailable ? '' : L('Disponível'),
+        name: target?.name || entry.name, kind: target?.label || '',
         status: entry.paused ? L('Pausado') : unavailable ? L('Indisponível') : mode.label,
         hint: entry.paused ? L('Pausado para novos pedidos. A tarefa atual pode terminar.') : mode.hint,
         pauseLabel: entry.paused ? L('Retomar') : L('Pausar'),
@@ -68,6 +82,7 @@ function agentRosterModel() {
           if (cur() !== conv) return;
           const next = { ...entry };
           if (action === 'pause') next.paused = !entry.paused;
+          else if (action === 'policy') next.policy = rosterPolicy({ policy: value });
           else if (action === 'role') next.role = String(value).slice(0, 240);
           else if (action === 'source') {
             next.source = value;
@@ -121,7 +136,29 @@ function bindAgentRoster(conv, item) {
     item.parts.push({ t: 'pill', kind: 'agent', id: entry.id, name: entry.name, automatic: true });
   }
   for (const p of item.parts) if (p.kind === 'agent') p.bound = true;
-  if (selected.length) item.associations = entries;
+  if (selected.length) {
+    item.associations = entries;
+    return prepareRosterSetup(item, entries, explicit);
+  }
+}
+
+// Uma apresentação não é uma ordem de execução. Só interpretar texto escrito no editor.
+function prepareRosterSetup(item, entries, explicit) {
+  if (item.parts.some(p => p.t !== 'text' && p.kind !== 'agent')) return;
+  const tasks = addressedTasks(item.parts);
+  const roles = new Map();
+  for (const id of explicit) {
+    const task = tasks.get(id) || '';
+    const match = task.match(/^(?:para\s+|voc[eê]\s+(?:ser[aá]|vai ser)\s+|fun[cç][aã]o\s*:\s*|role\s*:\s*|you (?:are|will be)\s+|职责[：:]\s*|你负责)([\s\S]+)/iu);
+    if (match) roles.set(id, match[1].trim());
+    else if (!task) roles.set(id, '');
+  }
+  if (!roles.size) return;
+  if (roles.size !== explicit.size || entries.some(e => explicit.has(e.id) && e.mode === 'once'))
+    return L('Envie as funções separadamente das tarefas. Use Persistente ou Contínuo para associar agentes.');
+  if ([...roles.values()].some(role => role.length > 240)) return L('Resuma cada função em até 240 caracteres.');
+  item.associations = entries.map(e => roles.get(e.id) ? { ...e, role: roles.get(e.id) } : e);
+  item.setup = item.associations.filter(e => explicit.has(e.id)).map(e => e.name).join(', ');
 }
 
 // Só interpretar @ no começo de uma instrução. Não procurar nomes dentro de anexos,
@@ -188,6 +225,7 @@ function addressedTasks(parts) {
 
 // Interprete apenas comandos escritos pelo usuário no editor, nunca texto de anexos ou relatórios.
 function prepareAgentMentions(parts, conv) {
+  const direct = parts.some(p => p.kind === 'agent') || /^\s*@/.test(parts[0]?.v || '');
   const error = expandAgentAddresses(parts, conv);
   if (error) return error;
   const selected = parts.filter(p => p.kind === 'agent');
@@ -210,6 +248,7 @@ function prepareAgentMentions(parts, conv) {
     return L('Agente indisponível. Escolha uma personalidade ou modelo pelo menu @.');
   if (new Set(selected.map(p => p.id)).size > AGENT_MAX) return L('Escolha até {0} agentes por pedido.', AGENT_MAX);
   const tasks = addressedTasks(parts);
+  if (direct && !tasks.size && parts.every(p => p.kind === 'agent' || (p.t === 'text' && !p.v.trim()))) return '';
   if (selected.some(p => !tasks.get(p.id))) return L('Escreva uma tarefa para o agente.');
   return '';
 }
@@ -282,6 +321,16 @@ async function send(alt) {
   if (item.parts.some(p => p.kind === 'agent')) now = false;
   followBottom = true; // mandou mensagem: acompanha a resposta
   const conv = cur() || newConv();
+  if (item.setup) {
+    commitAgentRoster(conv, item);
+    const content = L('Agentes associados: {0}. Nenhuma tarefa iniciada.', item.setup);
+    if (busy || conv.bg) { toast(content); return; }
+    conv.messages.push({ role: 'notice', icon: 'robot', content });
+    conv.updatedAt = Date.now();
+    saveConvs(); renderConvList();
+    leaveHome(() => { renderChatTitle(); renderMessages(false); updatePickers(); });
+    return;
+  }
   if (busy || conv.bg) commitAgentRoster(conv, item);
   // /spec: especificação antes do código
   const sp = parseSpec(item.content);

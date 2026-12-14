@@ -165,6 +165,9 @@ module.exports = async function teams(page) {
     renderChat();
   });
   await bar.locator('.roster-pill').filter({ hasText: 'Step5' }).tap();
+  const policy = bar.getByLabel('Autonomia');
+  assert.equal(await policy.inputValue(), 'assistant');
+  await policy.selectOption('specialist');
   await bar.getByLabel('Função nesta conversa').fill('Documentar as mudanças');
   await bar.getByLabel('Receber delegações de').selectOption('model:d1');
   await bar.getByLabel('Quando participar').selectOption('after');
@@ -181,7 +184,53 @@ module.exports = async function teams(page) {
     S.models.models.splice(-2);
     return store.get('c-' + cur().id).agentRoster[1];
   });
+  assert.equal(storedRule.policy, 'specialist');
   assert.deepEqual([storedRule.role, storedRule.source, storedRule.after], ['Documentar as mudanças', 'model:d1', true]);
+  // Atribuir funções não inicia um turno. Uma tarefa posterior usa o perfil salvo.
+  const setup = await page.evaluate(async () => {
+    const p = newConv();
+    S.models.models.push({ id: 'demo1', name: 'Inkling' }, { id: 'demo2', name: 'Docs' });
+    const old = { runAgent, startBg, agentStart, agentWatch };
+    const health = S.health.status;
+    S.health.status = 'ok';
+    let runs = 0;
+    try {
+      runAgent = startBg = async () => { runs++; };
+      setEditorText('@Inkling para auxiliar no codigo\n@Docs para criar documentacao e atualizar documentação. Juntamente com changelog');
+      await send(false);
+      const initial = [runs, p.agents?.length || 0, p.agentRoster?.map(e => e.role), p.messages.at(-1)?.role];
+      if (!p.agentRoster) throw Error('As funções não foram salvas');
+      agentStart = async c => { c.agentOf.state = 'done'; p.agents.find(a => a.id === c.id).delivered = true; };
+      agentWatch = () => {};
+      const task = { name: 'Inkling', model: 'model:demo1', task: 'Revise o menu' };
+      await runAgentSpawn({ conv: p }, task, {});
+      const child = agentConv(p.agents[0].id);
+      const read = { source: 'builtin', mutating: false };
+      const allowed = ['read_file', 'edit_file', 'run_command', 'multi_explore'].map(n => agentToolAllowed(child, n, read));
+      const denied = await execTool('write_file', {}, { ...read, mutating: true }, { conv: child }, {});
+      const prompt = agentsNote(child, []);
+      p.agentRoster[0].policy = 'specialist';
+      await runAgentSpawn({ conv: p }, task, {});
+      const specialist = [agentPolicy(child), agentToolAllowed(child, 'edit_file', read)];
+      p.agentRoster[0].policy = 'autonomous';
+      await runAgentSpawn({ conv: p }, task, {});
+      p.agents[0].delivered = true;
+      return { initial, allowed, denied: denied.isError, prompt, note: child.messages[0].content, specialist,
+        final: [p.agents.length, agentPolicy(child), autonomous(child), agentPolicy({ agentOf: { team: {} } })] };
+    } finally {
+      S.health.status = health;
+      ({ runAgent, startBg, agentStart, agentWatch } = old);
+      S.models.models.splice(-2);
+    }
+  });
+  await page.waitForFunction(() => !document.body.classList.contains('vt-home'));
+  assert.deepEqual(setup.initial, [0, 0, ['auxiliar no codigo', 'criar documentacao e atualizar documentação. Juntamente com changelog'], 'notice']);
+  assert.deepEqual(setup.allowed, [true, false, false, false]);
+  assert.equal(setup.denied, true);
+  assert.match(setup.prompt, /Não altere arquivos/);
+  assert.doesNotMatch(setup.note, /decida sozinho/);
+  assert.deepEqual(setup.specialist, ['specialist', true]);
+  assert.deepEqual(setup.final, [1, 'autonomous', false, null]);
   // Fluxo completo com modelos simulados: Dev pede documentação, Docs dispara revisão.
   const routing = await page.evaluate(async () => {
     const previous = { api, streamRaw, approval: S.settings.approval, bg: S.settings.bgTasks };

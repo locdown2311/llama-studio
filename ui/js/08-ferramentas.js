@@ -146,6 +146,7 @@ function outlineGiven(conv, path, self) {
 
 async function execTool(name, args, info, tctx, tmsg) {
   try {
+    if (!agentToolAllowed(tctx.conv, name, info)) return { isError: true, content: L('O perfil Assistente permite somente leitura e sugestões.') };
     const deny = tctx.conv && routeMessage(tctx.conv)?.routeDeny;
     if (excludedTool(deny, name, info, args)) {
       return { content: L('Recurso excluído neste pedido.'), isError: true };
@@ -1234,7 +1235,7 @@ function agentCreate(P, opts) {
   const files = opts.files || [];
   const groups = (opts.groups || spec?.groups || []).filter((g) => TOOL_GROUPS.includes(g));
   const model = opts.model || (spec?.modelId ? (S.models.models || []).find((m) => m.id === spec.modelId) : null);
-  const note = L('(Você é um agente criado pela conversa "{0}" para esta tarefa. Ninguém está olhando agora e ninguém responde perguntas no meio: decida sozinho e trabalhe até terminar.', P.title)
+  const note = (opts.route ? L('(Você é um agente criado pela conversa "{0}". Responda somente à tarefa recebida.', P.title) : L('(Você é um agente criado pela conversa "{0}" para esta tarefa. Ninguém está olhando agora e ninguém responde perguntas no meio: decida sozinho e trabalhe até terminar.', P.title))
     + (files.length ? ' ' + L('Só altere estes arquivos: {0}.', files.join(', ')) : '')
     + (opts.extra ? ' ' + opts.extra : '')
     + ' ' + L('Termine com um relatório curto: o que fez, arquivos alterados, como conferiu e o que falta.)');
@@ -1243,6 +1244,7 @@ function agentCreate(P, opts) {
   const c = observeConversation({
     id, title: opts.name + ' · ' + clipText(opts.task.split('\n')[0], 60), messages: [{ role: 'user', content, parts: [{ t: 'text', v: content }], refs: [], ts: Date.now() }],
     createdAt: Date.now(), updatedAt: Date.now(), autoApprove: !!P.autoApprove, confirmChanges: [...(P.confirmChanges || [])], projectId: P.projectId || null,
+    ...(opts.route ? { approval: P.approval } : {}),
     privateWorkspace: false, workspace: opts.ws || wsOf(P), ...(P.forkWs && !opts.ws ? { forkWs: P.forkWs } : {}),
     personaId: persona ? persona.id : P.personaId ?? null, modelId: model?.id || P.modelId || null, think: P.think,
     agentOf: { parent: P.id, name: opts.name, files, ...(opts.route ? { route: opts.route } : {}), ...(groups.length ? { groups } : {}), ...(opts.team ? { team: opts.team } : {}), state: 'queued', ts: Date.now() },
@@ -1297,7 +1299,7 @@ function agentRoute(parent, flow, targetId) {
   if (!row || row.paused) return null;
   const recipients = allowedHandoffs(parent, flow, targetId).filter(r => !r.after)
     .map(r => ({ id: r.id, name: r.name, role: r.role || '' }));
-  return { id: targetId, flow: flow?.id, role: row.role?.trim(), recipients };
+  return { id: targetId, policy: rosterPolicy(row), flow: flow?.id, role: row.role?.trim(), recipients };
 }
 
 function delegateTool(conv) {
@@ -1357,8 +1359,30 @@ function pendingHandoffs(parent, request) {
 /** Personas que podem ser chamadas como agente (agent_spawn com agent). */
 function agentPersonas() { return (S.personas || []).filter((p) => p.agent?.on); }
 /** Nota do sistema: os agentes sob medida que existem e quando usar cada um. */
+// Sem rota, a execução pertence ao motor original (metas, equipes e orquestrações).
+function agentPolicy(conv) {
+  const route = conv?.agentOf?.route;
+  return route ? rosterPolicy(route) : null;
+}
+
+const ASSISTANT_TOOLS = new Set(['read_file', 'list_directory', 'search_files', 'read_skill_file', 'agent_delegate']);
+function agentToolAllowed(conv, name, info) {
+  if (agentPolicy(conv) !== 'assistant') return true;
+  return ASSISTANT_TOOLS.has(name) && info?.source === 'builtin' && !info.mutating &&
+    (name !== 'agent_delegate' || !!conv.agentOf.route.recipients?.length);
+}
+
 function agentsNote(conv, groups) {
-  if (conv.agentOf?.route?.role) return L('Sua função nesta conversa: {0}', conv.agentOf.route.role);
+  const policy = agentPolicy(conv);
+  if (policy) {
+    const role = conv.agentOf.route.role;
+    const instruction = policy === 'assistant'
+      ? L('Analise apenas o necessário e apresente sugestões. Não altere arquivos, não execute comandos e não invente tarefas.')
+      : policy === 'specialist'
+      ? L('Execute apenas a tarefa recebida dentro da sua função. Se faltar escopo ou houver conflito, relate a dúvida e pare. Não inicie melhorias por conta própria.')
+      : L('Planeje, execute e valide a tarefa recebida até concluir ou encontrar um bloqueio. Respeite sua função e as permissões.');
+    return [role && L('Sua função nesta conversa: {0}', role), instruction].filter(Boolean).join('\n');
+  }
   if (conv.agentOf || !groups.includes('explore')) return '';
   const list = agentPersonas().filter(p => !conv.agentRoster?.some(r => r.id === 'persona:' + p.id && r.paused));
   const notes = [];
@@ -1503,6 +1527,9 @@ async function runAgentSend(tctx, args, tmsg, route) {
   if (P._dry) return { content: L('(Teste) Criaria o agente para: {0}', clipText(text, 200)) };
   const st = agentState(c);
   if (c.agentOf?.parent !== P.id) return agentErr('Agente "{0}" não é desta conversa. Agentes: {1}', args.id, '');
+  const nextRoute = route ?? agentRoute(P, null, a.targetId);
+  if (AGENT_LIVE.has(st) && nextRoute && agentPolicy(c) !== nextRoute.policy)
+    return agentErr('Aguarde a tarefa atual terminar antes de enviar outra com o novo perfil.');
   if (!P.orch && !P.coord && !AGENT_LIVE.has(st)) {
     const live = P.agents.filter(x => AGENT_LIVE.has(agentState(agentConv(x.id))));
     if (live.length >= AGENT_MAX) return agentErr('Já há {0} agentes rodando nesta conversa (o máximo). Espere algum terminar (agent_wait) antes de criar outro.', live.length);
@@ -1521,6 +1548,7 @@ async function runAgentSend(tctx, args, tmsg, route) {
       a.requestId = requestId;
       a.rounds = rounds + 1;
     }
+    if (nextRoute) c.approval = P.approval;
     c.autoApprove = !!P.autoApprove;
     c.confirmChanges = [...(P.confirmChanges || [])];
     c.think = P.think;
@@ -1532,7 +1560,7 @@ async function runAgentSend(tctx, args, tmsg, route) {
   if (st === 'queued') return agentErr('"{0}" ainda não começou. Mande de novo daqui a pouco.', a.name);
   // terminou: continua com todo o contexto que já tinha
   c.messages.push({ role: 'user', ...item, ts: Date.now() });
-  c.agentOf = { ...c.agentOf, route: route ?? agentRoute(P, null, a.targetId), state: 'queued', checking: false, report: '', ts: Date.now(), finished: null };
+  c.agentOf = { ...c.agentOf, route: nextRoute, state: 'queued', checking: false, report: '', ts: Date.now(), finished: null };
   a.delivered = false;
   // orquestrador: trabalho novo na cópia isolada precisa de revisão nova
   delete a.reviewed; delete a.reviewer;

@@ -32,6 +32,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', outside));
         <b class="tw:truncate">{{ row.name }}</b>
         <span v-if="row.role" class="role-name tw:truncate" :title="row.role">{{ row.role }}</span>
         <small>{{ row.status }}</small>
+        <span v-if="row.activity" class="activity" :class="{ working: row.working }" role="img" :aria-label="row.activity" :title="row.activity"></span>
         <span class="tw:contents" aria-hidden="true" v-html="icons.down"></span>
       </button>
     </div>
@@ -45,7 +46,13 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', outside));
           <button v-for="mode in model.modes" :key="mode.id" type="button" :aria-pressed="current.mode === mode.id"
             @click="current.update(mode.id)">{{ mode.label }}</button>
         </div>
-        <p>{{ current.hint }}</p>
+        <p><strong v-if="current.activity">{{ current.activity }} · </strong>{{ current.hint }}</p>
+        <label>{{ model.policyLabel }}
+          <select :value="current.policy" @change="current.update('policy', $event.target.value)">
+            <option v-for="policy in model.policies" :key="policy.id" :value="policy.id">{{ policy.label }}</option>
+          </select>
+        </label>
+        <p>{{ current.policyHint }}</p>
         <label>{{ model.roleLabel }}
           <input type="text" maxlength="240" :value="current.role || ''" :placeholder="model.roleExample"
             @input="current.update('role', $event.target.value)" @keydown.enter.prevent="close" />
@@ -78,6 +85,8 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', outside));
 
 <style scoped>
 .agent-roster { margin: 0 0 6px; min-width: 0; font-size: 12px; }
+.activity { flex: none; width: 7px; height: 7px; border: 1px solid currentColor; border-radius: 50%; }
+.activity.working { background: currentColor; }
 .roster-scroll { scrollbar-width: thin; padding-block: 2px; }
 .roster-pill { flex: none; max-width: min(100%, 260px); background: var(--card); color: var(--text); padding: 6px 10px; border: 1px solid var(--line); border-radius: 18px; font: inherit; cursor: pointer; }
 .roster-pill :deep(svg) { width: 14px; height: 14px; flex: none; }

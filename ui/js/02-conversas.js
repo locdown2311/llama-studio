@@ -1468,6 +1468,8 @@ function leaveHome(update) {
   if (document.startViewTransition && !calm) {
     body.classList.add('vt-home');
     const t = document.startViewTransition(run);
+    // Uma segunda navegação pode pular a animação sem cancelar a atualização.
+    t.ready.catch(error => { if (error.name !== 'AbortError') throw error; });
     t.finished.finally(() => body.classList.remove('vt-home'));
   } else {
     run();
