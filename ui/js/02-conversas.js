@@ -2365,7 +2365,7 @@ function userBubblePart(p) {
   if (p.t === "br") return { text: "\n" };
   const kind = p.kind;
   const label =
-    kind === "agent" ? L("Agente") :
+    kind === "agent" ? (p.automatic ? L("Automático") : L("Agente")) :
     kind === "skill"
       ? L("Habilidade")
       : kind === "mcp"
@@ -3291,7 +3291,7 @@ const TOOL_VERBS = {
   update_todos: 'Plano', forget: 'Esqueceu', memory: 'Memória', recall_history: 'Lembrou', artifact: 'Artefato', coord_plan: 'Quadro',
   coord_run: 'Equipe', ask_user: 'Pergunta', computer_screenshot: 'Olhou a tela', computer_click: 'Clicou',
   computer_type: 'Digitou', computer_key: 'Tecla', computer_open: 'Abriu', computer_mouse: 'Mouse', computer_zoom: 'Aproximou',
-  email_list: 'Olhou os emails', email_read: 'Leu o email', email_draft: 'Rascunho', email_mark: 'Marcou', system_status: 'Olhou o PC', image_edit: 'Editou a imagem', image_generate: 'Gerou a imagem', image_ai_edit: 'Editou com IA', video_generate: 'Gerou o vídeo', bot_send: 'Passou para outro robô', bots_report: 'Viu os outros robôs', bot_wake: 'Marcou um retorno', bot_propose: 'Propôs uma tarefa', agent_spawn: 'Criou um agente', agent_wait: 'Esperou os agentes', agent_send: 'Mandou uma mensagem a um agente', agent_stop: 'Parou agentes',
+  email_list: 'Olhou os emails', email_read: 'Leu o email', email_draft: 'Rascunho', email_mark: 'Marcou', system_status: 'Olhou o PC', image_edit: 'Editou a imagem', image_generate: 'Gerou a imagem', image_ai_edit: 'Editou com IA', video_generate: 'Gerou o vídeo', bot_send: 'Passou para outro robô', bots_report: 'Viu os outros robôs', bot_wake: 'Marcou um retorno', bot_propose: 'Propôs uma tarefa', agent_spawn: 'Criou um agente', agent_delegate: 'Solicitou ajuda de outro agente', agent_wait: 'Esperou os agentes', agent_send: 'Mandou uma mensagem a um agente', agent_stop: 'Parou agentes',
 };
 function toolVerb(name) { const v = TOOL_VERBS[name]; return v ? L(v) : ''; }
 

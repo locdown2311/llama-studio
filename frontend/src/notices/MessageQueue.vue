@@ -29,10 +29,10 @@ defineProps({
       leave-to-class="tw:opacity-0" leave-active-class="tw:transition-opacity tw:duration-100 tw:absolute tw:inset-x-0 tw:motion-reduce:transition-none">
       <div v-for="(it, i) in queue.items" :key="it.id" class="q-item">
         <span class="q-n">{{ i + 1 }}</span>
-        <span v-if="it.now" class="q-now" :title="labels.nowTitle"><span class="tw:contents" aria-hidden="true" v-html="icons.zap"></span>{{ labels.nextStep }}</span>
+        <span v-if="it.now" class="q-now" :title="it.priority || labels.nowTitle"><span class="tw:contents" aria-hidden="true" v-html="icons.zap"></span>{{ it.nextTurn || labels.nextStep }}</span>
         <span class="q-text" :title="it.full">{{ it.text }}</span>
-        <button type="button" class="icon-btn sm" :class="{ on: it.now }" :title="it.now ? labels.waitAgain : labels.runNext"
-          :aria-label="labels.runNextShort" :aria-pressed="it.now" @click="actions.queueNow(queue.conversationId, it.id)" v-html="icons.zap"></button>
+        <button type="button" class="icon-btn sm" :class="{ on: it.now }" :title="it.now ? labels.waitAgain : (it.priority || labels.runNext)"
+          :aria-label="it.priority || labels.runNextShort" :aria-pressed="it.now" @click="actions.queueNow(queue.conversationId, it.id)" v-html="icons.zap"></button>
         <button v-if="i > 0" type="button" class="icon-btn sm" :title="labels.up" :aria-label="labels.up"
           @click="actions.queueUp(queue.conversationId, it.id)" v-html="icons.up"></button>
         <button type="button" class="icon-btn sm" :title="labels.editTitle" :aria-label="labels.edit"

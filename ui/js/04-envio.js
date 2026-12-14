@@ -27,7 +27,7 @@ function syncAgentDraft(pills) {
 function rosterEntries(conv, pills = []) {
   const rows = new Map((conv?.agentRoster || []).map(r => [r.id, r]));
   for (const p of pills) {
-    if (p.kind !== 'agent' || rows.has(p.id)) continue;
+    if (p.kind !== 'agent' || p.id === '@all' || rows.has(p.id)) continue;
     const draft = composerDraft.agentOwner === S.curId && composerDraft.agentModes[p.id];
     rows.set(p.id, { id: p.id, name: p.name, mode: 'persistent', paused: false, ...draft });
   }
@@ -41,11 +41,15 @@ function agentRosterModel() {
   const modes = [
     { id: 'once', label: L('Pontual'), hint: L('Participa de um pedido e sai da barra.') },
     { id: 'persistent', label: L('Persistente'), hint: L('Mantém o contexto. Chame com @ ou deixe o assistente pedir ajuda quando necessário.') },
-    { id: 'continuous', label: L('Contínuo'), hint: L('Recebe cada novo pedido desta conversa. Pode aumentar o consumo da API.') },
+    { id: 'continuous', label: L('Contínuo'), hint: L('Recebe pedidos sem destinatário. Menções explícitas têm prioridade. Pode aumentar o consumo da API.') },
   ];
   const targets = agentTargets();
   return {
     key: conv?.id || 'draft', title: L('Agentes associados'), remove: L('Remover'),
+    roleLabel: L('Função nesta conversa'), roleExample: L('Ex.: documentar as mudanças em Markdown'),
+    sourceLabel: L('Receber delegações de'), off: L('Desligado'),
+    triggerLabel: L('Quando participar'), requested: L('Quando o agente solicitar'), after: L('Após a conclusão do agente'),
+    limit: L('Até duas delegações por pedido, sem repetir agentes. O destinatário recebe o relatório da etapa anterior.'),
     modes, rows: entries.map(entry => {
       const target = targets.find(t => t.id === entry.id);
       const mode = modes.find(m => m.id === entry.mode) || modes[1];
@@ -55,13 +59,28 @@ function agentRosterModel() {
         status: entry.paused ? L('Pausado') : unavailable ? L('Indisponível') : mode.label,
         hint: entry.paused ? L('Pausado para novos pedidos. A tarefa atual pode terminar.') : mode.hint,
         pauseLabel: entry.paused ? L('Retomar') : L('Pausar'),
-        update(action) {
+        sources: entries.filter(r => r.id !== entry.id && r.mode !== 'once').map(r => {
+          const name = entries.some(other => other.id !== r.id && other.name === r.name)
+            ? r.name + ' · ' + (targets.find(t => t.id === r.id)?.label || r.id) : r.name;
+          return { id: r.id, name };
+        }),
+        update(action, value) {
           if (cur() !== conv) return;
-          const next = action === 'pause' ? { ...entry, paused: !entry.paused } : { ...entry, mode: action };
+          const next = { ...entry };
+          if (action === 'pause') next.paused = !entry.paused;
+          else if (action === 'role') next.role = String(value).slice(0, 240);
+          else if (action === 'source') {
+            next.source = value;
+            next.after = false;
+          } else if (action === 'after') next.after = value;
+          else if (modes.some(m => m.id === action)) next.mode = action;
           if (conv?.agentRoster?.some(r => r.id === entry.id)) {
             conv.agentRoster = action === 'remove' ? conv.agentRoster.filter(r => r.id !== entry.id)
               : conv.agentRoster.map(r => r.id === entry.id ? next : r);
-            if (action === 'remove') detachAgent(conv, entry.id);
+            if (action === 'remove') {
+              detachAgent(conv, entry.id);
+              conv.agentRoster = conv.agentRoster.map(r => r.source === entry.id ? { ...r, source: '', after: false } : r);
+            }
             saveConvs();
           } else composerDraft.agentModes = { ...composerDraft.agentModes, [entry.id]: next };
           if (action === 'remove') {
@@ -90,7 +109,7 @@ function bindAgentRoster(conv, item) {
   const selected = item.parts.filter(p => p.kind === 'agent');
   const explicit = new Set(selected.map(p => p.id));
   if (entries.some(e => e.paused && explicit.has(e.id))) return L('Retome o agente pausado antes de chamá-lo.');
-  const automatic = entries.filter(e => !e.paused && e.mode !== 'persistent' && !explicit.has(e.id));
+  const automatic = selected.length ? [] : entries.filter(e => !e.paused && e.mode !== 'persistent');
   if (explicit.size + automatic.length > AGENT_MAX) return L('Escolha até {0} agentes por pedido.', AGENT_MAX);
   if (automatic.length) {
     const targets = agentTargets();
@@ -105,8 +124,72 @@ function bindAgentRoster(conv, item) {
   if (selected.length) item.associations = entries;
 }
 
+// Só interpretar @ no começo de uma instrução. Não procurar nomes dentro de anexos,
+// endereços de e-mail ou blocos de texto que não começaram com uma menção.
+function expandAgentAddresses(parts, conv) {
+  if (!canMentionAgent(conv)) return '';
+  const out = [];
+  const add = p => {
+    if (p.kind !== 'agent' || p.id !== '@all') { out.push(p); return ''; }
+    const rows = (conv?.agentRoster || []).filter(r => !r.paused);
+    if (!rows.length) return L('Não há agentes ativos associados a esta conversa.');
+    for (const r of rows) out.push({ t: 'pill', kind: 'agent', id: r.id, name: r.name });
+    return '';
+  };
+  const addressed = parts.some(p => p.kind === 'agent') || /^\s*@/.test(parts[0]?.v || '');
+  for (const p of parts) {
+    if (p.t !== 'text' || !addressed || !p.v.includes('@') || p.v.includes('\x60\x60\x60')) {
+      const error = add(p);
+      if (error) return error;
+      continue;
+    }
+    let start = 0;
+    for (const m of p.v.matchAll(/(?:^|[\s])@([^\s@,:;!?]+)/gu)) {
+      const word = m[1].replace(/\.$/, '');
+      const target = /^(todos|all|所有人)$/i.test(word) ? { id: '@all', name: word } : resolveAgentTarget(word, { exactOnly: true });
+      if (target.error) return target.error;
+      if (!target.id) return L('Agente indisponível. Escolha uma personalidade ou modelo pelo menu @.');
+      const i = m.index + m[0].indexOf('@');
+      if (i > start) out.push({ t: 'text', v: p.v.slice(start, i) });
+      const error = add({ t: 'pill', kind: 'agent', name: target.name, id: target.id });
+      if (error) return error;
+      start = i + word.length + 1;
+    }
+    if (start < p.v.length) out.push({ t: 'text', v: p.v.slice(start) });
+  }
+  parts.splice(0, parts.length, ...out);
+  return '';
+}
+
+// Menções consecutivas compartilham a instrução. Um novo @ após texto inicia outro bloco.
+// A divisão ocorre antes de excluir pausados para nunca repassar a tarefa de um ao outro.
+function addressedTasks(parts) {
+  const tasks = new Map();
+  let recipients = new Set(), fragment = [], prefix = '';
+  function flush() {
+    const text = partsToContent(fragment).trim().replace(/^[,:]\s*/, '');
+    if (!recipients.size) prefix = text;
+    else if (text) {
+      for (const id of recipients) tasks.set(id, [tasks.get(id) || prefix, text].filter(Boolean).join('\n'));
+      recipients.clear();
+    }
+    fragment = [];
+  }
+  for (const p of parts) {
+    if (p.kind !== 'agent') { fragment.push(p); continue; }
+    if (p.automatic) continue;
+    flush();
+    recipients.add(p.id);
+  }
+  flush();
+  if (!tasks.size && prefix) for (const id of recipients) tasks.set(id, prefix);
+  return tasks;
+}
+
 // Interprete apenas comandos escritos pelo usuário no editor, nunca texto de anexos ou relatórios.
 function prepareAgentMentions(parts, conv) {
+  const error = expandAgentAddresses(parts, conv);
+  if (error) return error;
   const selected = parts.filter(p => p.kind === 'agent');
   if (!selected.length && canMentionAgent(conv) && parts.length === 1 && parts[0].t === 'text') {
     const match = parts[0].v.match(/^@([^\s,:@]+)(?:[,:]?\s+([\s\S]+))?$/) ||
@@ -126,26 +209,31 @@ function prepareAgentMentions(parts, conv) {
   if (!canMentionAgent(conv) || selected.some(p => !targets.some(t => t.id === p.id && !t.unavailable)))
     return L('Agente indisponível. Escolha uma personalidade ou modelo pelo menu @.');
   if (new Set(selected.map(p => p.id)).size > AGENT_MAX) return L('Escolha até {0} agentes por pedido.', AGENT_MAX);
-  if (!parts.some(p => p.t === 'text' && p.v.trim())) return L('Escreva uma tarefa para o agente.');
+  const tasks = addressedTasks(parts);
+  if (selected.some(p => !tasks.get(p.id))) return L('Escreva uma tarefa para o agente.');
   return '';
 }
 
 function activeAgentParts(request, conv) {
-  return (request?.parts || []).filter(p => {
-    if (p.kind !== 'agent') return false;
+  const parts = request?.parts || [];
+  const directed = parts.some(p => p.kind === 'agent' && !p.automatic);
+  return parts.filter(p => {
+    if (p.kind !== 'agent' || (directed && p.automatic)) return false;
     if (!p.bound) return true;
     const entry = conv?.agentRoster?.find(r => r.id === p.id);
     return entry && !entry.paused && (!p.automatic || entry.mode !== 'persistent');
   });
 }
 
-function agentMentionCalls(request, conv) {
+function agentMentionCalls(request, conv, handoffs = []) {
   const parts = request.parts;
-  const ids = new Set(activeAgentParts(request, conv).map(p => p.id));
-  const task = partsToContent(parts.filter(p => p.kind !== 'agent')).trim();
+  const ids = new Set([...activeAgentParts(request, conv), ...handoffs].map(p => p.id));
+  const tasks = addressedTasks(parts);
+  const shared = partsToContent(parts.filter(p => p.kind !== 'agent')).trim();
   const targets = agentTargets();
   return [...ids].map(id => {
     const target = targets.find(t => t.id === id && !t.unavailable);
+    const task = handoffs.find(h => h.id === id)?.task || tasks.get(id) || (parts.some(p => p.kind === 'agent' && p.id === id && p.automatic) ? shared : '');
     if (!target || !task) throw new Error(L('Agente indisponível. Escolha uma personalidade ou modelo pelo menu @.'));
     const args = { name: target.name, task, ...(target.model ? { model: id } : { agent: id }) };
     return { id: 'call_' + uid(), type: 'function', function: { name: 'agent_spawn', arguments: JSON.stringify(args) } };
@@ -248,12 +336,22 @@ async function send(alt) {
   await submit(conv, item);
 }
 
+// A delegação é construída no início de um turno. Mesmo com prioridade, não pode virar
+// um recado no meio da resposta em andamento, pois perderia a chamada de agent_spawn.
+function agentTurn(item) { return !!item.parts?.some(p => p.kind === 'agent'); }
+
+function nextExecutorBatch(queue) {
+  const index = queue.findIndex(agentTurn);
+  return queue.splice(0, index < 0 ? queue.length : Math.max(1, index));
+}
+
 /** Mensagens da fila marcadas para entrar no próximo passo (sem esperar a resposta inteira acabar). */
 function takeUrgent(conv) {
   const q = conv.queue || [];
-  const out = q.filter((it) => it.now);
+  const urgent = it => it.now && !agentTurn(it);
+  const out = q.filter(urgent);
   if (!out.length) return [];
-  conv.queue = q.filter((it) => !it.now);
+  conv.queue = q.filter(it => !urgent(it));
   saveConvs();
   return out;
 }
@@ -848,6 +946,8 @@ function activeMessageQueue() {
     note: paused ? L(' · a resposta foi interrompida') : busy ? L(' · ⚡ entra logo depois do passo atual; sem ⚡, quando a resposta terminar') : '',
     items: q.map((it, i) => ({
       id: it.id || 'i' + i, now: !!it.now, full: it.content,
+      priority: agentTurn(it) ? L('Priorizar após a resposta atual') : '',
+      nextTurn: agentTurn(it) ? L('próximo envio') : '',
       text: (it.content || '').replace(/\s+/g, ' ').trim() || (it.parts || []).map((p) => p.name).filter(Boolean).join(', '),
     })),
   };

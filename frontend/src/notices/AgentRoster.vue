@@ -30,12 +30,13 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', outside));
         @click="expanded = expanded === row.id ? null : row.id">
         <span class="tw:contents" aria-hidden="true" v-html="icons.robot"></span>
         <b class="tw:truncate">{{ row.name }}</b>
+        <span v-if="row.role" class="role-name tw:truncate" :title="row.role">{{ row.role }}</span>
         <small>{{ row.status }}</small>
         <span class="tw:contents" aria-hidden="true" v-html="icons.down"></span>
       </button>
     </div>
     <Transition name="activity-reveal">
-      <div v-if="current" class="roster-settings">
+      <div v-if="current" :key="current.id" class="roster-settings">
         <div class="tw:flex tw:items-center tw:gap-2">
           <b class="tw:truncate">{{ current.name }}</b>
           <small class="tw:truncate">{{ current.kind }}</small>
@@ -45,6 +46,27 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', outside));
             @click="current.update(mode.id)">{{ mode.label }}</button>
         </div>
         <p>{{ current.hint }}</p>
+        <label>{{ model.roleLabel }}
+          <input type="text" maxlength="240" :value="current.role || ''" :placeholder="model.roleExample"
+            @input="current.update('role', $event.target.value)" @keydown.enter.prevent="close" />
+        </label>
+        <template v-if="current.mode !== 'once' && current.sources.length">
+          <label>{{ model.sourceLabel }}
+            <select :value="current.source || ''" @change="current.update('source', $event.target.value)">
+              <option value="">{{ model.off }}</option>
+              <option v-for="s in current.sources" :key="s.id" :value="s.id">{{ s.name }}</option>
+            </select>
+          </label>
+          <template v-if="current.source">
+            <label>{{ model.triggerLabel }}
+              <select :value="current.after ? 'after' : 'requested'" @change="current.update('after', $event.target.value === 'after')">
+                <option value="requested">{{ model.requested }}</option>
+                <option value="after">{{ model.after }}</option>
+              </select>
+            </label>
+            <p>{{ model.limit }}</p>
+          </template>
+        </template>
         <div class="tw:flex tw:justify-between tw:gap-2">
           <button type="button" class="btn ghost sm" @click="current.update('pause'); close()">{{ current.pauseLabel }}</button>
           <button type="button" class="btn ghost sm remove-agent" @click="current.update('remove'); close()">{{ model.remove }}</button>
@@ -62,10 +84,21 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', outside));
 .roster-pill small, .roster-settings small { font: inherit; color: var(--text-2); }
 .roster-pill:not(.paused) :deep(svg:first-child) { color: var(--accent-ink); }
 .roster-pill[aria-expanded=true], .roster-pill:hover { background: var(--hover); }
-.roster-settings { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; width: min(100%, 390px); max-height: 34dvh; overflow: auto; margin-top: 4px; }
+.roster-settings { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; width: min(100%, 390px); max-height: min(60dvh, 470px); overflow: auto; margin-top: 4px; }
 .roster-modes { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); margin-top: 8px; }
 .roster-modes button { font: inherit; background: transparent; color: var(--text-2); border: none; padding: 7px 1px; border-radius: 7px; cursor: pointer; overflow-wrap: anywhere; }
 .roster-modes [aria-pressed=true] { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
+.role-name { min-width: 0; max-width: 85px; color: var(--accent-ink); }
+.roster-pill b { flex-shrink: 0; max-width: 104px; }
+.roster-pill small { white-space: nowrap; }
+@media (max-width: 500px) {
+  .role-name { display: none; }
+  .roster-pill { padding-inline: 7px; gap: 4px; }
+  .roster-pill > span:last-child { display: none; }
+  .roster-settings { padding: 8px 10px; }
+}
+.roster-settings label { display: grid; grid-template-columns: minmax(0,1fr); gap: 4px; margin: 9px 0; color: var(--text-2); }
+.roster-settings input, .roster-settings select { font: inherit; background: var(--field, var(--bg)); color: var(--text); width: 100%; min-width: 0; padding: 8px; border-radius: 8px; border: 1px solid var(--line); }
 .roster-settings p { color: var(--text-2); margin: 8px 0; line-height: 1.45; }
 @media (pointer: coarse) { .agent-roster button { min-height: 40px; } }
 </style>

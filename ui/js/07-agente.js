@@ -575,7 +575,8 @@ async function runAgent(conv) {
   const t0 = Date.now();
   try {
     const request = routeMessage(conv);
-    const mentioned = activeAgentParts(request, conv).length > 0 &&
+    const handoffs = pendingHandoffs(conv, request);
+    const mentioned = (activeAgentParts(request, conv).length > 0 || handoffs.length > 0) &&
       !conv.messages.slice(conv.messages.lastIndexOf(request) + 1).some(m => m.role === 'assistant');
     if (request?.routePending) {
       await semanticRoute(conv, request, ac.signal);
@@ -742,6 +743,12 @@ async function runAgent(conv) {
         if (orchOn(conv)) r.tools = (r.tools || []).filter((t) => ORCH_TOOLS.has(t.function?.name));
         // agente de uma orquestração: as ferramentas da equipe (lista compartilhada e recados)
         if (conv.agentOf?.team) { r.tools = [...(r.tools || []).filter((t) => !TEAM_TOOL_NAMES.has(t.function?.name)), ...teamToolDefs()]; r.meta = { ...(r.meta || {}), ...Object.fromEntries([...TEAM_TOOL_NAMES].map((n) => [n, { source: 'builtin', mutating: false }])) }; }
+        const delegate = delegateTool(conv);
+        if (delegate && groups.includes('explore')) {
+          r.tools = [...(r.tools || []), delegate];
+          r.meta = { ...r.meta, agent_delegate: { group: 'explore', source: 'builtin', mutating: false } };
+        }
+        if (request?.routed && !mentioned) r.tools = (r.tools || []).filter(t => !['agent_spawn', 'agent_send'].includes(t.function?.name));
         if (hmode === 'bash') r.tools = (r.tools || []).filter((t) => BASH_ONLY.has(t.function?.name));
         if (codeMode) r.tools = (r.tools || []).filter((t) => !String(t.function?.name || '').includes('__') && t.function?.name !== 'search_tools');
         return applyPrune(conv, r, mentioned);
@@ -793,11 +800,18 @@ async function runAgent(conv) {
     const lastAsk = [...conv.messages].reverse().find((m) => m.role === 'user' && !m.hidden);
     const planTurn = !!lastAsk?.plan;
     tctx.plan = planTurn;
+    tctx.reportOnly = !!request?.routed && !mentioned;
     // A seleção explícita passa pelos mesmos ganchos, permissões e cartões de uma chamada do modelo.
     if (mentioned && (planTurn || !canMentionAgent(conv) || !groups.includes('explore') ||
         !tools?.some(t => t.function?.name === 'agent_spawn')))
       throw new Error(L('A chamada de agentes está desativada nesta conversa. Confira as ferramentas de subagentes.'));
-    const delegation = mentioned ? agentMentionCalls(request, conv) : null;
+    const delegation = mentioned ? agentMentionCalls(request, conv, handoffs) : null;
+    if (mentioned) {
+      const flow = handoffs.length ? null : beginAgentFlow(conv, request);
+      tctx.flows = new Map(handoffs.length
+        ? handoffs.map(h => [h.id, conv.messages.findLast(m => m.agentFlow?.id === h.flow)?.agentFlow])
+        : flow.visited.map(id => [id, flow]));
+    }
     const esc = { fails: 0, sigs: new Set(), repeat: '', done: false };
 
     const predictions = new Map(); // nunca reutilizar entre pedidos
@@ -871,6 +885,10 @@ async function runAgent(conv) {
       g.retryAfterLoop = false;
       try {
         try {
+          if (step > 0 && tctx.flows) {
+            delete tctx.flows;
+            tctx.reportOnly = true;
+          }
           const recoverLight = g.recoverLight;
           g.recoverLight = false;
           if (step === 0 && delegation) msg.tool_calls = delegation;
@@ -2157,7 +2175,7 @@ async function executorRun(job) {
     if (run.stopped && conv.goal?.status === 'active') goalEnd(conv, 'stopped', L('Parada por você.'));
     // mensagens da tela que chegaram depois do último passo: uma rodada a mais com elas
     while (!run.stopped && conv.queue?.length) {
-      const items = conv.queue.splice(0);
+      const items = nextExecutorBatch(conv.queue);
       for (const it of items) conv.messages.push({ role: 'user', content: it.content, parts: it.parts, refs: it.refs || [], ts: Date.now(), ...(it.qid ? { qid: it.qid } : {}) });
       saveConvsNow(true);
       await runAgent(conv);
@@ -2271,7 +2289,7 @@ function applyPrune(conv, r, mentioned = false) {
   // carregada de propósito (search_tools) não é cortada; as do navegador também não, quando o pedido é de navegador
   const keepNav = browserWanted(conv);
   const restored = currentRoute(conv).groups;
-  const cut = (conv.pruned || []).filter((n) => !(mentioned && n === 'agent_spawn') && !restored.includes(r.meta?.[n]?.group) && !(conv.extraTools || []).includes(n) && !(keepNav && n.startsWith('browser_')));
+  const cut = (conv.pruned || []).filter((n) => n !== 'agent_delegate' && !(mentioned && n === 'agent_spawn') && !restored.includes(r.meta?.[n]?.group) && !(conv.extraTools || []).includes(n) && !(keepNav && n.startsWith('browser_')));
   r.offered = (r.tools || []).map((t) => t.function?.name).filter(Boolean);
   if (!cut.length) return r;
   const out = (r.tools || []).filter((t) => cut.includes(t.function?.name));

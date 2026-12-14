@@ -199,6 +199,12 @@ async function execTool(name, args, info, tctx, tmsg) {
     if (name === 'bot_send') return runBotSend(tctx, args || {});
     if (name === 'bots_report') return runBotsReport(tctx, args || {});
     if (name === 'bot_wake') return await runBotWake(tctx, args || {});
+    if (name === 'agent_delegate') {
+      if (!tctx.groups?.includes('explore')) return agentErr('Delegação indisponível ou repetida. Conclua sua etapa sem tentar novamente.');
+      return requestHandoff(tctx.conv, args);
+    }
+    if (tctx.reportOnly && (name === 'agent_send' || name === 'agent_spawn'))
+      return agentErr('Delegação indisponível ou repetida. Conclua sua etapa sem tentar novamente.');
     if (name === 'agent_spawn') return await runAgentSpawn(tctx, args || {}, tmsg);
     if (name === 'agent_wait') return await runAgentWait(tctx, args || {}, tmsg);
     if (name === 'agent_send') return await runAgentSend(tctx, args || {}, tmsg);
@@ -1239,7 +1245,7 @@ function agentCreate(P, opts) {
     createdAt: Date.now(), updatedAt: Date.now(), autoApprove: !!P.autoApprove, confirmChanges: [...(P.confirmChanges || [])], projectId: P.projectId || null,
     privateWorkspace: false, workspace: opts.ws || wsOf(P), ...(P.forkWs && !opts.ws ? { forkWs: P.forkWs } : {}),
     personaId: persona ? persona.id : P.personaId ?? null, modelId: model?.id || P.modelId || null, think: P.think,
-    agentOf: { parent: P.id, name: opts.name, files, ...(groups.length ? { groups } : {}), ...(opts.team ? { team: opts.team } : {}), state: 'queued', ts: Date.now() },
+    agentOf: { parent: P.id, name: opts.name, files, ...(opts.route ? { route: opts.route } : {}), ...(groups.length ? { groups } : {}), ...(opts.team ? { team: opts.team } : {}), state: 'queued', ts: Date.now() },
   });
   S.convs.unshift(c);
   P.agents = [...(P.agents || []), { id, name: opts.name, files, ts: Date.now(), ...(opts.targetId ? { targetId: opts.targetId } : {}), ...(opts.persistent ? { persistent: true } : {}), ...(opts.delivered ? { delivered: true } : {}), ...(opts.iso ? { iso: opts.iso } : {}) }];
@@ -1262,13 +1268,102 @@ async function agentUntilDone(id, signal, secs = 3600) {
   const c = agentConv(id);
   return { state: agentState(c), report: agentReport(c) };
 }
+// O agente só solicita. A conversa-mãe valida a autorização de novo ao receber o
+// relatório e executa a próxima etapa pelo fluxo normal de permissões.
+const MAX_HANDOFFS = 2;
+function beginAgentFlow(conv, request) {
+  const ids = [...new Set(activeAgentParts(request, conv).map(p => p.id))];
+  const edges = (conv.agentRoster || []).filter(r => r.source && r.source !== r.id && !r.paused && r.mode !== 'once')
+    .map(r => ({ from: r.source, to: r.id, after: !!r.after }));
+  return request.agentFlow ||= { id: uid(), visited: ids, edges, count: 0 };
+}
+
+function allowedHandoffs(parent, flow, source) {
+  if (!flow || flow.count >= MAX_HANDOFFS || !canMentionAgent(parent)) return [];
+  const rows = parent.agentRoster || [];
+  const active = id => rows.find(r => r.id === id && !r.paused && r.mode !== 'once');
+  if (!active(source)) return [];
+  const targets = agentTargets();
+  return flow.edges.filter(e => {
+    const row = active(e.to);
+    return e.from === source && !flow.visited.includes(e.to) && row?.source === source &&
+      !!row.after === e.after && targets.some(t => t.id === e.to && !t.unavailable);
+  }).map(e => active(e.to));
+}
+
+function agentRoute(parent, flow, targetId) {
+  if (!targetId) return null;
+  const row = parent.agentRoster?.find(r => r.id === targetId);
+  if (!row || row.paused) return null;
+  const recipients = allowedHandoffs(parent, flow, targetId).filter(r => !r.after)
+    .map(r => ({ id: r.id, name: r.name, role: r.role || '' }));
+  return { id: targetId, flow: flow?.id, role: row.role?.trim(), recipients };
+}
+
+function delegateTool(conv) {
+  const recipients = conv.agentOf?.route?.recipients;
+  if (!recipients?.length) return null;
+  return { type: 'function', function: {
+    name: 'agent_delegate',
+    description: L('Solicite ajuda após concluir sua etapa. Escolha um ID autorizado. Destinatários: {0}', JSON.stringify(recipients)),
+    parameters: { type: 'object', properties: {
+      target: { type: 'string', enum: recipients.map(r => r.id) }, task: { type: 'string', maxLength: 1500 },
+    }, required: ['target', 'task'], additionalProperties: false },
+  } };
+}
+
+function requestHandoff(child, args) {
+  const route = child.agentOf?.route;
+  const task = String(args?.task || '').trim();
+  if (!task || task.length > 1500 || !route?.flow || !route.recipients.some(r => r.id === args.target) ||
+      route.pending?.length >= MAX_HANDOFFS || route.pending?.some(p => p.target === args.target))
+    return agentErr('Delegação indisponível ou repetida. Conclua sua etapa sem tentar novamente.');
+  const pending = [...(route.pending || []), { target: args.target, task }];
+  child.agentOf = { ...child.agentOf, route: { ...route, pending } };
+  saveConvs();
+  return { content: L('Solicitação registrada. Termine seu relatório sem aguardar o outro agente.') };
+}
+
+function collectHandoffs(parent, list) {
+  const handoffs = [];
+  let routed = false;
+  for (const a of list) {
+    const child = agentConv(a.id), route = child?.agentOf?.route;
+    if (!route?.flow || child.agentOf.parent !== parent.id || a.targetId !== route.id) continue;
+    routed = true;
+    if (a.detached || agentState(child) !== 'done' || !child.agentOf.report || wsOf(child) !== wsOf(parent)) continue;
+    const flow = parent.messages.findLast(m => m.agentFlow?.id === route.flow)?.agentFlow;
+    for (const row of allowedHandoffs(parent, flow, route.id)) {
+      if (flow.count >= MAX_HANDOFFS || handoffs.length >= AGENT_MAX) break;
+      const task = row.after ? row.role?.trim() || L('Revise a entrega e informe o que ainda falta.')
+        : route.pending?.find(p => p.target === row.id)?.task;
+      if (!task) continue;
+      flow.visited.push(row.id);
+      flow.count++;
+      handoffs.push({ flow: flow.id, source: route.id, fromName: a.name, after: !!row.after, id: row.id, name: row.name,
+        task: task + '\n\n' + L('Relatório de {0} para referência: {1}', a.name, clipText(child.agentOf.report, 5000)) });
+    }
+  }
+  return routed ? { routed: true, handoffs } : {};
+}
+
+function pendingHandoffs(parent, request) {
+  if (!request?.agentReports || !request.routed || !canMentionAgent(parent)) return [];
+  const active = id => parent.agentRoster?.find(r => r.id === id && !r.paused && r.mode !== 'once');
+  return (request.handoffs || []).filter(h => active(h.source) && active(h.id)?.source === h.source &&
+    !!active(h.id).after === h.after);
+}
+
 /** Personas que podem ser chamadas como agente (agent_spawn com agent). */
 function agentPersonas() { return (S.personas || []).filter((p) => p.agent?.on); }
 /** Nota do sistema: os agentes sob medida que existem e quando usar cada um. */
 function agentsNote(conv, groups) {
+  if (conv.agentOf?.route?.role) return L('Sua função nesta conversa: {0}', conv.agentOf.route.role);
   if (conv.agentOf || !groups.includes('explore')) return '';
   const list = agentPersonas().filter(p => !conv.agentRoster?.some(r => r.id === 'persona:' + p.id && r.paused));
   const notes = [];
+  const roles = (conv.agentRoster || []).filter(r => !r.paused && r.role?.trim()).map(r => ({ name: r.name, role: r.role }));
+  if (roles.length) notes.push(L('Funções dos agentes nesta conversa: {0}', JSON.stringify(roles)));
   if (list.length) notes.push(L('# Agentes sob medida (agent_spawn com agent)') + '\n' + list.map((p) => `- ${p.name}: ${p.agent.desc || (p.prompt || '').split('\n')[0]}`).join('\n'));
   if (!conv.orch && !conv.coord) {
     const available = (conv.agents || []).filter(a => a.persistent && agentCompatible(conv, a, agentConv(a.id)));
@@ -1322,6 +1417,9 @@ async function runAgentSpawn(tctx, args, tmsg) {
   const targetId = !P.orch && !P.coord && (target.id || selected.id);
   const association = targetId && P.agentRoster?.find(r => r.id === targetId);
   if (association?.paused) return agentErr('Retome o agente pausado antes de chamá-lo.');
+  const flow = tctx.flows?.get(targetId);
+  if (tctx.flows && !flow) return agentErr('Delegação indisponível ou repetida. Conclua sua etapa sem tentar novamente.');
+  const route = agentRoute(P, flow, targetId);
   const once = association?.mode === 'once';
   const persistent = !once && !P.orch && !P.coord && !!(String(args.name || '').trim() || targetId);
   const check = !orch && typeof args.check === 'string' ? args.check.trim() : '';
@@ -1335,7 +1433,7 @@ async function runAgentSpawn(tctx, args, tmsg) {
       sameAgentScope(a.files, files) && sameAgentScope(c.agentOf.groups || [], groups));
     if (match) {
       if (association && !match.a.targetId) match.a.targetId = targetId;
-      const sent = await runAgentSend(tctx, { id: match.a.id, message: assignment }, tmsg);
+      const sent = await runAgentSend(tctx, { id: match.a.id, message: assignment }, tmsg, route);
       if (sent.isError) return sent;
       if (args.wait) return runAgentWait(tctx, { ids: [match.a.id], timeout: args.timeout }, tmsg);
       return { content: sent.content + ' (id ' + match.a.id + ')' };
@@ -1352,7 +1450,7 @@ async function runAgentSpawn(tctx, args, tmsg) {
     detachAgent(P, targetId);
     P.agentRoster = P.agentRoster.filter(r => r.id !== targetId);
   }
-  const c = agentCreate(P, { persistent, targetId, task: prep ? prep.task : assignment, name, files, persona, model: model || prep?.model || null, ws: prep?.ws || undefined, iso: prep?.iso || undefined, extra: prep?.extra || '', team: prep?.team || undefined });
+  const c = agentCreate(P, { persistent, targetId, route, task: prep ? prep.task : assignment, name, files, persona, model: model || prep?.model || null, ws: prep?.ws || undefined, iso: prep?.iso || undefined, extra: prep?.extra || '', team: prep?.team || undefined });
   if (tmsg) tmsg.agents = [c.id];
   await agentStart(c);
   agentWatch();
@@ -1392,7 +1490,7 @@ async function runAgentWait(tctx, args, tmsg) {
   return { content: out.join('\n\n') };
 }
 
-async function runAgentSend(tctx, args, tmsg) {
+async function runAgentSend(tctx, args, tmsg, route) {
   const P = tctx.conv;
   const a = (P.agents || []).find((x) => x.id === String(args.id || ''));
   if (!a) return agentErr('Agente "{0}" não é desta conversa. Agentes: {1}', args.id, (P.agents || []).map((x) => x.id + ' (' + x.name + ')').join(', ') || '-');
@@ -1434,7 +1532,7 @@ async function runAgentSend(tctx, args, tmsg) {
   if (st === 'queued') return agentErr('"{0}" ainda não começou. Mande de novo daqui a pouco.', a.name);
   // terminou: continua com todo o contexto que já tinha
   c.messages.push({ role: 'user', ...item, ts: Date.now() });
-  c.agentOf = { ...c.agentOf, state: 'queued', checking: false, report: '', ts: Date.now(), finished: null };
+  c.agentOf = { ...c.agentOf, route: route ?? agentRoute(P, null, a.targetId), state: 'queued', checking: false, report: '', ts: Date.now(), finished: null };
   a.delivered = false;
   // orquestrador: trabalho novo na cópia isolada precisa de revisão nova
   delete a.reviewed; delete a.reviewer;
@@ -1492,7 +1590,10 @@ function agentWatch() {
         const c = agentConv(a.id);
         return `## ${a.name} (${a.id}) — ${agentStateLabel(agentState(c))}\n\n` + clipText(agentReport(c) || L('(terminou sem relatório)'), 12000);
       }).join('\n\n') + '\n\n' + L('(Mensagem automática do studio. Confira o trabalho deles e continue a tarefa; se já estiver tudo pronto, responda ao usuário com o resultado.)');
-      P.messages.push({ role: 'user', content: body, parts: [{ t: 'text', v: body }], refs: [], ts: Date.now(), agentReports: list.map((a) => a.id) });
+      const routing = collectHandoffs(P, list);
+      const transfers = routing.handoffs?.map(h => L('Delegação de {0} para {1}', h.fromName, h.name)) || [];
+      const content = [body, ...transfers].join('\n');
+      P.messages.push({ role: 'user', ...routing, content, parts: [{ t: 'text', v: content }], refs: [], ts: Date.now(), agentReports: list.map((a) => a.id) });
       P.updatedAt = Date.now();
       saveConvs();
       if (P.id === S.curId) renderMessages(false);
