@@ -990,6 +990,24 @@ async function runAgent(conv) {
           saveConvs(); scheduleRender();
           continue;
         }
+        // colega de equipe com tarefa do quadro na mão: não encerra sem marcar (feita com check, bloqueada ou devolvida)
+        if (tools?.length && conv.agentOf?.team && (g.teamNudges || 0) < 2) {
+          const held = await teamHeldBy(conv);
+          if (held.length) {
+            g.teamNudges = (g.teamNudges || 0) + 1;
+            conv.messages.push({ role: 'user', hidden: true, note: true, content: L('(Nota do studio: a tarefa {0} ainda está com você no quadro. Antes de encerrar, marque com team_done: done com check (como conferiu), blocked com o motivo, ou open para devolver.)', held.map((t) => `[${t.id}] ${t.title || ''}`).join(', ')) });
+            saveConvs(); scheduleRender();
+            continue;
+          }
+        }
+        // agente Autônomo (fora de equipe) com cara de relatório: uma revisão antes de encerrar. Releia o pedido,
+        // confira cada parte e diga como verificou (é o que faz o agente ir até o fim, e não só "executou e pronto")
+        if (tools?.length && conv.agentOf && !conv.agentOf.team && policy === 'autonomous' && agentLooksFinal(said) && !g.reviewed && step < g.limit - 2) {
+          g.reviewed = true;
+          conv.messages.push({ role: 'user', hidden: true, note: true, content: AGENT_REVIEW_NOTE() });
+          saveConvs(); scheduleRender();
+          continue;
+        }
         // agente (agent_spawn, /coordenar): quem o criou só lê a última resposta. Se ela é narração ("reparseando e
         // rodando de novo…") e não relatório: continue, ou relate (até 2 vezes; no fim, um relatório sem ferramentas)
         if (tools?.length && conv.agentOf && (!policy || policy === 'autonomous') && !agentLooksFinal(said) && (g.agentNudges || 0) < 2) {
@@ -2445,6 +2463,7 @@ function agentLooksFinal(text) {
   if (!t || healIntentWithoutAction(t)) return false;
   return t.length >= 400 || /relat[óo]rio|veredito|verdict|\breport\b|o que fiz|arquivos? alterad|o que falta|conclu[íi]|what i did|files? changed|what'?s left/i.test(t);
 }
+const AGENT_REVIEW_NOTE = () => L('(Nota do studio: antes de encerrar, revise. Releia o pedido original: cada parte está feita? Você verificou o resultado (rodou o teste ou o comando, abriu o arquivo, viu a saída)? Se falta algo ou não verificou, continue agora com as ferramentas. Se está tudo feito e verificado, escreva o relatório final dizendo como conferiu cada parte.)');
 const AGENT_GO_NOTE = () => L('(Nota do studio: você é um agente e ninguém está olhando: a conversa que criou você só lê a sua última resposta. Se ainda há trabalho, continue agora chamando a ferramenta. Se acabou, ou travou, escreva o relatório final: o que fez, arquivos alterados, como conferiu e o que falta.)');
 const AGENT_REPORT_NOTE = () => L('(Nota do studio: seu trabalho como agente terminou e as ferramentas não estão mais disponíveis. Escreva agora o relatório final para a conversa que criou você, a partir dos resultados acima: o que fez, arquivos alterados, como conferiu, o que ficou provado e o que falta ou travou. Não diga o que vai fazer: só o que foi feito.)');
 

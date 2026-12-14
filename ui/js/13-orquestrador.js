@@ -661,7 +661,7 @@ function teamToolDefs() {
   return [
     { type: 'function', function: { name: 'team_tasks', description: L('Equipe: mostra a lista de tarefas compartilhada (estado, quem pegou, dependências, arquivos).'), parameters: obj({}) } },
     { type: 'function', function: { name: 'team_claim', description: L('Equipe: pega uma tarefa da lista (a pedida, ou a próxima livre: aberta, com as dependências feitas e sem arquivos em comum com a de outro agente). Devolve o detalhe dela.'), parameters: obj({ id: { type: 'string', description: L('Opcional: a tarefa que você quer') } }) } },
-    { type: 'function', function: { name: 'team_done', description: L('Equipe: marca uma tarefa sua como feita (done) ou bloqueada (blocked), com o resultado ou o motivo. open devolve à lista.'), parameters: obj({ id: { type: 'string' }, status: { type: 'string', enum: ['done', 'blocked', 'open'] }, result: { type: 'string' } }, ['id', 'result']) } },
+    { type: 'function', function: { name: 'team_done', description: L('Equipe: marca uma tarefa sua como feita (done) ou bloqueada (blocked), com o resultado ou o motivo. open devolve à lista. Para done, confira antes (rode o teste, abra o arquivo, veja a saída) e diga em check como conferiu.'), parameters: obj({ id: { type: 'string' }, status: { type: 'string', enum: ['done', 'blocked', 'open'] }, result: { type: 'string' }, check: { type: 'string', description: L('Como você conferiu que está feita: o comando e o resultado, o arquivo que abriu, a saída que viu') } }, ['id', 'result']) } },
     { type: 'function', function: { name: 'team_message', description: L('Equipe: manda um recado para outro agente (pelo nome), para "todos" ou para "orquestrador". Chega entre os passos de quem recebe.'), parameters: obj({ to: { type: 'string' }, text: { type: 'string' } }, ['to', 'text']) } },
   ];
 }
@@ -676,7 +676,13 @@ async function teamTool(name, args, tctx) {
       return { content: L('Tarefa [{0}] {1} é sua.', t.id, t.title) + '\n\n' + (t.detail || '') + (t.files?.length ? '\n\n' + L('Arquivos: {0}', t.files.join(', ')) : '') + '\n\n' + L('Quando terminar: team_done com o resultado.') };
     }
     if (name === 'team_done') {
-      const r = await teamApi(team, 'done', { who, id: String(args.id || ''), status: args.status || 'done', result: String(args.result || '') });
+      const status = args.status || 'done';
+      const check = String(args.check || '').trim();
+      // feita sem dizer como conferiu não vale: volta para o agente verificar (é o que separa "fiz" de "está feito")
+      if (status === 'done' && check.replace(/[^\p{L}\p{N}]/gu, '').length < 8)
+        return { content: L('Antes de marcar [{0}] como feita, confira: rode o teste ou o comando, abra o arquivo, veja a saída. Depois chame team_done de novo dizendo em check como conferiu. Se não der para conferir, diga por quê em check, ou marque blocked com o motivo.', String(args.id || '')), isError: true };
+      const result = String(args.result || '') + (check ? '\n' + L('Como conferiu: {0}', check) : '');
+      const r = await teamApi(team, 'done', { who, id: String(args.id || ''), status, result });
       return { content: L('Tarefa [{0}] marcada: {1}.', r.task.id, r.task.status) };
     }
     if (name === 'team_message') {
@@ -723,6 +729,77 @@ async function teamLeadInbox(P) {
   } catch { return []; }
 }
 
+/* ------------------------------------------------------------ equipe da conversa: ocioso e acordado (etapa 2)
+   Um colega da equipe que termina não sai: fica ocioso. O vigia (agentWatch → teamTick, a cada ~3 s) lê o quadro e
+   os recados; se há tarefa livre (aberta, com as dependências feitas) e um colega de lista (pool) ocioso, ou um
+   recado novo para um colega ocioso, ele volta a trabalhar com todo o contexto. O relatório só vai ao líder quando a
+   equipe fica sem trabalho, para a conversa principal não acordar a cada tarefa. */
+const TEAM_WAKE_MAX = 12;   // vezes que um colega acorda sozinho (depois disso, só chamado)
+const TEAM_POLL_MS = 2500;
+function teamClaimable(board) {
+  const done = new Set((board || []).filter((t) => t.status === 'done').map((t) => t.id));
+  return (board || []).filter((t) => t.status === 'open' && (t.deps || []).every((d) => done.has(d)));
+}
+/** Os colegas da equipe desta conversa (pausados e removidos da barra ficam de fora). */
+function teamMembers(P) {
+  return (P.agents || []).map((a) => ({ a, c: agentConv(a.id) }))
+    .filter(({ a, c }) => c?.agentOf?.team === P.id && !a.detached && !P.agentRoster?.some((r) => r.id === a.targetId && r.paused));
+}
+/** Ocioso: terminou bem a última rodada e não está na fila nem rodando. */
+function teamIdle(c) { return agentState(c) === 'done' && !running(c) && !c.bg; }
+function teamMailFor(c, mail) {
+  const me = String(c.agentOf.name || '').toLowerCase();
+  return (mail || []).filter((m) => m.id > (c.agentOf.mailSeen || 0) && String(m.from).toLowerCase() !== me && (String(m.to).toLowerCase() === me || m.to === 'todos'));
+}
+/** Uma passada do vigia. Devolve true quando a equipe ainda tem trabalho a distribuir (o relatório ao líder espera). */
+function teamTick(P) {
+  if (!P.team || P.orch || P.agentOf) return false;
+  const members = teamMembers(P);
+  if (!members.length) return false;
+  if (!P._teamBusy && Date.now() - (P._teamAt || 0) >= TEAM_POLL_MS) {
+    P._teamBusy = true;
+    Promise.all([teamApi(P.id, 'list'), teamApi(P.id, 'log', { since: 0 })]).then(([b, l]) => {
+      const board = b.tasks || [];
+      // só troca quando mudou: o quadro na tela (e a barra) acompanham pela reatividade
+      if (JSON.stringify(board) !== JSON.stringify(P.team.board || [])) P.team = { ...P.team, board, ts: Date.now() };
+      P._teamMail = l.mail || [];
+    }).catch(() => {}).finally(() => { P._teamBusy = false; P._teamAt = Date.now(); });
+  }
+  if (!P._teamAt) return true; // a primeira leitura ainda não voltou: espera antes de entregar relatórios
+  const board = P.team.board || [];
+  let free = teamClaimable(board).length;
+  const live = (P.agents || []).filter((x) => AGENT_LIVE.has(agentState(agentConv(x.id)))).length;
+  let woke = false;
+  for (const { a, c } of members) {
+    if (!teamIdle(c) || (c.agentOf.wakes || 0) >= TEAM_WAKE_MAX || live + (woke ? 1 : 0) >= AGENT_MAX) continue;
+    const mail = teamMailFor(c, P._teamMail);
+    const work = c.agentOf.pool && free > 0;
+    if (!mail.length && !work) continue;
+    if (work) free--;
+    teamWake(P, a, c, work ? teamClaimable(board).length : 0, mail);
+    woke = true;
+  }
+  // ainda há o que distribuir: tarefa livre e alguém de lista que pode pegar
+  return woke || (teamClaimable(board).length > 0 && members.some(({ c }) => c.agentOf.pool && (AGENT_LIVE.has(agentState(c)) || (c.agentOf.wakes || 0) < TEAM_WAKE_MAX)));
+}
+/** Acorda um colega ocioso, com todo o contexto que já tinha. */
+function teamWake(P, a, c, open, mail) {
+  const why = [open ? L('Há {0} tarefa(s) livre(s) no quadro.', open) : '', ...mail.map((m) => L('(Recado de {0} pela equipe: {1})', m.from, m.text))].filter(Boolean).join('\n');
+  const text = L('(Nota do studio: você estava ocioso na equipe e voltou a trabalhar.)') + '\n' + why + '\n' + L('Pegue com team_claim, faça, confira e marque com team_done (com check); quando não houver mais nada para você, termine com o relatório.');
+  c.messages.push({ role: 'user', content: text, parts: [{ t: 'text', v: text }], refs: [], ts: Date.now() });
+  const seen = Math.max(c.agentOf.mailSeen || 0, ...mail.map((m) => m.id));
+  c.agentOf = { ...c.agentOf, state: 'queued', checking: false, report: '', finished: null, ts: Date.now(), wakes: (c.agentOf.wakes || 0) + 1, mailSeen: seen };
+  a.delivered = false;
+  saveConvs();
+  agentStart(c).catch(() => {});
+}
+/** As tarefas do quadro que estão com este agente (para não encerrar com uma na mão). */
+async function teamHeldBy(c) {
+  if (!c.agentOf?.team) return [];
+  try { return ((await teamApi(c.agentOf.team, 'list')).tasks || []).filter((t) => t.status === 'claimed' && String(t.owner).toLowerCase() === String(c.agentOf.name).toLowerCase()); }
+  catch { return []; }
+}
+
 /** team_board: o líder (a conversa principal) mexe no quadro da equipe desta conversa. No /orquestrar é o orch_tasks. */
 async function teamBoard(args, tctx) {
   const P = tctx.conv;
@@ -736,6 +813,8 @@ async function teamBoard(args, tctx) {
     // salvo na conversa (reativa): o quadro aparece na tela e os agentes chamados daqui entram na equipe
     P.team = { ...(P.team || {}), board: r.tasks || [], ts: Date.now() };
     saveConvs();
+    // colegas ociosos acordam com tarefa nova: o vigia pode ter desligado quando a equipe ficou sem trabalho
+    if (teamMembers(P).length) { P._teamAt = 0; agentWatch(); }
     const open = P.team.board.filter((t) => t.status === 'open').length;
     return { content: L('Quadro da equipe:') + '\n' + teamBoardText(P.team.board) + (open ? '\n\n' + L('{0} tarefa(s) aberta(s). Chame agentes com agent_spawn pool: true (ou os da barra) para pegarem; os recados deles para você chegam como "líder".', open) : '') };
   } catch (e) { return { content: String(e.message || e), isError: true }; }
