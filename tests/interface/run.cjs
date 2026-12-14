@@ -2589,6 +2589,7 @@ async function run() {
         if (b.op === 'list') return { tasks: t.tasks };
         if (b.op === 'upsert') { for (const x of b.tasks) { const n = { status: 'open', owner: '', deps: [], files: [], ...x }; if (x.status === 'claimed') n.owner = x.owner; t.tasks.push(n); } return { tasks: t.tasks }; }
         if (b.op === 'done') { const x = t.tasks.find((y) => y.id === b.id); if (x.owner !== b.who) throw new Error('não é sua'); x.status = b.status; x.result = b.result; return { task: x }; }
+        if (b.op === 'claim') { const x = t.tasks.find((y) => y.id === b.id); return x && x.status === 'open' ? { task: x } : { none: 'a tarefa ' + b.id + ' está ' + (x?.status || '?') }; }
         if (b.op === 'log' || b.op === 'inbox') return { mail: [], last: 0 };
         return {};
       };
@@ -2602,9 +2603,15 @@ async function run() {
         if (!tools?.length) { m.content = 'ok'; return {}; }
         const conv = S.convs.find((c) => c.messages.includes(m));
         const last = msgs.at(-1);
-        if (conv?.agentOf) { out.agentNote ||= msgs.some((x) => /Sua tarefa no quadro da equipe é \[d1\]/.test(String(x.content))); m.content = '## Relatório\n- O que fiz: revisei a aljava.'; return {}; }
+        if (conv?.agentOf) {
+          out.agentNote ||= msgs.some((x) => /Sua tarefa no quadro da equipe é \[d1\] e já está em seu nome/.test(String(x.content)));
+          // pede a própria tarefa: o studio diz que já é dele (antes: "nada para pegar")
+          if (!msgs.some((x) => x.role === 'tool')) { m.tool_calls = [{ id: 'cl' + Date.now(), type: 'function', function: { name: 'team_claim', arguments: JSON.stringify({ id: 'd1' }) } }]; return {}; }
+          out.claimReply = String(msgs.findLast((x) => x.role === 'tool')?.content || '');
+          m.content = '## Relatório\n- O que fiz: só investiguei a aljava.'; return {};
+        }
         if (last.role === 'tool' || /terminaram/.test(String(last.content))) { m.content = 'Delegado.'; return {}; }
-        m.tool_calls = [{ id: 'sp' + Date.now(), type: 'function', function: { name: 'agent_spawn', arguments: JSON.stringify({ task: 'Revise o script da aljava e confira o contador.', name: 'Ink', part: 'Revisar a aljava' }) } }];
+        m.tool_calls = [{ id: 'sp' + Date.now(), type: 'function', function: { name: 'agent_spawn', arguments: JSON.stringify({ task: 'Revise o script da aljava e confira o contador.', name: 'Ink', part: 'O @Ink revisa a aljava: confira o contador de flechas e a quantidade visível no modelo, do jeito que o inventário mostra hoje.' }) } }];
         return {};
       };
       let P;
@@ -2615,19 +2622,50 @@ async function run() {
         while (Date.now() - t0 < 4000 && !(P.team?.board || []).length) await new Promise((ok) => setTimeout(ok, 50));
         out.first = (P.team?.board || []).map((t) => [t.id, t.title, t.status, t.owner]);
         const t1 = Date.now();
-        while (Date.now() - t1 < 15000 && teams[P.id]?.tasks[0]?.status !== 'done') await new Promise((ok) => setTimeout(ok, 100));
-        while (Date.now() - t1 < 15000 && (P.team?.board || [])[0]?.status !== 'done') await new Promise((ok) => setTimeout(ok, 100));
-        out.final = (P.team?.board || []).map((t) => [t.id, t.status, /Como conferiu/.test(t.result || '')]);
+        while (Date.now() - t1 < 15000 && (P.team?.board || [])[0]?.status !== 'blocked') await new Promise((ok) => setTimeout(ok, 100));
+        out.final = (P.team?.board || []).map((t) => [t.id, t.status, /terminou sem marcar a tarefa: .*só investiguei/.test(t.result || '')]);
         out.member = agentConv(P.agents[0].id)?.agentOf?.team === P.id;
       } finally { streamRaw = keep.streamRaw; api = keep.api; S.settings.approval = keep.approval; }
       return out;
     });
     backend.toolsReply = null;
-    assert.deepEqual(auto.first, [['d1', 'Revisar a aljava', 'claimed', 'Ink']], JSON.stringify(auto));
+    assert.equal(auto.first.length, 1, JSON.stringify(auto));
+    assert.deepEqual(auto.first[0].slice(2), ['claimed', 'Ink']);
+    assert.match(auto.first[0][1], /^Revisa a aljava: confira o contador/, 'sem "O @Ink" no título');
+    assert.ok(auto.first[0][1].length <= 90 && auto.first[0][1].endsWith('…') && !/\[\.\.\. \+/.test(auto.first[0][1]), 'título curto, sem o marcador de corte');
+    assert.match(auto.claimReply, /\[d1\] já é sua/, 'pedir a própria tarefa não vira "nada para pegar"');
     assert.equal(auto.member, true, 'o agente entra na equipe da conversa');
     assert.equal(auto.agentNote, true, 'o agente sabe qual é a tarefa dele no quadro');
-    assert.deepEqual(auto.final, [['d1', 'done', false]], 'terminou sem marcar: o studio marca feita, sem o visto de conferida');
-    console.log('Toda delegação vira tarefa no quadro (em nome do agente, com a parte dele) e é fechada sozinha no fim: ok.');
+    assert.deepEqual(auto.final, [['d1', 'blocked', true]], 'terminou sem marcar: não vira feita; fica bloqueada com o motivo');
+    console.log('Toda delegação vira tarefa no quadro (em nome do agente, título limpo); a própria tarefa já é dele; sem marcar, fica bloqueada com o motivo: ok.');
+
+    // Assistente só lê: a pílula diz isso, e um pedido de edição para ele gera um aviso de como mudar o perfil
+    const warn = await page.evaluate(async () => {
+      const keep = { agentStart, agentWatch, api };
+      S.personas.push(observeState({ id: 'ink-w', name: 'InkW', prompt: 'x', agent: { on: true, groups: ['read'] } }));
+      const P = newConv(); P.title = 'Aviso';
+      P.messages.push({ role: 'user', content: 'oi' });
+      P.agentRoster = [{ id: 'persona:ink-w', name: 'InkW', mode: 'persistent', paused: false }];
+      selectConv(P.id);
+      agentStart = async (c) => { c.agentOf = { ...c.agentOf, state: 'done' }; };
+      agentWatch = () => {};
+      api = async (path, body) => path === '/api/team' ? { tasks: [] } : keep.api(path, body);
+      try {
+        await runAgentSpawn({ conv: P }, { agent: 'persona:ink-w', name: 'InkW', task: 'Implemente o contador da aljava', part: 'Implemente o contador da aljava' }, {});
+        await runAgentSpawn({ conv: P }, { agent: 'persona:ink-w', name: 'InkW', task: 'Corrija o teste', part: 'Corrija o teste' }, {});
+        const notices = P.messages.filter((m) => m.role === 'notice' && /perfil Assistente: só lê/.test(m.content)).length;
+        await new Promise((ok) => setTimeout(ok, 100));
+        const pill = document.querySelector('.agent-roster .roster-pill')?.textContent || '';
+        return { notices, pill };
+      } finally {
+        Object.assign(window, {}); agentStart = keep.agentStart; agentWatch = keep.agentWatch; api = keep.api;
+        for (const a of P.agents || []) a.delivered = true;
+        P.agentRoster = []; S.personas = observePersonas(S.personas.filter((p) => p.id !== 'ink-w'));
+      }
+    });
+    assert.equal(warn.notices, 1, 'avisa uma vez por agente');
+    assert.match(warn.pill, /só lê/);
+    console.log('Assistente só lê: a pílula diz e o pedido de edição avisa como mudar o perfil: ok.');
 
     // Revisor do /coordenar: função própria, nunca a API de quem fez, nem quando a escolhida falha
     const rev = await page.evaluate(async () => {
