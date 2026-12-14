@@ -5172,4 +5172,9 @@ const STUDIO_MESSAGES = {
   "(Nota do studio: antes de encerrar, revise. Releia o pedido original: cada parte está feita? Você verificou o resultado (rodou o teste ou o comando, abriu o arquivo, viu a saída)? Se falta algo ou não verificou, continue agora com as ferramentas. Se está tudo feito e verificado, escreva o relatório final dizendo como conferiu cada parte.)": { "en": "(Studio note: before finishing, review. Reread the original request: is every part done? Did you verify the result (ran the test or the command, opened the file, saw the output)? If something is missing or unverified, continue now with the tools. If everything is done and verified, write the final report saying how you checked each part.)", "zh-CN": "（Studio 提示：结束之前请复查。重读原始请求：每个部分都完成了吗？你验证过结果吗（运行测试或命令、打开文件、查看输出）？如果有遗漏或未验证，请现在用工具继续。如果全部完成并已验证，请写最终报告，说明你如何检查了每个部分。）" },
   "Trabalhando em {0}": { "en": "Working on {0}", "zh-CN": "正在处理 {0}" },
   "Ocioso: acorda com tarefa ou recado": { "en": "Idle: wakes up with a task or message", "zh-CN": "空闲：有任务或留言时唤醒" },
+  "Mostrar o quadro": { "en": "Show the board", "zh-CN": "显示看板" },
+  "Recolher o quadro": { "en": "Collapse the board", "zh-CN": "收起看板" },
+  "com {0}": { "en": "with {0}", "zh-CN": "由 {0} 处理" },
+  "conferida": { "en": "checked", "zh-CN": "已检查" },
+  "Quadro da equipe": { "en": "Team board", "zh-CN": "团队看板" },
 };

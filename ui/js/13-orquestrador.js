@@ -793,6 +793,31 @@ function teamWake(P, a, c, open, mail) {
   saveConvs();
   agentStart(c).catch(() => {});
 }
+/** O quadro da equipe na conversa (etapa 3): lido do quadro reativo (conv.team.board). No /orquestrar quem mostra é
+ *  o painel da orquestração. */
+function teamBoardModel() {
+  const c = cur();
+  const board = c && !c.orch && !c.agentOf ? c.team?.board : null;
+  if (!board?.length) return null;
+  const done = board.filter((t) => t.status === 'done').length;
+  const by = new Map(board.map((t) => [t.id, t]));
+  const label = { open: L('aberta'), done: L('feita'), blocked: L('bloqueada') };
+  return {
+    key: c.id, title: L('Quadro da equipe'), progress: L('{0} de {1} feitas', done, board.length), done, total: board.length,
+    expand: L('Mostrar o quadro'), collapse: L('Recolher o quadro'),
+    tasks: board.map((t) => {
+      const checked = t.status === 'done' && /Como conferiu:|How it was checked:/.test(t.result || '');
+      const waiting = t.status === 'open' && (t.deps || []).some((d) => by.get(d)?.status !== 'done');
+      return {
+        id: t.id, title: t.title || t.id, status: t.status, checked,
+        label: t.status === 'claimed' ? L('com {0}', t.owner || '?') : label[t.status] || t.status,
+        note: checked ? L('conferida') : t.status === 'blocked' ? clipText(t.result || '', 80) : waiting ? L('depois de {0}', t.deps.join(', ')) : t.status === 'open' ? L('livre') : '',
+        detail: t.result || t.detail || '',
+      };
+    }),
+  };
+}
+
 /** As tarefas do quadro que estão com este agente (para não encerrar com uma na mão). */
 async function teamHeldBy(c) {
   if (!c.agentOf?.team) return [];
