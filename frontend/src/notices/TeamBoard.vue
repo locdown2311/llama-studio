@@ -59,6 +59,7 @@ const pct = computed(() => props.model.total ? Math.round(100 * props.model.done
         </span>
       </div>
     </Transition>
+    <p v-if="model.shared && open" class="tb-shared tw:truncate" :title="model.shared">{{ model.shared }}</p>
     <Transition name="tb-open">
       <div v-if="open" class="tb-body">
         <TransitionGroup tag="ul" name="tb-row" class="tb-list">
@@ -98,6 +99,7 @@ const pct = computed(() => props.model.total ? Math.round(100 * props.model.done
 .team-board { margin: 0 0 6px; font-size: 12.5px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
 .tb-head { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 12px; background: transparent; color: var(--text); border: none; font: inherit; cursor: pointer; text-align: left; }
 .tb-head:hover { background: var(--hover); }
+.tb-shared { margin: 0; padding: 0 12px 6px 34px; font-size: 12.5px; color: var(--text-2); }
 .tb-head :deep(svg) { width: 14px; height: 14px; flex: none; }
 .tb-head > :deep(svg:first-child) { color: var(--accent-ink); }
 .tb-head b { font-weight: 600; white-space: nowrap; }
