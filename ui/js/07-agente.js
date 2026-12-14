@@ -853,6 +853,15 @@ async function runAgent(conv) {
       for (const n of await plugPending(conv)) conv.messages.splice(conv.messages.length - 1, 0, { role: 'user', hidden: true, note: true, content: n });
       // agente de uma orquestração: recados da equipe entram antes do próximo passo
       if (conv.agentOf?.team) for (const n of await teamInbox(conv)) conv.messages.splice(conv.messages.length - 1, 0, { role: 'user', hidden: true, note: true, content: n });
+      // fim do quadro (tudo feito ou bloqueado) e nada na mão dele: a rodada fecha com o relatório, sem mais ferramentas
+      if (conv.agentOf?.team && !conv.agentOf.finalOnly && step > 0) {
+        const parent = S.convs.find((x) => x.id === conv.agentOf.team);
+        const me = String(conv.agentOf.name || '').toLowerCase();
+        if (parent && teamBoardFinished(parent) && !(parent.team.board || []).some((t) => t.status === 'claimed' && String(t.owner).toLowerCase() === me)) {
+          conv.agentOf = { ...conv.agentOf, finalOnly: true };
+          conv.messages.splice(conv.messages.length - 1, 0, { role: 'user', hidden: true, note: true, content: L('(Nota do studio: todas as tarefas do quadro estão concluídas. Escreva agora só o relatório final, sem ferramentas.)') });
+        }
+      }
       // líder de uma equipe (conversa com quadro, fora do /orquestrar): recados para "líder" entram do mesmo jeito
       else if (conv.team) for (const n of await teamLeadInbox(conv)) conv.messages.splice(conv.messages.length - 1, 0, { role: 'user', hidden: true, note: true, content: n });
       await maybeCompact(conv, system, tools, ac.signal);
@@ -902,7 +911,8 @@ async function runAgent(conv) {
           const recoverLight = g.recoverLight;
           g.recoverLight = false;
           if (step === 0 && delegation) msg.tool_calls = delegation;
-          else await streamCompletion(conv, system, tools, msg, ac.signal, recoverLight);
+          // relatório final (tarefa do quadro marcada e nada mais para ele): sem ferramentas, a rodada fecha aqui
+          else await streamCompletion(conv, system, conv.agentOf?.finalOnly ? [] : tools, msg, ac.signal, recoverLight);
         } catch (e) {
           if (e.code !== 'LOOP' || ac.signal.aborted) throw e;
           // O leitor já retirou o ciclo. Preserve a parte útil sem recolocar o ciclo no contexto.

@@ -688,6 +688,15 @@ async function teamTool(name, args, tctx) {
         return { content: L('Antes de marcar [{0}] como feita, confira: rode o teste ou o comando, abra o arquivo, veja a saída. Depois chame team_done de novo dizendo em check como conferiu. Se não der para conferir, diga por quê em check, ou marque blocked com o motivo.', String(args.id || '')), isError: true };
       const result = String(args.result || '') + (check ? '\n' + L('Como conferiu: {0}', check) : '');
       const r = await teamApi(team, 'done', { who, id: String(args.id || ''), status, result });
+      // nada mais para ele: nenhuma na mão; e, se é de lista, o quadro inteiro concluído (uma tarefa pode estar só
+      // esperando a dependência que outro agente faz). Aí a próxima resposta é só o relatório
+      const board = (await teamApi(team, 'list').catch(() => ({}))).tasks || [];
+      const holds = board.some((t) => t.status === 'claimed' && String(t.owner).toLowerCase() === String(who).toLowerCase());
+      const more = c.agentOf.pool && board.some((t) => t.status === 'open' || t.status === 'claimed');
+      if (status !== 'open' && !holds && !more) {
+        c.agentOf = { ...c.agentOf, finalOnly: true };
+        return { content: L('Tarefa [{0}] marcada: {1}.', r.task.id, r.task.status) + '\n\n' + L('Não há mais tarefa para você no quadro. Escreva agora só o relatório final (o que fez, arquivos, como conferiu), sem ferramentas: depois disso você fica ocioso até haver nova demanda.') };
+      }
       return { content: L('Tarefa [{0}] marcada: {1}.', r.task.id, r.task.status) };
     }
     if (name === 'team_message') {
@@ -777,7 +786,9 @@ function teamTick(P) {
   let woke = false;
   for (const { a, c } of members) {
     if (!teamIdle(c) || (c.agentOf.wakes || 0) >= TEAM_WAKE_MAX || live + (woke ? 1 : 0) >= AGENT_MAX) continue;
-    const mail = teamMailFor(c, P._teamMail);
+    // recado só acorda se ainda há trabalho no quadro (sem trabalho pendente, ninguém gasta tokens à toa)
+    const pending = board.some((t) => t.status === 'open' || t.status === 'claimed');
+    const mail = pending ? teamMailFor(c, P._teamMail) : [];
     const work = c.agentOf.pool && free > 0;
     if (!mail.length && !work) continue;
     if (work) free--;
@@ -793,10 +804,40 @@ function teamWake(P, a, c, open, mail) {
   const text = L('(Nota do studio: você estava ocioso na equipe e voltou a trabalhar.)') + '\n' + why + '\n' + L('Pegue com team_claim, faça, confira e marque com team_done (com check); quando não houver mais nada para você, termine com o relatório.');
   c.messages.push({ role: 'user', content: text, parts: [{ t: 'text', v: text }], refs: [], ts: Date.now() });
   const seen = Math.max(c.agentOf.mailSeen || 0, ...mail.map((m) => m.id));
-  c.agentOf = { ...c.agentOf, state: 'queued', checking: false, report: '', finished: null, ts: Date.now(), wakes: (c.agentOf.wakes || 0) + 1, mailSeen: seen };
+  c.agentOf = agentActivation({ ...c.agentOf, state: 'queued', checking: false, report: '', finished: null, ts: Date.now(), wakes: (c.agentOf.wakes || 0) + 1, mailSeen: seen, finalOnly: false },
+    open ? 'tarefa livre' : 'recado', open ? L('{0} tarefa(s) livre(s) no quadro', open) : mail.map((m) => m.from).join(', '));
   a.delivered = false;
   saveConvs();
   agentStart(c).catch(() => {});
+}
+/** Registro de cada ativação do agente (por que começou a gastar tokens): pedido, retomada, tarefa livre ou recado. */
+function agentActivation(of, why, detail = '') {
+  return { ...of, activations: [...(of.activations || []), { at: Date.now(), why, ...(detail ? { detail: clipText(String(detail), 120) } : {}) }].slice(-20) };
+}
+/** Fim do quadro: tudo feito ou bloqueado. Quem ainda roda sem tarefa na mão recebe a ordem de só relatar. */
+function teamBoardFinished(P) {
+  const board = P.team?.board || [];
+  return board.length > 0 && board.every((t) => t.status === 'done' || t.status === 'blocked');
+}
+/** Pausar um agente da barra alcança todas as instâncias dele: o que está rodando para, e as tarefas dele no quadro
+ *  voltam a ficar livres (ninguém fica "com" uma tarefa parada). */
+async function rosterPauseStop(P, targetId) {
+  const list = (P.agents || []).filter((a) => a.targetId === targetId && !a.detached);
+  for (const a of list) {
+    const c = agentConv(a.id);
+    if (!c) continue;
+    if (AGENT_LIVE.has(agentState(c))) {
+      if (running(c)) stop(c);
+      else { await api('/api/jobs/answer', { stop: c.id }).catch(() => {}); if (c.bg?.state === 'queued') c.bg = null; }
+      c.agentOf = agentActivation({ ...c.agentOf, state: 'stopped' }, 'pausa');
+    }
+    if (c.agentOf?.team && P.team) {
+      const mine = (P.team.board || []).filter((t) => t.status === 'claimed' && String(t.owner).toLowerCase() === String(c.agentOf.name).toLowerCase());
+      for (const t of mine) await teamApi(P.id, 'done', { who: c.agentOf.name, id: t.id, status: 'open', result: L('Devolvida: o agente foi pausado.') }).catch(() => {});
+      if (mine.length) P.team = { ...P.team, board: (await teamApi(P.id, 'list').catch(() => ({}))).tasks || P.team.board, ts: Date.now() };
+    }
+  }
+  saveConvsNow(true);
 }
 /** O quadro da equipe na conversa (etapa 3): lido do quadro reativo (conv.team.board). No /orquestrar quem mostra é
  *  o painel da orquestração. */

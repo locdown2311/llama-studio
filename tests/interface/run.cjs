@@ -2283,7 +2283,8 @@ async function run() {
       let P;
       const wait = async (fn, ms = 15000) => { const t0 = Date.now(); while (Date.now() - t0 < ms && !fn()) await new Promise((ok) => setTimeout(ok, 120)); return fn(); };
       streamRaw = async (msgs, tools, m) => {
-        if (!tools?.length) { m.content = 'ok'; return {}; }
+        // relatório final sem ferramentas (depois da última tarefa): o relatório diz o que fez
+        if (!tools?.length) { m.content = S.convs.find((c) => c.messages.includes(m))?.agentOf ? '## Relatório\n- O que fiz: ' + [...new Set(out.claims)].join(', ') + '.\n- Como conferi: cada uma.' : 'ok'; return {}; }
         const conv = S.convs.find((c) => c.messages.includes(m));
         const last = msgs.at(-1);
         if (!conv?.agentOf) {
@@ -2376,7 +2377,7 @@ async function run() {
       a.targetId = 'model:w1';
       S.models.models.push({ id: 'w1', model: 'w1.gguf', name: 'w1' });
       P.agentRoster = [{ id: 'model:w1', name: 'w1', mode: 'persistent', policy: 'specialist', paused: false }];
-      c.agentOf = { ...c.agentOf, state: 'running' };
+      c.agentOf = { ...c.agentOf, state: 'running', ts: Date.now() };
       P.team = { ...P.team, board: [{ id: 't3', title: 'Documentar a.js', status: 'claimed', owner: 'w1' }] };
     }, cycle.convId);
     const barView = page.viewportSize();
@@ -2695,6 +2696,108 @@ async function run() {
     assert.equal(warn.notices, 1, 'avisa uma vez por agente');
     assert.match(warn.pill, /só lê/);
     console.log('Assistente só lê: a pílula diz e o pedido de edição avisa como mudar o perfil: ok.');
+
+    // Auditoria do Swarm: encerramento, reativação, pausa, instâncias, estado e registro das ativações
+    const audit = await page.evaluate(async () => {
+      const keep = { streamRaw, api, approval: S.settings.approval, agentStart, agentWatch };
+      S.settings.approval = 'never';
+      const teams = {};
+      const teamOp = (b) => {
+        const t = teams[b.team] ||= { tasks: [], mail: [], next: 0 };
+        if (b.op === 'list') return { tasks: t.tasks };
+        if (b.op === 'upsert') { for (const x of b.tasks) { const i = t.tasks.findIndex((y) => y.id === x.id); const n = { status: 'open', owner: '', deps: [], files: [], ...(i >= 0 ? t.tasks[i] : {}), ...x }; if (i >= 0) t.tasks[i] = n; else t.tasks.push(n); } return { tasks: t.tasks }; }
+        if (b.op === 'done') { const x = t.tasks.find((y) => y.id === b.id); x.status = b.status; x.result = b.result; if (b.status === 'open') x.owner = ''; return { task: x }; }
+        if (b.op === 'send') { const m = { id: ++t.next, from: b.from, to: b.to, text: b.text }; t.mail.push(m); return { mail: m }; }
+        if (b.op === 'log' || b.op === 'inbox') return { mail: t.mail.filter((m) => m.id > (b.since || 0)), last: t.next };
+        return {};
+      };
+      const jobs = [];
+      api = async (path, body) => {
+        if (path === '/api/team') return teamOp(body);
+        if (path === '/api/jobs/start') throw new Error('sem executor');
+        if (path === '/api/jobs/answer') { jobs.push(body); return {}; }
+        return keep.api(path, body);
+      };
+      const out = {};
+      const call = (name, args) => ({ id: name + Math.random().toString(36).slice(2, 6), type: 'function', function: { name, arguments: JSON.stringify(args) } });
+      try {
+        // 1) depois do team_done da última tarefa: a próxima resposta vem sem ferramentas (só o relatório)
+        const P = newConv(); P.title = 'Auditoria';
+        P.messages.push({ role: 'user', content: 'x' });
+        teams[P.id] = { tasks: [{ id: 'd1', title: 'Portar', status: 'claimed', owner: 'Ink', deps: [], files: [] }], mail: [], next: 0 };
+        P.team = { board: teams[P.id].tasks, ts: Date.now() };
+        const A = observeConversation({ id: uid(), title: 'Ink', messages: [{ role: 'user', content: 'Porte' }], agentOf: { parent: P.id, team: P.id, name: 'Ink', autoTask: 'd1', state: 'running', ts: Date.now() } });
+        S.convs.push(A);
+        out.toolsAfterDone = []; out.calls = 0;
+        streamRaw = async (msgs, tools, m) => {
+          if (tools?.length) out.calls++;
+          if (msgs.some((x) => x.role === 'tool' && /Não há mais tarefa para você/.test(String(x.content)))) {
+            out.toolsAfterDone.push((tools || []).length);
+            if (tools?.length) { m.tool_calls = [call('read_file', { path: 'a.js' })]; return {}; } // tentaria continuar
+            m.content = '## Relatório\n- Fiz d1. Como conferi: teste.'; return {};
+          }
+          if (!tools?.length) { m.content = 'ok'; return {}; }
+          m.tool_calls = [call('team_done', { id: 'd1', result: 'feito', check: 'rodei o teste e passou' })]; return {};
+        };
+        await runAgent(A);
+        out.finalOnly = !!A.agentOf.finalOnly;
+        out.d1 = teams[P.id].tasks[0].status;
+        // 2) quadro concluído: recado para um colega ocioso não o acorda
+        A.agentOf = { ...A.agentOf, state: 'done', ts: Date.now() };
+        P.agents = [{ id: A.id, name: 'Ink', targetId: 'model:ink', delivered: true }];
+        teams[P.id].mail.push({ id: ++teams[P.id].next, from: 'Docs', to: 'Ink', text: 'oi' });
+        P._teamAt = 0; teamTick(P); await new Promise((ok) => setTimeout(ok, 50)); P._teamAt = Date.now(); teamTick(P);
+        out.wakesDone = A.agentOf.wakes || 0;
+        // 3) pausa: a instância que roda para, e a tarefa dela volta a ficar livre
+        teams[P.id].tasks.push({ id: 'd2', title: 'Testar', status: 'claimed', owner: 'Ink', deps: [], files: [] });
+        P.team = { ...P.team, board: [...teams[P.id].tasks] };
+        A.bg = observeState({ state: 'running' });
+        A.agentOf = { ...A.agentOf, state: 'running', ts: Date.now() };
+        await rosterPauseStop(P, 'model:ink');
+        out.pause = { state: A.agentOf.state, stopJob: jobs.some((j) => j.stop === A.id), d2: teams[P.id].tasks.find((t) => t.id === 'd2').status };
+        // 4) uma instância por agente associado: pedido para quem já roda entra no próximo passo dele
+        S.models.models.push({ id: 'ink', name: 'Ink', model: 'remote:ink' });
+        S.info.apis.push({ id: 'ink', name: 'Ink', ready: true, model: 'ink', context: 128000 });
+        A.bg = observeState({ state: 'running' });
+        A.agentOf = { ...A.agentOf, state: 'running', ts: Date.now() };
+        agentStart = async () => {}; agentWatch = () => {};
+        const before = P.agents.length;
+        const r = await runAgentSpawn({ conv: P }, { model: 'ink', name: 'Ink', task: 'Agora documente', part: 'documente' }, {});
+        out.twin = { agents: P.agents.length - before, said: jobs.some((j) => j.say === A.id), reply: r.content, act: (A.agentOf.activations || []).map((x) => x.why) };
+        // 5) execução perdida: gravado como rodando, sem página nem executor há mais de 1 min
+        // recarregou: quem estava "rodando" na página anterior sem executor volta como parado
+        const keepGet = store.get, keepOrder = store.get('convOrder', null);
+        const saved = { id: 'lostagent1', title: 'l', messages: [], agentOf: { parent: P.id, name: 'L', state: 'running', ts: Date.now() } };
+        const savedBg = { id: 'bgagent1', title: 'b', messages: [], bg: { state: 'running' }, agentOf: { parent: P.id, name: 'B', state: 'running', ts: Date.now() } };
+        store.get = (k, d) => k === 'convOrder' ? ['lostagent1', 'bgagent1'] : k === 'c-lostagent1' ? JSON.parse(JSON.stringify(saved)) : k === 'c-bgagent1' ? JSON.parse(JSON.stringify(savedBg)) : keepGet(k, d);
+        let loaded; try { loaded = loadConvs(); } finally { store.get = keepGet; for (const id of ['lostagent1', 'bgagent1']) CONV_SAVED.delete(id); }
+        out.lost = loaded.find((c) => c.id === 'lostagent1')?.agentOf.state;
+        out.keptBg = loaded.find((c) => c.id === 'bgagent1')?.agentOf.state;
+        void keepOrder;
+        const ended = observeConversation({ id: uid(), title: 'e', messages: [], bg: { state: 'done' }, agentOf: { parent: P.id, name: 'E', state: 'running', ts: Date.now() - 120000 } });
+        out.ended = agentState(ended);
+        const fresh = observeConversation({ id: uid(), title: 'f', messages: [], agentOf: { parent: P.id, name: 'F', state: 'running', ts: Date.now() } });
+        out.fresh = agentState(fresh);
+        S.models.models = S.models.models.filter((m) => m.id !== 'ink'); S.info.apis = S.info.apis.filter((x) => x.id !== 'ink');
+        S.convs = observeState(S.convs.filter((c) => c.id !== A.id));
+        P.agents = []; P.team = null;
+      } finally { Object.assign(window, {}); streamRaw = keep.streamRaw; api = keep.api; S.settings.approval = keep.approval; agentStart = keep.agentStart; agentWatch = keep.agentWatch; }
+      return out;
+    });
+    assert.equal(audit.d1, 'done', JSON.stringify(audit));
+    assert.equal(audit.finalOnly, true);
+    assert.deepEqual(audit.toolsAfterDone, [0], 'depois da última tarefa, a resposta vem sem ferramentas (não continua trabalhando)');
+    assert.equal(audit.calls, 1, 'só uma chamada com ferramentas (a do team_done); o relatório vem sem ferramentas');
+    assert.equal(audit.wakesDone, 0, 'quadro concluído: recado não reativa ninguém');
+    assert.deepEqual(audit.pause, { state: 'stopped', stopJob: true, d2: 'open' }, 'a pausa para a execução e devolve a tarefa');
+    assert.equal(audit.twin.agents, 0, 'nada de outra instância do mesmo agente');
+    assert.equal(audit.twin.said, true, 'o pedido entrou no próximo passo de quem já roda');
+    assert.ok(audit.twin.act.includes('pedido'), 'a ativação fica registrada com o motivo');
+    assert.equal(audit.lost, 'stopped', 'recarregou: execução perdida não fica "rodando" para sempre');
+    assert.equal(audit.keptBg, 'running', 'no executor (que sobrevive a recarregar) continua rodando');
+    assert.equal(audit.ended, 'stopped', 'o executor terminou: o indicador acompanha');
+    assert.equal(audit.fresh, 'running');
+    console.log('Auditoria do Swarm: relatório final sem ferramentas, sem reativação à toa, pausa que para, uma instância, estado real e motivos: ok.');
 
     // Revisor do /coordenar: função própria, nunca a API de quem fez, nem quando a escolhida falha
     const rev = await page.evaluate(async () => {

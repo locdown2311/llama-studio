@@ -5222,4 +5222,9 @@ const STUDIO_MESSAGES = {
   "terminou sem marcar a tarefa": { "en": "finished without marking the task", "zh-CN": "结束时未标记任务" },
   "só lê": { "en": "read-only", "zh-CN": "只读" },
   "{0} está com o perfil Assistente: só lê e sugere, sem editar nem rodar comandos (até 12 passos). Para ele implementar, abra a pílula dele e mude a autonomia para Especialista ou Autônomo.": { "en": "{0} has the Assistant profile: it only reads and suggests, without editing or running commands (up to 12 steps). For it to implement, open its pill and change the autonomy to Specialist or Autonomous.", "zh-CN": "{0} 使用的是“助手”配置：只读取并提出建议，不编辑也不运行命令（最多 12 步）。若要它实现，请打开它的标签，把自主程度改为“专家”或“自主”。" },
+  "Não há mais tarefa para você no quadro. Escreva agora só o relatório final (o que fez, arquivos, como conferiu), sem ferramentas: depois disso você fica ocioso até haver nova demanda.": { "en": "There are no more tasks for you on the board. Now write only the final report (what you did, files, how you checked), without tools: after that you stay idle until there is new work.", "zh-CN": "看板上已没有你的任务。现在只写最终报告（做了什么、文件、如何检查），不要使用工具：之后你将保持空闲，直到有新的需求。" },
+  "(Nota do studio: todas as tarefas do quadro estão concluídas. Escreva agora só o relatório final, sem ferramentas.)": { "en": "(Studio note: all tasks on the board are finished. Now write only the final report, without tools.)", "zh-CN": "（Studio 提示：看板上的所有任务都已完成。现在只写最终报告，不要使用工具。）" },
+  "{0} tarefa(s) livre(s) no quadro": { "en": "{0} free task(s) on the board", "zh-CN": "看板上有 {0} 项可领取的任务" },
+  "Devolvida: o agente foi pausado.": { "en": "Returned: the agent was paused.", "zh-CN": "已归还：代理已暂停。" },
+  "Pausado: o que estava rodando parou, as tarefas dele voltaram para o quadro e ele não recebe novos pedidos.": { "en": "Paused: what was running stopped, its tasks went back to the board and it receives no new requests.", "zh-CN": "已暂停：正在运行的工作已停止，它的任务已退回看板，并且不再接收新请求。" },
 };

@@ -678,6 +678,13 @@ function loadConvs() {
     if (list.length) setTimeout(() => { saveConvsNow(true); try { localStorage.removeItem('studio.convs'); } catch { /* sem acesso */ } }, 1500);
   }
   for (const c of list) if (!convKeyOk(c.id)) c.id = uid();
+  // agente gravado como rodando na sessão anterior sem o executor (que sobrevive a recarregar): a execução era desta
+  // página e acabou. Fica parado, em vez de um cronômetro que não para e um ponto "trabalhando" sem trabalho
+  for (const c of list) {
+    const st = c.agentOf?.state;
+    if ((st === 'running' || st === 'queued') && !(c.bg?.state === 'running' || c.bg?.state === 'queued'))
+      c.agentOf = { ...c.agentOf, state: 'stopped', lost: true };
+  }
   return list;
 }
 function saveConvsNow(full) {

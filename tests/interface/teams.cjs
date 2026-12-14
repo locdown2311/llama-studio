@@ -400,7 +400,7 @@ module.exports = async function teams(page) {
       const fresh = await spawn({ fresh: true });
       const other = await spawn({ files: ['desktop.css'] });
       const child = agentConv(first);
-      child.agentOf = { ...child.agentOf, state: 'running' };
+      child.agentOf = { ...child.agentOf, state: 'running', ts: Date.now() };
       child.messages.push({ role: 'tool', status: 'approval', name: 'edit_file' });
       selectConv(p.id);
       renderChat();

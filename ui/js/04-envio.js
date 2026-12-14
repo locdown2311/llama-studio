@@ -93,7 +93,7 @@ function agentRosterModel() {
         name: target?.name || entry.name, kind: target?.label || '',
         status: conv?.handoff?.targetId === entry.id ? L('Com a vez') : entry.paused ? L('Pausado') : unavailable ? L('Indisponível') :
           policy.id === 'assistant' ? participation + ' · ' + L('só lê') : participation,
-        hint: entry.paused ? L('Pausado para novos pedidos. A tarefa atual pode terminar.') : mode.hint,
+        hint: entry.paused ? L('Pausado: o que estava rodando parou, as tarefas dele voltaram para o quadro e ele não recebe novos pedidos.') : mode.hint,
         pauseLabel: entry.paused ? L('Retomar') : L('Pausar'),
         sources: entries.filter(r => r.id !== entry.id && r.mode !== 'once').map(r => {
           const name = entries.some(other => other.id !== r.id && other.name === r.name)
@@ -104,7 +104,11 @@ function agentRosterModel() {
           if (cur() !== conv) return;
           if (action === 'turn') { if (conv) handoffToggleUi(conv, entry.id); return; }
           const next = { ...entry };
-          if (action === 'pause') next.paused = !entry.paused;
+          if (action === 'pause') {
+            next.paused = !entry.paused;
+            // pausar para o que está rodando (todas as instâncias) e devolve as tarefas dele no quadro
+            if (next.paused && conv && typeof rosterPauseStop === 'function') rosterPauseStop(conv, entry.id).catch(() => {});
+          }
           else if (action === 'policy') next.policy = rosterPolicy({ policy: value });
           else if (action === 'focus') next.focus = !!value;
           else if (action === 'role') next.role = String(value).slice(0, 240);
