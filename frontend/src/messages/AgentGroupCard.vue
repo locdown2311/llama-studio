@@ -12,7 +12,8 @@ const completed = computed(() => props.card.rows.filter(row => row.status === 'o
 const openKey = computed(() => (props.dock ? 'dock:' : '') + props.card.key);
 const host = ref(null);
 if (!props.dock) trackGroup(host, () => props.card);
-const open = computed(() => agentGroupOpen.get(openKey.value) ?? (!props.dock && (props.card.live || !!props.card.error)));
+const single = computed(() => props.card.single && !props.dock);
+const open = computed(() => agentGroupOpen.get(openKey.value) ?? (!props.dock && ((!single.value && props.card.live) || !!props.card.asking || !!props.card.error)));
 function toggle() { agentGroupOpen.set(openKey.value, !open.value); }
 
 // relógio: só anda enquanto o grupo está ao vivo (um intervalo compartilhado por todos os cartões)
@@ -33,9 +34,17 @@ const time = computed(() => {
 </script>
 
 <template>
-  <div ref="host" class="agc" :class="{ live: card.live, open, 'agc-dock': dock }">
+  <div ref="host" class="agc" :class="{ live: card.live, single, open, 'agc-dock': dock }">
     <button type="button" class="agc-head" :aria-expanded="String(open)" :aria-label="card.title + ' · ' + card.kind + ' · ' + card.count + ' · ' + card.progress + ' ' + card.asking + ' ' + card.error" @click="toggle">
-      <span class="agc-text">
+      <template v-if="single">
+        <span class="single-icon" aria-hidden="true" v-html="card.rows[0].icon"></span>
+        <span class="agc-title">{{ card.title }}</span>
+        <Transition name="agc-step" mode="out-in">
+          <span class="agc-now" :key="card.rows[0].sub" :title="card.rows[0].sub">{{ card.rows[0].sub }}</span>
+        </Transition>
+        <span class="agc-time">{{ time }}</span>
+      </template>
+      <span v-else class="agc-text">
         <span class="agc-title" :title="card.title">{{ card.title }}</span>
         <span class="agc-meta">
           <span v-if="!dock">{{ card.kind }}</span><span>{{ card.count }}</span><span v-if="time" class="agc-time">{{ time }}</span>
@@ -50,16 +59,32 @@ const time = computed(() => {
           <i v-for="d in card.dots" :key="d.key" :class="'d-' + d.status" :title="d.title"></i>
         </span>
       </span>
-      <span v-if="!dock" class="agent-count motion-number" :key="completed" aria-hidden="true">{{ completed }}/{{ card.rows.length }}</span>
+      <span v-if="!dock && !single" class="agent-count motion-number" :key="completed" aria-hidden="true">{{ completed }}/{{ card.rows.length }}</span>
       <span class="agc-chev" aria-hidden="true" v-html="icons.chev"></span>
     </button>
+    <Transition name="agc-step">
     <div v-if="open" class="agc-body">
-      <div class="agc-progress">
+      <div v-if="!single" class="agc-progress">
         <progress :value="completed" :max="card.rows.length" :aria-label="card.progress"></progress>
         {{ card.progress }}
       </div>
       <SubagentList :agents="card.rows" :icons="icons" />
       <slot />
     </div>
+    </Transition>
   </div>
 </template>
+<style scoped>
+.agc.single { background: transparent; border: 0; margin-block: 0; }
+.single .agc-head { padding: 7px 6px; gap: 8px; align-items: center; }
+.single .agc-title { max-width: 36%; font-size: 13px; }
+.single .agc-now { flex: 1; min-width: 0; }
+.single .agc-time { font-size: 12px; color: var(--text-2); white-space: nowrap; }
+.single-icon { display: inline-flex; color: var(--accent-ink); }
+.single-icon :deep(svg) { width: 14px; height: 14px; }
+@media (prefers-reduced-motion: no-preference) {
+  .agc-step-enter-active, .agc-step-leave-active { transition: transform var(--motion-enter, .18s) ease, opacity var(--motion-fast, .14s) ease; }
+  .agc-step-enter-from { opacity: 0; transform: translateY(4px); }
+  .agc-step-leave-to { opacity: 0; transform: translateY(-3px); }
+}
+</style>

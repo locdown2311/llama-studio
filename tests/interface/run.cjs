@@ -855,8 +855,8 @@ async function run() {
         { role: 'tool', tool_call_id: 'rf1', name: 'read_file', status: 'running', content: '' });
       renderChat();
     });
-    assert.match(await page.locator('#messages .agc').nth(1).locator('.agc-body .substep').first().innerText(), /read_file/, 'sem cartão parado em "começando"');
-    assert.match(await dock.nth(1).locator('.agc-now').innerText(), /read_file/);
+    assert.match(await page.locator('#messages .agc').nth(1).locator('.agc-body .substep').first().innerText(), /Lendo arquivos.*pontes\.md/, 'sem cartão parado em "começando"');
+    assert.match(await dock.nth(1).locator('.agc-now').innerText(), /Lendo arquivos.*pontes\.md/);
     await page.setViewportSize({ width: 1100, height: 900 });
     await page.waitForTimeout(450);
     await page.locator('#composer-notices, #agents-strip').first().screenshot({ path: '/tmp/agentes-preso-pc.png' }).catch(() => page.locator('#agents-strip').screenshot({ path: '/tmp/agentes-preso-pc.png' }));
@@ -2386,7 +2386,8 @@ async function run() {
     };
     await page.setViewportSize({ width: 1100, height: 720 });
     const pill = page.locator('.agent-roster .roster-pill').first();
-    await pill.locator('.roster-task', { hasText: 'Documentar a.js' }).waitFor();
+    await pill.locator('.roster-task').waitFor();
+    assert.match(await pill.getAttribute('title'), /Documentar a\.js/);
     assert.equal(await pill.locator('.activity.working').count(), 1);
     await page.waitForTimeout(450); // a barra e a tarefa terminam de entrar
     await barShot('/tmp/equipe-barra-trabalhando.png');
@@ -2424,10 +2425,14 @@ async function run() {
     });
     const tb = page.locator('#composer-notices .team-board, .team-board').first();
     await tb.waitFor();
+    await tb.locator('.tb-task.claimed').waitFor();
+    assert.equal(await tb.locator('.tb-task').count(), 2);
+    assert.match(await tb.locator('.tb-task').first().innerText(), /Step5/);
+    await tb.locator('.tb-history').click();
     await tb.locator('.tb-task').nth(2).waitFor();
     assert.equal(await tb.locator('.tb-task').count(), 3);
     assert.match(await tb.locator('.tb-head small').innerText(), /1 de 3|1 of 3/);
-    assert.match(await tb.locator('.tb-task').nth(1).locator('.tb-st').innerText(), /Step5/);
+    assert.match(await tb.locator('.tb-task').first().locator('.tb-st').innerText(), /Step5/);
     assert.equal(await tb.locator('.tb-task.done .tb-note svg').count(), 1, 'feita e conferida mostra o visto');
     await page.waitForTimeout(400);
     const boardShot = async (path) => {
@@ -2443,7 +2448,7 @@ async function run() {
     await tb.locator('.tb-task.flash', { hasText: 'Testar pagamentos' }).waitFor();
     await page.waitForFunction(() => /2 de 3|2 of 3/.test(document.querySelector('.team-board .tb-head small').textContent));
     await page.evaluate(() => { const P = cur(); P.team = { ...P.team, board: [...P.team.board.filter((t) => t.id !== 't3'), { id: 't4', title: 'Revisar a API', status: 'open' }] }; });
-    await page.waitForFunction(() => document.querySelectorAll('.team-board .tb-task').length === 3 && [...document.querySelectorAll('.team-board .tb-task')].some((li) => /t4/.test(li.textContent)) && ![...document.querySelectorAll('.team-board .tb-task')].some((li) => /\[t3\]/.test(li.textContent)));
+    await page.waitForFunction(() => document.querySelectorAll('.team-board .tb-task').length === 3 && [...document.querySelectorAll('.team-board .tb-task')].some((li) => li.dataset.task === 't4') && ![...document.querySelectorAll('.team-board .tb-task')].some((li) => li.dataset.task === 't3'));
     await page.screenshot({ path: '/tmp/equipe-quadro-tela.png' });
     // recolher e abrir
     await tb.locator('.tb-head').click();
@@ -2458,6 +2463,26 @@ async function run() {
     assert.equal(over, false, 'cabe a 320 px');
     await page.waitForTimeout(300);
     await boardShot('/tmp/equipe-quadro-320.png');
+    await page.evaluate(() => {
+      cur().team = { board: Array.from({length: 9}, (_, i) => ({
+        id: 'd' + (i + 1), title: 'Revisar arquivo ' + (i + 1), detail: 'Detalhes da etapa ' + (i + 1),
+        status: i === 8 ? 'claimed' : 'done', owner: 'Inkling',
+      })) };
+    });
+    await tb.locator('.tb-history[aria-expanded=true]').click();
+    await tb.locator('.tb-task.done').first().waitFor({state:'detached'});
+    assert.equal(await tb.locator('.tb-task').count(), 1);
+    assert.doesNotMatch(await tb.innerText(), /\[d9\]/);
+    await tb.locator('.tb-line').click();
+    await tb.getByText(/Detalhes da etapa 9/).waitFor();
+    await page.evaluate(() => { cur().team = { board: cur().team.board.map(t => ({ ...t, status: 'done' })) }; });
+    await tb.locator('.tb-summary').waitFor();
+    await tb.locator('.tb-body').waitFor({state:'detached'});
+    await tb.locator('.tb-head').click();
+    await tb.locator('.tb-task').nth(8).waitFor();
+    await page.evaluate(() => { cur().team = { board: [...cur().team.board, {id:'d10', title:'Nova etapa', status:'open'}] }; });
+    await tb.locator('.tb-task.open').waitFor();
+    await tb.locator('.tb-history[aria-expanded=false]').waitFor();
     assert.equal(await page.evaluate(() => window.__boardRenders), 0, 'o quadro muda sem renderMessages');
     // no /orquestrar quem mostra é o painel da orquestração
     await page.evaluate(() => { cur().orch = observeState({ status: 'stopped', text: 'x', ledger: { facts: [], guesses: [], plan: [] }, events: [] }); });
