@@ -1222,7 +1222,7 @@ function agentResultText(a, c) {
   if (AGENT_LIVE.has(st)) return head + '\n\n' + L('Segue rodando; espere de novo com agent_wait ou mande instruções com agent_send.');
   if (!r) return head + '\n\n' + agentReport(c);
   const fields = [L('Arquivos alterados: {0}', r.files.length ? r.files.join(', ') : L('nenhum'))];
-  if (r.limit) fields.push(L('Parou no limite de passos: o trabalho pode estar incompleto.'));
+  if (r.limit) fields.push(L('Parou no limite de passos: o trabalho pode estar incompleto. Para continuar de onde parou, use agent_send com "continue".'));
   if (r.pending) fields.push(L('Pendências: {0}', r.pending));
   return head + '\n' + fields.join('\n') + '\n\n' + clipText(agentReport(c) || L('(terminou sem relatório)'), 12000);
 }
@@ -1558,7 +1558,7 @@ async function runAgentSpawn(tctx, args, tmsg) {
   // perfil Assistente com um pedido de edição: ele só vai ler e sugerir; avisa na conversa como mudar (uma vez por agente)
   if (route?.policy === 'assistant' && targetId && !P.assistantWarned?.[targetId] && AGENT_EDIT_ASK.test(String(args.part || assignment))) {
     P.assistantWarned = { ...(P.assistantWarned || {}), [targetId]: true };
-    P.messages.push({ role: 'notice', content: L('{0} está com o perfil Assistente: só lê e sugere, sem editar nem rodar comandos (até 12 passos). Para ele implementar, abra a pílula dele e mude a autonomia para Especialista ou Autônomo.', name), ts: Date.now() });
+    P.messages.push({ role: 'notice', content: L('{0} está com o perfil Assistente: só lê e sugere, sem editar nem rodar comandos. Para ele implementar, abra a pílula dele e mude a autonomia para Especialista ou Autônomo.', name), ts: Date.now() });
   }
   // toda delegação vira tarefa no quadro, em nome do agente (cria o quadro se ainda não há); com pool ele só pega do quadro
   const autoId = !orch && !P.coord && !args.pool ? await teamAutoTask(P, name, assignment, args.part) : null;
