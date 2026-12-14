@@ -65,20 +65,25 @@ function agentRosterModel() {
       const target = targets.find(t => t.id === entry.id);
       const mode = modes.find(m => m.id === entry.mode) || modes[1];
       const policy = policies.find(p => p.id === rosterPolicy(entry));
-      const active = conv?.agents?.some(a => a.targetId === entry.id && !a.detached && AGENT_LIVE.has(agentState(agentConv(a.id))));
+      const agents = conv?.agents?.filter(a => a.targetId === entry.id && !a.detached).map(a => agentConv(a.id)).filter(Boolean) || [];
+      const active = agents.findLast(k => AGENT_LIVE.has(agentState(k)));
+      const live = active && agentActivity(active);
       const unavailable = !target || target.unavailable || !canMentionAgent(conv);
       // equipe da conversa (etapa 2): a tarefa do quadro com ele e o ocioso, lidos do quadro reativo (conv.team)
-      const member = conv?.agents?.map(a => a.targetId === entry.id && !a.detached ? agentConv(a.id) : null).findLast(c => c?.agentOf?.team === conv.id);
+      const member = active || agents.findLast(c => c.agentOf?.team === conv.id);
       const held = member && (conv.team?.board || []).find(t => t.status === 'claimed' && String(t.owner).toLowerCase() === String(member.agentOf.name).toLowerCase());
       const idle = !!member && !active && !entry.paused && agentState(member) === 'done';
-      const waiting = active && conv.agents.some(a => a.targetId === entry.id && !a.detached &&
-        (S.waiting.has(a.id) || agentState(agentConv(a.id)) === 'queued'));
+      const waiting = active && (live.asking || agentState(active) === 'queued');
       const state = waiting ? 'waiting' : active ? 'working' : entry.paused ? 'paused' : unavailable ? 'offline' : 'ready';
       const stateLabel = { waiting: L('Aguardando'), working: L('Trabalhando'), paused: L('Pausado'),
         offline: L('Indisponível'), ready: L('Disponível') }[state];
       const participation = entry.focus && entry.role?.trim() && entry.mode === 'persistent' ? L('Por foco') : mode.label;
       return {
-        state, stateLabel,
+        state, stateLabel, currentAction: live?.text || '', shortAction: live?.short || (waiting ? stateLabel : live?.text),
+        started: active?.agentOf?.ts, format: fmtMs,
+        modelName: active ? convModel(active)?.name || target?.name : target?.name,
+        progress: active ? (active.todos || []).filter(t => t.status === 'completed' || t.status === 'done').length + '/' + (active.todos?.length || 0) : '',
+        hasPlan: !!active?.todos?.length && active.todosAt >= active.agentOf.ts,
         ...entry, policy: policy.id, policyHint: policy.hint, task: held && active ? held.title || held.id : '', idle,
         // passar a vez (etapa 4): quem está com a vez na conversa
         turn: conv?.handoff?.targetId === entry.id, turnLabel: conv?.handoff?.targetId === entry.id ? L('Devolver ao líder') : L('Passar a vez'),

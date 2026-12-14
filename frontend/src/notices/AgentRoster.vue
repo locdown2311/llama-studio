@@ -1,10 +1,19 @@
 <script setup>
 import { ref, computed, onBeforeUnmount, watch } from 'vue';
+import { useNow } from '../messages/agentGroupState.js';
 
 const props = defineProps({ model: Object, icons: Object });
 const root = ref(null);
 const expanded = ref(null);
 const current = computed(() => props.model.rows.find(row => row.id === expanded.value));
+const now = ref(Date.now());
+watch(() => props.model.rows.some(r => r.started), (running, _, cleanup) => {
+  if (running) cleanup(useNow(t => { now.value = t; }));
+}, { immediate: true });
+function activityInfo(row) {
+  return [row.modelName, row.role, row.task, row.currentAction || row.stateLabel,
+    row.hasPlan && row.progress, row.started && row.format(Math.max(0, now.value - row.started))].filter(Boolean).join(' · ');
+}
 function outside(event) {
   if (!root.value?.contains(event.target)) expanded.value = null;
 }
@@ -24,22 +33,22 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', outside));
 
 <template>
   <section ref="root" class="agent-roster" :aria-label="model.title" @keydown.esc.stop="close">
-    <div class="roster-scroll tw:flex tw:gap-1.5 tw:overflow-x-auto">
+    <TransitionGroup name="roster-agent" tag="div" class="roster-scroll tw:flex tw:gap-1.5 tw:overflow-x-auto">
       <button v-for="row in model.rows" :key="row.id" type="button" class="roster-pill tw:flex tw:items-center tw:gap-1.5"
-        :class="{ paused: row.paused, 'has-turn': row.turn }" :aria-expanded="expanded === row.id"
+        :title="activityInfo(row)" :class="{ paused: row.paused, 'has-turn': row.turn }" :aria-expanded="expanded === row.id"
         @click="expanded = expanded === row.id ? null : row.id">
         <span class="tw:contents" aria-hidden="true" v-html="icons.robot"></span>
         <b class="tw:truncate">{{ row.name }}</b>
-        <span v-if="row.role && !row.task" class="role-name tw:truncate" :title="row.role">{{ row.role }}</span>
-        <small v-if="!row.task || row.turn">{{ row.status }}</small>
+        <span v-if="row.role && !row.working" class="role-name tw:truncate">{{ row.role }}</span>
+        <small v-if="!row.working || row.turn">{{ row.status }}</small>
         <!-- a tarefa do quadro com ele: entra e sai com transição quando ele pega a próxima -->
         <Transition name="roster-task" mode="out-in">
-          <span v-if="row.task" :key="row.task" class="roster-task tw:truncate" :title="row.task">{{ row.task }}</span>
+          <span v-if="row.working" :key="row.shortAction" class="roster-task tw:truncate">{{ row.shortAction }}</span>
         </Transition>
-        <span v-if="row.activity" class="activity" :data-state="row.state" :class="{ working: row.working, idle: row.idle }" role="img" :aria-label="row.activity" :title="row.activity"></span>
+        <span v-if="row.activity" class="activity" :data-state="row.state" :class="{ working: row.working, idle: row.idle }" role="img" :aria-label="row.activity"></span>
         <span class="tw:contents" aria-hidden="true" v-html="icons.down"></span>
       </button>
-    </div>
+    </TransitionGroup>
     <Transition name="activity-reveal">
       <div v-if="current" :key="current.id" class="roster-settings">
         <div class="tw:flex tw:items-center tw:gap-2">
@@ -47,6 +56,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', outside));
           <small class="tw:truncate">{{ current.kind }}</small>
           <small class="roster-state"><span class="activity" :data-state="current.state"></span>{{ current.stateLabel }}</small>
         </div>
+        <p v-if="current.working" class="live-detail">{{ activityInfo(current) }}</p>
         <div class="roster-modes" role="group" :aria-label="model.title">
           <button v-for="mode in model.modes" :key="mode.id" type="button" :aria-pressed="current.mode === mode.id"
             @click="current.update(mode.id)">{{ mode.label }}</button>
@@ -106,6 +116,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', outside));
 .activity[data-state="offline"] { background: #e45e59; }
 .roster-settings label.focus-toggle { display: flex; align-items: center; gap: 8px; min-height: 32px; cursor: pointer; }
 .roster-settings .focus-toggle input { width: 16px; height: 16px; accent-color: var(--accent); }
+.roster-pill:hover .activity { opacity: 1; }
 .activity.idle { opacity: .55; border-color: var(--ok, #2f9e58); }
 /* com a vez (etapa 4): borda de destaque e um anel que se expande devagar */
 .roster-pill { position: relative; }
@@ -113,6 +124,10 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', outside));
 .roster-pill.has-turn::after { content: ''; position: absolute; inset: -1px; border-radius: inherit; border: 1px solid var(--accent); opacity: 0; pointer-events: none; }
 .turn-btn[aria-pressed=true] { background: var(--accent-soft); color: var(--accent-ink); }
 .roster-task { min-width: 0; max-width: 170px; padding: 1px 7px; border-radius: 9px; background: var(--accent-soft); color: var(--accent-ink); }
+.live-detail { overflow-wrap: anywhere; }
+.roster-agent-enter-active, .roster-agent-leave-active, .roster-agent-move { transition: transform var(--motion-enter, .22s) ease, opacity var(--motion-fast, .18s) ease; }
+.roster-agent-enter-from { transform: translateX(-8px); opacity: 0; }
+.roster-agent-leave-to { transform: scale(.94); opacity: 0; }
 .roster-task-enter-active, .roster-task-leave-active { transition: opacity .18s ease, transform .18s ease; }
 .roster-task-enter-from { opacity: 0; transform: translateY(4px); }
 .roster-task-leave-to { opacity: 0; transform: translateY(-4px); }

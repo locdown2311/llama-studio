@@ -448,6 +448,20 @@ module.exports = async function teams(page) {
     return [a.signal.aborted, b.signal.aborted, g.goal.status, goalRound(g.goal)];
   });
   assert.deepEqual(results, [true, false, 'stopped', 'rodada 3 de 3']);
+  const stages = await page.evaluate(() => {
+    const c = { id: 'progress-demo', bg: { state: 'running' }, agentOf: { ts: Date.now() },
+      messages: [{ role: 'tool', name: 'edit_file', status: 'running' }, { role: 'user', content: 'nova rodada' }] };
+    const initial = agentActivity(c).text;
+    BG.jobs.set(c.id, { state: 'running', progress: 'Conferindo a entrega' });
+    try {
+      const progress = agentActivity(c).text;
+      c.messages.push({ role: 'tool', name: 'read_file', status: 'running' });
+      const read = agentActivity(c).short;
+      c.messages.at(-1).status = 'approval';
+      return [initial, progress, read, agentActivity(c).asking];
+    } finally { BG.jobs.delete(c.id); }
+  });
+  assert.deepEqual(stages, ['Aguardando resposta do modelo', 'Conferindo a entrega', 'Lendo', true]);
   const checks = await page.evaluate(async () => {
     const parent = newConv();
     parent.title = 'Entrega';

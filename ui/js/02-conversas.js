@@ -2081,9 +2081,10 @@ function agentGroupCards(conv, assistants, results, extraIds = []) {
     const done = rows.filter((r) => r.status === "ok").length;
     const nowRow = rows.find((r) => r.asking) || rows.find((r) => r.status === "running");
     cards.push({
+      single: rows.length === 1 && !!rows[0].openConv,
       key: JSON.stringify([conv.id, callId]), callId, title, kind, live, phase: res?.phase,
       details: L("Detalhes"), errors, error: errors === 1 ? L("1 erro") : errors ? L("{0} erros", errors) : "",
-      t0: t0 || 0, t1: live ? 0 : t1 || 0, duration: res?.ms ? fmtMs(res.ms) : "", formatTime: fmtMs,
+      t0: t0 || 0, t1: live ? 0 : t1 || 0, duration: t1 && t0 && t1 >= t0 ? fmtMs(t1 - t0) : res?.ms ? fmtMs(res.ms) : "", formatTime: fmtMs,
       asking: asking ? L("esperando sua aprovação") : "",
       now: nowRow ? nowRow.task + (nowRow.sub ? " · " + nowRow.sub : "") : "",
       count: rows.length === 1 ? L("1 agente") : L("{0} agentes", rows.length),
@@ -2150,11 +2151,10 @@ function agentPresence(conv, tools) {
       if (state === 'done') rows.push({ id, name: info.name, done: true });
       continue;
     }
-    const tool = c.messages.findLast(m => m.role === 'tool' && ['approval', 'running'].includes(m.status));
-    const waiting = tool?.status === 'approval';
+    const activity = agentActivity(c);
+    const waiting = activity.asking;
     const verifying = info.checking || info.review;
-    const stage = waiting ? L('esperando sua aprovação') : state === 'queued' ? L('na fila')
-      : tool?.name || (verifying ? L('Verificando a entrega') : L('pensando'));
+    const stage = activity.text;
     rows.push({ id, name: info.name, waiting, verifying, stage, start: info.ts,
       open: () => selectConv(id) });
   }
@@ -2182,10 +2182,44 @@ function agentsSig(b) {
     }
     for (const id of m.agents || []) {
       const c = agentConv(id);
-      s += id + agentState(c) + (c ? c.messages.length : 0) + (c?.messages.at(-1)?.status || "") + ",";
+      s += id + agentState(c) + (c ? c.messages.length : 0) + (c?.messages.at(-1)?.status || "") + (c && AGENT_LIVE.has(agentState(c)) ? agentActivity(c).text : "") + ",";
     }
   }
   return s;
+}
+
+// Consultar apenas a rodada atual. Um agente persistente pode ter ferramentas de pedidos anteriores.
+function agentActivity(c) {
+  void AGENTS_TICK.n;
+  const st = agentState(c);
+  if (!AGENT_LIVE.has(st)) return { text: st === 'done' ? L("concluído") : st === 'stopped' ? L("parado") : L("deu erro") };
+  const ms = c.messages;
+  const job = c.bg && BG.jobs.get(c.id);
+  const progress = job?.state === 'running' && job.progress !== L('Começando') ? job.progress : '';
+  const tail = ms.slice(-80);
+  const recent = tail.slice(tail.findLastIndex(m => m.role === 'user' && !m.hidden) + 1);
+  const tools = recent.filter(m => m.role === 'tool');
+  if (tools.some(m => m.status === 'approval') || S.waiting.has(c.id) || S.planWaits.has(c.id))
+    return { text: L("esperando sua aprovação"), asking: true };
+  if (st === 'queued' && !progress) return { text: L("na fila") };
+  if (tools.some(m => m.status === 'question')) return { text: L('Esperando a sua resposta'), asking: true };
+  const active = tools.findLast(m => ['running', 'audit', 'pending'].includes(m.status));
+  const last = recent.at(-1);
+  const call = active ? recent.findLast(m => m.tool_calls?.some(t => t.id === active.tool_call_id))?.tool_calls.find(t => t.id === active.tool_call_id)
+    : last?.role === 'assistant' ? last.tool_calls?.at(-1) : null;
+  const name = active?.name || call?.function?.name;
+  if (name) {
+    const summary = call && cleanSummary(name, toolSummary(name, parseArgs(call.function.arguments) || {}));
+    const verb = name === 'agent_wait' ? L('Aguardando agentes') : BG_VERBS[name] ? L(BG_VERBS[name]) : name;
+    const short = name === 'read_file' ? L('Lendo') : FILE_MUT.has(name) ? L('Editando')
+      : name === 'run_command' ? L('Executando') : name === 'agent_wait' ? L('Aguardando') : '';
+    return { text: [verb, summary].filter(Boolean).join(' · '), short };
+  }
+  if (c.agentOf.checking || c.agentOf.review) return { text: L('Verificando a entrega') };
+  if (progress) return { text: progress };
+  if (last?.role === 'assistant') return { text: last.content ? L('Escrevendo a resposta') : L('Pensando') };
+  const todo = c.todosAt >= c.agentOf.ts && c.todos?.find(t => t.status === 'in_progress');
+  return { text: todo?.text || (tools.length ? L('Pensando no próximo passo') : L('Aguardando resposta do modelo')) };
 }
 
 function agentCardRow(id) {
@@ -2203,9 +2237,9 @@ function agentCardRow(id) {
     const s = m.status === "approval" ? "queued" : m.status === "running" ? "running" : m.status === "error" || m.isError ? "error" : "ok";
     return { status: s, icon: svg(s === "running" ? "loader" : s === "queued" ? "clock" : s === "error" ? "alert" : "check", s === "running" ? "spin" : ""), name: m.name || tc?.function?.name || "", summary: tc ? toolSummary(m.name || tc.function.name, parseArgs(tc.function.arguments) || {}) : "" };
   });
-  const asking = tools.some((m) => m.status === "approval");
-  const lastStep = steps.at(-1);
-  const sub = asking ? L("esperando sua aprovação") : st === "queued" ? L("na fila") : st === "running" ? (lastStep ? lastStep.name + (lastStep.summary ? " · " + lastStep.summary : "") : L("começando")) : st === "done" ? L("concluído") : st === "stopped" ? L("parado") : L("deu erro");
+  const activity = agentActivity(c);
+  const asking = !!activity.asking;
+  const sub = activity.text;
   return {
     key: id, status, icon, task: name, sub, stepText: tools.length === 1 ? L("1 passo") : tools.length ? L("{0} passos", tools.length) : "",
     steps, open: !!c.agentOf?._open, toggle: (on) => { c.agentOf._open = on; },
@@ -3026,7 +3060,8 @@ function toolItem(tc, res, live, group) {
     denied: ["ban", L("negada")],
     question: ["chat", L("esperando sua resposta")],
   }[status] || [];
-  if (name === "ask_user") displayName = L("Pergunta");
+  if (name === "agent_wait" && status === "running") displayName = L("Aguardando agentes");
+  else if (name === "ask_user") displayName = L("Pergunta");
   else if (cleanUI() && source !== "mcp") displayName = toolVerb(name) || displayName;
 
   const head = {

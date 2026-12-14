@@ -800,25 +800,64 @@ function teamWake(P, a, c, open, mail) {
 }
 /** O quadro da equipe na conversa (etapa 3): lido do quadro reativo (conv.team.board). No /orquestrar quem mostra é
  *  o painel da orquestração. */
-function teamBoardModel() { return teamBoardModelFor(cur()); }
+function teamBoardModel() { return teamBoardModelFor(cur(), true); }
 /** O mesmo quadro para qualquer conversa (a da tela, ou a escolhida na tela Equipes). */
-function teamBoardModelFor(c) {
+function teamBoardModelFor(c, compact = false) {
   const board = c && !c.orch && !c.agentOf ? c.team?.board : null;
   if (!board?.length) return null;
   const done = board.filter((t) => t.status === 'done').length;
   const by = new Map(board.map((t) => [t.id, t]));
   const label = { open: L('aberta'), done: L('feita'), blocked: L('bloqueada') };
+  const members = (c.agents || []).map(a => agentConv(a.id)).filter(k => k?.agentOf?.parent === c.id);
+  const finished = done === board.length && !members.some(k => AGENT_LIVE.has(agentState(k)));
+  const byOwner = new Map();
+  for (const child of members) {
+    const key = child.agentOf.name.toLowerCase();
+    if (!byOwner.has(key) || AGENT_LIVE.has(agentState(child))) byOwner.set(key, child);
+  }
+  const owners = [...new Set(board.map(t => t.owner).filter(Boolean))];
+  const summary = finished && compact ? owners.map(name => {
+    const child = byOwner.get(name.toLowerCase());
+    const count = board.filter(t => t.owner === name).length;
+    const edits = child?.messages.filter(m => m.role === 'tool' && !m.undone && !m.isError &&
+      (!m.status || m.status === 'ok') && (m.cps?.length || FILE_MUT.has(m.name))) || [];
+    const ids = new Set(edits.map(m => m.tool_call_id));
+    const paths = new Set();
+    for (const m of child?.messages || []) for (const call of m.tool_calls || []) {
+      if (!ids.has(call.id) || !['write_file', 'edit_file', 'apply_edit'].includes(call.function?.name)) continue;
+      const path = parseArgs(call.function.arguments)?.path;
+      if (path) paths.add(path);
+    }
+    return { name, count: count === 1 ? L('1 tarefa') : L('{0} tarefas', count),
+      files: paths.size === 1 ? L('1 arquivo') : paths.size ? L('{0} arquivos', paths.size) : '',
+      changes: edits.some(m => m.cps?.length) ? L('Ver mudanças') : '',
+      review() {
+        if (!child || !agentConv(child.id)) return;
+        selectConv(child.id);
+        if (workspacePanel.inert || workspacePanel.hidden) toggleWs();
+        setWsTab('results');
+      } };
+  }) : [];
+  const started = members.map(k => k.createdAt).filter(Boolean);
+  const ended = members.map(k => k.agentOf.finished).filter(Boolean);
+  const elapsed = started.length && ended.length ? Math.max(...ended) - Math.min(...started) : 0;
   return {
-    key: c.id, title: L('Quadro da equipe'), progress: L('{0} de {1} feitas', done, board.length), done, total: board.length,
+    compact, finished, summary, duration: finished && elapsed > 0 ? fmtMs(elapsed) : '',
+    history: L('Ver histórico'), hideHistory: L('Ocultar histórico'),
+    doneLabel: done === 1 ? L('1 tarefa concluída') : L('{0} tarefas concluídas', done),
+    key: c.id, title: finished && compact ? L('Trabalho concluído') : L('Quadro da equipe'), progress: L('{0} de {1} feitas', done, board.length), done, total: board.length,
     expand: L('Mostrar o quadro'), collapse: L('Recolher o quadro'),
     tasks: board.map((t) => {
+      const child = t.owner && byOwner.get(t.owner.toLowerCase());
+      const activity = child && t.status === 'claimed' && AGENT_LIVE.has(agentState(child)) ? agentActivity(child).text : '';
       const checked = t.status === 'done' && /Como conferiu:|How it was checked:/.test(t.result || '');
       const waiting = t.status === 'open' && (t.deps || []).some((d) => by.get(d)?.status !== 'done');
       return {
-        id: t.id, title: t.title || t.id, status: t.status, checked,
+        id: t.id, title: t.title || L('Tarefa'), status: t.status, checked, activity, owner: t.owner,
+        waiting,
         label: t.status === 'claimed' ? L('com {0}', t.owner || '?') : label[t.status] || t.status,
-        note: checked ? L('conferida') : t.status === 'blocked' ? clipText(t.result || '', 80) : waiting ? L('depois de {0}', t.deps.join(', ')) : t.status === 'open' ? L('livre') : '',
-        detail: t.result || t.detail || '',
+        note: checked ? L('conferida') : t.status === 'blocked' ? clipText(t.result || '', 80) : waiting ? L('depois de {0}', t.deps.map(id => by.get(id)?.title || L('Tarefa')).join(', ')) : t.status === 'open' ? L('livre') : '',
+        detail: [t.detail, t.result].filter(Boolean).join('\n\n') || t.title || '',
       };
     }),
   };

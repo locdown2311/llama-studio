@@ -1,5 +1,17 @@
 /* Traduções da interface por texto de origem. O texto em português é a chave. */
 const STUDIO_MESSAGES = {
+  "Lendo": {"en":"Reading","zh-CN":"读取中"},
+  "Editando": {"en":"Editing","zh-CN":"编辑中"},
+  "Aguardando agentes": {"en":"Waiting for agents","zh-CN":"等待智能体"},
+  "Aguardando resposta do modelo": {"en":"Waiting for the model","zh-CN":"等待模型响应"},
+  "1 tarefa": {"en":"1 task","zh-CN":"1 个任务"},
+  "{0} tarefas": {"en":"{0} tasks","zh-CN":"{0} 个任务"},
+  "Ver histórico": {"en":"View history","zh-CN":"查看历史"},
+  "Ocultar histórico": {"en":"Hide history","zh-CN":"隐藏历史"},
+  "1 tarefa concluída": {"en":"1 completed task","zh-CN":"已完成 1 个任务"},
+  "{0} tarefas concluídas": {"en":"{0} completed tasks","zh-CN":"已完成 {0} 个任务"},
+  "1 arquivo": {"en":"1 file","zh-CN":"1 个文件"},
+  "Trabalho concluído": {"en":"Work complete","zh-CN":"工作已完成"},
   "Contribua apenas no seu foco ({0}). Sua parte: {1}. Deixe as demais partes com o líder e a equipe.": {"en":"Contribute only within your focus ({0}). Your part: {1}. Leave the rest to the lead and the team.","zh-CN":"仅处理职责范围内的工作（{0}）。你的部分：{1}。其余交给负责人和团队。"},
   "Por foco": {"en":"By focus","zh-CN":"按职责"},
   "Participar por foco": {"en":"Join by focus","zh-CN":"按职责参与"},
