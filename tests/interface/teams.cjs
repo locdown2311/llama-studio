@@ -165,14 +165,20 @@ module.exports = async function teams(page) {
     renderChat();
   });
   await bar.locator('.roster-pill').filter({ hasText: 'Step5' }).tap();
+  await bar.locator('.roster-state').filter({ hasText: 'Disponível' }).waitFor();
+  assert(!await bar.locator('.roster-settings p').first().innerText().then(s => s.includes('Disponível')));
   const policy = bar.getByLabel('Autonomia');
   assert.equal(await policy.inputValue(), 'assistant');
-  await policy.selectOption('specialist');
   await bar.getByLabel('Função nesta conversa').fill('Documentar as mudanças');
+  await bar.getByLabel('Participar por foco').check();
+  const stepStatus = bar.locator('.roster-pill').filter({ hasText: 'Step5' }).locator('small');
+  assert.equal(await stepStatus.innerText(), 'Por foco · só lê');
+  await policy.selectOption('specialist');
+  assert.equal(await stepStatus.innerText(), 'Por foco');
   await bar.getByLabel('Receber delegações de').selectOption('model:d1');
   await bar.getByLabel('Quando participar').selectOption('after');
   assert(await bar.evaluate(e => e.scrollWidth <= e.clientWidth + 1));
-  await bar.locator('input').blur();
+  await bar.getByLabel('Função nesta conversa').blur();
   await bar.evaluate(async e => {
     await Promise.all(e.getAnimations({ subtree: true }).filter(a => a.effect.getTiming().iterations !== Infinity).map(a => a.finished.catch(() => {})));
     e.querySelector('.roster-settings').scrollTop = 0;
@@ -185,6 +191,7 @@ module.exports = async function teams(page) {
     return store.get('c-' + cur().id).agentRoster[1];
   });
   assert.equal(storedRule.policy, 'specialist');
+  assert.equal(storedRule.focus, true);
   assert.deepEqual([storedRule.role, storedRule.source, storedRule.after], ['Documentar as mudanças', 'model:d1', true]);
   // Atribuir funções não inicia um turno. Uma tarefa posterior usa o perfil salvo.
   const setup = await page.evaluate(async () => {
@@ -200,6 +207,31 @@ module.exports = async function teams(page) {
       await send(false);
       const initial = [runs, p.agents?.length || 0, p.agentRoster?.map(e => e.role), p.messages.at(-1)?.role];
       if (!p.agentRoster) throw Error('As funções não foram salvas');
+      setEditorText('@Inkling voce vai ajudar na programacao');
+      await send(false);
+      setEditorText('Quero que Docs ajude na documentação');
+      await send(false);
+      const route = text => {
+        setEditorText(text);
+        const item = takeEditor();
+        if (!item) throw Error(text);
+        return item;
+      };
+      const names = text => activeAgentParts(route(text), p).map(e => e.name);
+      const code = route('Implemente o inventário');
+      const focus = {
+        runs, roles: p.agentRoster.map(e => e.role), code: activeAgentParts(code, p).map(e => userBubblePart(e).label),
+        calls: agentMentionCalls(code, p).map(c => JSON.parse(c.function.arguments).name),
+        docs: names('Atualize o changelog'), unrelated: names('Bom dia!'),
+        scopes: agentMentionCalls(route('Implemente o inventário e atualize o README'), p).map(tc => JSON.parse(tc.function.arguments).part),
+        both: names('Implemente o menu e atualize o README'), single: names('@Docs Implemente o menu'),
+      };
+      p.agentRoster[0].paused = true;
+      focus.paused = activeAgentParts(code, p).length;
+      p.agentRoster[0].paused = false;
+      p.agentRoster[0].focus = false;
+      focus.disabled = names('Refatore o código');
+      focus.queued = activeAgentParts(code, p).length;
       agentStart = async c => { c.agentOf.state = 'done'; p.agents.find(a => a.id === c.id).delivered = true; };
       agentWatch = () => {};
       const task = { name: 'Inkling', model: 'model:demo1', task: 'Revise o menu' };
@@ -215,7 +247,7 @@ module.exports = async function teams(page) {
       p.agentRoster[0].policy = 'autonomous';
       await runAgentSpawn({ conv: p }, task, {});
       p.agents[0].delivered = true;
-      return { initial, allowed, denied: denied.isError, prompt, note: child.messages[0].content, specialist,
+      return { focus, initial, allowed, denied: denied.isError, prompt, note: child.messages[0].content, specialist,
         final: [p.agents.length, agentPolicy(child), autonomous(child), agentPolicy({ agentOf: { team: {} } })] };
     } finally {
       S.health.status = health;
@@ -225,6 +257,11 @@ module.exports = async function teams(page) {
   });
   await page.waitForFunction(() => !document.body.classList.contains('vt-home'));
   assert.deepEqual(setup.initial, [0, 0, ['auxiliar no codigo', 'criar documentacao e atualizar documentação. Juntamente com changelog'], 'notice']);
+  assert.deepEqual(setup.focus, {
+    runs: 0, roles: ['programacao', 'documentação'], code: ['Por foco'], calls: ['Inkling'],
+    scopes: ['Implemente o inventário', 'atualize o README'],
+    docs: ['Docs'], unrelated: [], both: ['Inkling', 'Docs'], single: ['Docs'], paused: 0, disabled: [], queued: 0,
+  });
   assert.deepEqual(setup.allowed, [true, false, false, false]);
   assert.equal(setup.denied, true);
   assert.match(setup.prompt, /Não altere arquivos/);
