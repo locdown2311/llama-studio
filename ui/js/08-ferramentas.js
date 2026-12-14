@@ -1467,11 +1467,17 @@ async function runAgentSpawn(tctx, args, tmsg) {
       sameAgentScope(a.files, files) && sameAgentScope(c.agentOf.groups || [], groups));
     if (match) {
       if (association && !match.a.targetId) match.a.targetId = targetId;
+      // toda delegação vira tarefa no quadro, em nome dele (cria o quadro se ainda não há)
+      const autoId = await teamAutoTask(P, match.a.name, assignment, args.part);
+      if (autoId) match.c.agentOf = { ...match.c.agentOf, autoTask: autoId };
       // a conversa tem quadro (ou pediu pool): o agente retomado entra na equipe dela
       const joins = (P.team || args.pool) && !match.c.agentOf.team;
       if (joins) match.c.agentOf = { ...match.c.agentOf, team: P.id, ...(args.pool ? { pool: true } : {}) };
       else if (args.pool && match.c.agentOf.team === P.id) match.c.agentOf = { ...match.c.agentOf, pool: true, wakes: 0 };
-      const message = joins ? assignment + '\n\n' + teamNote(args.pool, 'líder') + (args.pool ? '\n\n' + teamPoolNote() : '') : assignment;
+      // as notas da equipe vão como nota oculta: a mensagem dele continua sendo o pedido
+      const notes = [joins ? teamNote(args.pool, 'líder') : '', joins && args.pool ? teamPoolNote() : '', autoId ? teamAutoNote(autoId) : ''].filter(Boolean);
+      if (notes.length) match.c.messages.push({ role: 'user', hidden: true, note: true, content: notes.join('\n\n'), ts: Date.now() });
+      const message = assignment;
       const sent = await runAgentSend(tctx, { id: match.a.id, message }, tmsg, route);
       if (sent.isError) return sent;
       if (args.wait) return runAgentWait(tctx, { ids: [match.a.id], timeout: args.timeout }, tmsg);
@@ -1489,10 +1495,13 @@ async function runAgentSpawn(tctx, args, tmsg) {
     detachAgent(P, targetId);
     P.agentRoster = P.agentRoster.filter(r => r.id !== targetId);
   }
+  // toda delegação vira tarefa no quadro, em nome do agente (cria o quadro se ainda não há); com pool ele só pega do quadro
+  const autoId = !orch && !P.coord && !args.pool ? await teamAutoTask(P, name, assignment, args.part) : null;
   // equipe da conversa: com quadro (team_board) ou pool, o agente pega tarefas dele e troca recados com o líder
   const joinTeam = !orch && !P.coord && (P.team || args.pool);
-  const teamExtra = joinTeam ? teamNote(args.pool, 'líder') + (args.pool ? ' ' + teamPoolNote() : '') : '';
+  const teamExtra = joinTeam ? teamNote(args.pool, 'líder') + (args.pool ? ' ' + teamPoolNote() : '') + (autoId ? ' ' + teamAutoNote(autoId) : '') : '';
   const c = agentCreate(P, { persistent, targetId, route, task: prep ? prep.task : assignment, name, files, persona, model: model || prep?.model || null, ws: prep?.ws || undefined, iso: prep?.iso || undefined, extra: prep?.extra || teamExtra, team: prep?.team || (joinTeam ? P.id : undefined), pool: !!args.pool });
+  if (autoId) c.agentOf = { ...c.agentOf, autoTask: autoId };
   if (tmsg) tmsg.agents = [c.id];
   await agentStart(c);
   agentWatch();
@@ -1613,6 +1622,8 @@ function agentAfterRun(conv, aborted) {
   // sem relatório de verdade (só narração do próximo passo): avisa quem lê, em vez de passar por relatório
   if (state === 'done' && !agentLooksFinal(report)) report = L('(O agente terminou sem relatório final. Última mensagem dele:)') + '\n\n' + report;
   conv.agentOf = { ...conv.agentOf, state, checking: false, report: clipText(report, 20000), finished: Date.now() };
+  // a tarefa automática dele no quadro: se ele não marcou, o studio marca
+  if (typeof teamAutoClose === 'function') teamAutoClose(conv, state);
 }
 
 /** Mãe parada e todos os agentes dela terminaram: os relatórios voltam numa mensagem nova e ela continua. */
