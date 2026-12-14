@@ -236,7 +236,7 @@ localizeData(() => {
 const LOOP_WARN = 3, LOOP_STOP = 4, ERR_WARN = 3, ERR_STOP = 5;
 /** Modo autônomo: segundo plano ou meta ativa. Ninguém está olhando: sem teto de passos e sem esperar aprovação
     (o auditor, se ligado, continua olhando o que altera algo; repetições sem resultado novo ainda encerram a vez). */
-function autonomous(conv) { return S.settings.autoUnlimited !== false && (EXECUTOR || conv?.goal?.status === 'active'); }
+function autonomous(conv) { return !agentPolicy(conv) && S.settings.autoUnlimited !== false && (EXECUTOR || conv?.goal?.status === 'active'); }
 const AUTO_STEPS = 100000;
 /** Que chamadas do mesmo passo podem rodar juntas: 'file' (arquivos diferentes), 'cmd' (comandos independentes) ou
     '' (em ordem: ferramentas da interface, conectores que alteram algo, código, habilidades...). */
@@ -565,6 +565,7 @@ async function runDeepResearch(conv, text, signal, progress = () => {}) {
 }
 
 async function runAgent(conv) {
+  const policy = agentPolicy(conv);
   const ac = new AbortController();
   // a conversa fica presa ao modelo com que começou: trocar o modelo em outra conversa (ou o padrão) no meio
   // não muda para onde esta resposta vai
@@ -751,6 +752,7 @@ async function runAgent(conv) {
         if (request?.routed && !mentioned) r.tools = (r.tools || []).filter(t => !['agent_spawn', 'agent_send'].includes(t.function?.name));
         if (hmode === 'bash') r.tools = (r.tools || []).filter((t) => BASH_ONLY.has(t.function?.name));
         if (codeMode) r.tools = (r.tools || []).filter((t) => !String(t.function?.name || '').includes('__') && t.function?.name !== 'search_tools');
+        if (policy === 'assistant') r.tools = (r.tools || []).filter(t => agentToolAllowed(conv, t.function.name, r.meta?.[t.function.name]));
         return applyPrune(conv, r, mentioned);
       });
     let [{ tools, meta, catalog, offered, savedTok }, ctx] = await Promise.all([
@@ -775,7 +777,7 @@ async function runAgent(conv) {
       groups.includes('explore') && (sameApiMode(conv) ? mainApiForChat(conv) : apiFor('explorer')) && S.settings.exploreMore !== false ? EXPLORE_MORE_NOTE + (sameApiMode(conv) ? exploreTeamNote(conv) : started && typeof conv.teamNote === 'string' ? conv.teamNote : (conv.teamNote = exploreTeamNote(conv))) : '',
       groups.includes('explore') && preferMulti(conv) ? MULTI_NOTE : '',
       agentsNote(conv, groups),
-      conv.agentOf && S.settings.checkBeforeDone !== false && !conv.plan
+      conv.agentOf && policy !== 'assistant' && S.settings.checkBeforeDone !== false && !conv.plan
         ? L('Valide a entrega com as ferramentas permitidas. Se um teste falhar, corrija a causa e teste novamente. Se faltar permissão ou não houver progresso, relate o bloqueio. Diferencie o que verificou do que ficou sem testar.') : '',
       persona?.prompt?.trim() ? L('# Personalidade: {0}\n{1}', persona.name, persona.prompt.trim()) : '',
       bot ? botNote(conv, bot) : '',
@@ -792,11 +794,15 @@ async function runAgent(conv) {
     ].filter(Boolean).join('\n\n');
     // zona de Testes: instruções curtas (só o ambiente), mais o que você escreveu (personalidade e projeto)
     if (hmode) system = [leanPrompt(conv, hmode, ctx.text), persona?.prompt?.trim() ? L('# Personalidade: {0}\n{1}', persona.name, persona.prompt.trim()) : '', proj?.instructions?.trim() ? L('# Instruções do projeto "{0}"\n{1}', proj.name, proj.instructions.trim()) : '', conv.manualNote || ''].filter(Boolean).join('\n\n');
+    if (hmode && policy) system += '\n\n' + agentsNote(conv, groups);
     conv._sys = system; // a comparação A/B usa o mesmo prompt de sistema
     conv.ctxParts = ctxBreakdown(system, ctx.text, catalogSys, tools, meta, conv);
-    const baseSteps = autonomous(conv) ? AUTO_STEPS : Math.max(1, Number(S.settings.maxSteps) || 40);
+    // Mais passos não dispensam aprovações, mesmo no executor em segundo plano.
+    const normalSteps = Math.max(1, Number(S.settings.maxSteps) || 40);
+    const baseSteps = autonomous(conv) || (policy === 'autonomous' && S.settings.autoUnlimited !== false)
+      ? AUTO_STEPS : policy === 'assistant' ? Math.min(12, normalSteps) : normalSteps;
     const g = stepGuard(conv._transferLimit ? Math.min(baseSteps, conv._transferLimit) : baseSteps);
-    if (conv._transferLimit) g.cap = g.limit;
+    if (conv._transferLimit || policy === 'assistant' || policy === 'specialist') g.cap = g.limit;
     const lastAsk = [...conv.messages].reverse().find((m) => m.role === 'user' && !m.hidden);
     const planTurn = !!lastAsk?.plan;
     tctx.plan = planTurn;
@@ -861,7 +867,7 @@ async function runAgent(conv) {
       // procurar, buscar na web) fica completo no streaming, ela já roda, sem esperar o modelo terminar a resposta
       // (que pode ter mais chamadas). Quando o passo executa as ferramentas, usa o resultado se a chamada for a mesma.
       const spec = new Map();
-      const canPrefetch = !plugHas('PreToolUse') && !plugHas('PostToolUse') && !plugHas('PostToolUseFailure');
+      const canPrefetch = policy !== 'assistant' && !plugHas('PreToolUse') && !plugHas('PostToolUse') && !plugHas('PostToolUseFailure');
       for (const [k, v] of predictions) if (!canPrefetch || !pasteOn() || v.step < step - 1) predictions.delete(k);
       const specT = canPrefetch && specToolsOn() ? setInterval(() => {
         for (const tc of msg.tool_calls || []) {
@@ -982,7 +988,7 @@ async function runAgent(conv) {
         }
         // agente (agent_spawn, /coordenar): quem o criou só lê a última resposta. Se ela é narração ("reparseando e
         // rodando de novo…") e não relatório: continue, ou relate (até 2 vezes; no fim, um relatório sem ferramentas)
-        if (tools?.length && conv.agentOf && !agentLooksFinal(said) && (g.agentNudges || 0) < 2) {
+        if (tools?.length && conv.agentOf && (!policy || policy === 'autonomous') && !agentLooksFinal(said) && (g.agentNudges || 0) < 2) {
           g.agentNudges = (g.agentNudges || 0) + 1;
           conv.messages.push({ role: 'user', hidden: true, note: true, content: AGENT_GO_NOTE() });
           saveConvs(); scheduleRender();
@@ -1033,6 +1039,10 @@ async function runAgent(conv) {
       }
       // JSON quebrado, nome de parâmetro trocado, número como texto...: conserta pelo esquema antes de executar
       repairCalls(msg.tool_calls, tools);
+      for (const tc of msg.tool_calls) {
+        if (!agentToolAllowed(conv, tc.function.name, meta[tc.function.name]))
+          tc.bad = L('O perfil Assistente permite somente leitura e sugestões.');
+      }
       // plugins: PreToolUse de todas as chamadas do passo (bloquear, pedir/dispensar permissão, trocar argumentos)
       const preHook = new Map();
       if (plugHas('PreToolUse')) await Promise.all(msg.tool_calls.filter((tc) => !tc.bad).map(async (tc) => {
@@ -1053,7 +1063,7 @@ async function runAgent(conv) {
       // auditor numa API: as auditorias do passo saem todas juntas (não disputam slot) e o laço só espera
       // cada resultado na sua vez; no modelo local continuam uma por vez
       const preAudit = new Map();
-      if (apiFor('auditor') && !planTurn) {
+      if (policy !== 'assistant' && apiFor('auditor') && !planTurn) {
         for (const tc of msg.tool_calls) {
           const info = meta[tc.function.name] || { source: tc.function.name.includes('__') ? 'mcp' : 'builtin', mutating: true };
           if (PARALLEL_READS.has(tc.function.name) && !needsApproval(info, conv) && !shouldAudit(info, conv)) continue;
