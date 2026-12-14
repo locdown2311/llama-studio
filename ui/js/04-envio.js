@@ -72,10 +72,12 @@ function agentRosterModel() {
       const idle = !!member && !active && !entry.paused && agentState(member) === 'done';
       return {
         ...entry, policy: policy.id, policyHint: policy.hint, task: held && active ? held.title || held.id : '', idle,
+        // passar a vez (etapa 4): quem está com a vez na conversa
+        turn: conv?.handoff?.targetId === entry.id, turnLabel: conv?.handoff?.targetId === entry.id ? L('Devolver ao líder') : L('Passar a vez'),
         working: !!active,
         activity: active ? (held ? L('Trabalhando em {0}', held.title || held.id) : L('Trabalhando')) : idle ? L('Ocioso: acorda com tarefa ou recado') : entry.paused || unavailable ? '' : L('Disponível'),
         name: target?.name || entry.name, kind: target?.label || '',
-        status: entry.paused ? L('Pausado') : unavailable ? L('Indisponível') : mode.label,
+        status: conv?.handoff?.targetId === entry.id ? L('Com a vez') : entry.paused ? L('Pausado') : unavailable ? L('Indisponível') : mode.label,
         hint: entry.paused ? L('Pausado para novos pedidos. A tarefa atual pode terminar.') : mode.hint,
         pauseLabel: entry.paused ? L('Retomar') : L('Pausar'),
         sources: entries.filter(r => r.id !== entry.id && r.mode !== 'once').map(r => {
@@ -85,6 +87,7 @@ function agentRosterModel() {
         }),
         update(action, value) {
           if (cur() !== conv) return;
+          if (action === 'turn') { if (conv) handoffToggleUi(conv, entry.id); return; }
           const next = { ...entry };
           if (action === 'pause') next.paused = !entry.paused;
           else if (action === 'policy') next.policy = rosterPolicy({ policy: value });

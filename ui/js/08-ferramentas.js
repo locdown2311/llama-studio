@@ -191,6 +191,7 @@ async function execTool(name, args, info, tctx, tmsg) {
     if (name === 'orch_ledger') return orchLedger(args || {}, tctx);
     if (name === 'orch_tasks') return await orchTasks(args || {}, tctx);
     if (name === 'team_board') return await teamBoard(args || {}, tctx);
+    if (name === 'agent_handoff') return await agentHandoff(args || {}, tctx);
     if (TEAM_TOOL_NAMES.has(name) && tctx.conv?.agentOf?.team) return await teamTool(name, args || {}, tctx);
     if (name === 'orch_finish') return await orchFinish(args || {}, tctx);
     if (name === 'ask_user') return await askUser(tctx, tmsg, args);
@@ -1391,6 +1392,9 @@ function agentsNote(conv, groups) {
   const roles = (conv.agentRoster || []).filter(r => !r.paused && r.role?.trim()).map(r => ({ name: r.name, role: r.role }));
   if (roles.length) notes.push(L('Funções dos agentes nesta conversa: {0}', JSON.stringify(roles)));
   if (list.length) notes.push(L('# Agentes sob medida (agent_spawn com agent)') + '\n' + list.map((p) => `- ${p.name}: ${p.agent.desc || (p.prompt || '').split('\n')[0]}`).join('\n'));
+  // passar a vez (etapa 4): quem está com a vez sabe que pode devolver; com agentes na barra, o líder sabe que pode passar
+  if (conv.handoff) notes.push(L('Você está com a vez nesta conversa como {0}, passada pelo líder{1}. Converse direto com o usuário dentro da sua função. Quando terminar, ou se o assunto sair dela, devolva com agent_handoff to: "líder".', conv.handoff.name, conv.handoff.why ? ' (' + conv.handoff.why + ')' : ''));
+  else if (conv.agentRoster?.some((r) => !r.paused) && !conv.orch && !conv.coord) notes.push(L('Se o assunto inteiro é da função de um agente da barra, passe a vez a ele com agent_handoff (to: o nome): ele conversa direto com o usuário até devolver.'));
   // equipe: trabalho com várias partes vai para o quadro, e os agentes pegam de lá
   if (!conv.orch && !conv.coord && (conv.team || conv.agents?.length || conv.agentRoster?.length)) notes.push(conv.team?.board?.length
     ? L('Quadro da equipe desta conversa: {0} tarefa(s), {1} aberta(s). Veja e atualize com team_board; agentes chamados daqui pegam tarefas dele e mandam recados para "líder".', conv.team.board.length, conv.team.board.filter((t) => t.status === 'open').length)

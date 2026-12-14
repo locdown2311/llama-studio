@@ -2465,6 +2465,83 @@ async function run() {
     await page.setViewportSize(boardView);
     console.log('Equipe, etapa 3: quadro na conversa, reativo e animado (etiqueta, linha nova e saída), recolhe e cabe a 320 px: ok.');
 
+    // Equipe, etapa 4: passar a vez (Swarm). O líder passa a vez ao Inkling, que assume a conversa com a personalidade
+    // dele, conversa direto e devolve; a faixa e a pílula acompanham pela reatividade; os botões fazem o mesmo
+    backend.toolsReply = () => ({ tools: ['read_file', 'agent_handoff'].map((name) => ({ type: 'function', function: { name, parameters: { type: 'object', properties: {} } } })), meta: Object.fromEntries(['read_file', 'agent_handoff'].map((n) => [n, { source: 'builtin', group: n === 'read_file' ? 'read' : 'explore', mutating: false }])) });
+    const turnView = page.viewportSize();
+    await page.setViewportSize({ width: 1100, height: 760 });
+    const turnId = await page.evaluate(() => {
+      window.__turnKeep = { streamRaw, approval: S.settings.approval };
+      S.settings.approval = 'never';
+      S.personas.push(observeState({ id: 'ink-h', name: 'InklingH', color: '#5b5bd6', icon: 'code', prompt: 'Você é o Inkling.', agent: { on: true, groups: ['read'], desc: 'revisa código' } }));
+      const P = newConv(); P.title = 'Vez';
+      P.agentRoster = [{ id: 'persona:ink-h', name: 'InklingH', mode: 'persistent', policy: 'specialist', paused: false }];
+      selectConv(P.id);
+      window.__turn = { sys: [], said: [] };
+      const call = (name, args) => ({ id: 'h' + Math.random().toString(36).slice(2, 7), type: 'function', function: { name, arguments: JSON.stringify(args) } });
+      streamRaw = async (msgs, tools, m) => {
+        if (!tools?.length) { m.content = 'ok'; return {}; }
+        const sys = String(msgs.find((x) => x.role === 'system')?.content || '');
+        const last = msgs.at(-1);
+        const lastUser = String(msgs.findLast((x) => x.role === 'user')?.content || '');
+        const conv = S.convs.find((c) => c.messages.includes(m));
+        const inkling = conv?.personaId === 'ink-h';
+        window.__turn.sys.push((inkling ? 'I:' : 'L:') + (/Você está com a vez nesta conversa como InklingH/.test(sys) ? 'vez' : /passe a vez a ele com agent_handoff/.test(sys) ? 'dica' : '-'));
+        if (last.role === 'tool') { m.content = inkling ? 'Devolvendo ao líder.' : 'Passando ao Inkling.'; return {}; }
+        if (inkling) {
+          if (/pode devolver/.test(lastUser)) { m.tool_calls = [call('agent_handoff', { to: 'líder', reason: 'revisão feita' })]; return {}; }
+          m.content = /passou a vez a você/.test(lastUser) ? 'Oi, aqui é o Inkling.' : 'Inkling: revisei o menu.'; return {};
+        }
+        if (/devolveu a vez a você/.test(lastUser)) { m.content = 'De volta com o líder.'; return {}; }
+        if (/quero falar com o Inkling/.test(lastUser)) { m.tool_calls = [call('agent_handoff', { to: 'InklingH', reason: 'revisão do menu' })]; return {}; }
+        m.content = 'Líder aqui.'; return {};
+      };
+      return P.id;
+    });
+    const said = (text) => page.waitForFunction(([id, t]) => { const P = S.convs.find((c) => c.id === id); return !running(P) && P.messages.some((x) => x.role === 'assistant' && String(x.content).includes(t)); }, [turnId, text], { timeout: 15000 });
+    const ask = (text) => page.evaluate(([id, t]) => { const P = S.convs.find((c) => c.id === id); return submit(P, { content: t, parts: [{ t: 'text', v: t }], refs: [], noBg: true }); }, [turnId, text]);
+    await ask('quero falar com o Inkling');
+    await said('Oi, aqui é o Inkling.');
+    const handoffBar = page.locator('#handoffbar');
+    await handoffBar.waitFor();
+    assert.match(await handoffBar.innerText(), /Falando com InklingH|Talking to InklingH/);
+    const turnPill = page.locator('.agent-roster .roster-pill.has-turn');
+    await turnPill.waitFor();
+    assert.match(await turnPill.innerText(), /Com a vez|Has the turn/);
+    const st1 = await page.evaluate((id) => { const P = S.convs.find((c) => c.id === id); return { h: P.handoff?.name, persona: P.personaId, notices: P.messages.filter((x) => x.role === 'notice').map((x) => x.content) }; }, turnId);
+    assert.equal(st1.h, 'InklingH');
+    assert.equal(st1.persona, 'ink-h', 'a personalidade do agente assume a conversa');
+    assert.ok(st1.notices.some((n) => /A vez agora é de InklingH/.test(n)));
+    await page.waitForTimeout(450);
+    const turnShot = async (path) => {
+      const r = await page.evaluate(() => { const a = document.querySelector('#handoffbar') || document.querySelector('.agent-roster'); const b = document.querySelector('#composer').getBoundingClientRect(); const ra = a.getBoundingClientRect(); return { x: Math.max(0, b.x - 8), y: Math.max(0, ra.y - 170), width: b.width + 16, height: b.bottom - ra.y + 186 }; });
+      await page.screenshot({ path, clip: r });
+    };
+    await turnShot('/tmp/equipe-vez.png');
+    // conversando direto com o Inkling; ele devolve
+    await ask('obrigado, pode devolver');
+    await said('De volta com o líder.');
+    await handoffBar.waitFor({ state: 'detached' });
+    await turnPill.waitFor({ state: 'detached' });
+    const st2 = await page.evaluate((id) => { const P = S.convs.find((c) => c.id === id); return { h: P.handoff, persona: P.personaId, notices: P.messages.filter((x) => x.role === 'notice').length, sys: window.__turn.sys }; }, turnId);
+    assert.equal(st2.h, null);
+    assert.equal(st2.persona, null, 'a personalidade do líder volta');
+    assert.equal(st2.notices, 2);
+    assert.ok(st2.sys.includes('I:vez'), 'quem está com a vez sabe disso (e como devolver): ' + st2.sys.join(','));
+    assert.ok(st2.sys.includes('L:dica'), 'o líder sabe que pode passar a vez');
+    // pelos botões: a pílula passa a vez, a faixa devolve
+    await page.locator('.agent-roster .roster-pill').first().click();
+    await page.locator('.roster-settings .turn-btn').click();
+    await handoffBar.waitFor();
+    await page.locator('.agent-roster .roster-pill.has-turn').waitFor();
+    await handoffBar.getByRole('button', { name: /Devolver ao líder|Give back to the lead/ }).click();
+    await handoffBar.waitFor({ state: 'detached' });
+    assert.equal(await page.evaluate((id) => S.convs.find((c) => c.id === id).personaId, turnId), null);
+    await page.evaluate(() => { streamRaw = window.__turnKeep.streamRaw; S.settings.approval = window.__turnKeep.approval; S.personas = observePersonas(S.personas.filter((p) => p.id !== 'ink-h')); cur().agentRoster = []; });
+    backend.toolsReply = null;
+    await page.setViewportSize(turnView);
+    console.log('Equipe, etapa 4: passar a vez ao agente (persona e faixa), conversar direto, devolver, e pelos botões: ok.');
+
     // Revisor do /coordenar: função própria, nunca a API de quem fez, nem quando a escolhida falha
     const rev = await page.evaluate(async () => {
       const keep = { apis: S.info.apis, roles: S.settings.apiRoles, streamApi };

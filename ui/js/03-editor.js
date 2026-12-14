@@ -219,7 +219,8 @@ function initComposerNotices() {
     queueModel: activeMessageQueue,
     agentsModel: activeAgents,
     rosterModel: agentRosterModel,
-    // quadro da equipe da conversa (etapa 3); 13-orquestrador.js carrega depois, então lido na hora
+    // quem está com a vez (etapa 4) e o quadro da equipe (etapa 3); 13-orquestrador.js carrega depois, então lido na hora
+    handoffModel: () => typeof handoffBarModel === 'function' ? handoffBarModel() : null,
     boardModel: () => typeof teamBoardModel === 'function' ? teamBoardModel() : null,
     icons: menuIcons(),
     labels: liveLabels(() => ({

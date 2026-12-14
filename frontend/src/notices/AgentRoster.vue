@@ -26,7 +26,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', outside));
   <section ref="root" class="agent-roster" :aria-label="model.title" @keydown.esc.stop="close">
     <div class="roster-scroll tw:flex tw:gap-1.5 tw:overflow-x-auto">
       <button v-for="row in model.rows" :key="row.id" type="button" class="roster-pill tw:flex tw:items-center tw:gap-1.5"
-        :class="{ paused: row.paused }" :aria-expanded="expanded === row.id"
+        :class="{ paused: row.paused, 'has-turn': row.turn }" :aria-expanded="expanded === row.id"
         @click="expanded = expanded === row.id ? null : row.id">
         <span class="tw:contents" aria-hidden="true" v-html="icons.robot"></span>
         <b class="tw:truncate">{{ row.name }}</b>
@@ -78,7 +78,8 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', outside));
             <p>{{ model.limit }}</p>
           </template>
         </template>
-        <div class="tw:flex tw:justify-between tw:gap-2">
+        <div class="tw:flex tw:justify-between tw:gap-2 tw:flex-wrap">
+          <button v-if="!current.paused" type="button" class="btn sm turn-btn" :aria-pressed="current.turn" @click="current.update('turn'); close()">{{ current.turnLabel }}</button>
           <button type="button" class="btn ghost sm" @click="current.update('pause'); close()">{{ current.pauseLabel }}</button>
           <button type="button" class="btn ghost sm remove-agent" @click="current.update('remove'); close()">{{ model.remove }}</button>
         </div>
@@ -92,6 +93,11 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', outside));
 .activity { flex: none; width: 7px; height: 7px; border: 1px solid currentColor; border-radius: 50%; }
 .activity.working { background: currentColor; }
 .activity.idle { opacity: .55; }
+/* com a vez (etapa 4): borda de destaque e um anel que se expande devagar */
+.roster-pill { position: relative; }
+.roster-pill.has-turn { border-color: var(--accent); background: var(--accent-soft); }
+.roster-pill.has-turn::after { content: ''; position: absolute; inset: -1px; border-radius: inherit; border: 1px solid var(--accent); opacity: 0; pointer-events: none; }
+.turn-btn[aria-pressed=true] { background: var(--accent-soft); color: var(--accent-ink); }
 .roster-task { min-width: 0; max-width: 170px; padding: 1px 7px; border-radius: 9px; background: var(--accent-soft); color: var(--accent-ink); }
 .roster-task-enter-active, .roster-task-leave-active { transition: opacity .18s ease, transform .18s ease; }
 .roster-task-enter-from { opacity: 0; transform: translateY(4px); }
@@ -99,7 +105,9 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', outside));
 @media (prefers-reduced-motion: no-preference) {
   .activity.working { animation: roster-pulse 1.4s ease-in-out infinite; }
   .activity.idle { animation: roster-breathe 3.2s ease-in-out infinite; }
+  .roster-pill.has-turn::after { animation: roster-ring 2.2s ease-out infinite; }
 }
+@keyframes roster-ring { 0% { transform: scale(1); opacity: .7; } 100% { transform: scale(1.12, 1.35); opacity: 0; } }
 @keyframes roster-pulse { 50% { transform: scale(1.35); opacity: .6; } }
 @keyframes roster-breathe { 50% { opacity: .25; } }
 .roster-scroll { scrollbar-width: thin; padding-block: 2px; }

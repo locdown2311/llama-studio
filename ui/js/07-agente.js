@@ -743,7 +743,7 @@ async function runAgent(conv) {
         if (coordOn(conv)) r.tools = (r.tools || []).filter((t) => COORD_TOOLS.has(t.function?.name));
         if (orchOn(conv)) r.tools = (r.tools || []).filter((t) => ORCH_TOOLS.has(t.function?.name));
         // o quadro é do líder; agentes usam team_tasks, team_claim e team_done
-        if (conv.agentOf) r.tools = (r.tools || []).filter((t) => t.function?.name !== 'team_board');
+        if (conv.agentOf) r.tools = (r.tools || []).filter((t) => t.function?.name !== 'team_board' && t.function?.name !== 'agent_handoff');
         // agente de uma orquestração: as ferramentas da equipe (lista compartilhada e recados)
         if (conv.agentOf?.team) { r.tools = [...(r.tools || []).filter((t) => !TEAM_TOOL_NAMES.has(t.function?.name)), ...teamToolDefs()]; r.meta = { ...(r.meta || {}), ...Object.fromEntries([...TEAM_TOOL_NAMES].map((n) => [n, { source: 'builtin', mutating: false }])) }; }
         const delegate = delegateTool(conv);

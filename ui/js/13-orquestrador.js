@@ -825,6 +825,90 @@ async function teamHeldBy(c) {
   catch { return []; }
 }
 
+/* ------------------------------------------------------------ passar a vez (etapa 4, estilo Swarm)
+   Um agente da barra assume a conversa principal: a personalidade e o modelo dele entram no lugar dos do líder, com o
+   mesmo histórico, e ele conversa direto com o usuário até devolver (agent_handoff to "líder", ou o botão Devolver).
+   O estado fica na conversa (conv.handoff, reativo): a faixa "Falando com…" e a pílula da barra acompanham sozinhas. */
+/** Passa a vez. Com defer (pela ferramenta, no meio da resposta do líder), a personalidade e o modelo só trocam quando
+ *  a resposta do líder termina (handoffKick): a frase final dele ainda é dele. */
+function handoffTo(P, target, why = '', defer = false) {
+  const prev = P.handoff?.prev || { personaId: P.personaId ?? null, modelId: P.modelId ?? null };
+  const modelId = target.model?.id || (target.persona?.agent?.on ? target.persona.agent.modelId : null) || null;
+  P.handoff = { targetId: target.id, name: target.name, prev, since: Date.now(), personaId: target.persona?.id || null, modelId, ...(why ? { why: clipText(why, 300) } : {}), ...(defer ? { pending: true } : {}) };
+  if (!defer) handoffApply(P);
+  else saveConvs();
+}
+function handoffApply(P) {
+  const h = P.handoff;
+  if (!h) return;
+  if (h.personaId) P.personaId = h.personaId;
+  if (h.modelId) P.modelId = h.modelId;
+  P.handoff = { ...h, pending: false };
+  P.messages.push({ role: 'notice', content: L('A vez agora é de {0}.', h.name), ts: Date.now() });
+  saveConvs();
+}
+function handoffBack(P) {
+  if (!P.handoff) return '';
+  const { prev, name } = P.handoff;
+  if (!P.handoff.pending) { P.personaId = prev.personaId; P.modelId = prev.modelId; }
+  P.handoff = null;
+  P.messages.push({ role: 'notice', content: L('{0} devolveu a vez ao líder.', name), ts: Date.now() });
+  saveConvs();
+  return name;
+}
+/** Quando a resposta atual terminar, quem ficou com a vez responde (como a passagem do Swarm, no mesmo pedido). */
+function handoffKick(P, note) {
+  const t0 = Date.now();
+  const tick = () => {
+    if (running(P) || P.bg) { if (Date.now() - t0 < 120000) setTimeout(tick, 250); return; }
+    if (P.handoff?.pending) handoffApply(P);
+    P.messages.push({ role: 'user', hidden: true, note: true, content: note, ts: Date.now() });
+    saveConvs();
+    (bgMode() ? startBg(P) : runAgent(P)).catch(() => {});
+  };
+  setTimeout(tick, 250);
+}
+async function agentHandoff(args, tctx) {
+  const P = tctx.conv;
+  const no = (t, ...a) => ({ content: L(t, ...a), isError: true });
+  if (P.agentOf) return no('Agentes não passam a vez: só a conversa principal.');
+  if (P.orch || P.coord) return no('No /orquestrar e no /coordenar a vez não muda.');
+  const to = String(args.to || '').trim();
+  if (!to) return no('Passe to: o nome do agente, ou "líder" para devolver.');
+  const why = String(args.reason || '').trim();
+  if (TEAM_LEAD_NAMES.has(to.toLowerCase())) {
+    if (!P.handoff) return { content: L('A vez já é do líder.') };
+    const name = handoffBack(P);
+    handoffKick(P, L('(Nota do studio: {0} devolveu a vez a você, o líder{1}. Continue a conversa a partir daqui.)', name, why ? ': ' + why : ''));
+    return { content: L('Vez devolvida ao líder. Encerre a sua resposta agora em uma frase; o líder continua.') };
+  }
+  const target = resolveAgentTarget(to);
+  if (target.error) return { content: target.error, isError: true };
+  if (!target.id || target.unavailable) return no('Agente indisponível. Escolha uma personalidade ou modelo pelo menu @.');
+  if (P.agentRoster?.some((r) => r.id === target.id && r.paused)) return no('Retome o agente pausado antes de passar a vez a ele.');
+  if (P.handoff?.targetId === target.id) return { content: L('{0} já está com a vez.', target.name) };
+  handoffTo(P, target, why, true);
+  handoffKick(P, L('(Nota do studio: o líder passou a vez a você, {0}{1}. Responda ao último pedido do usuário e siga conversando direto com ele. Quando terminar, ou se o assunto sair da sua função, devolva com agent_handoff to: "líder".)', target.name, why ? ' — ' + why : ''));
+  return { content: L('A vez agora é de {0}. Encerre a sua resposta em uma frase; {0} responde em seguida.', target.name) };
+}
+/** Botão da barra: passar a vez a um agente (a próxima mensagem do usuário já vai para ele) ou devolver ao líder. */
+function handoffToggleUi(P, targetId) {
+  if (!P || running(P)) return;
+  if (P.handoff?.targetId === targetId) { handoffBack(P); return; }
+  const target = resolveAgentTarget(targetId);
+  if (target.id && !target.unavailable) handoffTo(P, target);
+}
+/** A faixa acima da caixa enquanto um agente está com a vez. */
+function handoffBarModel() {
+  const c = cur();
+  if (!c?.handoff || c.agentOf) return null;
+  return {
+    id: 'handoffbar', cls: 'handoffbar', icon: 'robot',
+    text: L('Falando com {0}', c.handoff.name), title: L('{0} está com a vez nesta conversa: responde com a personalidade e o modelo dele, até devolver ao líder.', c.handoff.name),
+    actions: [{ label: L('Devolver ao líder'), run: () => { if (!running(c)) handoffBack(c); } }],
+  };
+}
+
 /** team_board: o líder (a conversa principal) mexe no quadro da equipe desta conversa. No /orquestrar é o orch_tasks. */
 async function teamBoard(args, tctx) {
   const P = tctx.conv;
