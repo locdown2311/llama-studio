@@ -77,7 +77,8 @@ function agentRosterModel() {
         working: !!active,
         activity: active ? (held ? L('Trabalhando em {0}', held.title || held.id) : L('Trabalhando')) : idle ? L('Ocioso: acorda com tarefa ou recado') : entry.paused || unavailable ? '' : L('Disponível'),
         name: target?.name || entry.name, kind: target?.label || '',
-        status: conv?.handoff?.targetId === entry.id ? L('Com a vez') : entry.paused ? L('Pausado') : unavailable ? L('Indisponível') : mode.label,
+        // Assistente só lê: dito na pílula, para ninguém pedir "implemente" e receber só uma investigação
+        status: conv?.handoff?.targetId === entry.id ? L('Com a vez') : entry.paused ? L('Pausado') : unavailable ? L('Indisponível') : policy.id === 'assistant' ? mode.label + ' · ' + L('só lê') : mode.label,
         hint: entry.paused ? L('Pausado para novos pedidos. A tarefa atual pode terminar.') : mode.hint,
         pauseLabel: entry.paused ? L('Retomar') : L('Pausar'),
         sources: entries.filter(r => r.id !== entry.id && r.mode !== 'once').map(r => {
