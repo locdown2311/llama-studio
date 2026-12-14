@@ -575,7 +575,7 @@ async function runAgent(conv) {
   const t0 = Date.now();
   try {
     const request = routeMessage(conv);
-    const mentioned = request?.parts?.some(p => p.kind === 'agent') &&
+    const mentioned = activeAgentParts(request, conv).length > 0 &&
       !conv.messages.slice(conv.messages.lastIndexOf(request) + 1).some(m => m.role === 'assistant');
     if (request?.routePending) {
       await semanticRoute(conv, request, ac.signal);
@@ -797,7 +797,7 @@ async function runAgent(conv) {
     if (mentioned && (planTurn || !canMentionAgent(conv) || !groups.includes('explore') ||
         !tools?.some(t => t.function?.name === 'agent_spawn')))
       throw new Error(L('A chamada de agentes está desativada nesta conversa. Confira as ferramentas de subagentes.'));
-    const delegation = mentioned ? agentMentionCalls(request) : null;
+    const delegation = mentioned ? agentMentionCalls(request, conv) : null;
     const esc = { fails: 0, sigs: new Set(), repeat: '', done: false };
 
     const predictions = new Map(); // nunca reutilizar entre pedidos

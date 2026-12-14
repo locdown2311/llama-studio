@@ -1,5 +1,16 @@
 /* Traduções da interface por texto de origem. O texto em português é a chave. */
 const STUDIO_MESSAGES = {
+  "Pontual": {"en":"One-time","zh-CN":"单次"},
+  "Participa de um pedido e sai da barra.": {"en":"Joins one request, then leaves the bar.","zh-CN":"参与一次请求后从栏中移除。"},
+  "Persistente": {"en":"Persistent","zh-CN":"持久"},
+  "Mantém o contexto. Chame com @ ou deixe o assistente pedir ajuda quando necessário.": {"en":"Keeps context. Use @ or let the assistant request help when needed.","zh-CN":"保留上下文。使用 @ 调用，或让助手在需要时请求协助。"},
+  "Contínuo": {"en":"Continuous","zh-CN":"连续"},
+  "Recebe cada novo pedido desta conversa. Pode aumentar o consumo da API.": {"en":"Receives every new request in this conversation. May increase API usage.","zh-CN":"接收此对话中的每个新请求，可能增加 API 用量。"},
+  "Agentes associados": {"en":"Linked agents","zh-CN":"关联的智能体"},
+  "Indisponível": {"en":"Unavailable","zh-CN":"不可用"},
+  "Pausado para novos pedidos. A tarefa atual pode terminar.": {"en":"Paused for new requests. The current task can finish.","zh-CN":"已暂停接收新请求，当前任务仍可完成。"},
+  "Retome o agente pausado antes de chamá-lo.": {"en":"Resume the paused agent before calling it.","zh-CN":"请先恢复已暂停的智能体再调用。"},
+  "Agente pausado ou removido desta conversa.": {"en":"Agent paused or removed from this conversation.","zh-CN":"智能体已暂停或已从此对话中移除。"},
   "Nenhum agente, habilidade, conector, arquivo ou conversa encontrado.": {"en":"No matching agents, skills, connectors, files or conversations.","zh-CN":"未找到匹配的智能体、技能、连接器、文件或对话。"},
   "Agente indisponível. Escolha uma personalidade ou modelo pelo menu @.": {"en":"Agent unavailable. Choose a persona or model from the @ menu.","zh-CN":"智能体不可用。请通过 @ 菜单选择角色或模型。"},
   "Escolha até {0} agentes por pedido.": {"en":"Choose up to {0} agents per request.","zh-CN":"每次请求最多选择 {0} 个智能体。"},
