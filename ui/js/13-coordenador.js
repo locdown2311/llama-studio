@@ -159,6 +159,7 @@ function coordAgentsOn(t, team) {
 async function coordAgentWork(conv, t, s, text, ctx, apiId) {
   const model = apiId ? (S.models.models || []).find((m) => m.model === 'remote:' + apiId) || null : null;
   const c = agentCreate(conv, { task: text, name: `[${t.id}] ${clipText(t.title, 40)}`, files: t.role === 'implementar' ? t.files || [] : [], model, ws: ctx.ws, delivered: true });
+  c.agentOf = { ...c.agentOf, profile: t.role };
   s.conv = c.id;
   scheduleRender();
   await agentStart(c);

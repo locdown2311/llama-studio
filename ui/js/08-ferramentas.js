@@ -1408,6 +1408,21 @@ function pendingHandoffs(parent, request) {
     !!active(h.id).after === h.after);
 }
 
+/* Perfis do motor (etapa 3): um só jeito de delegar. O perfil escolhe as ferramentas (por grupo), o modelo e a instrução;
+   a autonomia continua com a conversa e com a barra. Os trabalhadores do /coordenar usam os mesmos nomes de papel. */
+const AGENT_PROFILES = {
+  explorar: { groups: ['read', 'todo', 'history'], api: 'explorer', note: 'Perfil Explorar: só leia e procure, sem alterar nada. No relatório, diga o que encontrou com caminhos e linhas.' },
+  pesquisar: { groups: ['read', 'web', 'todo', 'history'], api: 'explorer', note: 'Perfil Pesquisar: leia, procure e pesquise na web, sem alterar arquivos. Cite as fontes no relatório.' },
+  implementar: { groups: null, api: '', note: 'Perfil Implementar: faça a mudança, confira com o teste ou o comando que prova que funciona e relate.' },
+  testar: { groups: ['read', 'shell', 'code', 'todo'], api: '', note: 'Perfil Testar: rode os testes e comandos que conferem o trabalho, sem corrigir o código. Relate o que passou e o que falhou, com a saída.' },
+  revisar: { groups: ['read', 'todo'], api: 'auditor', note: 'Perfil Revisar: revise o trabalho pedido sem alterar nada. Termine com VEREDITO: APROVADO ou VEREDITO: REPROVADO e o motivo.' },
+};
+/** Modelo do perfil: a API da função (exploradores, auditor) quando há uma pronta; senão o da conversa. */
+function agentProfileModel(p) {
+  const a = p?.api && typeof apiFor === 'function' ? apiFor(p.api) : null;
+  return a ? (S.models.models || []).find((m) => m.model === 'remote:' + a.id) || null : null;
+}
+
 /** Personas que podem ser chamadas como agente (agent_spawn com agent). */
 function agentPersonas() { return (S.personas || []).filter((p) => p.agent?.on); }
 /** Nota do sistema: os agentes sob medida que existem e quando usar cada um. */
@@ -1486,6 +1501,9 @@ async function runAgentSpawn(tctx, args, tmsg) {
     const g = (k.a.files || []).find((x) => agentPathHit(x, f));
     if (g) return agentErr('"{0}" já é do agente "{1}", que ainda está rodando. Dê outros arquivos, ou espere ele terminar.', f, k.a.name);
   }
+  const profileId = String(args.profile || '').trim().toLowerCase();
+  const profile = AGENT_PROFILES[profileId] || null;
+  if (profileId && !profile) return agentErr('Perfil "{0}" não existe. Perfis: {1}.', args.profile, Object.keys(AGENT_PROFILES).join(', '));
   const target = args.agent ? resolveAgentTarget(args.agent) : {};
   if (target.error) return { isError: true, content: target.error };
   if (args.agent && !target.id) return agentErr('Agente indisponível. Escolha uma personalidade ou modelo pelo menu @.');
@@ -1565,7 +1583,9 @@ async function runAgentSpawn(tctx, args, tmsg) {
   // equipe da conversa: com quadro (team_board) ou pool, o agente pega tarefas dele e troca recados com o líder
   const joinTeam = !orch && !P.coord && (P.team || args.pool);
   const teamExtra = joinTeam ? teamNote(args.pool, 'líder') + (args.pool ? ' ' + teamPoolNote() : '') + (autoId ? ' ' + teamAutoNote(autoId) : '') : '';
-  const c = agentCreate(P, { persistent, targetId, route, task: prep ? prep.task : assignment, name, files, persona, model: model || prep?.model || null, ws: prep?.ws || undefined, iso: prep?.iso || undefined, extra: prep?.extra || teamExtra, team: prep?.team || (joinTeam ? P.id : undefined), pool: !!args.pool });
+  const profileExtra = profile ? L(profile.note) : '';
+  const c = agentCreate(P, { persistent, targetId, route, task: prep ? prep.task : assignment, name, files, persona, model: model || prep?.model || (profile && !persona ? agentProfileModel(profile) : null) || null, ws: prep?.ws || undefined, iso: prep?.iso || undefined, extra: [profileExtra, prep?.extra || teamExtra].filter(Boolean).join(' '), team: prep?.team || (joinTeam ? P.id : undefined), pool: !!args.pool, ...(profile?.groups && !persona?.agent?.groups?.length ? { groups: profile.groups } : {}) });
+  if (profile) c.agentOf = { ...c.agentOf, profile: profileId };
   if (autoId) c.agentOf = { ...c.agentOf, autoTask: autoId };
   c.agentOf = agentActivation(c.agentOf, 'pedido', clipText(args.part || task, 120));
   if (tmsg) tmsg.agents = [c.id];
@@ -1702,7 +1722,7 @@ function agentListRow(a, c, indent, depth) {
   const r = agentResult(c), st = r?.state || 'gone';
   const ask = c?.messages?.findLast((m) => m.role === 'user' && !m.hidden && !m.note);
   const task = clipText(String(ask?.content || '').split('\n')[0].trim(), 100);
-  let row = `${indent}- ${a.name} (${a.id}) — ${agentStateLabel(st)}` + (r?.steps ? ' · ' + agentStepsLabel(r.steps) : '') + (task ? ' · ' + task : '');
+  let row = `${indent}- ${a.name} (${a.id})` + (c?.agentOf?.profile ? ` [${c.agentOf.profile}]` : '') + ` — ${agentStateLabel(st)}` + (r?.steps ? ' · ' + agentStepsLabel(r.steps) : '') + (task ? ' · ' + task : '');
   if (r && !AGENT_LIVE.has(st)) {
     const bits = [L('arquivos: {0}', r.files.length ? r.files.slice(0, 6).join(', ') : L('nenhum'))];
     if (r.limit) bits.push(L('parou no limite'));
