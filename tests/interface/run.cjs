@@ -1625,6 +1625,14 @@ async function run() {
         out.budget = ['assistant', 'specialist', 'autonomous', null].map((p) => agentStepBudget({ id: 'b', messages: [] }, p));
         out.budgetFixed = agentStepBudget({ id: 'b', messages: [], _transferLimit: 6 }, 'assistant');
         S.settings.maxSteps = keepSteps;
+        // etapa 3: perfis do motor
+        out.badProfile = (await runAgentSpawn(tctx, { task: 'x', profile: 'mágico' }, {})).content;
+        const tp = {};
+        await runAgentSpawn(tctx, { task: 'Leia o projeto e diga onde fica o loader', name: 'olheiro', profile: 'explorar' }, tp);
+        const ol = agentConv(tp.agents[0]);
+        out.profile = { profile: ol.agentOf.profile, groups: ol.agentOf.groups, note: /Perfil Explorar: só leia/.test(ol.messages[0].content) };
+        await runAgentWait(tctx, { ids: [ol.id] }, {});
+        out.profileList = (await runAgentList(tctx)).content;
       } finally { streamRaw = keep.streamRaw; api = keep.api; S.info.apis = keep.apis; S.models.models = keep.models; S.settings.approval = keep.approval; delete S.settings.agentMax; }
       return out;
     });
@@ -1657,6 +1665,9 @@ async function run() {
     assert.equal(agents.vagas4, 'Vagas: 2/4 em uso.');
     assert.deepEqual(agents.budget, [{ base: 30, fixed: false }, { base: 30, fixed: false }, { base: 100000, fixed: false }, { base: 30, fixed: false }]);
     assert.deepEqual(agents.budgetFixed, { base: 6, fixed: true });
+    assert.match(agents.badProfile, /Perfil "mágico" não existe\. Perfis: explorar, pesquisar, implementar, testar, revisar/);
+    assert.deepEqual(agents.profile, { profile: 'explorar', groups: ['read', 'todo', 'history'], note: true });
+    assert.match(agents.profileList, /- olheiro \(.+\) \[explorar\] — concluído/);
     // cartão: linha do agente com Abrir; Abrir leva à conversa dele (computador e celular)
     for (const vp of [{ width: 1280, height: 800, name: 'desk' }, { width: 390, height: 800, name: 'cel' }]) {
       const vpA = page.viewportSize();
