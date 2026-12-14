@@ -1419,6 +1419,8 @@ function sameAgentScope(left, right) {
   return JSON.stringify([...left].sort()) === JSON.stringify([...right].sort());
 }
 
+/** Pedido que pede edição ou execução (para avisar quando vai para um agente que só lê). */
+const AGENT_EDIT_ASK = /\b(implement|edit|alter|cri[ae]|crie|adicion|acrescent|corrij|corrig|escrev|atualiz|mud[ae]|refator|remov|apag|instal|rod[ae]|execut|fix|add|create|write|update|change|refactor|remove|run)\w*/i;
 async function runAgentSpawn(tctx, args, tmsg) {
   const P = tctx.conv;
   if (P.agentOf) return agentErr('Agentes não criam agentes. Faça você mesmo, ou diga no relatório o que falta para a conversa que criou você.');
@@ -1494,6 +1496,11 @@ async function runAgentSpawn(tctx, args, tmsg) {
   if (once) {
     detachAgent(P, targetId);
     P.agentRoster = P.agentRoster.filter(r => r.id !== targetId);
+  }
+  // perfil Assistente com um pedido de edição: ele só vai ler e sugerir; avisa na conversa como mudar (uma vez por agente)
+  if (route?.policy === 'assistant' && targetId && !P.assistantWarned?.[targetId] && AGENT_EDIT_ASK.test(String(args.part || assignment))) {
+    P.assistantWarned = { ...(P.assistantWarned || {}), [targetId]: true };
+    P.messages.push({ role: 'notice', content: L('{0} está com o perfil Assistente: só lê e sugere, sem editar nem rodar comandos (até 12 passos). Para ele implementar, abra a pílula dele e mude a autonomia para Especialista ou Autônomo.', name), ts: Date.now() });
   }
   // toda delegação vira tarefa no quadro, em nome do agente (cria o quadro se ainda não há); com pool ele só pega do quadro
   const autoId = !orch && !P.coord && !args.pool ? await teamAutoTask(P, name, assignment, args.part) : null;

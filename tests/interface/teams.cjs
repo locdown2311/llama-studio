@@ -169,9 +169,12 @@ module.exports = async function teams(page) {
   assert(!await bar.locator('.roster-settings p').first().innerText().then(s => s.includes('Disponível')));
   const policy = bar.getByLabel('Autonomia');
   assert.equal(await policy.inputValue(), 'assistant');
-  await policy.selectOption('specialist');
   await bar.getByLabel('Função nesta conversa').fill('Documentar as mudanças');
   await bar.getByLabel('Participar por foco').check();
+  const stepStatus = bar.locator('.roster-pill').filter({ hasText: 'Step5' }).locator('small');
+  assert.equal(await stepStatus.innerText(), 'Por foco · só lê');
+  await policy.selectOption('specialist');
+  assert.equal(await stepStatus.innerText(), 'Por foco');
   await bar.getByLabel('Receber delegações de').selectOption('model:d1');
   await bar.getByLabel('Quando participar').selectOption('after');
   assert(await bar.evaluate(e => e.scrollWidth <= e.clientWidth + 1));

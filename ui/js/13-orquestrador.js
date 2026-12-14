@@ -670,6 +670,11 @@ async function teamTool(name, args, tctx) {
   try {
     if (name === 'team_tasks') return { content: teamBoardText((await teamApi(team, 'list')).tasks) };
     if (name === 'team_claim') {
+      // a tarefa pedida já está com ele (a da delegação, criada em nome dele): não é "nada para pegar"
+      if (args.id) {
+        const mine = ((await teamApi(team, 'list')).tasks || []).find((t) => t.id === String(args.id) && t.status === 'claimed' && String(t.owner).toLowerCase() === String(who).toLowerCase());
+        if (mine) return { content: L('A tarefa [{0}] já é sua: não precisa pegar. Trabalhe nela e, ao terminar, marque com team_done (com check).', mine.id) + (mine.detail ? '\n\n' + mine.detail : '') };
+      }
       const r = await teamApi(team, 'claim', { who, ...(args.id ? { id: String(args.id) } : {}) });
       if (!r.task) return { content: L('Nada para pegar agora: {0}.', r.none || '') };
       const t = r.task;
@@ -829,9 +834,14 @@ async function teamAutoTask(P, name, assignment, part = '') {
   let n = board.length + 1;
   while (board.some((t) => t.id === 'd' + n)) n++;
   const id = 'd' + n;
-  const first = String(part || '').trim() || String(assignment || '').split('\n').map((l) => l.replace(/^[#>*\-\s]+/, '').trim()).find(Boolean) || name;
+  const raw = String(part || '').trim() || String(assignment || '').split('\n').map((l) => l.replace(/^[#>*\-\s]+/, '').trim()).find(Boolean) || name;
+  // "O @Inkling implementa: em player.gd…" vira "Implementa: em player.gd…" (o nome já aparece em "com Inkling")
+  const own = '@' + name;
+  let first = raw.split(own).join(' ').replace(/^\s*(?:o|a|e|the)\s+(?=\S)/i, '').replace(/^[\s,:;\-]+/, '').replace(/\s+/g, ' ').trim() || raw;
+  first = first.charAt(0).toUpperCase() + first.slice(1);
+  if (first.length > 90) first = first.slice(0, 89).replace(/\s+\S*$/, '') + '…';
   try {
-    const r = await teamApi(P.id, 'upsert', { tasks: [{ id, title: clipText(first, 90), detail: String(assignment || '').slice(0, 8000), status: 'claimed', owner: name }] });
+    const r = await teamApi(P.id, 'upsert', { tasks: [{ id, title: first, detail: String(assignment || '').slice(0, 8000), status: 'claimed', owner: name }] });
     P.team = { ...(P.team || {}), board: r.tasks || [], ts: Date.now() };
     saveConvs();
     return id;
@@ -839,7 +849,7 @@ async function teamAutoTask(P, name, assignment, part = '') {
 }
 /** Nota no pedido do agente: qual é a tarefa dele no quadro. */
 function teamAutoNote(id) {
-  return L('Sua tarefa no quadro da equipe é [{0}]. Quando terminar, confira e marque com team_done (id {0}, com check dizendo como conferiu).', id);
+  return L('Sua tarefa no quadro da equipe é [{0}] e já está em seu nome (não use team_claim nela). Quando terminar, confira e marque com team_done (id {0}, com check dizendo como conferiu).', id);
 }
 /** Fim da rodada de um agente: se a tarefa automática dele ainda está com ele, o studio marca (feita sem o visto de
  *  conferida, ou bloqueada se deu erro), e o quadro da conversa acompanha. */
@@ -852,8 +862,11 @@ function teamAutoClose(c, state) {
     const list = (await teamApi(P.id, 'list')).tasks || [];
     const now = list.find((t) => t.id === id);
     if (now?.status === 'claimed' && String(now.owner).toLowerCase() === String(c.agentOf.name).toLowerCase()) {
+      // sem o agente marcar (e dizer como conferiu), a tarefa não vira "feita": fica bloqueada, com o motivo à vista
       const report = String(c.agentOf.report || '').replace(/\s+/g, ' ').trim();
-      await teamApi(P.id, 'done', { who: c.agentOf.name, id, status: state === 'done' ? 'done' : 'blocked', result: clipText(report || (state === 'done' ? L('terminou') : L('deu erro')), 600) });
+      const limited = c.messages.some((m) => m.role === 'error' && m.limit);
+      const why = state !== 'done' ? L('deu erro') : limited ? L('parou no limite de passos sem marcar a tarefa') : L('terminou sem marcar a tarefa');
+      await teamApi(P.id, 'done', { who: c.agentOf.name, id, status: 'blocked', result: clipText(why + (report ? ': ' + report : ''), 600) });
     }
     P.team = { ...P.team, board: (await teamApi(P.id, 'list')).tasks || [], ts: Date.now() };
     saveConvs();

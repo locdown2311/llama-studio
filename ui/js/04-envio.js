@@ -76,6 +76,7 @@ function agentRosterModel() {
       const state = waiting ? 'waiting' : active ? 'working' : entry.paused ? 'paused' : unavailable ? 'offline' : 'ready';
       const stateLabel = { waiting: L('Aguardando'), working: L('Trabalhando'), paused: L('Pausado'),
         offline: L('Indisponível'), ready: L('Disponível') }[state];
+      const participation = entry.focus && entry.role?.trim() && entry.mode === 'persistent' ? L('Por foco') : mode.label;
       return {
         state, stateLabel,
         ...entry, policy: policy.id, policyHint: policy.hint, task: held && active ? held.title || held.id : '', idle,
@@ -86,7 +87,7 @@ function agentRosterModel() {
           idle && state === 'ready' ? L('Ocioso: acorda com tarefa ou recado') : stateLabel,
         name: target?.name || entry.name, kind: target?.label || '',
         status: conv?.handoff?.targetId === entry.id ? L('Com a vez') : entry.paused ? L('Pausado') : unavailable ? L('Indisponível') :
-          entry.focus && entry.role?.trim() && entry.mode === 'persistent' ? L('Por foco') : mode.label,
+          policy.id === 'assistant' ? participation + ' · ' + L('só lê') : participation,
         hint: entry.paused ? L('Pausado para novos pedidos. A tarefa atual pode terminar.') : mode.hint,
         pauseLabel: entry.paused ? L('Retomar') : L('Pausar'),
         sources: entries.filter(r => r.id !== entry.id && r.mode !== 'once').map(r => {
