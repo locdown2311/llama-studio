@@ -101,8 +101,9 @@ function orchStart(conv, g) {
   api('/api/nivel/sinal', { sinal: 'coordenacao' }).catch(() => {});
   conv.orch = observeState({ text: g.text, check: g.check || '', ...taskBudget(g), startIndex: conv.messages.length, at: Date.now(), status: 'active', ledger: { facts: [], guesses: [], plan: [] }, events: [], spawned: 0, nudges: 0 });
   orchEvent(conv, 'start', L('começou: {0}', g.text));
-  // o orquestrador é o modelo forte: o escolhido em "Orquestrador" (Configurações › API externa), senão o da conversa
-  const strong = apiFor('orchestrator');
+  // o orquestrador é o modelo forte: o escolhido em "Orquestrador" (Configurações › API externa), senão o da conversa;
+  // com líder "Coordenador" (aba Agentes) quem lidera é o modelo da conversa, que só planeja e delega
+  const strong = g.leader === 'coord' ? null : apiFor('orchestrator');
   const sm = strong ? (S.models.models || []).find((m) => m.model === 'remote:' + strong) : null;
   if (sm) conv.modelId = sm.id;
   saveConvs();
@@ -1092,4 +1093,124 @@ function orchLlmJudge(P, a, c) {
     const m = String(r || '').match(/DESVIO\s*:?\s*(.*)/i);
     if (m) { a.drift = { why: clipText(m[1].trim() || L('fora do pedido'), 300), sig: orchAgentSig(c) }; saveConvs(); }
   }).catch(() => {}).finally(() => { a._judging = false; });
+}
+
+/* ============================================================ aba Agentes (motor único, etapa 4)
+   O painel da direita ganha a aba Agentes: os agentes da conversa numa lista viva (o que cada um faz, passos, Parar,
+   Recado, Continuar, Abrir), as vagas e o modo da conversa (Ajuda, Equipe, Meta). Tudo derivado das conversas
+   reativas; o Vue (WorkspaceAgents.vue) só desenha. Equipe e Meta reusam o quadro e a meta que já existem. */
+const AGENT_PANEL_MODES = ['help', 'team', 'meta'];
+function agentPanelMode(P) {
+  if (AGENT_PANEL_MODES.includes(P.agentMode)) return P.agentMode;
+  if (P.goal?.status === 'active' || P.orch?.status === 'active') return 'meta';
+  return P.team?.board?.length ? 'team' : 'help';
+}
+function agentPanelText(c, st, res, act) {
+  if (AGENT_LIVE.has(st)) return act?.text || (st === 'queued' ? L('na fila') : L('trabalhando'));
+  if (st === 'done') {
+    if (res?.pending) return L('Pendências: {0}', clipText(res.pending, 90));
+    const names = (res?.files || []).map((p) => String(p).split(/[\\/]/).pop());
+    return names.length ? L('arquivos: {0}', names.slice(0, 3).join(', ') + (names.length > 3 ? ' +' + (names.length - 3) : '')) : L('sem mudanças em arquivos');
+  }
+  return st === 'error' ? clipText(String(c?.messages?.findLast((m) => m.role === 'error')?.content || ''), 90) : '';
+}
+function agentPanelRow(P, a, depth) {
+  const c = agentConv(a.id), st = agentState(c), live = AGENT_LIVE.has(st);
+  const res = live ? null : (c?.agentOf?.result || agentResult(c));
+  const act = live && c ? agentActivity(c) : null;
+  const steps = c ? c.messages.filter((m) => m.role === 'assistant' && m.tool_calls?.length).length : 0;
+  const ask = c?.messages?.findLast((m) => m.role === 'user' && !m.hidden && !m.note);
+  const sendTo = async (text) => {
+    const r = await runAgentSend({ conv: P }, { id: a.id, message: text }, null);
+    toast(r.content, r.isError ? 'err' : undefined);
+    saveConvs(); AGENTS_TICK.n++;
+  };
+  return {
+    id: a.id, name: a.name, profile: c?.agentOf?.profile || '', state: st, live, waiting: !!act?.asking,
+    stateLabel: { running: L('trabalhando'), queued: L('na fila'), done: L('terminou'), error: L('deu erro'), stopped: L('parado'), gone: L('apagado') }[st] || st,
+    task: clipText(String(ask?.content || '').split('\n')[0].trim(), 80),
+    text: agentPanelText(c, st, res, act), steps, stepsLabel: steps ? agentStepsLabel(steps) : '',
+    max: live ? Math.max(1, Number(S.settings.maxSteps) || 40) : 0, limit: !!res?.limit,
+    kids: depth < 2 ? (c?.agents || []).filter((k) => !k.detached).map((k) => agentPanelRow(c, k, depth + 1)) : [],
+    open: c ? () => selectConv(a.id) : null,
+    stop: live ? async () => { await agentStopOne(P, a, 'parado', L('Devolvida: o agente foi parado.')); saveConvsNow(true); AGENTS_TICK.n++; } : null,
+    send: c && st !== 'queued' ? sendTo : null,
+    cont: !live && res?.limit ? () => sendTo('continue') : null,
+  };
+}
+function agentsPanelModel() {
+  void AGENTS_TICK.n;
+  const P = cur();
+  const labels = {
+    modes: L('Modo'), help: L('Ajuda'), team: L('Equipe'), meta: L('Meta'), call: L('Chamar agente'), send: L('Mandar recado'),
+    stop: L('Parar'), cont: L('Continuar'), open: L('Abrir'), sendNow: L('Enviar'), cancel: L('Cancelar'),
+    empty: L('Nenhum agente nesta conversa ainda. Peça no chat (o Llama chama ajuda quando vale a pena) ou chame um agente.'),
+    helpHint: L('O Llama chama agentes sozinho quando a tarefa tem partes independentes. Para escolher, escreva @ e o nome.'),
+    teamHint: L('Na Equipe, o Llama divide o pedido em tarefas num quadro e chama colegas para pegar cada uma. Mexer no quadro não acorda ninguém: para um colega agir agora, mande um recado.'),
+    teamEmpty: L('O quadro aparece aqui quando o Llama dividir o próximo pedido.'),
+    metaHint: L('O Llama continua sozinho até cumprir o objetivo. A cada rodada um juiz confere.'),
+    goal: L('Objetivo'), goalPlaceholder: L('Ex.: Login com Google funcionando, com testes passando'), leader: L('Quem lidera'),
+    rounds: L('Rodadas'), check: L('Conferir com (opcional)'), checkPlaceholder: 'npm test', start: L('Começar'),
+    pause: L('Pausar'), adjust: L('Ajustar'), end: L('Encerrar'), resume: L('Continuar'), judge: L('Juiz'), childOf: L('Esta é a conversa de um agente.'), back: L('Voltar à conversa-mãe'),
+  };
+  if (!P) return null;
+  if (P.agentOf) {
+    const mother = agentConv(P.agentOf.parent);
+    return { key: P.id, child: true, labels, text: L('Agente de "{0}": {1}.', mother?.title || '?', agentStateLabel(agentState(P))), back: mother ? () => selectConv(mother.id) : null };
+  }
+  const mode = agentPanelMode(P);
+  const max = orchOn(P) ? orchMaxLive() : agentMax();
+  const rows = (P.agents || []).filter((a) => !a.detached).map((a) => agentPanelRow(P, a, 0));
+  const order = (r) => r.waiting ? 0 : r.state === 'running' ? 1 : r.state === 'queued' ? 2 : 3;
+  rows.sort((x, y) => order(x) - order(y));
+  const used = rows.filter((r) => r.live).length;
+  return {
+    key: P.id, mode, labels,
+    modes: AGENT_PANEL_MODES.map((id) => ({ id, label: labels[id] })),
+    setMode: (m) => { if (!AGENT_PANEL_MODES.includes(m)) return; P.agentMode = m; saveConvs(); AGENTS_TICK.n++; },
+    slots: { used, max, label: L('{0} de {1} vagas em uso', used, max), pct: Math.min(100, Math.round(100 * used / max)) },
+    rows, live: used,
+    call: () => { focusEditor(); document.execCommand('insertText', false, '@'); checkMention(); },
+    team: teamBoardModelFor(P, false),
+    meta: agentPanelMeta(P, labels),
+  };
+}
+/** A parte da Meta na aba: a meta (ou orquestração) em andamento, ou o formulário para começar uma. */
+function agentPanelMeta(P, labels) {
+  const g = P.goal, o = P.orch;
+  if (o && (o.status === 'active' || o.status === 'paused')) {
+    return { running: true, phase: o.status, phaseLabel: o.status === 'active' ? L('Ativa') : L('Pausada'), leader: L('líder: modelo forte'), text: o.text,
+      round: L('{0} agentes criados', o.spawned || 0), judge: [],
+      pause: o.status === 'active' ? () => orchCommand(P, { text: 'parar' }) : null,
+      resume: o.status !== 'active' ? () => orchCommand(P, { text: 'continuar' }) : null, end: () => orchCommand(P, { text: 'parar' }) };
+  }
+  if (g && (g.status === 'active' || g.status === 'paused')) {
+    const judge = P.messages.filter((m) => m.goal && m.role === 'user').slice(-2).reverse()
+      .map((m) => ({ id: m.ts || m.content.length, text: clipText(String(m.content).split('\n')[0].replace(/^\(Meta, [^)]*\)\s*/, ''), 140) }));
+    return { running: true, phase: g.status, phaseLabel: g.status === 'active' ? L('Ativa') : L('Pausada'), leader: L('líder: Llama'), text: g.text,
+      round: goalState(g, P), max: g.max || 0, done: Math.min(g.round || 0, g.max || 0), judge,
+      pause: g.status === 'active' ? () => pauseGoal(P) : null,
+      resume: g.status !== 'active' ? () => goalCommand(P, '/meta continuar') : null,
+      adjust: g.status !== 'active' ? () => adjustGoal(P) : null, end: () => goalStopBtn(P) };
+  }
+  const strong = apiFor('orchestrator');
+  return {
+    running: false,
+    leaders: [
+      { id: 'llama', label: L('Llama'), hint: L('faz o trabalho e chama ajuda') },
+      { id: 'coord', label: L('Coordenador'), hint: L('só planeja e delega') },
+      { id: 'strong', label: L('Modelo forte'), hint: strong ? L('outro modelo lidera') : L('configure em APIs › Orquestrador'), disabled: !strong },
+    ],
+    rounds: S.settings.goalMax ?? GOAL_MAX,
+    start: async ({ text, leader, rounds, check }) => {
+      text = String(text || '').trim();
+      if (!text) { toast(L('Escreva o objetivo.'), 'err'); return false; }
+      if (running(P) || P.bg) { toast(L('Espere esta resposta terminar para começar uma meta.'), 'err'); return false; }
+      const g0 = { text, check: String(check || '').trim(), max: goalClamp(rounds === '' || rounds == null ? GOAL_MAX : Number(rounds)), here: false };
+      const item = leader === 'llama' ? goalStart(P, g0) : orchStart(P, { ...g0, leader });
+      await submit(P, item);
+      AGENTS_TICK.n++;
+      return true;
+    },
+  };
 }

@@ -1689,6 +1689,66 @@ async function run() {
     await page.evaluate((ids) => { S.convs = S.convs.filter((c) => !ids.includes(c.id) && !ids.includes(c.agentOf?.parent)); S.curId = S.convs[0]?.id; renderChat(); }, [agents.parentId]);
     console.log('Agentes reais: conversa-filha, relatório, continuar depois do fim, limite, cartão com Abrir e entrega à mãe: ok.');
 
+    // aba Agentes no painel da direita (motor único, etapa 4)
+    const tabConv = await page.evaluate(() => {
+      window._wsHiddenBefore = store.get('wsHidden', false);
+      const P = newConv(); P.title = 'Aba agentes';
+      P.messages.push({ role: 'user', content: 'Adicione login com Google e escreva os testes.', ts: Date.now() }, { role: 'assistant', content: 'São duas frentes: um agente investiga, outro implementa.', ts: Date.now() });
+      const mk = (id, name, extra) => {
+        const c = observeConversation({ id, title: name, messages: [{ role: 'user', content: 'Tarefa de ' + name }], createdAt: Date.now(), ...extra, agentOf: { parent: P.id, name, ts: Date.now(), ...extra.agentOf } });
+        S.convs.push(c); P.agents = [...(P.agents || []), { id, name, files: [], ts: Date.now() }];
+      };
+      mk('ag-run', 'implementador', { bg: { state: 'running' }, agentOf: { state: 'running', profile: 'implementar' } });
+      mk('ag-done', 'pesquisador', { agentOf: { state: 'done', report: 'ok', result: { steps: 3, files: [], limit: false, pending: 'falta a chave OAuth' } } });
+      mk('ag-lim', 'testador', { agentOf: { state: 'stopped', result: { steps: 9, files: ['src/a.js'], limit: true, pending: '' } } });
+      selectConv(P.id); renderChat();
+      if (workspacePanel.inert || workspacePanel.hidden) toggleWs();
+      setWsTab('agents');
+      return P.id;
+    });
+    for (const vp of [{ width: 1280, height: 800, name: 'desk' }, { width: 320, height: 740, name: 'cel' }]) {
+      const before = page.viewportSize();
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      await page.evaluate(() => { if (workspacePanel.inert || workspacePanel.hidden) toggleWs(); setWsTab('agents'); });
+      const pane = page.locator('#ws-agents');
+      await pane.locator('.ag-row').first().waitFor();
+      assert.deepEqual(await pane.locator('.ag-row').evaluateAll((els) => els.map((e) => e.dataset.agent)), ['ag-run', 'ag-done', 'ag-lim'], 'quem trabalha vem primeiro');
+      assert.match(await pane.locator('.ag-slots').textContent(), /1 de 4 vagas em uso/);
+      assert.equal((await page.locator('.ws-tabs button[data-tab="agents"] .wt-badge').textContent()).trim(), '1');
+      assert.match(await pane.locator('[data-agent="ag-done"]').textContent(), /Pendências: falta a chave OAuth/);
+      assert.match(await pane.locator('[data-agent="ag-run"] .ag-profile').textContent(), /implementar/);
+      await pane.locator('[data-agent="ag-lim"]').getByRole('button', { name: 'Continuar' }).waitFor();
+      await pane.locator('[data-agent="ag-run"]').getByRole('button', { name: 'Mandar recado' }).click();
+      await pane.locator('[data-agent="ag-run"] .ag-draft input').waitFor();
+      assert.equal(await page.evaluate(() => document.activeElement?.closest('.ag-draft') !== null), true, 'o recado abre com foco');
+      await page.keyboard.press('Escape');
+      await pane.locator('.ag-draft').waitFor({ state: 'detached' });
+      assert.equal(await page.evaluate(() => workspacePanel.hidden), false, 'Esc no recado não fecha o painel');
+      await pane.evaluate((el) => { el.scrollTop = 0; });
+      await page.screenshot({ path: '/tmp/aba-agentes-' + vp.name + '.png' });
+      await pane.getByRole('button', { name: 'Meta' }).click();
+      await pane.locator('.ag-form').waitFor();
+      await page.waitForTimeout(350);
+      assert.equal(await pane.locator('.ag-leader').count(), 3);
+      assert.equal(await pane.locator('.ag-leader input[value="strong"]').isDisabled(), true, 'sem API de orquestrador, Modelo forte fica desligado');
+      await page.screenshot({ path: '/tmp/aba-agentes-meta-' + vp.name + '.png' });
+      await pane.getByRole('button', { name: 'Equipe' }).click();
+      await pane.getByText('O quadro aparece aqui quando o Llama dividir o próximo pedido.').waitFor();
+      await pane.getByRole('button', { name: 'Ajuda' }).click();
+      await pane.locator('.ag-row').first().waitFor();
+      if (vp.width < 400) {
+        const w = await pane.evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth }));
+        assert.ok(w.scroll <= w.client + 1, 'a aba cabe em 320 px sem rolagem lateral');
+      }
+      await page.setViewportSize(before);
+    }
+    await page.evaluate((id) => {
+      S.convs = S.convs.filter((c) => c.id !== id && c.agentOf?.parent !== id); S.curId = S.convs[0]?.id; setWsTab('files');
+      if (S.wsDrawer) closeDrawers();
+      store.set('wsHidden', window._wsHiddenBefore); applyLayout(); renderChat();
+    }, tabConv);
+    console.log('Aba Agentes: lista viva, vagas, recado, continuar, modos Ajuda, Equipe e Meta, computador e 320 px: ok.');
+
     // Etapa 2: persona como agente (ferramentas e modelo próprios), /coordenar com agente real e os indicadores
     backend.toolsReply = () => ({ tools: [{ type: 'function', function: { name: 'read_file', parameters: { type: 'object', properties: {} } } }], meta: { read_file: { source: 'builtin', mutating: false } } });
     const ag2 = await page.evaluate(async () => {

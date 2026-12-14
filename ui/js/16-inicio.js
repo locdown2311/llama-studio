@@ -91,8 +91,10 @@ function initWorkspacePanel() {
       resize: L('Arraste para mudar a largura'), changePath: L('Trocar a pasta'), refresh: L('Atualizar'),
       open: L('Abrir no Explorer'), explorer: L('Arquivos'), busy: L('Em uso agora'), emptyTree: L('Pasta vazia. Peça ao modelo para criar algo aqui.'),
     })),
-    icons: { close: svg('x'), folder: svg('folderOpen'), chevron: svg('chev'), refresh: svg('refresh'), external: svg('external'), lock: svg('lock') },
-    tabs: liveLabels(() => [['files', 'folder', L('Arquivos')], ['notebook', 'book', L('Caderno')], ['artifact', 'eye', L('Artefato')],
+    icons: { close: svg('x'), folder: svg('folderOpen'), chevron: svg('chev'), refresh: svg('refresh'), external: svg('external'), lock: svg('lock'),
+      users: svg('users'), check: svg('check'), list: svg('list'), down: svg('down'), plus: svg('plus'), stop: svg('stop'), send: svg('send'), play: svg('play') },
+    agentsModel: () => typeof agentsPanelModel === 'function' ? agentsPanelModel() : null,
+    tabs: liveLabels(() => [['files', 'folder', L('Arquivos')], ['agents', 'users', L('Agentes')], ['notebook', 'book', L('Caderno')], ['artifact', 'eye', L('Artefato')],
       ['browser', 'globe', L('Navegador')]].map(([id, icon, label]) => ({ id, icon: svg(icon), label }))),
     modes: liveLabels(() => [['tree', L('Árvore')], ['changes', L('Mudanças')], ['git', L('Git')]].map(([id, label]) => ({ id, label }))),
     actions: {
