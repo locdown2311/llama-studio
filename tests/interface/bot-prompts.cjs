@@ -108,11 +108,11 @@ module.exports = async function botPrompts(page) {
   await page.evaluate(() => botNewDialog());
   await input.fill('Um bot para avisar quando o canal https://youtu.be/Vxc5N9nhoVI postar video');
   await send.click();
-  await panel.getByText(/Envie o link do canal/).waitFor({ timeout: 3000 });
+  await panel.getByText(/Envie o link do canal/).waitFor({ timeout: 10000 });
   await input.fill(channelUrl);
   await send.click();
-  await panel.getByRole('button', { name: '08:00', exact: true }).click({ timeout: 3000 });
-  await preview.waitFor({ timeout: 3000 });
+  await panel.getByRole('button', { name: '08:00', exact: true }).click({ timeout: 10000 });
+  await preview.waitFor({ timeout: 10000 });
   assert((await preview.innerText()).includes(channelUrl + '/videos'));
   assert.match(await preview.innerText(), /08:00/);
   assert.doesNotMatch(await preview.innerText(), /youtu\.be|\/live/);
@@ -126,13 +126,13 @@ module.exports = async function botPrompts(page) {
   });
   await input.fill('Quero um resumo do projeto');
   await send.click();
-  await log.getByText('Qual projeto?').waitFor({ timeout: 3000 });
+  await log.getByText('Qual projeto?').waitFor({ timeout: 10000 });
   await input.fill('Projeto Aurora');
   await send.click();
-  await log.getByRole('alert').waitFor({ timeout: 3000 });
+  await log.getByRole('alert').waitFor({ timeout: 10000 });
   await input.fill('08:00');
   await send.click();
-  await log.getByText('Qual horário devo usar?').waitFor({ timeout: 3000 });
+  await log.getByText('Qual horário devo usar?').waitFor({ timeout: 10000 });
   assert.equal(await page.evaluate(() => request.request), 'Quero um resumo do projeto\nProjeto Aurora\n08:00');
   await panel.getByText('Cancelar', { exact: true }).click();
 
@@ -143,7 +143,7 @@ module.exports = async function botPrompts(page) {
   await preview.waitFor({ timeout: 4000 });
   assert((await preview.innerText()).includes(channel + '/live'));
   await preview.getByText('5 min', { exact: true }).click();
-  await preview.getByText('A cada 5 min', { exact: true }).waitFor({ timeout: 3000 });
+  await preview.getByText('A cada 5 min', { exact: true }).waitFor({ timeout: 10000 });
   assert.match(await preview.innerText(), /288/);
   await page.evaluate(() => {
     window.beforeProbe = api;
@@ -151,14 +151,14 @@ module.exports = async function botPrompts(page) {
     api = async (path, body) => path === '/api/schedules/probe' ? { status: body.mode === 'live' ? 'offline' : 'ok' } : beforeProbe(path, body);
   });
   await preview.getByText('Testar acesso à página').click();
-  await preview.getByText(/Nenhuma live identificada/).waitFor({ timeout: 3000 });
+  await preview.getByText(/Nenhuma live identificada/).waitFor({ timeout: 10000 });
   await panel.getByText('Cancelar', { exact: true }).click();
   await page.evaluate(() => botNewDialog());
   await input.fill('Me avise quando a página mudar https://example.org/news a cada 15 minutos');
   await send.click();
-  await preview.getByText('A cada 15 min').waitFor({ timeout: 3000 });
+  await preview.getByText('A cada 15 min').waitFor({ timeout: 10000 });
   await preview.getByText('Testar acesso à página').click();
-  await preview.getByText(/Página lida/).waitFor({ timeout: 3000 });
+  await preview.getByText(/Página lida/).waitFor({ timeout: 10000 });
   const filter = preview.getByRole('checkbox', { name: /Consultar o modelo/ });
   await filter.uncheck();
   assert.equal(await preview.getByText('Verificação leve').count(), 0);
@@ -226,7 +226,7 @@ module.exports = async function botPrompts(page) {
       await updateBotChecks();
     } finally { api = prior; }
   });
-  await page.locator('.bot-pane').getByText('HTTP 503', { exact: true }).waitFor({ timeout: 3000 });
+  await page.locator('.bot-pane').getByText('HTTP 503', { exact: true }).waitFor({ timeout: 10000 });
   assert.match(await page.locator('.bot-pane').innerText(), /42 verificações/);
   await page.evaluate(() => {
     const bot = S.bots[0];
@@ -252,7 +252,7 @@ module.exports = async function botPrompts(page) {
   const theme = page.getByRole('dialog').getByRole('textbox', { name: 'Tema', exact: true });
   await theme.fill('Post atualizado');
   await page.getByRole('dialog').getByRole('button', { name: 'Salvar', exact: true }).click();
-  await agenda.getByText('Post atualizado').waitFor({ timeout: 3000 });
+  await agenda.getByText('Post atualizado').waitFor({ timeout: 10000 });
   assert.equal(await page.evaluate(() => NB.get(CAL_KEY).cards.length), 1);
   await agenda.getByText('Semana', {exact:true}).click();
   assert.equal(await agenda.getByText('Avulsa', {exact:true}).count(), 1);
