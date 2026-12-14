@@ -190,6 +190,7 @@ async function execTool(name, args, info, tctx, tmsg) {
     if (name === 'coord_run') return await coordRun(args || {}, tctx, tmsg);
     if (name === 'orch_ledger') return orchLedger(args || {}, tctx);
     if (name === 'orch_tasks') return await orchTasks(args || {}, tctx);
+    if (name === 'team_board') return await teamBoard(args || {}, tctx);
     if (TEAM_TOOL_NAMES.has(name) && tctx.conv?.agentOf?.team) return await teamTool(name, args || {}, tctx);
     if (name === 'orch_finish') return await orchFinish(args || {}, tctx);
     if (name === 'ask_user') return await askUser(tctx, tmsg, args);
@@ -1365,7 +1366,8 @@ function agentPolicy(conv) {
   return route ? rosterPolicy(route) : null;
 }
 
-const ASSISTANT_TOOLS = new Set(['read_file', 'list_directory', 'search_files', 'read_skill_file', 'agent_delegate']);
+// as ferramentas da equipe não mexem em arquivos: o Assistente também pega, comenta e marca tarefas do quadro
+const ASSISTANT_TOOLS = new Set(['read_file', 'list_directory', 'search_files', 'read_skill_file', 'agent_delegate', 'team_tasks', 'team_claim', 'team_done', 'team_message']);
 function agentToolAllowed(conv, name, info) {
   if (agentPolicy(conv) !== 'assistant') return true;
   return ASSISTANT_TOOLS.has(name) && info?.source === 'builtin' && !info.mutating &&
@@ -1389,6 +1391,10 @@ function agentsNote(conv, groups) {
   const roles = (conv.agentRoster || []).filter(r => !r.paused && r.role?.trim()).map(r => ({ name: r.name, role: r.role }));
   if (roles.length) notes.push(L('Funções dos agentes nesta conversa: {0}', JSON.stringify(roles)));
   if (list.length) notes.push(L('# Agentes sob medida (agent_spawn com agent)') + '\n' + list.map((p) => `- ${p.name}: ${p.agent.desc || (p.prompt || '').split('\n')[0]}`).join('\n'));
+  // equipe: trabalho com várias partes vai para o quadro, e os agentes pegam de lá
+  if (!conv.orch && !conv.coord && (conv.team || conv.agents?.length || conv.agentRoster?.length)) notes.push(conv.team?.board?.length
+    ? L('Quadro da equipe desta conversa: {0} tarefa(s), {1} aberta(s). Veja e atualize com team_board; agentes chamados daqui pegam tarefas dele e mandam recados para "líder".', conv.team.board.length, conv.team.board.filter((t) => t.status === 'open').length)
+    : L('Trabalho com várias partes independentes: escreva as tarefas com team_board e chame agentes com agent_spawn pool: true (ou os da barra); eles pegam uma de cada vez, conferem e marcam.'));
   if (!conv.orch && !conv.coord) {
     const available = (conv.agents || []).filter(a => a.persistent && agentCompatible(conv, a, agentConv(a.id)));
     if (available.length) notes.push(L('Para continuar uma tarefa relacionada ou pedir uma segunda revisão, use agent_send com o ID abaixo. Para trabalho independente, use outro nome com agent_spawn.') + '\n' +
@@ -1400,7 +1406,7 @@ function agentsNote(conv, groups) {
 // Identidade local à conversa. Nunca herdar uma equipe, cópia isolada ou outro projeto.
 function agentCompatible(P, a, c, includeLive = false) {
   return !a.detached && !P.agentRoster?.some(r => r.id === a.targetId && r.paused) &&
-    c?.agentOf?.parent === P.id && !a.iso && !c.agentOf.team && !c.agentOf.review &&
+    c?.agentOf?.parent === P.id && !a.iso && (!c.agentOf.team || (c.agentOf.team === P.id && !P.orch)) && !c.agentOf.review &&
     ((agentState(c) === 'done' && a.delivered) || (includeLive && AGENT_LIVE.has(agentState(c)))) && wsOf(c) === wsOf(P) &&
     (c.projectId || null) === (P.projectId || null) && (c.forkWs?.dir || null) === (P.forkWs?.dir || null);
 }
@@ -1457,7 +1463,11 @@ async function runAgentSpawn(tctx, args, tmsg) {
       sameAgentScope(a.files, files) && sameAgentScope(c.agentOf.groups || [], groups));
     if (match) {
       if (association && !match.a.targetId) match.a.targetId = targetId;
-      const sent = await runAgentSend(tctx, { id: match.a.id, message: assignment }, tmsg, route);
+      // a conversa tem quadro (ou pediu pool): o agente retomado entra na equipe dela
+      const joins = (P.team || args.pool) && !match.c.agentOf.team;
+      if (joins) match.c.agentOf = { ...match.c.agentOf, team: P.id };
+      const message = joins ? assignment + '\n\n' + teamNote(args.pool, 'líder') + (args.pool ? '\n\n' + teamPoolNote() : '') : assignment;
+      const sent = await runAgentSend(tctx, { id: match.a.id, message }, tmsg, route);
       if (sent.isError) return sent;
       if (args.wait) return runAgentWait(tctx, { ids: [match.a.id], timeout: args.timeout }, tmsg);
       return { content: sent.content + ' (id ' + match.a.id + ')' };
@@ -1474,7 +1484,10 @@ async function runAgentSpawn(tctx, args, tmsg) {
     detachAgent(P, targetId);
     P.agentRoster = P.agentRoster.filter(r => r.id !== targetId);
   }
-  const c = agentCreate(P, { persistent, targetId, route, task: prep ? prep.task : assignment, name, files, persona, model: model || prep?.model || null, ws: prep?.ws || undefined, iso: prep?.iso || undefined, extra: prep?.extra || '', team: prep?.team || undefined });
+  // equipe da conversa: com quadro (team_board) ou pool, o agente pega tarefas dele e troca recados com o líder
+  const joinTeam = !orch && !P.coord && (P.team || args.pool);
+  const teamExtra = joinTeam ? teamNote(args.pool, 'líder') + (args.pool ? ' ' + teamPoolNote() : '') : '';
+  const c = agentCreate(P, { persistent, targetId, route, task: prep ? prep.task : assignment, name, files, persona, model: model || prep?.model || null, ws: prep?.ws || undefined, iso: prep?.iso || undefined, extra: prep?.extra || teamExtra, team: prep?.team || (joinTeam ? P.id : undefined) });
   if (tmsg) tmsg.agents = [c.id];
   await agentStart(c);
   agentWatch();

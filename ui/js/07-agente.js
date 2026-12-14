@@ -742,6 +742,8 @@ async function runAgent(conv) {
         if (!visionOn(conv) && !visionQueue(mainApiForChat(conv)?.id).length) r.tools = (r.tools || []).filter((t) => t.function?.name !== 'analyze_image');
         if (coordOn(conv)) r.tools = (r.tools || []).filter((t) => COORD_TOOLS.has(t.function?.name));
         if (orchOn(conv)) r.tools = (r.tools || []).filter((t) => ORCH_TOOLS.has(t.function?.name));
+        // o quadro é do líder; agentes usam team_tasks, team_claim e team_done
+        if (conv.agentOf) r.tools = (r.tools || []).filter((t) => t.function?.name !== 'team_board');
         // agente de uma orquestração: as ferramentas da equipe (lista compartilhada e recados)
         if (conv.agentOf?.team) { r.tools = [...(r.tools || []).filter((t) => !TEAM_TOOL_NAMES.has(t.function?.name)), ...teamToolDefs()]; r.meta = { ...(r.meta || {}), ...Object.fromEntries([...TEAM_TOOL_NAMES].map((n) => [n, { source: 'builtin', mutating: false }])) }; }
         const delegate = delegateTool(conv);
@@ -851,6 +853,8 @@ async function runAgent(conv) {
       for (const n of await plugPending(conv)) conv.messages.splice(conv.messages.length - 1, 0, { role: 'user', hidden: true, note: true, content: n });
       // agente de uma orquestração: recados da equipe entram antes do próximo passo
       if (conv.agentOf?.team) for (const n of await teamInbox(conv)) conv.messages.splice(conv.messages.length - 1, 0, { role: 'user', hidden: true, note: true, content: n });
+      // líder de uma equipe (conversa com quadro, fora do /orquestrar): recados para "líder" entram do mesmo jeito
+      else if (conv.team) for (const n of await teamLeadInbox(conv)) conv.messages.splice(conv.messages.length - 1, 0, { role: 'user', hidden: true, note: true, content: n });
       await maybeCompact(conv, system, tools, ac.signal);
       // medidor: o último resultado do passo anterior leva a linha (gravada nele, para o pedido seguinte ser igual)
       if (step > 0 && (modelMeterOn() || hmode)) {

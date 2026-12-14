@@ -243,7 +243,7 @@ async function orchSpawnPrep(P, args, tctx, files, live) {
   }
   if ((P.orch.spawned || 0) >= orchMaxAgents(P)) return { err: L('Orçamento esgotado: {0} agentes já criados nesta orquestração. Termine com o que tem (orch_finish) ou peça ao usuário para aumentar o limite.', orchMaxAgents(P)) };
   const out = { task: orchTaskText(P, args, files), model: null, ws: null, iso: null, extra: teamNote(args.pool), team: P.id };
-  if (args.pool) out.task += '\n\n' + L('Modo lista: trabalhe na lista de tarefas da equipe. Pegue uma com team_claim, faça, confira e marque com team_done (com o resultado, ou status blocked e o motivo); repita até team_claim dizer que não há mais nada para você. Então termine com o relatório de todas as que fez.');
+  if (args.pool) out.task += '\n\n' + teamPoolNote();
   if (!args.model) out.model = orchWorkerModel(P);
   const clash = files.length && live.some((k) => (k.a.files || []).some((x) => files.some((f) => agentPathHit(x, f))));
   if (clash) {
@@ -643,10 +643,18 @@ function teamBoardText(tasks) {
   const st = { open: L('aberta'), claimed: L('com alguém'), done: L('feita'), blocked: L('bloqueada') };
   return (tasks || []).map((t) => `- [${t.id}] ${t.title || ''} · ${st[t.status] || t.status}` + (t.owner ? ' · ' + t.owner : '') + (t.deps?.length ? ' · ' + L('depois de {0}', t.deps.join(', ')) : '') + (t.files?.length ? ' · ' + t.files.join(', ') : '') + (t.result ? ' · ' + clipText(t.result, 160) : '')).join('\n') || L('(lista vazia)');
 }
-/** Nota no pedido de cada agente da orquestração: a equipe e as ferramentas dela. */
-function teamNote(pool) {
-  return L('Você faz parte de uma equipe coordenada por um orquestrador. Ferramentas da equipe: team_tasks (ver a lista de tarefas), team_claim (pegar uma), team_done (marcar feita ou bloqueada, com o resultado) e team_message (recado para outro agente pelo nome, para "todos" ou para "orquestrador": use para avisar o que outro precisa saber, ou para perguntar ao orquestrador). Recados chegam sozinhos entre os seus passos.');
+/** Nota no pedido de cada agente da equipe: as ferramentas dela. lead: quem coordena ("orquestrador" no /orquestrar;
+ *  fora dele, a conversa principal, o "líder"). */
+function teamNote(pool, lead = 'orquestrador') {
+  return lead === 'orquestrador'
+    ? L('Você faz parte de uma equipe coordenada por um orquestrador. Ferramentas da equipe: team_tasks (ver a lista de tarefas), team_claim (pegar uma), team_done (marcar feita ou bloqueada, com o resultado) e team_message (recado para outro agente pelo nome, para "todos" ou para "orquestrador": use para avisar o que outro precisa saber, ou para perguntar ao orquestrador). Recados chegam sozinhos entre os seus passos.')
+    : L('Você faz parte da equipe desta conversa, coordenada pela conversa principal (o líder). Ferramentas da equipe: team_tasks (ver o quadro de tarefas), team_claim (pegar uma), team_done (marcar feita ou bloqueada, com o resultado e como conferiu) e team_message (recado para outro agente pelo nome, para "todos" ou para "líder"). Recados chegam sozinhos entre os seus passos.');
 }
+/** Agente com pool: true trabalha no quadro até acabar. */
+function teamPoolNote() {
+  return L('Modo lista: trabalhe na lista de tarefas da equipe. Pegue uma com team_claim, faça, confira e marque com team_done (com o resultado, ou status blocked e o motivo); repita até team_claim dizer que não há mais nada para você. Então termine com o relatório de todas as que fez.');
+}
+const TEAM_LEAD_NAMES = new Set(['líder', 'lider', 'orquestrador']);
 /** Ferramentas da equipe para os agentes (definidas aqui; não vêm do servidor). */
 function teamToolDefs() {
   const obj = (props, req = []) => ({ type: 'object', properties: props, ...(req.length ? { required: req } : {}) });
@@ -702,6 +710,37 @@ function teamPoll(P) {
     P._orchMail = log.filter((m) => m.id > seen && (m.to === 'orquestrador' || m.to === 'todos') && m.from !== 'orquestrador');
   }).catch(() => {}).finally(() => { P._teamBusy = false; });
 }
+/** Recados novos para o líder (a conversa principal, fora do /orquestrar): entram como nota antes do próximo passo.
+ *  "orquestrador" também vale, para quem aprendeu o nome numa orquestração. */
+async function teamLeadInbox(P) {
+  if (!P?.team || P.orch || P.agentOf) return [];
+  try {
+    const r = await teamApi(P.id, 'log', { since: P.team.mailSeen || 0 });
+    const mail = (r.mail || []).filter((m) => (TEAM_LEAD_NAMES.has(String(m.to).toLowerCase()) || m.to === 'todos') && !TEAM_LEAD_NAMES.has(String(m.from).toLowerCase()));
+    const last = Math.max(P.team.mailSeen || 0, ...(r.mail || []).map((m) => m.id));
+    if (last !== (P.team.mailSeen || 0)) P.team = { ...P.team, mailSeen: last };
+    return mail.map((m) => L('(Recado de {0} pela equipe: {1})', m.from, m.text));
+  } catch { return []; }
+}
+
+/** team_board: o líder (a conversa principal) mexe no quadro da equipe desta conversa. No /orquestrar é o orch_tasks. */
+async function teamBoard(args, tctx) {
+  const P = tctx.conv;
+  if (P.agentOf) return { content: L('Agentes usam team_tasks, team_claim e team_done; o quadro é de quem os chamou.'), isError: true };
+  if (P.orch) return orchTasks(args, tctx);
+  try {
+    let r;
+    if (Array.isArray(args.remove) && args.remove.length) r = await teamApi(P.id, 'remove', { ids: args.remove.map(String) });
+    if (Array.isArray(args.add) && args.add.length) r = await teamApi(P.id, 'upsert', { tasks: args.add });
+    if (!r) r = await teamApi(P.id, 'list');
+    // salvo na conversa (reativa): o quadro aparece na tela e os agentes chamados daqui entram na equipe
+    P.team = { ...(P.team || {}), board: r.tasks || [], ts: Date.now() };
+    saveConvs();
+    const open = P.team.board.filter((t) => t.status === 'open').length;
+    return { content: L('Quadro da equipe:') + '\n' + teamBoardText(P.team.board) + (open ? '\n\n' + L('{0} tarefa(s) aberta(s). Chame agentes com agent_spawn pool: true (ou os da barra) para pegarem; os recados deles para você chegam como "líder".', open) : '') };
+  } catch (e) { return { content: String(e.message || e), isError: true }; }
+}
+
 /** orch_tasks: o orquestrador mexe na lista. */
 async function orchTasks(args, tctx) {
   const P = tctx.conv;
