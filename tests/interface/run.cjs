@@ -2739,10 +2739,12 @@ async function run() {
         return keep.api(path, body);
       };
       const out = {};
+      let helpRun = false;
       streamRaw = async (msgs, tools, m) => {
         if (!tools?.length) { m.content = 'ok'; return {}; }
         const conv = S.convs.find((c) => c.messages.includes(m));
         const last = msgs.at(-1);
+        if (helpRun && conv?.agentOf) { m.content = '## Relatório\n- Resposta: revisei a aljava.\n- Pendências: nenhuma'; return {}; }
         if (conv?.agentOf) {
           out.agentNote ||= msgs.some((x) => /Sua tarefa no quadro da equipe é \[d1\] e já está em seu nome/.test(String(x.content)));
           // pede a própria tarefa: o studio diz que já é dele (antes: "nada para pegar")
@@ -2756,7 +2758,7 @@ async function run() {
       };
       let P;
       try {
-        P = newConv(); P.title = 'Auto';
+        P = newConv(); P.title = 'Auto'; P.agentMode = 'team';
         await submit(P, { content: 'Revisar a aljava', parts: [{ t: 'text', v: 'Revisar a aljava' }], refs: [], noBg: true });
         const t0 = Date.now();
         while (Date.now() - t0 < 4000 && !(P.team?.board || []).length) await new Promise((ok) => setTimeout(ok, 50));
@@ -2765,6 +2767,15 @@ async function run() {
         while (Date.now() - t1 < 15000 && (P.team?.board || [])[0]?.status !== 'blocked') await new Promise((ok) => setTimeout(ok, 100));
         out.final = (P.team?.board || []).map((t) => [t.id, t.status, /terminou sem marcar a tarefa: .*só investiguei/.test(t.result || '')]);
         out.member = agentConv(P.agents[0].id)?.agentOf?.team === P.id;
+        // etapa 5: em Ajuda a mesma delegação não cria quadro nem põe o agente na equipe
+        helpRun = true;
+        const H = newConv(); H.title = 'Ajuda'; H.agentMode = 'help';
+        await submit(H, { content: 'Revisar a aljava', parts: [{ t: 'text', v: 'Revisar a aljava' }], refs: [], noBg: true });
+        const t2 = Date.now();
+        while (Date.now() - t2 < 10000 && !(H.agents?.length && !AGENT_LIVE.has(agentState(agentConv(H.agents[0].id))))) await new Promise((ok) => setTimeout(ok, 100));
+        out.help = { agents: H.agents?.length || 0, board: (H.team?.board || []).length, team: agentConv(H.agents?.[0]?.id)?.agentOf?.team || null, mode: H.agentMode };
+        out.modes = [teamModeOff({ agentMode: 'help' }), teamModeOn({}), teamModeOn({ team: { board: [{ id: 'a' }] } }), teamModeOn({ agentMode: 'help', team: { board: [{ id: 'a' }] } }), teamModeOn({ agentMode: 'team' }),
+          teamTick({ id: 'x', agentMode: 'help', team: { board: [{ id: 'a', status: 'open' }] }, agents: [] })];
       } finally { streamRaw = keep.streamRaw; api = keep.api; S.settings.approval = keep.approval; }
       return out;
     });
@@ -2777,7 +2788,10 @@ async function run() {
     assert.equal(auto.member, true, 'o agente entra na equipe da conversa');
     assert.equal(auto.agentNote, true, 'o agente sabe qual é a tarefa dele no quadro');
     assert.deepEqual(auto.final, [['d1', 'blocked', true]], 'terminou sem marcar: não vira feita; fica bloqueada com o motivo');
+    assert.deepEqual(auto.help, { agents: 1, board: 0, team: null, mode: 'help' }, 'em Ajuda não há quadro nem equipe');
+    assert.deepEqual(auto.modes, [true, false, true, false, true, false]);
     console.log('Toda delegação vira tarefa no quadro (em nome do agente, título limpo); a própria tarefa já é dele; sem marcar, fica bloqueada com o motivo: ok.');
+    console.log('Equipe como modo da conversa: em Ajuda delegar não cria quadro, não entra na equipe e ninguém é acordado; com quadro ou Equipe ligada, sim: ok.');
 
     // Assistente só lê: a pílula diz isso, e um pedido de edição para ele gera um aviso de como mudar o perfil
     const warn = await page.evaluate(async () => {
