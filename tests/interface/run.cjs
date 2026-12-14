@@ -864,7 +864,8 @@ async function run() {
     await page.waitForTimeout(450);
     await page.locator('#agents-strip').screenshot({ path: '/tmp/agentes-preso-320.png' });
     await page.waitForTimeout(450);
-    await flow.scrollIntoViewIfNeeded();
+    // A 320 px o cartão aberto pode ser maior que a área de mensagens. Posicione o cabeçalho visível.
+    await flow.locator('.agc-head').evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
     await dock.filter({ hasText: 'oth-postgame-plan' }).waitFor({ state: 'detached' });
     await flow.screenshot({ path: '/tmp/agentes-cartao-320.png' });
     await page.setViewportSize({ width: 1100, height: 900 });
@@ -2486,7 +2487,10 @@ async function run() {
         const lastUser = String(msgs.findLast((x) => x.role === 'user')?.content || '');
         const conv = S.convs.find((c) => c.messages.includes(m));
         const inkling = conv?.personaId === 'ink-h';
-        window.__turn.sys.push((inkling ? 'I:' : 'L:') + (/Você está com a vez nesta conversa como InklingH/.test(sys) ? 'vez' : /passe a vez a ele com agent_handoff/.test(sys) ? 'dica' : '-'));
+        const canHandoff = tools.some(t => t.function?.name === 'agent_handoff');
+        const directRequest = /\bagent_handoff\b[^.\n]*usuário pedir[^.\n]*falar diretamente/i.test(sys);
+        const knowsTurn = /Você está com a vez nesta conversa como InklingH/.test(sys);
+        window.__turn.sys.push(inkling ? (knowsTurn ? 'I:vez' : 'I:-') : (canHandoff && directRequest ? 'L:dica' : 'L:-'));
         if (last.role === 'tool') { m.content = inkling ? 'Devolvendo ao líder.' : 'Passando ao Inkling.'; return {}; }
         if (inkling) {
           if (/pode devolver/.test(lastUser)) { m.tool_calls = [call('agent_handoff', { to: 'líder', reason: 'revisão feita' })]; return {}; }
@@ -2528,7 +2532,7 @@ async function run() {
     assert.equal(st2.persona, null, 'a personalidade do líder volta');
     assert.equal(st2.notices, 2);
     assert.ok(st2.sys.includes('I:vez'), 'quem está com a vez sabe disso (e como devolver): ' + st2.sys.join(','));
-    assert.ok(st2.sys.includes('L:dica'), 'o líder sabe que pode passar a vez');
+    assert.equal(st2.sys[0], 'L:dica', 'o líder recebe agent_handoff e a orientação de só passar a vez a pedido do usuário');
     // pelos botões: a pílula passa a vez, a faixa devolve
     await page.locator('.agent-roster .roster-pill').first().click();
     await page.locator('.roster-settings .turn-btn').click();
