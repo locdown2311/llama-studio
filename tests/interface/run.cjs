@@ -2159,6 +2159,99 @@ async function run() {
     assert.match(orch4.drift, /parece travado[\s\S]*o juiz acha que desviou: está mexendo no arquivo errado/);
     console.log('Orquestrador fase 4: lista compartilhada com trava e dependências, recados entre agentes e para o orquestrador, modo lista e juiz por modelo: ok.');
 
+    // Equipe fora do /orquestrar: a conversa principal é o líder. team_board monta o quadro; agentes com pool pegam
+    // tarefas dele (trava e dependências), trocam recados, e o recado para "líder" entra no próximo turno da conversa
+    backend.toolsReply = () => ({ tools: ['read_file', 'team_board', 'agent_spawn', 'agent_wait'].map((name) => ({ type: 'function', function: { name, parameters: { type: 'object', properties: {} } } })), meta: Object.fromEntries(['read_file', 'team_board', 'agent_spawn', 'agent_wait'].map((n) => [n, { source: 'builtin', group: n === 'read_file' ? 'read' : 'explore', mutating: false }])) });
+    const lead = await page.evaluate(async () => {
+      const keep = { streamRaw, api, approval: S.settings.approval, prev: S.curId };
+      S.settings.approval = 'never';
+      const teams = {};
+      const teamOp = (b) => {
+        const t = teams[b.team] ||= { tasks: [], mail: [], next: 0 };
+        const ok = (x) => x.status === 'open' && (x.deps || []).every((d) => t.tasks.find((y) => y.id === d)?.status === 'done');
+        if (b.op === 'list') return { tasks: t.tasks };
+        if (b.op === 'upsert') { for (const x of b.tasks) { const i = t.tasks.findIndex((y) => y.id === x.id); const n = { status: 'open', owner: '', deps: [], files: [], ...(i >= 0 ? t.tasks[i] : {}), ...x }; if (i >= 0) t.tasks[i] = n; else t.tasks.push(n); } return { tasks: t.tasks }; }
+        if (b.op === 'claim') { const x = t.tasks.find(ok); if (!x) return { none: 'não há tarefas livres' }; x.status = 'claimed'; x.owner = b.who; return { task: x }; }
+        if (b.op === 'done') { const x = t.tasks.find((y) => y.id === b.id); if (x.owner !== b.who) throw new Error('não é sua'); x.status = b.status || 'done'; x.result = b.result; return { task: x }; }
+        if (b.op === 'send') { const m = { id: ++t.next, at: Date.now(), from: b.from, to: b.to, text: b.text }; t.mail.push(m); return { mail: m }; }
+        if (b.op === 'inbox') return { mail: t.mail.filter((m) => m.id > (b.since || 0) && m.from !== b.to && (m.to === b.to || m.to === 'todos')), last: t.next };
+        if (b.op === 'log') return { mail: t.mail.filter((m) => m.id > (b.since || 0)), last: t.next };
+      };
+      const out = { claims: [], leadTools: [], agentTools: [], leadNotes: [], firstAsk: {} };
+      api = async (path, body) => {
+        if (path === '/api/jobs/start') throw new Error('sem executor');
+        if (path === '/api/team') return teamOp(body);
+        return keep.api(path, body);
+      };
+      const call = (id, name, args) => ({ id: id + Math.random().toString(36).slice(2, 6), type: 'function', function: { name, arguments: JSON.stringify(args) } });
+      let P;
+      streamRaw = async (msgs, tools, m) => {
+        if (!tools?.length) { m.content = 'ok'; return {}; }
+        const conv = S.convs.find((c) => c.messages.includes(m));
+        const last = msgs.at(-1);
+        const names = tools.map((t) => t.function?.name);
+        if (!conv?.agentOf) {
+          out.leadTools = names;
+          const notes = msgs.filter((x) => x.role === 'user' && /Recado de/.test(String(x.content))).map((x) => String(x.content));
+          if (notes.length) out.leadNotes = notes;
+          if (/E aí\?/.test(String(msgs.findLast((x) => x.role === 'user' && !/Recado de|Nota do studio/.test(String(x.content)))?.content || ''))) { m.content = 'Os agentes terminaram.'; return {}; }
+          if (last.role === 'tool') { m.content = 'Quadro montado e agentes chamados; aguardo.'; return {}; }
+          m.tool_calls = [
+            call('b', 'team_board', { add: [{ id: 't1', title: 'Portar a.js', detail: 'porte a.js', files: ['src/a.js'] }, { id: 't2', title: 'Testar a.js', detail: 'teste', deps: ['t1'] }, { id: 't3', title: 'Portar b.js', detail: 'b', files: ['src/b.js'] }] }),
+            call('w', 'agent_spawn', { task: 'Trabalhe no quadro', name: 'w1', pool: true }),
+            call('x', 'agent_spawn', { task: 'Trabalhe no quadro', name: 'w2', pool: true }),
+          ];
+          return {};
+        }
+        const me = conv.agentOf.name;
+        out.agentTools = names;
+        out.firstAsk[me] ||= String(msgs.find((x) => x.role === 'user')?.content || '');
+        const kind = String((last.role === 'tool' ? last : msgs.findLast((x) => x.role === 'tool'))?.content || '');
+        await new Promise((ok) => setTimeout(ok, 100));
+        if (!kind) { m.tool_calls = me === 'w1' ? [call('m', 'team_message', { to: 'líder', text: 'o pacote usa LE' })] : [call('c', 'team_claim', {})]; return {}; }
+        const mine = kind.match(/Tarefa \[(\w+)\] .* é sua/);
+        if (mine) { out.claims.push(me + ':' + mine[1]); m.tool_calls = [call('d', 'team_done', { id: mine[1], result: 'feito e conferido por ' + me })]; return {}; }
+        if (/Recado entregue|marcada/.test(kind)) { m.tool_calls = [call('c', 'team_claim', {})]; return {}; }
+        if (/Nada para pegar/.test(kind)) {
+          if (teams[P.id].tasks.some((t) => t.status !== 'done')) { await new Promise((ok) => setTimeout(ok, 250)); m.tool_calls = [call('c', 'team_claim', {})]; return {}; }
+          m.content = '## Relatório\n- O que fiz: as tarefas do quadro.\n- Como conferi: cada uma.\n- O que falta: nada.'; return {};
+        }
+        m.content = '## Relatório\n- O que fiz: nada.'; return {};
+      };
+      try {
+        P = newConv(); P.title = 'Equipe';
+        await submit(P, { content: 'Portar a.js e b.js', parts: [{ t: 'text', v: 'Portar a.js e b.js' }], refs: [], noBg: true });
+        const t0 = Date.now();
+        const done = () => (P.agents || []).length === 2 && P.agents.every((a) => agentState(agentConv(a.id)) === 'done');
+        while (Date.now() - t0 < 30000 && (!done() || running(P))) await new Promise((ok) => setTimeout(ok, 200));
+        out.board = teams[P.id].tasks.map((t) => t.id + ':' + t.status);
+        out.cache = (P.team?.board || []).length;
+        out.teamAgents = P.agents.map((a) => agentConv(a.id)?.agentOf?.team === P.id);
+        // o recado para "líder" entra no próximo turno da conversa principal
+        await submit(P, { content: 'E aí?', parts: [{ t: 'text', v: 'E aí?' }], refs: [], noBg: true });
+        const t1 = Date.now();
+        while (Date.now() - t1 < 8000 && running(P)) await new Promise((ok) => setTimeout(ok, 100));
+        out.seen = P.team?.mailSeen || 0;
+      } finally {
+        streamRaw = keep.streamRaw; api = keep.api; S.settings.approval = keep.approval;
+        S.curId = keep.prev; renderChat();
+      }
+      return out;
+    });
+    backend.toolsReply = null;
+    assert.deepEqual(lead.board, ['t1:done', 't2:done', 't3:done'], JSON.stringify(lead));
+    assert.equal(new Set(lead.claims.map((c) => c.split(':')[1])).size, 3, 'cada tarefa pega uma vez só');
+    assert.ok(lead.claims.indexOf(lead.claims.find((c) => c.endsWith(':t2'))) > lead.claims.indexOf(lead.claims.find((c) => c.endsWith(':t1'))), 't2 só depois de t1');
+    assert.deepEqual(lead.teamAgents, [true, true], 'os agentes entraram na equipe da conversa');
+    assert.equal(lead.cache, 3, 'o quadro fica salvo na conversa');
+    assert.ok(lead.leadTools.includes('team_board'));
+    assert.ok(!lead.agentTools.includes('team_board') && lead.agentTools.includes('team_claim'), 'o quadro é do líder; os agentes pegam e marcam');
+    assert.match(lead.firstAsk.w1, /equipe desta conversa[\s\S]*"líder"/);
+    assert.match(lead.firstAsk.w1, /Modo lista/);
+    assert.ok(lead.leadNotes.some((n) => /Recado de w1 pela equipe: o pacote usa LE/.test(n)), 'o recado para o líder entrou no turno dele');
+    assert.ok(lead.seen >= 1);
+    console.log('Equipe na conversa: quadro do líder (team_board), agentes com pool pegam com trava e dependências, recado para o líder: ok.');
+
     // Revisor do /coordenar: função própria, nunca a API de quem fez, nem quando a escolhida falha
     const rev = await page.evaluate(async () => {
       const keep = { apis: S.info.apis, roles: S.settings.apiRoles, streamApi };
