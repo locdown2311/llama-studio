@@ -646,6 +646,7 @@ svg { display: block; flex: none; width: 16px; height: 16px; }
 .mention { left: 16px; bottom: calc(100% + 4px); width: 330px; }
 .mention .menu-item b { font-weight: 500; }
 .mention .kind { font-size: 11px; padding: 0 6px; border-radius: 4px; margin-left: auto; }
+.mention .kind.agent { color: var(--accent-ink); background: var(--accent-soft); white-space: nowrap; }
 .mention .kind.skill { color: var(--skill); background: var(--skill-soft); }
 .mention .kind.mcp { color: var(--mcp); background: var(--mcp-soft); }
 .mention .kind.file { color: var(--file); background: var(--file-soft); }
@@ -2641,7 +2642,7 @@ details.verify.warn summary svg { color: var(--warn); }
 .conv-fold.err:not(.live) { border-color: color-mix(in srgb, var(--err) 45%, transparent); color: var(--err); }
 .conv-fold:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 @media (prefers-reduced-motion: reduce) { .conv-fold svg { transition: none; } }
-.pill-conv { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent-ink); }
+.pill-agent, .pill-conv { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent-ink); }
 
 /* processos em quadro */
 .kb-board { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; align-items: start; }

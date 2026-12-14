@@ -23,7 +23,7 @@ function setEditorText(text) { editor().textContent = text; focusEditor(true); }
 
 function makePill(p) {
   const kind = p.kind;
-  const label = kind === 'skill' ? L('Habilidade') : kind === 'mcp' ? L('Conector') : kind === 'conv' ? L('Conversa') : L('Arquivo');
+  const label = kind === 'agent' ? L('Agente') : kind === 'skill' ? L('Habilidade') : kind === 'mcp' ? L('Conector') : kind === 'conv' ? L('Conversa') : L('Arquivo');
   const el = h('span.pill.pill-' + kind, { contenteditable: 'false', dataset: { kind, id: p.id || '', name: p.name || '' } }, h('span.k', null, label + ':'), h('span.v', null, p.name || ''));
   if (kind === 'file') {
     el.dataset.ref = p.ref;
@@ -96,6 +96,7 @@ function readEditor() {
 function partsToContent(parts) {
   return parts.map((p) => {
     if (p.t === 'text') return p.v;
+    if (p.kind === 'agent') return '@' + p.name;
     if (p.kind === 'skill') return L('Habilidade:{0}', p.name);
     if (p.kind === 'mcp') return L('Conector:{0}', p.name);
     if (p.kind === 'conv') return L('Conversa:{0}', p.name);
@@ -128,7 +129,12 @@ function mentionItems(q) {
   const convs = S.convs.filter((c) => c.id !== S.curId && c.messages?.length && (!q || String(c.title).toLowerCase().includes(q)))
     .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, q ? 6 : 4);
   for (const c of convs) items.push({ kind: 'conv', id: c.id, name: String(c.title).slice(0, 60), desc: L('conversa · {0}', fmtStamp(c.updatedAt || c.createdAt || Date.now())) });
-  return items.slice(0, 14);
+  if (!canMentionAgent(cur())) return items.slice(0, 14);
+  const agents = agentTargets().filter(t => !t.unavailable && t.aliases.some(a => norm(a).includes(norm(q))))
+    .sort((a, b) => Number(norm(b.name) === norm(q)) - Number(norm(a.name) === norm(q)))
+    .map(t => ({ kind: 'agent', id: t.id, name: t.name, desc: t.desc, label: t.label }));
+  // Mantenha os recursos existentes acessíveis mesmo com muitas APIs.
+  return [...agents.slice(0, 4), ...items.slice(0, 14), ...agents.slice(4)];
 }
 
 function checkMention() {
@@ -157,10 +163,10 @@ function drawMention() {
     index: mention.index,
     head: mention.slash ? L('Prompts salvos') : mention.items.length ? L('Inserir na mensagem') : '',
     manage: mention.slash ? L('Gerenciar') : '',
-    empty: mention.slash ? L('Nenhum prompt com esse nome. Salve um pela mensagem enviada (Salvar como prompt) ou em Gerenciar.') : L('Nada encontrado: habilidades, conectores, arquivos e conversas aparecem aqui.'),
+    empty: mention.slash ? L('Nenhum prompt com esse nome. Salve um pela mensagem enviada (Salvar como prompt) ou em Gerenciar.') : L('Nenhum agente, habilidade, conector, arquivo ou conversa encontrado.'),
     items: mention.items.map((it) => ({
-      kind: it.kind, name: it.name, desc: it.desc || '', kindLabel: it.kind === 'prompt' ? '/' + it.id : KIND[it.kind],
-      icon: it.kind === 'prompt' ? 'bookmark' : it.kind === 'skill' ? 'sparkles' : it.kind === 'mcp' ? 'plug' : it.kind === 'conv' ? 'chat' : it.dir ? 'folder' : ftype(it.name).icon,
+      kind: it.kind, name: it.name, desc: it.desc || '', kindLabel: it.kind === 'prompt' ? '/' + it.id : it.label || KIND[it.kind],
+      icon: it.kind === 'agent' ? 'robot' : it.kind === 'prompt' ? 'bookmark' : it.kind === 'skill' ? 'sparkles' : it.kind === 'mcp' ? 'plug' : it.kind === 'conv' ? 'chat' : it.dir ? 'folder' : ftype(it.name).icon,
     })),
   };
 }

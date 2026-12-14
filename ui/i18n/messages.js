@@ -1,5 +1,11 @@
 /* Traduções da interface por texto de origem. O texto em português é a chave. */
 const STUDIO_MESSAGES = {
+  "Nenhum agente, habilidade, conector, arquivo ou conversa encontrado.": {"en":"No matching agents, skills, connectors, files or conversations.","zh-CN":"未找到匹配的智能体、技能、连接器、文件或对话。"},
+  "Agente indisponível. Escolha uma personalidade ou modelo pelo menu @.": {"en":"Agent unavailable. Choose a persona or model from the @ menu.","zh-CN":"智能体不可用。请通过 @ 菜单选择角色或模型。"},
+  "Escolha até {0} agentes por pedido.": {"en":"Choose up to {0} agents per request.","zh-CN":"每次请求最多选择 {0} 个智能体。"},
+  "Escreva uma tarefa para o agente.": {"en":"Enter a task for the agent.","zh-CN":"请输入智能体的任务。"},
+  "Mais de um agente corresponde a “{0}”. Escolha pelo menu @.": {"en":"Multiple agents match “{0}”. Choose one from the @ menu.","zh-CN":"“{0}” 匹配多个智能体。请从 @ 菜单中选择。"},
+  "A chamada de agentes está desativada nesta conversa. Confira as ferramentas de subagentes.": {"en":"Agent calls are disabled in this conversation. Check the subagent tools.","zh-CN":"此对话已禁用智能体调用。请检查子智能体工具。"},
   "Como conferir: {0}": {"en":"How to verify: {0}","zh-CN":"验证方式：{0}"},
   "{0} está ajudando": {"en":"{0} is helping","zh-CN":"{0} 正在协助"},
   "{0} agentes estão ajudando": {"en":"{0} agents are helping","zh-CN":"{0} 个智能体正在协助"},
