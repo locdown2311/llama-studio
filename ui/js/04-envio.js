@@ -248,12 +248,22 @@ async function send(alt) {
   await submit(conv, item);
 }
 
+// A delegação é construída no início de um turno. Mesmo com prioridade, não pode virar
+// um recado no meio da resposta em andamento, pois perderia a chamada de agent_spawn.
+function agentTurn(item) { return !!item.parts?.some(p => p.kind === 'agent'); }
+
+function nextExecutorBatch(queue) {
+  const index = queue.findIndex(agentTurn);
+  return queue.splice(0, index < 0 ? queue.length : Math.max(1, index));
+}
+
 /** Mensagens da fila marcadas para entrar no próximo passo (sem esperar a resposta inteira acabar). */
 function takeUrgent(conv) {
   const q = conv.queue || [];
-  const out = q.filter((it) => it.now);
+  const urgent = it => it.now && !agentTurn(it);
+  const out = q.filter(urgent);
   if (!out.length) return [];
-  conv.queue = q.filter((it) => !it.now);
+  conv.queue = q.filter(it => !urgent(it));
   saveConvs();
   return out;
 }
@@ -848,6 +858,8 @@ function activeMessageQueue() {
     note: paused ? L(' · a resposta foi interrompida') : busy ? L(' · ⚡ entra logo depois do passo atual; sem ⚡, quando a resposta terminar') : '',
     items: q.map((it, i) => ({
       id: it.id || 'i' + i, now: !!it.now, full: it.content,
+      priority: agentTurn(it) ? L('Priorizar após a resposta atual') : '',
+      nextTurn: agentTurn(it) ? L('próximo envio') : '',
       text: (it.content || '').replace(/\s+/g, ' ').trim() || (it.parts || []).map((p) => p.name).filter(Boolean).join(', '),
     })),
   };

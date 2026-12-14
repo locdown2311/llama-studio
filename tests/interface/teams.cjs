@@ -67,11 +67,22 @@ module.exports = async function teams(page) {
       while ((!p.messages.some(m => m.agentReports?.includes(other?.id)) || running(p)) && Date.now() < until)
         await new Promise(resolve => setTimeout(resolve, 100));
       setEditorText('Confira o tablet também.');
-      await send(false);
+      S.runs.set(p.id, new AbortController());
+      try { await send(false); } finally { S.runs.delete(p.id); }
+      const follow = p.queue[0];
+      follow.now = true;
+      const automatic = follow.parts.find(part => part.kind === 'agent');
+      const label = userBubblePart(automatic).label;
+      const batch = [{ content: 'a' }, follow, { content: 'b' }];
+      const isolated = nextExecutorBatch(batch).length === 1 && nextExecutorBatch(batch)[0] === follow && batch.length === 1;
+      p.queue.push({ now: true, content: 'recado' });
+      const urgent = takeUrgent(p);
+      const preserved = urgent.length === 1 && urgent[0].content === 'recado' && p.queue[0] === follow;
+      nextInQueue(p, false);
       const limit = Date.now() + 8000;
       while ((!p.messages.some(m => m.agentReports?.length === 1 && m.agentReports[0] === c?.id) || running(p)) && Date.now() < limit)
         await new Promise(resolve => setTimeout(resolve, 100));
-      return { reused: p.agents?.length === 2 && c.messages.some(m => m.role === 'user' && m.content === 'Confira o tablet também.'),
+      return { preserved, label, isolated, reused: p.agents?.length === 2 && c.messages.some(m => m.role === 'user' && m.content === 'Confira o tablet também.'),
         returned: p.messages.some(m => m.agentReports?.includes(c?.id) && m.content.includes('revisão do menu concluída')),
         model: c?.modelId, task: c?.messages[0].content, persona: other?.personaId,
         status: p.messages.filter(m => m.role === 'tool').map(m => m.status), errors: p.messages.filter(m => m.role === 'error') };
@@ -85,6 +96,9 @@ module.exports = async function teams(page) {
   assert.deepEqual(dispatched.errors, []);
   assert.deepEqual(dispatched.status, ['ok', 'ok', 'ok']);
   assert.equal(dispatched.reused, true);
+  assert.equal(dispatched.label, 'Automático');
+  assert.equal(dispatched.preserved, true);
+  assert.equal(dispatched.isolated, true);
   assert.equal(dispatched.returned, true);
   assert.equal(dispatched.model, 'ink-api');
   assert.match(dispatched.task, /^Revise o menu/);

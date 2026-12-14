@@ -2365,7 +2365,7 @@ function userBubblePart(p) {
   if (p.t === "br") return { text: "\n" };
   const kind = p.kind;
   const label =
-    kind === "agent" ? L("Agente") :
+    kind === "agent" ? (p.automatic ? L("Automático") : L("Agente")) :
     kind === "skill"
       ? L("Habilidade")
       : kind === "mcp"

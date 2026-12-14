@@ -2157,7 +2157,7 @@ async function executorRun(job) {
     if (run.stopped && conv.goal?.status === 'active') goalEnd(conv, 'stopped', L('Parada por você.'));
     // mensagens da tela que chegaram depois do último passo: uma rodada a mais com elas
     while (!run.stopped && conv.queue?.length) {
-      const items = conv.queue.splice(0);
+      const items = nextExecutorBatch(conv.queue);
       for (const it of items) conv.messages.push({ role: 'user', content: it.content, parts: it.parts, refs: it.refs || [], ts: Date.now(), ...(it.qid ? { qid: it.qid } : {}) });
       saveConvsNow(true);
       await runAgent(conv);
