@@ -3250,6 +3250,7 @@ function forkConv(conv, idx) {
     forkOf: { id: conv.id, at: upto, title: conv.title },
   });
   delete c.reviewedChanges;
+  delete c.agentRoster;
   delete c.pinned;
   delete c.forkWs;
   delete c.resume;

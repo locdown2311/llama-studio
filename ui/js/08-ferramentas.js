@@ -1242,7 +1242,7 @@ function agentCreate(P, opts) {
     agentOf: { parent: P.id, name: opts.name, files, ...(groups.length ? { groups } : {}), ...(opts.team ? { team: opts.team } : {}), state: 'queued', ts: Date.now() },
   });
   S.convs.unshift(c);
-  P.agents = [...(P.agents || []), { id, name: opts.name, files, ts: Date.now(), ...(opts.persistent ? { persistent: true } : {}), ...(opts.delivered ? { delivered: true } : {}), ...(opts.iso ? { iso: opts.iso } : {}) }];
+  P.agents = [...(P.agents || []), { id, name: opts.name, files, ts: Date.now(), ...(opts.targetId ? { targetId: opts.targetId } : {}), ...(opts.persistent ? { persistent: true } : {}), ...(opts.delivered ? { delivered: true } : {}), ...(opts.iso ? { iso: opts.iso } : {}) }];
   return c;
 }
 /** Espera um agente terminar (ou o sinal parar: aí para o agente também). Devolve { state, report }. */
@@ -1267,7 +1267,7 @@ function agentPersonas() { return (S.personas || []).filter((p) => p.agent?.on);
 /** Nota do sistema: os agentes sob medida que existem e quando usar cada um. */
 function agentsNote(conv, groups) {
   if (conv.agentOf || !groups.includes('explore')) return '';
-  const list = agentPersonas();
+  const list = agentPersonas().filter(p => !conv.agentRoster?.some(r => r.id === 'persona:' + p.id && r.paused));
   const notes = [];
   if (list.length) notes.push(L('# Agentes sob medida (agent_spawn com agent)') + '\n' + list.map((p) => `- ${p.name}: ${p.agent.desc || (p.prompt || '').split('\n')[0]}`).join('\n'));
   if (!conv.orch && !conv.coord) {
@@ -1279,9 +1279,10 @@ function agentsNote(conv, groups) {
 }
 
 // Identidade local à conversa. Nunca herdar uma equipe, cópia isolada ou outro projeto.
-function agentCompatible(P, a, c) {
-  return c?.agentOf?.parent === P.id && !a.iso && !c.agentOf.team && !c.agentOf.review &&
-    agentState(c) === 'done' && a.delivered && wsOf(c) === wsOf(P) &&
+function agentCompatible(P, a, c, includeLive = false) {
+  return !a.detached && !P.agentRoster?.some(r => r.id === a.targetId && r.paused) &&
+    c?.agentOf?.parent === P.id && !a.iso && !c.agentOf.team && !c.agentOf.review &&
+    ((agentState(c) === 'done' && a.delivered) || (includeLive && AGENT_LIVE.has(agentState(c)))) && wsOf(c) === wsOf(P) &&
     (c.projectId || null) === (P.projectId || null) && (c.forkWs?.dir || null) === (P.forkWs?.dir || null);
 }
 
@@ -1298,7 +1299,6 @@ async function runAgentSpawn(tctx, args, tmsg) {
   const live = kids.filter((k) => AGENT_LIVE.has(agentState(k.c)));
   const orch = orchOn(P);
   const max = orch ? orchMaxLive() : AGENT_MAX;
-  if (live.length >= max) return agentErr('Já há {0} agentes rodando nesta conversa (o máximo). Espere algum terminar (agent_wait) antes de criar outro.', live.length);
   const files = (Array.isArray(args.files) ? args.files : []).map((f) => String(f).trim()).filter(Boolean).slice(0, 40);
   // orquestrador: arquivos que se cruzam não barram; o agente novo vai para uma cópia isolada (orchSpawnPrep)
   if (!orch) for (const k of live) for (const f of files) {
@@ -1319,30 +1319,40 @@ async function runAgentSpawn(tctx, args, tmsg) {
     return agentErr('Agente indisponível. Escolha uma personalidade ou modelo pelo menu @.');
   if (P._dry) return { content: L('(Teste) Criaria o agente para: {0}', clipText(task, 200)) };
   const name = String(args.name || '').trim().slice(0, 40) || target.name || L('agente {0}', kids.length + 1);
-  const persistent = !P.orch && !P.coord && !!(String(args.name || '').trim() || target.id);
+  const targetId = !P.orch && !P.coord && (target.id || selected.id);
+  const association = targetId && P.agentRoster?.find(r => r.id === targetId);
+  if (association?.paused) return agentErr('Retome o agente pausado antes de chamá-lo.');
+  const once = association?.mode === 'once';
+  const persistent = !once && !P.orch && !P.coord && !!(String(args.name || '').trim() || targetId);
   const check = !orch && typeof args.check === 'string' ? args.check.trim() : '';
   const assignment = check ? task + '\n\n' + L('Como conferir: {0}', check) : task;
   if (persistent && !args.fresh) {
     const spec = persona?.agent?.on ? persona.agent : null;
     const modelId = model?.id || S.models.models?.find(m => m.id === spec?.modelId)?.id || P.modelId || null;
     const groups = (spec?.groups || []).filter(g => TOOL_GROUPS.includes(g));
-    const match = kids.findLast(({ a, c }) => a.persistent && a.name.toLowerCase() === name.toLowerCase() &&
-      agentCompatible(P, a, c) && c.personaId === (persona?.id || P.personaId || null) && c.modelId === modelId &&
+    const match = kids.findLast(({ a, c }) => a.persistent && (!a.targetId || a.targetId === targetId) && a.name.toLowerCase() === name.toLowerCase() &&
+      agentCompatible(P, a, c, !!association) && c.personaId === (persona?.id || P.personaId || null) && c.modelId === modelId &&
       sameAgentScope(a.files, files) && sameAgentScope(c.agentOf.groups || [], groups));
     if (match) {
+      if (association && !match.a.targetId) match.a.targetId = targetId;
       const sent = await runAgentSend(tctx, { id: match.a.id, message: assignment }, tmsg);
       if (sent.isError) return sent;
       if (args.wait) return runAgentWait(tctx, { ids: [match.a.id], timeout: args.timeout }, tmsg);
       return { content: sent.content + ' (id ' + match.a.id + ')' };
     }
   }
+  if (live.length >= max) return agentErr('Já há {0} agentes rodando nesta conversa (o máximo). Espere algum terminar (agent_wait) antes de criar outro.', live.length);
   let prep = null;
   if (orch) {
     prep = await orchSpawnPrep(P, args, tctx, files, live);
     if (prep.err) return agentErr(prep.err);
     P.orch.spawned = (P.orch.spawned || 0) + 1;
   }
-  const c = agentCreate(P, { persistent, task: prep ? prep.task : assignment, name, files, persona, model: model || prep?.model || null, ws: prep?.ws || undefined, iso: prep?.iso || undefined, extra: prep?.extra || '', team: prep?.team || undefined });
+  if (once) {
+    detachAgent(P, targetId);
+    P.agentRoster = P.agentRoster.filter(r => r.id !== targetId);
+  }
+  const c = agentCreate(P, { persistent, targetId, task: prep ? prep.task : assignment, name, files, persona, model: model || prep?.model || null, ws: prep?.ws || undefined, iso: prep?.iso || undefined, extra: prep?.extra || '', team: prep?.team || undefined });
   if (tmsg) tmsg.agents = [c.id];
   await agentStart(c);
   agentWatch();
@@ -1386,6 +1396,8 @@ async function runAgentSend(tctx, args, tmsg) {
   const P = tctx.conv;
   const a = (P.agents || []).find((x) => x.id === String(args.id || ''));
   if (!a) return agentErr('Agente "{0}" não é desta conversa. Agentes: {1}', args.id, (P.agents || []).map((x) => x.id + ' (' + x.name + ')').join(', ') || '-');
+  if (a.detached || P.agentRoster?.some(r => r.id === a.targetId && r.paused))
+    return agentErr('Agente pausado ou removido desta conversa.');
   const c = agentConv(a.id);
   if (!c) return agentErr('A conversa do agente "{0}" foi apagada.', a.name);
   const text = String(args.message || '').trim();

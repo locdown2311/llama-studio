@@ -192,7 +192,7 @@ function chooseMention(i) {
 
 /* ------------------------------------------------------------ barra inferior */
 let chatComposer;
-const composerDraft = observeState({ hasContent: false });
+const composerDraft = observeState({ hasContent: false, agentPills: [], agentModes: {} });
 /** As faixas acima da caixa (Vue): segundo plano, meta, especificação, ramo, plano, fila e avisos. */
 let composerNotices;
 
@@ -216,6 +216,7 @@ function initComposerNotices() {
     planModel: activePlan,
     queueModel: activeMessageQueue,
     agentsModel: activeAgents,
+    rosterModel: agentRosterModel,
     icons: menuIcons(),
     labels: liveLabels(() => ({
       progress: L('Progresso'), waiting: L('aguardando você'), proceed: L('Seguir com este plano?'), adjust: L('Ajustar'), continue: L('Continuar'),
@@ -502,6 +503,7 @@ function updatePickers() {
   syncThinkLengthControls();
   const act = activeSel(c);
   const pills = editorPills();
+  syncAgentDraft(pills);
   const nSk = new Set([...act.skills, ...pills.filter((p) => p.kind === 'skill').map((p) => p.id)]).size;
   const nMcp = new Set([...act.mcp, ...pills.filter((p) => p.kind === 'mcp').map((p) => p.id)]).size;
 

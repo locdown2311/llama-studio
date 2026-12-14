@@ -33,6 +33,13 @@ module.exports = async function teams(page) {
   await options.filter({ hasText: 'API' }).tap();
   await page.locator('#input .pill-agent').waitFor();
   await page.keyboard.insertText('Revise o menu');
+  const bar = page.locator('.agent-roster');
+  const chip = bar.locator('.roster-pill').first();
+  await chip.filter({ hasText: 'Persistente' }).tap();
+  await bar.getByRole('button', { name: 'Contínuo', exact: true }).tap();
+  await bar.locator('[aria-pressed="true"]').filter({ hasText: 'Contínuo' }).waitFor();
+  assert(await bar.evaluate(e => e.getBoundingClientRect().right <= innerWidth && e.scrollWidth <= e.clientWidth + 1));
+  await bar.screenshot({ path: '/tmp/agentes-modos-320.png' });
   const dispatched = await page.evaluate(async () => {
     const p = cur(), item = takeEditor();
     const old = { api, streamRaw, approval: S.settings.approval, bg: S.settings.bgTasks };
@@ -59,22 +66,80 @@ module.exports = async function teams(page) {
       const until = Date.now() + 8000;
       while ((!p.messages.some(m => m.agentReports?.includes(other?.id)) || running(p)) && Date.now() < until)
         await new Promise(resolve => setTimeout(resolve, 100));
-      return { returned: p.messages.some(m => m.agentReports?.includes(c?.id) && m.content.includes('revisão do menu concluída')),
+      setEditorText('Confira o tablet também.');
+      await send(false);
+      const limit = Date.now() + 8000;
+      while ((!p.messages.some(m => m.agentReports?.length === 1 && m.agentReports[0] === c?.id) || running(p)) && Date.now() < limit)
+        await new Promise(resolve => setTimeout(resolve, 100));
+      return { reused: p.agents?.length === 2 && c.messages.some(m => m.role === 'user' && m.content === 'Confira o tablet também.'),
+        returned: p.messages.some(m => m.agentReports?.includes(c?.id) && m.content.includes('revisão do menu concluída')),
         model: c?.modelId, task: c?.messages[0].content, persona: other?.personaId,
         status: p.messages.filter(m => m.role === 'tool').map(m => m.status), errors: p.messages.filter(m => m.role === 'error') };
     } finally {
       for (const a of p.agents || []) a.delivered = true;
       api = old.api; streamRaw = old.streamRaw; S.settings.bgTasks = old.bg;
       S.settings.approval = old.approval;
-      S.info.apis.pop(); S.models.models.pop(); S.personas.pop();
+      // A configuração também será testada depois de terminar a tarefa.
     }
   });
   assert.deepEqual(dispatched.errors, []);
-  assert.deepEqual(dispatched.status, ['ok', 'ok']);
+  assert.deepEqual(dispatched.status, ['ok', 'ok', 'ok']);
+  assert.equal(dispatched.reused, true);
   assert.equal(dispatched.returned, true);
   assert.equal(dispatched.model, 'ink-api');
   assert.match(dispatched.task, /^Revise o menu/);
   assert.equal(dispatched.persona, 'ink-persona');
+  await chip.filter({ hasText: 'Contínuo' }).waitFor();
+  const parentId = await page.evaluate(() => { const id = cur().id; newConv(); return id; });
+  await bar.waitFor({ state: 'detached' });
+  await page.evaluate(id => selectConv(id), parentId);
+  await chip.filter({ hasText: 'Contínuo' }).waitFor();
+  const queued = await page.evaluate(() => {
+    const p = cur();
+    const item = { parts: [{ t: 'text', v: 'Nova tarefa' }], content: 'Nova tarefa' };
+    bindAgentRoster(p, item);
+    saveConvsNow(true);
+    const restored = store.get('c-' + p.id);
+    return { item, mode: restored.agentRoster[0].mode, calls: agentMentionCalls(item, p).length,
+      report: activeAgentParts(p.messages.find(m => m.agentReports), p).length };
+  });
+  assert.deepEqual([queued.mode, queued.calls, queued.report], ['continuous', 1, 0]);
+  if (await chip.getAttribute('aria-expanded') !== 'true') await chip.tap();
+  await bar.getByRole('button', { name: 'Pausar' }).tap();
+  await chip.filter({ hasText: 'Pausado' }).waitFor();
+  assert.equal(await page.evaluate(q => activeAgentParts(q, cur()).length, queued.item), 0);
+  await chip.tap();
+  await bar.getByRole('button', { name: 'Retomar' }).tap();
+  await chip.tap();
+  await bar.getByRole('button', { name: 'Persistente', exact: true }).tap();
+  assert.equal(await page.evaluate(q => activeAgentParts(q, cur()).length, queued.item), 0);
+  await bar.getByRole('button', { name: 'Remover' }).tap();
+  await bar.waitFor({ state: 'detached' });
+  assert(await page.evaluate(() => cur().agents[0].detached && !!agentConv(cur().agents[0].id)));
+  await editor.fill('');
+  await editor.pressSequentially('@Ink');
+  await options.filter({ hasText: 'API' }).tap();
+  await page.keyboard.insertText('Confira uma vez');
+  await chip.tap();
+  await bar.getByRole('button', { name: 'Pontual', exact: true }).tap();
+  const once = await page.evaluate(async () => {
+    const p = cur(), item = takeEditor(), start = agentStart, watch = agentWatch;
+    try {
+      commitAgentRoster(p, item);
+      agentStart = async c => { c.agentOf.state = 'done'; };
+      agentWatch = () => {};
+      const args = JSON.parse(agentMentionCalls(item, p)[0].function.arguments);
+      await runAgentSpawn({ conv: p }, args, {});
+      const a = p.agents.at(-1);
+      a.delivered = true;
+      return [!!a.persistent, p.agentRoster.length, a.id !== p.agents[0].id];
+    } finally {
+      agentStart = start; agentWatch = watch;
+      S.info.apis.pop(); S.models.models.pop(); S.personas.pop();
+    }
+  });
+  assert.deepEqual(once, [false, 0, true]);
+  await bar.waitFor({ state: 'detached' });
   // O mesmo agente conserva contexto no mesmo escopo, inclusive após recarregar o estado.
   const continuity = await page.evaluate(async () => {
     const start = agentStart, watch = agentWatch;

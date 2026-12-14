@@ -7,6 +7,104 @@ function canMentionAgent(conv) {
     conv?.goal?.status !== 'active' && enabledGroups().includes('explore');
 }
 
+// O rascunho acompanha as etiquetas @. Só o envio associa novos agentes à conversa.
+function syncAgentDraft(pills) {
+  let selected = pills.filter(p => p.kind === 'agent');
+  if (composerDraft.agentOwner !== S.curId) {
+    if (composerDraft.agentPills.length && selected.length) {
+      for (const el of $$('.pill-agent', editor())) el.remove();
+      savedRange = null;
+      selected = [];
+    }
+    composerDraft.agentOwner = S.curId;
+    composerDraft.agentModes = {};
+  }
+  if (selected.length === composerDraft.agentPills.length && selected.every((p, i) => p.id === composerDraft.agentPills[i].id)) return;
+  composerDraft.agentPills = selected;
+  composerDraft.agentModes = Object.fromEntries(Object.entries(composerDraft.agentModes).filter(([id]) => selected.some(p => p.id === id)));
+}
+
+function rosterEntries(conv, pills = []) {
+  const rows = new Map((conv?.agentRoster || []).map(r => [r.id, r]));
+  for (const p of pills) {
+    if (p.kind !== 'agent' || rows.has(p.id)) continue;
+    const draft = composerDraft.agentOwner === S.curId && composerDraft.agentModes[p.id];
+    rows.set(p.id, { id: p.id, name: p.name, mode: 'persistent', paused: false, ...draft });
+  }
+  return [...rows.values()];
+}
+
+function agentRosterModel() {
+  const conv = cur();
+  const entries = rosterEntries(conv, composerDraft.agentOwner === S.curId ? composerDraft.agentPills : []);
+  if (!entries.length) return null;
+  const modes = [
+    { id: 'once', label: L('Pontual'), hint: L('Participa de um pedido e sai da barra.') },
+    { id: 'persistent', label: L('Persistente'), hint: L('Mantém o contexto. Chame com @ ou deixe o assistente pedir ajuda quando necessário.') },
+    { id: 'continuous', label: L('Contínuo'), hint: L('Recebe cada novo pedido desta conversa. Pode aumentar o consumo da API.') },
+  ];
+  const targets = agentTargets();
+  return {
+    key: conv?.id || 'draft', title: L('Agentes associados'), remove: L('Remover'),
+    modes, rows: entries.map(entry => {
+      const target = targets.find(t => t.id === entry.id);
+      const mode = modes.find(m => m.id === entry.mode) || modes[1];
+      const unavailable = !target || target.unavailable || !canMentionAgent(conv);
+      return {
+        ...entry, name: target?.name || entry.name, kind: target?.label || '',
+        status: entry.paused ? L('Pausado') : unavailable ? L('Indisponível') : mode.label,
+        hint: entry.paused ? L('Pausado para novos pedidos. A tarefa atual pode terminar.') : mode.hint,
+        pauseLabel: entry.paused ? L('Retomar') : L('Pausar'),
+        update(action) {
+          if (cur() !== conv) return;
+          const next = action === 'pause' ? { ...entry, paused: !entry.paused } : { ...entry, mode: action };
+          if (conv?.agentRoster?.some(r => r.id === entry.id)) {
+            conv.agentRoster = action === 'remove' ? conv.agentRoster.filter(r => r.id !== entry.id)
+              : conv.agentRoster.map(r => r.id === entry.id ? next : r);
+            if (action === 'remove') detachAgent(conv, entry.id);
+            saveConvs();
+          } else composerDraft.agentModes = { ...composerDraft.agentModes, [entry.id]: next };
+          if (action === 'remove') {
+            for (const el of $$('.pill-agent', editor())) if (el.dataset.id === entry.id) el.remove();
+            savedRange = null;
+            updatePickers();
+          }
+        },
+      };
+    }),
+  };
+}
+
+function detachAgent(conv, id) {
+  for (const a of conv.agents || []) if (a.targetId === id) {
+    a.detached = true;
+    a.persistent = false;
+  }
+}
+
+// Apenas pedidos do editor recebem participantes automáticos. Relatórios e rotinas internas não passam aqui.
+function bindAgentRoster(conv, item) {
+  if (!canMentionAgent(conv) || /^\s*\//.test(item.content) || stopIntent(item.content)) return;
+  const entries = rosterEntries(conv, item.parts);
+  if (!entries.length) return;
+  const selected = item.parts.filter(p => p.kind === 'agent');
+  const explicit = new Set(selected.map(p => p.id));
+  if (entries.some(e => e.paused && explicit.has(e.id))) return L('Retome o agente pausado antes de chamá-lo.');
+  const automatic = entries.filter(e => !e.paused && e.mode !== 'persistent' && !explicit.has(e.id));
+  if (explicit.size + automatic.length > AGENT_MAX) return L('Escolha até {0} agentes por pedido.', AGENT_MAX);
+  if (automatic.length) {
+    const targets = agentTargets();
+    if (automatic.some(e => !targets.some(t => t.id === e.id && !t.unavailable)))
+      return L('Agente indisponível. Escolha uma personalidade ou modelo pelo menu @.');
+  }
+  if (automatic.length && !item.parts.some(p => p.t === 'text' && p.v.trim())) return L('Escreva uma tarefa para o agente.');
+  for (const entry of automatic) {
+    item.parts.push({ t: 'pill', kind: 'agent', id: entry.id, name: entry.name, automatic: true });
+  }
+  for (const p of item.parts) if (p.kind === 'agent') p.bound = true;
+  if (selected.length) item.associations = entries;
+}
+
 // Interprete apenas comandos escritos pelo usuário no editor, nunca texto de anexos ou relatórios.
 function prepareAgentMentions(parts, conv) {
   const selected = parts.filter(p => p.kind === 'agent');
@@ -32,9 +130,18 @@ function prepareAgentMentions(parts, conv) {
   return '';
 }
 
-function agentMentionCalls(request) {
+function activeAgentParts(request, conv) {
+  return (request?.parts || []).filter(p => {
+    if (p.kind !== 'agent') return false;
+    if (!p.bound) return true;
+    const entry = conv?.agentRoster?.find(r => r.id === p.id);
+    return entry && !entry.paused && (!p.automatic || entry.mode !== 'persistent');
+  });
+}
+
+function agentMentionCalls(request, conv) {
   const parts = request.parts;
-  const ids = new Set(parts.filter(p => p.kind === 'agent').map(p => p.id));
+  const ids = new Set(activeAgentParts(request, conv).map(p => p.id));
   const task = partsToContent(parts.filter(p => p.kind !== 'agent')).trim();
   const targets = agentTargets();
   return [...ids].map(id => {
@@ -55,10 +162,14 @@ function takeEditor() {
   const content = partsToContent(parts);
   const refs = parts.filter((p) => p.kind === 'file').map((p) => ({ name: p.name, path: p.path, dir: p.dir }));
   if (S.refs.some((r) => r.status === 'missing' && refPillEls(r).length)) toast(L('Arquivos não localizados ficaram de fora.'));
+  const item = { content, parts, refs };
+  const issue = bindAgentRoster(cur(), item);
+  if (issue) { toast(issue, 'err'); return null; }
   editor().innerHTML = ''; S.refs = []; savedRange = null;
+  syncAgentDraft([]);
   // @conversa: o resumo vai junto (fixo nesta mensagem, mesmo que a outra conversa mude depois)
   const convRefs = parts.filter((p) => p.kind === 'conv').map((p) => { const c = S.convs.find((x) => x.id === p.id); return c ? { id: c.id, title: c.title, text: convDigest(c) } : null; }).filter(Boolean);
-  return { content, parts, refs, ...(convRefs.length ? { convRefs } : {}) };
+  return { ...item, ...(convRefs.length ? { convRefs } : {}) };
 }
 
 /** Mensagem escrita enquanto a resposta roda: entra no próximo passo (padrão) ou espera a resposta terminar
@@ -83,6 +194,7 @@ async function send(alt) {
   if (item.parts.some(p => p.kind === 'agent')) now = false;
   followBottom = true; // mandou mensagem: acompanha a resposta
   const conv = cur() || newConv();
+  if (busy || conv.bg) commitAgentRoster(conv, item);
   // /spec: especificação antes do código
   const sp = parseSpec(item.content);
   if (sp) {
@@ -163,8 +275,23 @@ function partsToNodes(parts) {
 
 function editorEmpty() { return !readEditor().length; }
 
+function commitAgentRoster(conv, item) {
+  if (!item.associations) return;
+  conv.agentRoster = item.associations;
+  delete item.associations;
+  saveConvs();
+  if (conv.id === S.curId) updatePickers();
+}
+
 async function submit(conv, item) {
-  const { content, parts, refs, convRefs, specNote } = item;
+  commitAgentRoster(conv, item);
+  const { content, refs, convRefs, specNote } = item;
+  // A fila pode ter mudado de modo enquanto o pedido aguardava.
+  let parts = item.parts;
+  if (parts?.some(p => p.kind === 'agent' && p.automatic)) {
+    const enabled = activeAgentParts(item, conv);
+    parts = parts.filter(p => p.kind !== 'agent' || !p.automatic || enabled.includes(p));
+  }
   const message = { role: 'user', content, parts, refs, ...(convRefs ? { convRefs } : {}), ...(specNote ? { specNote } : {}), ts: Date.now(), ...(conv.plan ? { plan: true } : {}), ...(item.peer ? { peer: item.peer } : {}), ...(item.goal ? { goal: true } : {}), ...(item.verifyFix ? { verifyFix: true } : {}) };
   if (conv.id === S.curId && S.view === 'chat' && !prefersReducedMotion()) pendingMessageMotion.add(message);
   conv.messages.push(message);
