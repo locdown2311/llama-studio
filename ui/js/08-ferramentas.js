@@ -1168,8 +1168,13 @@ function agentState(c) {
   if (!c) return 'gone';
   if (running(c)) return 'running';
   if (c.bg?.state === 'running' || c.bg?.state === 'queued') return c.bg.state;
-  return c.agentOf?.state || 'queued';
+  const st = c.agentOf?.state || 'queued';
+  // o executor já terminou (ou falhou) há mais de 1 min e o estado gravado ainda diz rodando: não é trabalho de
+  // verdade, o indicador mostra parado (o caso "recarregou a página" é tratado ao carregar as conversas)
+  if ((st === 'running' || st === 'queued') && c.bg?.state && c.agentOf?.ts && Date.now() - c.agentOf.ts > AGENT_LOST_MS) return 'stopped';
+  return st;
 }
+const AGENT_LOST_MS = 60000;
 function agentReport(c) {
   if (!c) return L('(a conversa do agente foi apagada)');
   if (c.agentOf?.report) return c.agentOf.report;
@@ -1460,6 +1465,14 @@ async function runAgentSpawn(tctx, args, tmsg) {
   const persistent = !once && !P.orch && !P.coord && !!(String(args.name || '').trim() || targetId);
   const check = !orch && typeof args.check === 'string' ? args.check.trim() : '';
   const assignment = check ? task + '\n\n' + L('Como conferir: {0}', check) : task;
+  // uma instância por agente associado: se ele já está rodando nesta conversa, o pedido entra no próximo passo dele
+  // (com a tarefa no quadro), em vez de abrir outro agente com o mesmo nome e estado separado
+  const twin = targetId && !args.fresh && !orch && !P.coord && kids.findLast(({ a, c }) => a.targetId === targetId && !a.detached && c?.agentOf?.parent === P.id && AGENT_LIVE.has(agentState(c)));
+  if (twin) {
+    const autoId = await teamAutoTask(P, twin.a.name, assignment, args.part);
+    twin.c.agentOf = agentActivation({ ...twin.c.agentOf, finalOnly: false, ...(autoId ? { autoTask: autoId } : {}) }, 'pedido', clipText(args.part || task, 120));
+    return runAgentSend(tctx, { id: twin.a.id, message: assignment + (autoId ? '\n\n' + teamAutoNote(autoId) : '') }, tmsg, route);
+  }
   if (persistent && !args.fresh) {
     const spec = persona?.agent?.on ? persona.agent : null;
     const modelId = model?.id || S.models.models?.find(m => m.id === spec?.modelId)?.id || P.modelId || null;
@@ -1509,6 +1522,7 @@ async function runAgentSpawn(tctx, args, tmsg) {
   const teamExtra = joinTeam ? teamNote(args.pool, 'líder') + (args.pool ? ' ' + teamPoolNote() : '') + (autoId ? ' ' + teamAutoNote(autoId) : '') : '';
   const c = agentCreate(P, { persistent, targetId, route, task: prep ? prep.task : assignment, name, files, persona, model: model || prep?.model || null, ws: prep?.ws || undefined, iso: prep?.iso || undefined, extra: prep?.extra || teamExtra, team: prep?.team || (joinTeam ? P.id : undefined), pool: !!args.pool });
   if (autoId) c.agentOf = { ...c.agentOf, autoTask: autoId };
+  c.agentOf = agentActivation(c.agentOf, 'pedido', clipText(args.part || task, 120));
   if (tmsg) tmsg.agents = [c.id];
   await agentStart(c);
   agentWatch();
@@ -1594,7 +1608,7 @@ async function runAgentSend(tctx, args, tmsg, route) {
   if (st === 'queued') return agentErr('"{0}" ainda não começou. Mande de novo daqui a pouco.', a.name);
   // terminou: continua com todo o contexto que já tinha
   c.messages.push({ role: 'user', ...item, ts: Date.now() });
-  c.agentOf = { ...c.agentOf, route: nextRoute, state: 'queued', checking: false, report: '', ts: Date.now(), finished: null };
+  c.agentOf = agentActivation({ ...c.agentOf, route: nextRoute, state: 'queued', checking: false, report: '', ts: Date.now(), finished: null, finalOnly: false }, 'retomado', clipText(text, 120));
   a.delivered = false;
   // orquestrador: trabalho novo na cópia isolada precisa de revisão nova
   delete a.reviewed; delete a.reviewer;
