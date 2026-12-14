@@ -74,6 +74,8 @@ const roundCells = computed(() => {
                 <small>{{ model.meta.leader }}</small>
               </div>
               <b class="ag-meta-goal">{{ model.meta.text }}</b>
+              <p v-if="model.meta.why && model.meta.phase !== 'active'" class="ag-why" :class="model.meta.phase">{{ model.meta.why }}</p>
+              <p v-if="model.meta.summary && model.meta.phase === 'done'" class="ag-why done">{{ model.meta.summary }}</p>
               <div v-if="roundCells.length" class="ag-rounds" role="img" :aria-label="model.meta.round">
                 <span v-for="(cell, i) in roundCells" :key="i" :class="cell"></span>
               </div>
@@ -88,7 +90,8 @@ const roundCells = computed(() => {
                 <button v-if="model.meta.pause" type="button" class="btn" @click="model.meta.pause">{{ L.pause }}</button>
                 <button v-if="model.meta.resume" type="button" class="btn" @click="model.meta.resume">{{ L.resume }}</button>
                 <button v-if="model.meta.adjust" type="button" class="btn" @click="model.meta.adjust">{{ L.adjust }}</button>
-                <button type="button" class="btn danger" @click="model.meta.end">{{ L.end }}</button>
+                <button v-if="model.meta.end" type="button" class="btn danger" @click="model.meta.end">{{ L.end }}</button>
+                <button v-if="model.meta.fresh" type="button" class="btn" @click="model.meta.fresh">{{ L.fresh }}</button>
               </div>
             </section>
             <form v-else class="ag-form" @submit.prevent="start">
@@ -216,6 +219,10 @@ const roundCells = computed(() => {
 .ag-phase.active i { animation: ag-pulse 1.6s ease-in-out infinite; }
 .ag-phase.paused { background: var(--field); color: var(--text-2); }
 .ag-phase.paused i { background: var(--muted); }
+.ag-phase.blocked { background: var(--warn-soft); color: var(--text); }
+.ag-phase.blocked i { background: var(--warn); }
+.ag-why { margin: 0; font-size: 13px; line-height: 1.45; color: var(--text-2); }
+.ag-why.blocked { color: var(--text); }
 .ag-meta-goal { font-size: 14.5px; line-height: 1.4; }
 .ag-rounds { display: flex; gap: 3px; }
 .ag-rounds span { flex: 1; height: 6px; border-radius: 3px; background: var(--hover); transition: background-color .25s ease; }

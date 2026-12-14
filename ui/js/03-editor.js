@@ -802,6 +802,7 @@ function plusMenu() {
       const p = await pickPath({ title: L('Referenciar arquivo ou pasta'), mode: 'any', start: S.ws.path });
       if (p) { const st = await api('/api/stat', { path: p, ws: S.ws.path }); addRef({ name: basename(p), path: st.path, dir: st.dir }); }
     } },
+    { type: 'item', icon: 'refresh', label: L('Trabalhar até terminar'), sub: L('Meta: o Llama continua sozinho, com juiz a cada rodada'), run: () => openAgentsTab('meta') },
     { type: 'item', icon: 'sparkles', label: L('Habilidade ou conector'), sub: L('O mesmo que digitar @'), run: () => { focusEditor(); document.execCommand('insertText', false, '@'); checkMention(); } },
     { type: 'item', icon: 'bookmark', label: L('Prompt salvo'), sub: L('O mesmo que digitar / no começo da mensagem'), run: () => {
       if (editor().textContent.trim()) { managePrompts(); return; }

@@ -1749,6 +1749,47 @@ async function run() {
     }, tabConv);
     console.log('Aba Agentes: lista viva, vagas, recado, continuar, modos Ajuda, Equipe e Meta, computador e 320 px: ok.');
 
+    // Meta unificada (etapa 6): /coordenar e /orquestrar são atalhos com líder; fases iguais para meta e orquestração
+    const meta6 = await page.evaluate(() => {
+      const out = {};
+      out.leaders = [parseOrch('/coordenar portar o jogo')?.leader, parseOrch('/orquestrar portar o jogo')?.leader, parseGoal('/meta portar --lider forte')?.leader,
+        parseGoal('/meta portar --lider coordenador')?.leader, parseGoal('/meta portar')?.leader ?? null, parseGoal('/meta portar --lider forte')?.text];
+      out.phases = [['active', null], ['paused', null], ['stopped', null], ['done', null], ['limit', null], ['stuck', null], ['review', null]]
+        .map(([st]) => metaOf({ goal: { text: 'x', status: st, round: 1, max: 3 } }).phase)
+        .concat([['active', ''], ['stopped', ''], ['paused', 'disjuntor'], ['done', '']].map(([st, why]) => metaOf({ orch: { text: 'x', status: st, why, leader: 'coord' } }).phase));
+      out.leaderOrch = metaOf({ orch: { text: 'x', status: 'active', leader: 'coord' } }).leader;
+      const P = newConv(); P.title = 'Meta travada';
+      P.messages.push({ role: 'user', content: 'Deixe o jogo rodando', ts: Date.now() });
+      P.goal = observeState({ text: 'Jogo rodando sem erros', status: 'stuck', round: 3, max: 10, why: 'Sem progresso em 3 rodadas.' });
+      selectConv(P.id); renderChat();
+      openAgentsTab('meta');
+      out.mode = P.agentMode;
+      out.id = P.id;
+      return out;
+    });
+    assert.deepEqual(meta6.leaders, ['coord', 'strong', 'strong', 'coord', null, 'portar']);
+    assert.deepEqual(meta6.phases, ['active', 'paused', 'paused', 'done', 'blocked', 'blocked', 'blocked', 'active', 'paused', 'blocked', 'done']);
+    assert.equal(meta6.leaderOrch, 'coord');
+    assert.equal(meta6.mode, 'meta');
+    {
+      const pane = page.locator('#ws-agents');
+      await pane.locator('.ag-meta').waitFor();
+      assert.match(await pane.locator('.ag-phase').textContent(), /Bloqueada/);
+      assert.match(await pane.locator('.ag-why').textContent(), /Sem progresso em 3 rodadas/);
+      await pane.getByRole('button', { name: 'Continuar' }).waitFor();
+      assert.equal(await pane.getByRole('button', { name: 'Encerrar' }).count(), 0, 'parada não oferece Encerrar');
+      await page.waitForTimeout(300);
+      await page.screenshot({ path: '/tmp/aba-meta-bloqueada.png' });
+      await pane.getByRole('button', { name: 'Nova meta' }).click();
+      await pane.locator('.ag-form').waitFor();
+    }
+    await page.evaluate((id) => {
+      S.convs = S.convs.filter((c) => c.id !== id); S.curId = S.convs[0]?.id; setWsTab('files');
+      if (S.wsDrawer) closeDrawers();
+      store.set('wsHidden', window._wsHiddenBefore); applyLayout(); renderChat();
+    }, meta6.id);
+    console.log('Meta unificada: /coordenar e /orquestrar com líder, /meta --lider, fases ativa/pausada/bloqueada/concluída e Nova meta na aba: ok.');
+
     // Etapa 2: persona como agente (ferramentas e modelo próprios), /coordenar com agente real e os indicadores
     backend.toolsReply = () => ({ tools: [{ type: 'function', function: { name: 'read_file', parameters: { type: 'object', properties: {} } } }], meta: { read_file: { source: 'builtin', mutating: false } } });
     const ag2 = await page.evaluate(async () => {
