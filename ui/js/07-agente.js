@@ -927,8 +927,17 @@ async function runAgent(conv) {
           msg.looped = true;
           msg.reasoning += L('\n\n[... repetição cortada pelo studio]');
           g.loops = (g.loops || 0) + 1;
-          if (g.loops >= 3) {
-            conv.messages.push({ role: 'error', reasoningLoop: true, content: L('O raciocínio se repetiu três vezes. A geração foi pausada. Você pode continuar ou trocar de modelo antes de seguir.') });
+          if (g.loops === 3 && conv.agentOf) {
+            // agente (ninguém olhando): em vez de pausar, desce para pensamento desligado e pede a decisão agora
+            g.retryAfterLoop = true;
+            g.recoverLight = 'off';
+            conv.messages.push({ role: 'user', hidden: true, note: true, content: L('(Nota do studio: o raciocínio se repetiu três vezes. Agora sem pensar: faça a próxima ação concreta ou escreva o relatório com o que já tem.)') });
+            conv.messages.push({ role: 'notice', icon: 'refresh', content: L('O raciocínio se repetiu três vezes. Seguindo sem pensamento.') });
+            if (!conv._transferLimit) { g.limit++; g.cap++; }
+          } else if (g.loops >= 3) {
+            conv.messages.push({ role: 'error', reasoningLoop: true, content: conv.agentOf
+              ? L('O raciocínio continuou se repetindo mesmo sem pensamento. O agente parou; o relatório traz o que ele já tinha.')
+              : L('O raciocínio se repetiu três vezes. A geração foi pausada. Você pode continuar ou trocar de modelo antes de seguir.') });
           } else {
             g.retryAfterLoop = true;
             g.recoverLight = g.loops === 2;
