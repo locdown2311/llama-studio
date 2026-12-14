@@ -1212,13 +1212,15 @@ function agentResult(c) {
       if (a.path && !failed) files.add(String(a.path));
     }
   }
-  return { state: agentState(c), steps, files: [...files].slice(0, 30), limit: c.messages.some((m) => m.role === 'error' && m.limit), pending: agentPending(agentReport(c)) };
+  const looped = c.messages.some((m) => m.role === 'error' && m.reasoningLoop);
+  const pending = [agentPending(agentReport(c)), looped ? L('parou por repetição do raciocínio') : ''].filter(Boolean).join('; ');
+  return { state: agentState(c), steps, files: [...files].slice(0, 30), limit: c.messages.some((m) => m.role === 'error' && m.limit), pending, level: agentLevelOf(c), looped };
 }
 function agentStepsLabel(n) { return n === 1 ? L('1 passo') : L('{0} passos', n); }
 /** O bloco que volta para quem criou o agente: cabeçalho, campos fixos e o relatório. */
 function agentResultText(a, c) {
   const r = agentResult(c), st = r?.state || 'gone';
-  const head = `## ${a.name} (${a.id}) — ${agentStateLabel(st)}` + (r?.steps ? ' · ' + agentStepsLabel(r.steps) : '');
+  const head = `## ${a.name} (${a.id}) — ${agentStateLabel(st)}` + (r?.steps ? ' · ' + agentStepsLabel(r.steps) : '') + (r ? ' · ' + L('pensamento {0}', agentLevelLabel(r.level).toLowerCase()) : '');
   if (AGENT_LIVE.has(st)) return head + '\n\n' + L('Segue rodando; espere de novo com agent_wait ou mande instruções com agent_send.');
   if (!r) return head + '\n\n' + agentReport(c);
   const fields = [L('Arquivos alterados: {0}', r.files.length ? r.files.join(', ') : L('nenhum'))];
@@ -1298,7 +1300,7 @@ function agentCreate(P, opts) {
     createdAt: Date.now(), updatedAt: Date.now(), autoApprove: !!P.autoApprove, confirmChanges: [...(P.confirmChanges || [])], projectId: P.projectId || null,
     ...(opts.route ? { approval: P.approval } : {}),
     privateWorkspace: false, workspace: opts.ws || wsOf(P), ...(P.forkWs && !opts.ws ? { forkWs: P.forkWs } : {}),
-    personaId: persona ? persona.id : P.personaId ?? null, modelId: model?.id || P.modelId || null, think: P.think,
+    personaId: persona ? persona.id : P.personaId ?? null, modelId: model?.id || P.modelId || null, ...agentThinkFor(P, model, AGENT_PROFILES[opts.profile]),
     agentOf: { parent: P.id, name: opts.name, files, ...(opts.route ? { route: opts.route } : {}), ...(groups.length ? { groups } : {}), ...(opts.team ? { team: opts.team } : {}), ...(opts.pool ? { pool: true } : {}), state: 'queued', ts: Date.now() },
   });
   S.convs.unshift(c);
@@ -1411,12 +1413,44 @@ function pendingHandoffs(parent, request) {
 /* Perfis do motor (etapa 3): um só jeito de delegar. O perfil escolhe as ferramentas (por grupo), o modelo e a instrução;
    a autonomia continua com a conversa e com a barra. Os trabalhadores do /coordenar usam os mesmos nomes de papel. */
 const AGENT_PROFILES = {
-  explorar: { groups: ['read', 'todo', 'history'], api: 'explorer', note: 'Perfil Explorar: só leia e procure, sem alterar nada. No relatório, diga o que encontrou com caminhos e linhas.' },
-  pesquisar: { groups: ['read', 'web', 'todo', 'history'], api: 'explorer', note: 'Perfil Pesquisar: leia, procure e pesquise na web, sem alterar arquivos. Cite as fontes no relatório.' },
+  explorar: { level: 'eco', groups: ['read', 'todo', 'history'], api: 'explorer', note: 'Perfil Explorar: só leia e procure, sem alterar nada. No relatório, diga o que encontrou com caminhos e linhas.' },
+  pesquisar: { level: 'eco', groups: ['read', 'web', 'todo', 'history'], api: 'explorer', note: 'Perfil Pesquisar: leia, procure e pesquise na web, sem alterar arquivos. Cite as fontes no relatório.' },
   implementar: { groups: null, api: '', note: 'Perfil Implementar: faça a mudança, confira com o teste ou o comando que prova que funciona e relate.' },
   testar: { groups: ['read', 'shell', 'code', 'todo'], api: '', note: 'Perfil Testar: rode os testes e comandos que conferem o trabalho, sem corrigir o código. Relate o que passou e o que falhou, com a saída.' },
-  revisar: { groups: ['read', 'todo'], api: 'auditor', note: 'Perfil Revisar: revise o trabalho pedido sem alterar nada. Termine com VEREDITO: APROVADO ou VEREDITO: REPROVADO e o motivo.' },
+  revisar: { level: 'high', groups: ['read', 'todo'], api: 'auditor', note: 'Perfil Revisar: revise o trabalho pedido sem alterar nada. Termine com VEREDITO: APROVADO ou VEREDITO: REPROVADO e o motivo.' },
 };
+/* Nível de pensamento dos agentes (etapa 7). Quatro degraus, a mesma escala do seletor da conversa:
+   Desligado, Econômico (pensa no plano, depois de erro e no relatório; direto no meio), Médio e Alto.
+   Padrão: o do perfil (explorar/pesquisar Econômico, revisar Alto); sem perfil, o da conversa (modo e tamanho, no
+   máximo Alto); com um modelo diferente do da conversa, o que você usou por último naquele modelo.
+   Desce quando o problema é o pensamento (recusa, teto, laço); sobe um degrau, uma vez, quando o problema é a
+   entrega (parou no limite, deu erro, revisão reprovou) e alguém manda continuar. */
+const AGENT_LEVELS = ['off', 'eco', 'med', 'high'];
+const AGENT_LEVEL_THINK = { off: { think: 'off' }, eco: { think: 'eco', thinkLen: 'med' }, med: { think: 'on', thinkLen: 'med' }, high: { think: 'on', thinkLen: 'long' } };
+function agentLevelLabel(lv) { return { off: L('Desligado'), eco: L('Econômico'), med: L('Médio'), high: L('Alto') }[lv] || lv; }
+/** O degrau em que a conversa (ou o agente) está, pela escolha gravada nela ou pela memória do modelo. */
+function agentLevelOf(c) {
+  const t = typeof thinkOf === 'function' ? thinkOf(c) : c?.think;
+  if (t === 'off') return 'off';
+  if (t === 'eco' || t === 'sand') return 'eco';
+  const len = typeof thinkLen === 'function' ? thinkLen(c) : c?.thinkLen;
+  return ['long', 'xhigh', 'max'].includes(len) ? 'high' : 'med';
+}
+/** { think, thinkLen } para um agente novo, ou {} (fica com a memória do modelo dele). */
+function agentThinkFor(P, model, profile) {
+  if (profile?.level) return { ...AGENT_LEVEL_THINK[profile.level] };
+  if (model && model.id !== (P.modelId || null)) return {};
+  const t = P.think, len = typeof thinkLen === 'function' ? thinkLen(P) : P.thinkLen;
+  return { ...(t ? { think: t } : {}), ...(len ? { thinkLen: ['xhigh', 'max'].includes(len) ? 'long' : len } : {}) };
+}
+/** Põe o agente num degrau (escolha na aba ou subida automática). */
+function agentSetLevel(c, lv) {
+  const v = AGENT_LEVEL_THINK[lv];
+  if (!c || !v) return;
+  c.think = v.think;
+  if (v.thinkLen) c.thinkLen = v.thinkLen; else delete c.thinkLen;
+}
+
 /** Modelo do perfil: a API da função (exploradores, auditor) quando há uma pronta; senão o da conversa. */
 function agentProfileModel(p) {
   const a = p?.api && typeof apiFor === 'function' ? apiFor(p.api) : null;
@@ -1585,7 +1619,7 @@ async function runAgentSpawn(tctx, args, tmsg) {
   const joinTeam = !orch && !P.coord && !teamModeOff(P) && (teamModeOn(P) || args.pool);
   const teamExtra = joinTeam ? teamNote(args.pool, 'líder') + (args.pool ? ' ' + teamPoolNote() : '') + (autoId ? ' ' + teamAutoNote(autoId) : '') : '';
   const profileExtra = profile ? L(profile.note) : '';
-  const c = agentCreate(P, { persistent, targetId, route, task: prep ? prep.task : assignment, name, files, persona, model: model || prep?.model || (profile && !persona ? agentProfileModel(profile) : null) || null, ws: prep?.ws || undefined, iso: prep?.iso || undefined, extra: [profileExtra, prep?.extra || teamExtra].filter(Boolean).join(' '), team: prep?.team || (joinTeam ? P.id : undefined), pool: !!args.pool, ...(profile?.groups && !persona?.agent?.groups?.length ? { groups: profile.groups } : {}) });
+  const c = agentCreate(P, { profile: profile ? profileId : undefined, persistent, targetId, route, task: prep ? prep.task : assignment, name, files, persona, model: model || prep?.model || (profile && !persona ? agentProfileModel(profile) : null) || null, ws: prep?.ws || undefined, iso: prep?.iso || undefined, extra: [profileExtra, prep?.extra || teamExtra].filter(Boolean).join(' '), team: prep?.team || (joinTeam ? P.id : undefined), pool: !!args.pool, ...(profile?.groups && !persona?.agent?.groups?.length ? { groups: profile.groups } : {}) });
   if (profile) c.agentOf = { ...c.agentOf, profile: profileId };
   if (autoId) c.agentOf = { ...c.agentOf, autoTask: autoId };
   c.agentOf = agentActivation(c.agentOf, 'pedido', clipText(args.part || task, 120));
@@ -1664,14 +1698,20 @@ async function runAgentSend(tctx, args, tmsg, route) {
     if (nextRoute) c.approval = P.approval;
     c.autoApprove = !!P.autoApprove;
     c.confirmChanges = [...(P.confirmChanges || [])];
-    c.think = P.think;
   }
   if (tmsg) tmsg.agents = [a.id];
   const item = { content: text, parts: [{ t: 'text', v: text }], refs: [], qid: uid() };
   if (running(c)) { c.queue = [...(c.queue || []), { ...item, id: uid(), ts: Date.now(), now: true }]; saveConvs(); return { content: L('Mensagem entregue a "{0}": entra no próximo passo dele.', a.name) }; }
   if (st === 'running') { await api('/api/jobs/answer', { say: c.id, item }); return { content: L('Mensagem entregue a "{0}": entra no próximo passo dele.', a.name) }; }
   if (st === 'queued') return agentErr('"{0}" ainda não começou. Mande de novo daqui a pouco.', a.name);
-  // terminou: continua com todo o contexto que já tinha
+  // terminou: continua com todo o contexto que já tinha. A entrega falhou (parou no limite, deu erro, revisão
+  // reprovou)? Sobe um degrau de pensamento, uma vez por agente.
+  let bump = '';
+  const failed = st === 'error' || agentResult(c)?.limit || (a.reviewed && !a.reviewed.ok);
+  if (failed && !c.agentOf?.levelUp) {
+    const from = agentLevelOf(c), to = AGENT_LEVELS[Math.min(AGENT_LEVELS.length - 1, AGENT_LEVELS.indexOf(from) + 1)];
+    if (to !== from) { agentSetLevel(c, to); c.agentOf = { ...c.agentOf, levelUp: { from, to, at: Date.now() } }; bump = ' ' + L('Pensamento: {0} → {1}.', agentLevelLabel(from), agentLevelLabel(to)); }
+  }
   c.messages.push({ role: 'user', ...item, ts: Date.now() });
   c.agentOf = agentActivation({ ...c.agentOf, route: nextRoute, state: 'queued', checking: false, report: '', ts: Date.now(), finished: null, finalOnly: false }, 'retomado', clipText(text, 120));
   a.delivered = false;
@@ -1679,7 +1719,7 @@ async function runAgentSend(tctx, args, tmsg, route) {
   delete a.reviewed; delete a.reviewer;
   await agentStart(c);
   agentWatch();
-  return { content: L('"{0}" voltou a trabalhar com a sua mensagem (com todo o contexto que já tinha). O relatório novo vem com agent_wait.', a.name) };
+  return { content: L('"{0}" voltou a trabalhar com a sua mensagem (com todo o contexto que já tinha). O relatório novo vem com agent_wait.', a.name) + bump };
 }
 
 /** Para um agente (aqui ou no executor) e devolve ao quadro as tarefas que ele segurava. Devolve se ele estava rodando. */
@@ -1750,7 +1790,7 @@ function agentAfterRun(conv, aborted) {
   if (state === 'done' && !agentLooksFinal(report)) report = L('(O agente terminou sem relatório final. Última mensagem dele:)') + '\n\n' + report;
   conv.agentOf = { ...conv.agentOf, state, checking: false, report: clipText(report, 20000), finished: Date.now() };
   const result = agentResult(conv);
-  conv.agentOf.result = { steps: result.steps, files: result.files, limit: result.limit, pending: result.pending };
+  conv.agentOf.result = { steps: result.steps, files: result.files, limit: result.limit, pending: result.pending, level: result.level };
   // a tarefa automática dele no quadro: se ele não marcou, o studio marca
   if (typeof teamAutoClose === 'function') teamAutoClose(conv, state);
 }

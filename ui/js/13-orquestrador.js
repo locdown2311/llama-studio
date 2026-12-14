@@ -1141,6 +1141,8 @@ function agentPanelRow(P, a, depth) {
     text: agentPanelText(c, st, res, act), steps, stepsLabel: steps ? agentStepsLabel(steps) : '',
     max: live ? Math.max(1, Number(S.settings.maxSteps) || 40) : 0, limit: !!res?.limit,
     kids: depth < 2 ? (c?.agents || []).filter((k) => !k.detached).map((k) => agentPanelRow(c, k, depth + 1)) : [],
+    level: c ? agentLevelOf(c) : '', levelUp: c?.agentOf?.levelUp ? L('subiu de {0} para {1}', agentLevelLabel(c.agentOf.levelUp.from).toLowerCase(), agentLevelLabel(c.agentOf.levelUp.to).toLowerCase()) : '',
+    setLevel: c ? (lv) => { agentSetLevel(c, lv); saveConvs(); AGENTS_TICK.n++; } : null,
     open: c ? () => selectConv(a.id) : null,
     stop: live ? async () => { await agentStopOne(P, a, 'parado', L('Devolvida: o agente foi parado.')); saveConvsNow(true); AGENTS_TICK.n++; } : null,
     send: c && st !== 'queued' ? sendTo : null,
@@ -1152,7 +1154,7 @@ function agentsPanelModel() {
   const P = cur();
   const labels = {
     modes: L('Modo'), help: L('Ajuda'), team: L('Equipe'), meta: L('Meta'), call: L('Chamar agente'), send: L('Mandar recado'),
-    stop: L('Parar'), cont: L('Continuar'), open: L('Abrir'), sendNow: L('Enviar'), cancel: L('Cancelar'),
+    stop: L('Parar'), cont: L('Continuar'), open: L('Abrir'), level: L('Pensamento'), sendNow: L('Enviar'), cancel: L('Cancelar'),
     empty: L('Nenhum agente nesta conversa ainda. Peça no chat (o Llama chama ajuda quando vale a pena) ou chame um agente.'),
     helpHint: L('O Llama chama agentes sozinho quando a tarefa tem partes independentes. Para escolher, escreva @ e o nome.'),
     teamHint: L('Na Equipe, o Llama divide o pedido em tarefas num quadro e chama colegas para pegar cada uma; quem é de lista pega sozinho as tarefas que ficam livres. Em Ajuda, a equipe fica desligada.'),
@@ -1176,6 +1178,7 @@ function agentsPanelModel() {
   return {
     key: P.id, mode, labels,
     modes: AGENT_PANEL_MODES.map((id) => ({ id, label: labels[id] })),
+    levels: AGENT_LEVELS.map((id) => ({ id, label: agentLevelLabel(id) })),
     setMode: (m) => { if (!AGENT_PANEL_MODES.includes(m)) return; P.agentMode = m; saveConvs(); AGENTS_TICK.n++; },
     slots: { used, max, label: L('{0} de {1} vagas em uso', used, max), pct: Math.min(100, Math.round(100 * used / max)) },
     rows, live: used,

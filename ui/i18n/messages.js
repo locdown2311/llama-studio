@@ -5279,4 +5279,12 @@ const STUDIO_MESSAGES = {
   "Ver na aba": { "en": "View in tab", "zh-CN": "在标签页查看" },
   "Trabalhar até terminar": { "en": "Work until done", "zh-CN": "持续工作直到完成" },
   "Meta: o Llama continua sozinho, com juiz a cada rodada": { "en": "Goal: Llama keeps going on its own, with a judge each round", "zh-CN": "目标：Llama 独自继续，每轮都有评审" },
+  "Pensamento": { "en": "Thinking", "zh-CN": "思考" },
+  "Pensamento: {0} → {1}.": { "en": "Thinking: {0} → {1}.", "zh-CN": "思考：{0} → {1}。" },
+  "parou por repetição do raciocínio": { "en": "stopped because its reasoning kept repeating", "zh-CN": "因推理反复重复而停止" },
+  "pensamento {0}": { "en": "thinking {0}", "zh-CN": "思考 {0}" },
+  "subiu de {0} para {1}": { "en": "went up from {0} to {1}", "zh-CN": "从 {0} 升到 {1}" },
+  "(Nota do studio: o raciocínio se repetiu três vezes. Agora sem pensar: faça a próxima ação concreta ou escreva o relatório com o que já tem.)": { "en": "(Studio note: the reasoning repeated three times. Now without thinking: take the next concrete action or write the report with what you have.)", "zh-CN": "（工作室提示：推理已重复三次。现在不要思考：执行下一个具体操作，或用已有内容写报告。）" },
+  "O raciocínio se repetiu três vezes. Seguindo sem pensamento.": { "en": "The reasoning repeated three times. Continuing without thinking.", "zh-CN": "推理已重复三次。继续时不再思考。" },
+  "O raciocínio continuou se repetindo mesmo sem pensamento. O agente parou; o relatório traz o que ele já tinha.": { "en": "The reasoning kept repeating even without thinking. The agent stopped; the report has what it already had.", "zh-CN": "即使不思考，推理仍在重复。代理已停止；报告包含它已有的内容。" },
 };

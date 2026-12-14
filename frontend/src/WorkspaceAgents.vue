@@ -127,12 +127,17 @@ const roundCells = computed(() => {
                   <span class="ag-dot" :class="row.state" aria-hidden="true">
                     <span v-if="row.state === 'done'" class="tw:contents" v-html="icons.check"></span>
                   </span>
-                  <b class="tw:truncate">{{ row.name }}</b>
-                  <small v-if="row.profile" class="ag-profile">{{ row.profile }}</small>
-                  <small v-if="!row.live || row.stepsLabel" class="ag-meta-r">{{ row.live ? row.stepsLabel : row.stateLabel }}</small>
+                  <button v-if="row.open" type="button" class="ag-name tw:truncate" :title="L.open" @click="row.open">{{ row.name }}</button>
+                  <b v-else class="tw:truncate">{{ row.name }}</b>
+                  <label v-if="row.setLevel" class="ag-level" :title="row.levelUp || L.level">
+                    <span class="ag-sr">{{ L.level }}</span>
+                    <select :value="row.level" :aria-label="L.level + ': ' + row.name" @change="row.setLevel($event.target.value)">
+                      <option v-for="lv in model.levels" :key="lv.id" :value="lv.id">{{ lv.label }}</option>
+                    </select>
+                  </label>
                 </div>
                 <Transition name="ag-text" mode="out-in">
-                  <p :key="row.text" class="ag-text tw:truncate" :title="row.task">{{ row.text || row.task }}</p>
+                  <p :key="row.text + row.stepsLabel" class="ag-text tw:truncate" :title="row.task">{{ [row.profile, row.live ? '' : row.stateLabel, row.text || row.task, row.live ? row.stepsLabel : ''].filter(Boolean).join(' · ') }}</p>
                 </Transition>
                 <span v-if="row.live && row.max" class="ag-progress" aria-hidden="true">
                   <i :style="{ transform: `scaleX(${Math.min(1, row.steps / row.max)})` }"></i>
@@ -141,7 +146,7 @@ const roundCells = computed(() => {
                   <button v-if="row.cont" type="button" class="ag-link" @click="row.cont">{{ L.cont }}</button>
                   <button v-if="row.send" type="button" class="ag-link" :aria-expanded="draft.id === row.id" @click="openDraft(row)">{{ L.send }}</button>
                   <button v-if="row.stop" type="button" class="ag-link danger" @click="row.stop">{{ L.stop }}</button>
-                  <button v-if="row.open" type="button" class="ag-link quiet" @click="row.open">{{ L.open }}</button>
+                  <button v-if="row.open" type="button" class="ag-link quiet ag-open" @click="row.open">{{ L.open }}</button>
                 </div>
                 <Transition name="ag-text">
                   <form v-if="draft.id === row.id" class="ag-draft" @submit.prevent="sendDraft(row)">
@@ -184,7 +189,9 @@ const roundCells = computed(() => {
 .ag-row.running, .ag-row.queued { background: var(--accent-soft); }
 .ag-row.waiting { background: var(--warn-soft); }
 .ag-line { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13.5px; }
-.ag-line b { font-weight: 600; min-width: 0; flex: 0 1 auto; }
+.ag-line b, .ag-name { font-weight: 600; min-width: 0; flex: 0 1 auto; }
+.ag-name { border: 0; background: transparent; padding: 0; font: inherit; font-weight: 600; color: inherit; cursor: pointer; text-align: left; }
+.ag-name:hover { text-decoration: underline; }
 .ag-profile { flex: none; font-size: 11.5px; color: var(--muted); }
 .ag-meta-r { margin-left: auto; font-size: 12px; color: var(--text-2); white-space: nowrap; }
 .ag-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--muted); box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; }
@@ -198,6 +205,10 @@ const roundCells = computed(() => {
 .ag-actions.wide { margin: 4px 0 0; gap: 6px; }
 .ag-link { border: 0; background: transparent; min-height: 28px; padding: 0 6px; border-radius: 7px; font: inherit; font-size: 12.5px; color: var(--accent-ink); cursor: pointer; }
 .ag-link:hover { background: var(--hover); }
+.ag-level { display: inline-flex; align-items: center; margin-left: auto; flex: none; }
+.ag-level select { border: 0; background: transparent; color: var(--text-2); font: inherit; font-size: 12px; min-height: 26px; padding: 0 2px; border-radius: 7px; cursor: pointer; }
+.ag-level select:hover { background: var(--hover); }
+.ag-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .ag-link.danger, .btn.danger { color: var(--err); }
 .ag-link.quiet { color: var(--text-2); }
 .ag-draft { display: flex; gap: 6px; margin-left: 10px; }
@@ -262,6 +273,11 @@ const roundCells = computed(() => {
 }
 @media (max-width: 860px) {
   .ag-link, .ag-modes button { min-height: 44px; }
+  .ag-level select { min-height: 36px; }
+  .ag-open { display: none; }
+  .ag-actions { gap: 0; margin-left: 4px; }
+  .ag-link { padding: 0 6px; }
+  .ag-level select { padding: 0 2px; }
   .ag-call, .ag-start { min-height: 44px; }
 }
 </style>
