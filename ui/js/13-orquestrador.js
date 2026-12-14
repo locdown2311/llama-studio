@@ -26,7 +26,7 @@
 'use strict';
 /** O que o orquestrador usa: ler, pesquisar, lembrar, o registro e os agentes. Nada que escreva ou rode. */
 const ORCH_KEEP_GROUPS = ['read', 'web', 'history', 'memory', 'kb', 'coord', 'explore'];
-const ORCH_TOOLS = new Set(['list_directory', 'read_file', 'search_files', 'web_search', 'web_fetch', 'recall_history', 'memory', 'search_knowledge', 'orch_ledger', 'orch_tasks', 'team_board', 'orch_finish', 'agent_spawn', 'agent_send', 'agent_wait', 'agent_stop']);
+const ORCH_TOOLS = new Set(['list_directory', 'read_file', 'search_files', 'web_search', 'web_fetch', 'recall_history', 'memory', 'search_knowledge', 'orch_ledger', 'orch_tasks', 'team_board', 'orch_finish', 'agent_spawn', 'agent_send', 'agent_wait', 'agent_stop', 'agent_list']);
 const ORCH_PLAN_STATUS = { pending: 'a fazer', running: 'em andamento', done: 'feito', failed: 'falhou', blocked: 'bloqueado' };
 /** Lembretes quando o orquestrador para sem agentes rodando e sem terminar; depois disso, a orquestração pausa. */
 const ORCH_NUDGES = 2;
@@ -785,7 +785,7 @@ function teamTick(P) {
   const live = (P.agents || []).filter((x) => AGENT_LIVE.has(agentState(agentConv(x.id)))).length;
   let woke = false;
   for (const { a, c } of members) {
-    if (!teamIdle(c) || (c.agentOf.wakes || 0) >= TEAM_WAKE_MAX || live + (woke ? 1 : 0) >= AGENT_MAX) continue;
+    if (!teamIdle(c) || (c.agentOf.wakes || 0) >= TEAM_WAKE_MAX || live + (woke ? 1 : 0) >= agentMax()) continue;
     // recado só acorda se ainda há trabalho no quadro (sem trabalho pendente, ninguém gasta tokens à toa)
     const pending = board.some((t) => t.status === 'open' || t.status === 'claimed');
     const mail = pending ? teamMailFor(c, P._teamMail) : [];
@@ -823,20 +823,7 @@ function teamBoardFinished(P) {
  *  voltam a ficar livres (ninguém fica "com" uma tarefa parada). */
 async function rosterPauseStop(P, targetId) {
   const list = (P.agents || []).filter((a) => a.targetId === targetId && !a.detached);
-  for (const a of list) {
-    const c = agentConv(a.id);
-    if (!c) continue;
-    if (AGENT_LIVE.has(agentState(c))) {
-      if (running(c)) stop(c);
-      else { await api('/api/jobs/answer', { stop: c.id }).catch(() => {}); if (c.bg?.state === 'queued') c.bg = null; }
-      c.agentOf = agentActivation({ ...c.agentOf, state: 'stopped' }, 'pausa');
-    }
-    if (c.agentOf?.team && P.team) {
-      const mine = (P.team.board || []).filter((t) => t.status === 'claimed' && String(t.owner).toLowerCase() === String(c.agentOf.name).toLowerCase());
-      for (const t of mine) await teamApi(P.id, 'done', { who: c.agentOf.name, id: t.id, status: 'open', result: L('Devolvida: o agente foi pausado.') }).catch(() => {});
-      if (mine.length) P.team = { ...P.team, board: (await teamApi(P.id, 'list').catch(() => ({}))).tasks || P.team.board, ts: Date.now() };
-    }
-  }
+  for (const a of list) await agentStopOne(P, a, 'pausa', L('Devolvida: o agente foi pausado.'));
   saveConvsNow(true);
 }
 /** O quadro da equipe na conversa (etapa 3): lido do quadro reativo (conv.team.board). No /orquestrar quem mostra é
