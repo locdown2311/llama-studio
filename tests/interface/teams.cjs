@@ -1,6 +1,55 @@
 const assert = require('node:assert/strict');
 
 module.exports = async function teams(page) {
+  // O mesmo agente conserva contexto no mesmo escopo, inclusive após recarregar o estado.
+  const continuity = await page.evaluate(async () => {
+    const start = agentStart, watch = agentWatch;
+    try {
+      agentStart = async c => {
+        c.agentOf = { ...c.agentOf, state: 'done', finished: Date.now() };
+        agentConv(c.agentOf.parent).agents.find(a => a.id === c.id).delivered = true;
+      };
+      agentWatch = () => {};
+      const p = newConv();
+      p.messages.push({ role: 'user', content: 'Corrija o menu' }, { role: 'assistant', content: 'Vou verificar.' });
+      const spawn = async (options = {}) => {
+        const msg = {};
+        await runAgentSpawn({ conv: agentConv(p.id) }, { name: 'Inkling', task: 'Corrija o menu', files: ['menu.css'], ...options }, msg);
+        return msg.agents[0];
+      };
+      const first = await spawn();
+      saveConvsNow(true);
+      for (const id of [p.id, first]) {
+        const saved = JSON.parse(JSON.stringify(store.get('c-' + id)));
+        S.convs.splice(S.convs.findIndex(c => c.id === id), 1, observeConversation(saved));
+      }
+      const second = await spawn({ task: 'Confira no celular', check: '320 px' });
+      const fresh = await spawn({ fresh: true });
+      const other = await spawn({ files: ['desktop.css'] });
+      const child = agentConv(first);
+      child.agentOf = { ...child.agentOf, state: 'running' };
+      child.messages.push({ role: 'tool', status: 'approval', name: 'edit_file' });
+      selectConv(p.id);
+      renderChat();
+      return { first, second, fresh, other, text: child.messages.at(-2).content };
+    } finally { agentStart = start; agentWatch = watch; }
+  });
+  assert.equal(continuity.first, continuity.second);
+  assert.equal(new Set([continuity.first, continuity.fresh, continuity.other]).size, 3);
+  assert.match(continuity.text, /Confira no celular.*320 px/s);
+  const indicator = page.locator('#messages .presence-toggle');
+  await indicator.filter({ hasText: 'Inkling aguarda sua aprovação' }).waitFor();
+  await indicator.tap();
+  const panel = page.locator('#messages .presence-panel');
+  await panel.waitFor();
+  assert(await panel.evaluate(e => e.getBoundingClientRect().right <= innerWidth));
+  await panel.locator('button').tap();
+  assert.equal(await page.evaluate(() => S.curId), continuity.first);
+  await page.evaluate(() => {
+    const c = cur();
+    c.messages.at(-1).status = 'ok';
+    c.agentOf = { ...c.agentOf, state: 'done' };
+  });
   const results = await page.evaluate(async () => {
     const other = newConv();
     other.messages.push({ role: 'user', content: 'Outra' });

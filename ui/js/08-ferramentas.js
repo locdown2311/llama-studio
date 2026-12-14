@@ -1216,7 +1216,7 @@ function agentCreate(P, opts) {
     agentOf: { parent: P.id, name: opts.name, files, ...(groups.length ? { groups } : {}), ...(opts.team ? { team: opts.team } : {}), state: 'queued', ts: Date.now() },
   });
   S.convs.unshift(c);
-  P.agents = [...(P.agents || []), { id, name: opts.name, files, ts: Date.now(), ...(opts.delivered ? { delivered: true } : {}), ...(opts.iso ? { iso: opts.iso } : {}) }];
+  P.agents = [...(P.agents || []), { id, name: opts.name, files, ts: Date.now(), ...(opts.persistent ? { persistent: true } : {}), ...(opts.delivered ? { delivered: true } : {}), ...(opts.iso ? { iso: opts.iso } : {}) }];
   return c;
 }
 /** Espera um agente terminar (ou o sinal parar: aí para o agente também). Devolve { state, report }. */
@@ -1242,8 +1242,25 @@ function agentPersonas() { return (S.personas || []).filter((p) => p.agent?.on);
 function agentsNote(conv, groups) {
   if (conv.agentOf || !groups.includes('explore')) return '';
   const list = agentPersonas();
-  if (!list.length) return '';
-  return L('# Agentes sob medida (agent_spawn com agent)') + '\n' + list.map((p) => `- ${p.name}: ${p.agent.desc || (p.prompt || '').split('\n')[0]}`).join('\n');
+  const notes = [];
+  if (list.length) notes.push(L('# Agentes sob medida (agent_spawn com agent)') + '\n' + list.map((p) => `- ${p.name}: ${p.agent.desc || (p.prompt || '').split('\n')[0]}`).join('\n'));
+  if (!conv.orch && !conv.coord) {
+    const available = (conv.agents || []).filter(a => a.persistent && agentCompatible(conv, a, agentConv(a.id)));
+    if (available.length) notes.push(L('Para continuar uma tarefa relacionada ou pedir uma segunda revisão, use agent_send com o ID abaixo. Para trabalho independente, use outro nome com agent_spawn.') + '\n' +
+      available.slice(-8).map(a => JSON.stringify({ id: a.id, name: a.name, files: (a.files || []).slice(0, 6) })).join('\n'));
+  }
+  return notes.join('\n');
+}
+
+// Identidade local à conversa. Nunca herdar uma equipe, cópia isolada ou outro projeto.
+function agentCompatible(P, a, c) {
+  return c?.agentOf?.parent === P.id && !a.iso && !c.agentOf.team && !c.agentOf.review &&
+    agentState(c) === 'done' && a.delivered && wsOf(c) === wsOf(P) &&
+    (c.projectId || null) === (P.projectId || null) && (c.forkWs?.dir || null) === (P.forkWs?.dir || null);
+}
+
+function sameAgentScope(left, right) {
+  return JSON.stringify([...left].sort()) === JSON.stringify([...right].sort());
 }
 
 async function runAgentSpawn(tctx, args, tmsg) {
@@ -1275,13 +1292,30 @@ async function runAgentSpawn(tctx, args, tmsg) {
   }
   if (P._dry) return { content: L('(Teste) Criaria o agente para: {0}', clipText(task, 200)) };
   const name = String(args.name || '').trim().slice(0, 40) || (persona?.agent?.on ? persona.name : '') || L('agente {0}', kids.length + 1);
+  const persistent = !P.orch && !P.coord && !!(String(args.name || '').trim() || persona?.agent?.on);
+  const check = !orch && typeof args.check === 'string' ? args.check.trim() : '';
+  const assignment = check ? task + '\n\n' + L('Como conferir: {0}', check) : task;
+  if (persistent && !args.fresh) {
+    const spec = persona?.agent?.on ? persona.agent : null;
+    const modelId = model?.id || S.models.models?.find(m => m.id === spec?.modelId)?.id || P.modelId || null;
+    const groups = (spec?.groups || []).filter(g => TOOL_GROUPS.includes(g));
+    const match = kids.findLast(({ a, c }) => a.persistent && a.name.toLowerCase() === name.toLowerCase() &&
+      agentCompatible(P, a, c) && c.personaId === (persona?.id || P.personaId || null) && c.modelId === modelId &&
+      sameAgentScope(a.files, files) && sameAgentScope(c.agentOf.groups || [], groups));
+    if (match) {
+      const sent = await runAgentSend(tctx, { id: match.a.id, message: assignment }, tmsg);
+      if (sent.isError) return sent;
+      if (args.wait) return runAgentWait(tctx, { ids: [match.a.id], timeout: args.timeout }, tmsg);
+      return { content: sent.content + ' (id ' + match.a.id + ')' };
+    }
+  }
   let prep = null;
   if (orch) {
     prep = await orchSpawnPrep(P, args, tctx, files, live);
     if (prep.err) return agentErr(prep.err);
     P.orch.spawned = (P.orch.spawned || 0) + 1;
   }
-  const c = agentCreate(P, { task: prep ? prep.task : task, name, files, persona, model: model || prep?.model || null, ws: prep?.ws || undefined, iso: prep?.iso || undefined, extra: prep?.extra || '', team: prep?.team || undefined });
+  const c = agentCreate(P, { persistent, task: prep ? prep.task : assignment, name, files, persona, model: model || prep?.model || null, ws: prep?.ws || undefined, iso: prep?.iso || undefined, extra: prep?.extra || '', team: prep?.team || undefined });
   if (tmsg) tmsg.agents = [c.id];
   await agentStart(c);
   agentWatch();
@@ -1329,15 +1363,39 @@ async function runAgentSend(tctx, args, tmsg) {
   if (!c) return agentErr('A conversa do agente "{0}" foi apagada.', a.name);
   const text = String(args.message || '').trim();
   if (!text) return agentErr('Passe message.');
-  if (tmsg) tmsg.agents = [a.id];
+  if (P._dry) return { content: L('(Teste) Criaria o agente para: {0}', clipText(text, 200)) };
   const st = agentState(c);
+  if (c.agentOf?.parent !== P.id) return agentErr('Agente "{0}" não é desta conversa. Agentes: {1}', args.id, '');
+  if (!P.orch && !P.coord && !AGENT_LIVE.has(st)) {
+    const live = P.agents.filter(x => AGENT_LIVE.has(agentState(agentConv(x.id))));
+    if (live.length >= AGENT_MAX) return agentErr('Já há {0} agentes rodando nesta conversa (o máximo). Espere algum terminar (agent_wait) antes de criar outro.', live.length);
+    if (wsOf(P) !== wsOf(c) || (P.projectId || null) !== (c.projectId || null) || (P.forkWs?.dir || null) !== (c.forkWs?.dir || null))
+      return agentErr('O espaço de trabalho mudou. Crie outro agente.');
+    for (const other of live) for (const file of a.files || []) {
+      if (other.files?.some(path => agentPathHit(path, file)))
+        return agentErr('"{0}" já é do agente "{1}", que ainda está rodando. Dê outros arquivos, ou espere ele terminar.', file, other.name);
+    }
+    // Limite por pedido real, mesmo quando os relatórios acordam a conversa várias vezes.
+    const request = P.messages.findLast(m => m.role === 'user' && !m.hidden && !m.agentReports);
+    if (request) {
+      const requestId = request.syncId || (request.agentRequestId ||= uid());
+      const rounds = a.requestId === requestId ? a.rounds || 0 : 0;
+      if (rounds >= 2) return agentErr('Limite de revisões atingido. Informe o resultado e as pendências ao usuário.');
+      a.requestId = requestId;
+      a.rounds = rounds + 1;
+    }
+    c.autoApprove = !!P.autoApprove;
+    c.confirmChanges = [...(P.confirmChanges || [])];
+    c.think = P.think;
+  }
+  if (tmsg) tmsg.agents = [a.id];
   const item = { content: text, parts: [{ t: 'text', v: text }], refs: [], qid: uid() };
   if (running(c)) { c.queue = [...(c.queue || []), { ...item, id: uid(), ts: Date.now(), now: true }]; saveConvs(); return { content: L('Mensagem entregue a "{0}": entra no próximo passo dele.', a.name) }; }
   if (st === 'running') { await api('/api/jobs/answer', { say: c.id, item }); return { content: L('Mensagem entregue a "{0}": entra no próximo passo dele.', a.name) }; }
   if (st === 'queued') return agentErr('"{0}" ainda não começou. Mande de novo daqui a pouco.', a.name);
   // terminou: continua com todo o contexto que já tinha
   c.messages.push({ role: 'user', ...item, ts: Date.now() });
-  c.agentOf = { ...c.agentOf, state: 'queued', report: '', ts: Date.now(), finished: null };
+  c.agentOf = { ...c.agentOf, state: 'queued', checking: false, report: '', ts: Date.now(), finished: null };
   a.delivered = false;
   // orquestrador: trabalho novo na cópia isolada precisa de revisão nova
   delete a.reviewed; delete a.reviewer;
@@ -1371,7 +1429,7 @@ function agentAfterRun(conv, aborted) {
   let report = agentReport({ ...conv, agentOf: null }) || (last?.role === 'error' ? String(last.content || '') : '');
   // sem relatório de verdade (só narração do próximo passo): avisa quem lê, em vez de passar por relatório
   if (state === 'done' && !agentLooksFinal(report)) report = L('(O agente terminou sem relatório final. Última mensagem dele:)') + '\n\n' + report;
-  conv.agentOf = { ...conv.agentOf, state, report: clipText(report, 20000), finished: Date.now() };
+  conv.agentOf = { ...conv.agentOf, state, checking: false, report: clipText(report, 20000), finished: Date.now() };
 }
 
 /** Mãe parada e todos os agentes dela terminaram: os relatórios voltam numa mensagem nova e ela continua. */

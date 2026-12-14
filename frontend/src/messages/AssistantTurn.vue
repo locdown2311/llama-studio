@@ -1,5 +1,6 @@
 <script setup>
 import { computed } from 'vue';
+import AgentPresence from './AgentPresence.vue';
 import LlamaMark from '../LlamaMark.vue';
 import AssistantBubble from '../AssistantBubble.vue';
 import MessageActions from '../MessageActions.vue';
@@ -14,6 +15,7 @@ const props = defineProps({
   icons: { type: Object, required: true },
 });
 // o selo da personalidade: o getter lê a conversa e a personalidade, ambas reativas
+const helpers = computed(() => props.turn.head.helpers);
 const persona = computed(() => props.turn.head.persona);
 </script>
 
@@ -34,6 +36,7 @@ const persona = computed(() => props.turn.head.persona);
       </span>
       <span v-else class="stamp">{{ turn.head.stamp }}</span>
     </div>
+    <AgentPresence v-if="helpers" :key="helpers.key" :data="helpers" />
     <div v-if="turn.rateLimit" class="rate-limit-bar">{{ turn.rateLimit }}</div>
     <div class="ai-card">
       <div v-if="turn.status" class="ai-status">
