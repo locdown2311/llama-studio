@@ -2104,7 +2104,7 @@ async function run() {
           return {};
         }
         let mine = kind.match(/Tarefa \[(\w+)\] .* é sua/);
-        if (mine) { out.claims.push(me + ':' + mine[1]); m.tool_calls = [call('d', 'team_done', { id: mine[1], result: 'feito por ' + me })]; return {}; }
+        if (mine) { out.claims.push(me + ':' + mine[1]); m.tool_calls = [call('d', 'team_done', { id: mine[1], result: 'feito por ' + me, check: 'rodei os testes de ' + mine[1] + ' e passaram' })]; return {}; }
         if (/Recado entregue|marcada/.test(kind)) { m.tool_calls = [call('c', 'team_claim', {})]; return {}; }
         if (/Nada para pegar/.test(kind)) {
           const ts = teams[P.id].tasks;
@@ -2210,7 +2210,7 @@ async function run() {
         await new Promise((ok) => setTimeout(ok, 100));
         if (!kind) { m.tool_calls = me === 'w1' ? [call('m', 'team_message', { to: 'líder', text: 'o pacote usa LE' })] : [call('c', 'team_claim', {})]; return {}; }
         const mine = kind.match(/Tarefa \[(\w+)\] .* é sua/);
-        if (mine) { out.claims.push(me + ':' + mine[1]); m.tool_calls = [call('d', 'team_done', { id: mine[1], result: 'feito e conferido por ' + me })]; return {}; }
+        if (mine) { out.claims.push(me + ':' + mine[1]); m.tool_calls = [call('d', 'team_done', { id: mine[1], result: 'feito e conferido por ' + me, check: 'abri o arquivo de ' + mine[1] + ' e rodei o teste' })]; return {}; }
         if (/Recado entregue|marcada/.test(kind)) { m.tool_calls = [call('c', 'team_claim', {})]; return {}; }
         if (/Nada para pegar/.test(kind)) {
           if (teams[P.id].tasks.some((t) => t.status !== 'done')) { await new Promise((ok) => setTimeout(ok, 250)); m.tool_calls = [call('c', 'team_claim', {})]; return {}; }
@@ -2251,6 +2251,159 @@ async function run() {
     assert.ok(lead.leadNotes.some((n) => /Recado de w1 pela equipe: o pacote usa LE/.test(n)), 'o recado para o líder entrou no turno dele');
     assert.ok(lead.seen >= 1);
     console.log('Equipe na conversa: quadro do líder (team_board), agentes com pool pegam com trava e dependências, recado para o líder: ok.');
+
+    // Equipe, etapa 2: o colega que termina fica ocioso e acorda sozinho com tarefa nova no quadro; feita só com
+    // check (como conferiu); não encerra com tarefa na mão; o Autônomo revisa antes de encerrar; a barra mostra a
+    // tarefa e o ocioso pela reatividade
+    backend.toolsReply = () => ({ tools: ['read_file', 'team_board', 'agent_spawn'].map((name) => ({ type: 'function', function: { name, parameters: { type: 'object', properties: {} } } })), meta: Object.fromEntries(['read_file', 'team_board', 'agent_spawn'].map((n) => [n, { source: 'builtin', group: n === 'read_file' ? 'read' : 'explore', mutating: false }])) });
+    const cycle = await page.evaluate(async () => {
+      const keep = { streamRaw, api, approval: S.settings.approval, prev: S.curId };
+      S.settings.approval = 'never';
+      const teams = {};
+      const teamOp = (b) => {
+        const t = teams[b.team] ||= { tasks: [], mail: [], next: 0 };
+        const ok = (x) => x.status === 'open' && (x.deps || []).every((d) => t.tasks.find((y) => y.id === d)?.status === 'done');
+        if (b.op === 'list') return { tasks: t.tasks };
+        if (b.op === 'upsert') { for (const x of b.tasks) { const i = t.tasks.findIndex((y) => y.id === x.id); const n = { status: 'open', owner: '', deps: [], files: [], ...(i >= 0 ? t.tasks[i] : {}), ...x }; if (i >= 0) t.tasks[i] = n; else t.tasks.push(n); } return { tasks: t.tasks }; }
+        if (b.op === 'claim') { const x = t.tasks.find(ok); if (!x) return { none: 'não há tarefas livres' }; x.status = 'claimed'; x.owner = b.who; return { task: x }; }
+        if (b.op === 'done') { const x = t.tasks.find((y) => y.id === b.id); x.status = b.status || 'done'; x.result = b.result; return { task: x }; }
+        if (b.op === 'send') { const m = { id: ++t.next, at: Date.now(), from: b.from, to: b.to, text: b.text }; t.mail.push(m); return { mail: m }; }
+        if (b.op === 'inbox') return { mail: t.mail.filter((m) => m.id > (b.since || 0) && m.from !== b.to && (m.to === b.to || m.to === 'todos')), last: t.next };
+        if (b.op === 'log') return { mail: t.mail.filter((m) => m.id > (b.since || 0)), last: t.next };
+      };
+      const out = { noCheck: 0, held: 0, review: 0, leadReports: 0, claims: [] };
+      const seenReports = new Set();
+      api = async (path, body) => {
+        if (path === '/api/jobs/start') throw new Error('sem executor');
+        if (path === '/api/team') return teamOp(body);
+        return keep.api(path, body);
+      };
+      const call = (id, name, args) => ({ id: id + Math.random().toString(36).slice(2, 6), type: 'function', function: { name, arguments: JSON.stringify(args) } });
+      let P;
+      const wait = async (fn, ms = 15000) => { const t0 = Date.now(); while (Date.now() - t0 < ms && !fn()) await new Promise((ok) => setTimeout(ok, 120)); return fn(); };
+      streamRaw = async (msgs, tools, m) => {
+        if (!tools?.length) { m.content = 'ok'; return {}; }
+        const conv = S.convs.find((c) => c.messages.includes(m));
+        const last = msgs.at(-1);
+        if (!conv?.agentOf) {
+          // o mesmo relatório pode voltar em mais de uma chamada do líder (verificador): conta relatórios distintos
+          const rep = msgs.findLast((x) => x.role === 'user' && /agentes que você criou terminaram/.test(String(x.content || '')));
+          if (rep && !seenReports.has(String(rep.content))) { seenReports.add(String(rep.content)); out.leadReports = seenReports.size; out.t2Seen = teams[P.id].tasks.find((t) => t.id === 't2')?.status || ''; }
+          if (/agentes que você criou terminaram/.test(String(last.content || ''))) { m.content = 'Equipe concluiu.'; return {}; }
+          if (last.role === 'tool') { m.content = 'Quadro montado; aguardo.'; return {}; }
+          m.tool_calls = [call('b', 'team_board', { add: [{ id: 't1', title: 'Portar a.js', detail: 'porte' }] }), call('w', 'agent_spawn', { task: 'Trabalhe no quadro', name: 'w1', pool: true })];
+          return {};
+        }
+        if (conv.agentOf.name === 'auto') {
+          // Autônomo: a primeira resposta já parece relatório; a revisão faz ele conferir antes
+          if (msgs.some((x) => /antes de encerrar, revise/.test(String(x.content)))) { out.review++; m.content = '## Relatório\n- O que fiz: tudo.\n- Como conferi: rodei os testes.'; return {}; }
+          m.content = '## Relatório\n- O que fiz: concluí a tarefa.'; return {};
+        }
+        const me = conv.agentOf.name;
+        const kind = String((last.role === 'tool' ? last : msgs.findLast((x) => x.role === 'tool'))?.content || '');
+        const lastUser = String(msgs.findLast((x) => x.role === 'user')?.content || '');
+        await new Promise((ok) => setTimeout(ok, 80));
+        if (last.role === 'user' && /ainda está com você no quadro/.test(lastUser)) { out.held++; }
+        const mine = kind.match(/Tarefa \[(\w+)\] .* é sua/);
+        if (mine) {
+          out.claims.push(mine[1]);
+          // t1: tenta encerrar com a tarefa na mão (o studio lembra); depois marca sem check (recusado) e com check
+          if (mine[1] === 't1' && !out.held) { m.content = '## Relatório\n- O que fiz: comecei t1.'; return {}; }
+          m.tool_calls = [call('d', 'team_done', { id: mine[1], result: 'feito' })]; return {};
+        }
+        if (/Antes de marcar \[(\w+)\] como feita/.test(kind)) { out.noCheck++; const id = kind.match(/\[(\w+)\]/)[1]; m.tool_calls = [call('d', 'team_done', { id, result: 'feito', check: 'rodei o teste de ' + id + ' e passou' })]; return {}; }
+        if (/ainda está com você/.test(lastUser) && last.role === 'user') { const id = lastUser.match(/\[(\w+)\]/)[1]; m.tool_calls = [call('d', 'team_done', { id, result: 'feito' })]; return {}; }
+        if (/marcada/.test(kind) || (last.role === 'user' && /voltou a trabalhar/.test(lastUser)) || !kind) { m.tool_calls = [call('c', 'team_claim', {})]; return {}; }
+        if (/Nada para pegar/.test(kind)) { m.content = '## Relatório\n- O que fiz: ' + [...new Set(out.claims)].join(', ') + '.\n- Como conferi: cada uma.'; return {}; }
+        m.content = '## Relatório\n- O que fiz: nada.'; return {};
+      };
+      try {
+        P = newConv(); P.title = 'Ciclo';
+        await submit(P, { content: 'Portar', parts: [{ t: 'text', v: 'Portar' }], refs: [], noBg: true });
+        const w1 = () => agentConv(P.agents?.[0]?.id);
+        await wait(() => w1() && agentState(w1()) === 'done' && teams[P.id].tasks[0]?.status === 'done');
+        out.idleFirst = agentState(w1());
+        out.t1 = teams[P.id].tasks[0].status;
+        out.t1Result = teams[P.id].tasks[0].result;
+        // sem mais nada no quadro, o relatório vai ao líder uma vez
+        await wait(() => out.leadReports >= 1 && P.agents[0].delivered && !running(P));
+        await new Promise((ok) => setTimeout(ok, 2500));
+        out.reportsBeforeT2 = out.leadReports;
+        // o líder põe tarefa nova no quadro: o colega ocioso acorda sozinho, pega, confere e marca; o segundo
+        // relatório só chega quando t2 está feita e ele volta a ficar ocioso
+        out.t2Seen = '';
+        await teamBoard({ add: [{ id: 't2', title: 'Testar a.js', detail: 'teste' }] }, { conv: S.convs.find((c) => c.id === P.id) });
+        await wait(() => teams[P.id].tasks.find((t) => t.id === 't2')?.status === 'done' && out.leadReports > out.reportsBeforeT2 && P.agents[0].delivered && !running(P), 20000);
+        out.newReports = out.leadReports - out.reportsBeforeT2;
+        out.t2AtSecondReport = out.t2Seen;
+        out.t2 = teams[P.id].tasks.find((t) => t.id === 't2').status;
+        out.wakes = w1().agentOf.wakes || 0;
+        out.wokeMsg = w1().messages.some((x) => x.role === 'user' && /voltou a trabalhar/.test(String(x.content)));
+        // Autônomo fora de equipe: revisão antes de encerrar
+        const A = observeConversation({ id: uid(), title: 'auto', messages: [{ role: 'user', content: 'Faça a tarefa' }], agentOf: { parent: P.id, name: 'auto', route: { policy: 'autonomous', recipients: [] }, state: 'running', ts: Date.now() } });
+        S.convs.push(A);
+        await runAgent(A);
+        out.autoNotes = A.messages.filter((x) => x.note && /antes de encerrar, revise/.test(String(x.content))).length;
+        S.convs = observeState(S.convs.filter((c) => c.id !== A.id));
+      } finally {
+        streamRaw = keep.streamRaw; api = keep.api; S.settings.approval = keep.approval;
+      }
+      out.convId = P.id;
+      return out;
+    });
+    backend.toolsReply = null;
+    assert.equal(cycle.idleFirst, 'done', JSON.stringify(cycle));
+    assert.equal(cycle.t1, 'done');
+    assert.match(cycle.t1Result, /Como conferiu: rodei o teste de t1/);
+    assert.ok(cycle.held >= 1, 'não encerra com tarefa do quadro na mão');
+    assert.ok(cycle.noCheck >= 1, 'feita sem check é recusada');
+    assert.equal(cycle.t2, 'done', JSON.stringify(cycle));
+    assert.equal(cycle.wakes, 1, 'o colega ocioso acordou uma vez com a tarefa nova');
+    assert.ok(cycle.wokeMsg);
+    assert.ok(cycle.reportsBeforeT2 >= 1, 'sem nada no quadro, o relatório foi ao líder');
+    assert.equal(cycle.newReports, 1, 'depois da tarefa nova, um relatório só');
+    assert.equal(cycle.t2AtSecondReport, 'done', 'o relatório só chega com a tarefa nova feita, não no meio');
+    assert.equal(cycle.autoNotes, 1, 'o Autônomo revisa uma vez antes de encerrar');
+    assert.equal(cycle.review, 1);
+
+    // a barra: tarefa do quadro na pílula (com transição) enquanto trabalha; ocioso quando termina
+    await page.evaluate((id) => {
+      const P = S.convs.find((c) => c.id === id);
+      selectConv(P.id);
+      const a = P.agents[0];
+      const c = agentConv(a.id);
+      a.targetId = 'model:w1';
+      S.models.models.push({ id: 'w1', model: 'w1.gguf', name: 'w1' });
+      P.agentRoster = [{ id: 'model:w1', name: 'w1', mode: 'persistent', policy: 'specialist', paused: false }];
+      c.agentOf = { ...c.agentOf, state: 'running' };
+      P.team = { ...P.team, board: [{ id: 't3', title: 'Documentar a.js', status: 'claimed', owner: 'w1' }] };
+    }, cycle.convId);
+    const barView = page.viewportSize();
+    const barShot = async (path) => {
+      const r = await page.evaluate(() => { const a = document.querySelector('.agent-roster').getBoundingClientRect(); const b = document.querySelector('#composer').getBoundingClientRect(); return { x: Math.min(a.x, b.x) - 8, y: a.y - 8, width: Math.max(a.right, b.right) - Math.min(a.x, b.x) + 16, height: b.bottom - a.y + 16 }; });
+      await page.screenshot({ path, clip: r });
+    };
+    await page.setViewportSize({ width: 1100, height: 720 });
+    const pill = page.locator('.agent-roster .roster-pill').first();
+    await pill.locator('.roster-task', { hasText: 'Documentar a.js' }).waitFor();
+    assert.equal(await pill.locator('.activity.working').count(), 1);
+    await page.waitForTimeout(450); // a barra e a tarefa terminam de entrar
+    await barShot('/tmp/equipe-barra-trabalhando.png');
+    await page.evaluate((id) => {
+      const P = S.convs.find((c) => c.id === id);
+      const c = agentConv(P.agents[0].id);
+      P.team = { ...P.team, board: [{ id: 't3', title: 'Documentar a.js', status: 'done', owner: 'w1' }] };
+      c.agentOf = { ...c.agentOf, state: 'done' };
+    }, cycle.convId);
+    await pill.locator('.roster-task').waitFor({ state: 'detached' });
+    await pill.locator('.activity.idle').waitFor();
+    assert.match(await pill.locator('.activity').getAttribute('aria-label'), /Ocioso|Idle/);
+    await page.waitForTimeout(450);
+    await barShot('/tmp/equipe-barra-ocioso.png');
+    await page.screenshot({ path: '/tmp/equipe-tela-ocioso.png' });
+    await page.setViewportSize(barView);
+    await page.evaluate((id) => { const P = S.convs.find((c) => c.id === id); P.agentRoster = []; S.models.models = S.models.models.filter((m) => m.id !== 'w1'); }, cycle.convId);
+    console.log('Equipe, etapa 2: ocioso e acordado com tarefa nova, feita só com check, não encerra com tarefa na mão, revisão do Autônomo e a barra: ok.');
 
     // Revisor do /coordenar: função própria, nunca a API de quem fez, nem quando a escolhida falha
     const rev = await page.evaluate(async () => {

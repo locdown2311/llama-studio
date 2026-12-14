@@ -32,7 +32,11 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', outside));
         <b class="tw:truncate">{{ row.name }}</b>
         <span v-if="row.role" class="role-name tw:truncate" :title="row.role">{{ row.role }}</span>
         <small>{{ row.status }}</small>
-        <span v-if="row.activity" class="activity" :class="{ working: row.working }" role="img" :aria-label="row.activity" :title="row.activity"></span>
+        <!-- a tarefa do quadro com ele: entra e sai com transição quando ele pega a próxima -->
+        <Transition name="roster-task" mode="out-in">
+          <span v-if="row.task" :key="row.task" class="roster-task tw:truncate" :title="row.task">{{ row.task }}</span>
+        </Transition>
+        <span v-if="row.activity" class="activity" :class="{ working: row.working, idle: row.idle }" role="img" :aria-label="row.activity" :title="row.activity"></span>
         <span class="tw:contents" aria-hidden="true" v-html="icons.down"></span>
       </button>
     </div>
@@ -87,6 +91,17 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', outside));
 .agent-roster { margin: 0 0 6px; min-width: 0; font-size: 12px; }
 .activity { flex: none; width: 7px; height: 7px; border: 1px solid currentColor; border-radius: 50%; }
 .activity.working { background: currentColor; }
+.activity.idle { opacity: .55; }
+.roster-task { min-width: 0; max-width: 170px; padding: 1px 7px; border-radius: 9px; background: var(--accent-soft); color: var(--accent-ink); }
+.roster-task-enter-active, .roster-task-leave-active { transition: opacity .18s ease, transform .18s ease; }
+.roster-task-enter-from { opacity: 0; transform: translateY(4px); }
+.roster-task-leave-to { opacity: 0; transform: translateY(-4px); }
+@media (prefers-reduced-motion: no-preference) {
+  .activity.working { animation: roster-pulse 1.4s ease-in-out infinite; }
+  .activity.idle { animation: roster-breathe 3.2s ease-in-out infinite; }
+}
+@keyframes roster-pulse { 50% { transform: scale(1.35); opacity: .6; } }
+@keyframes roster-breathe { 50% { opacity: .25; } }
 .roster-scroll { scrollbar-width: thin; padding-block: 2px; }
 .roster-pill { flex: none; max-width: min(100%, 260px); background: var(--card); color: var(--text); padding: 6px 10px; border: 1px solid var(--line); border-radius: 18px; font: inherit; cursor: pointer; }
 .roster-pill :deep(svg) { width: 14px; height: 14px; flex: none; }
@@ -102,6 +117,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', outside));
 .roster-pill small { white-space: nowrap; }
 @media (max-width: 500px) {
   .role-name { display: none; }
+  .roster-task { max-width: 72px; }
   .roster-pill { padding-inline: 7px; gap: 4px; }
   .roster-pill > span:last-child { display: none; }
   .roster-settings { padding: 8px 10px; }

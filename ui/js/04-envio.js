@@ -66,9 +66,14 @@ function agentRosterModel() {
       const policy = policies.find(p => p.id === rosterPolicy(entry));
       const active = conv?.agents?.some(a => a.targetId === entry.id && !a.detached && AGENT_LIVE.has(agentState(agentConv(a.id))));
       const unavailable = !target || target.unavailable || !canMentionAgent(conv);
+      // equipe da conversa (etapa 2): a tarefa do quadro com ele e o ocioso, lidos do quadro reativo (conv.team)
+      const member = conv?.agents?.map(a => a.targetId === entry.id && !a.detached ? agentConv(a.id) : null).findLast(c => c?.agentOf?.team === conv.id);
+      const held = member && (conv.team?.board || []).find(t => t.status === 'claimed' && String(t.owner).toLowerCase() === String(member.agentOf.name).toLowerCase());
+      const idle = !!member && !active && !entry.paused && agentState(member) === 'done';
       return {
-        ...entry, policy: policy.id, policyHint: policy.hint,
-        working: !!active, activity: active ? L('Trabalhando') : entry.paused || unavailable ? '' : L('Disponível'),
+        ...entry, policy: policy.id, policyHint: policy.hint, task: held && active ? held.title || held.id : '', idle,
+        working: !!active,
+        activity: active ? (held ? L('Trabalhando em {0}', held.title || held.id) : L('Trabalhando')) : idle ? L('Ocioso: acorda com tarefa ou recado') : entry.paused || unavailable ? '' : L('Disponível'),
         name: target?.name || entry.name, kind: target?.label || '',
         status: entry.paused ? L('Pausado') : unavailable ? L('Indisponível') : mode.label,
         hint: entry.paused ? L('Pausado para novos pedidos. A tarefa atual pode terminar.') : mode.hint,

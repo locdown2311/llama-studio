@@ -1248,7 +1248,7 @@ function agentCreate(P, opts) {
     ...(opts.route ? { approval: P.approval } : {}),
     privateWorkspace: false, workspace: opts.ws || wsOf(P), ...(P.forkWs && !opts.ws ? { forkWs: P.forkWs } : {}),
     personaId: persona ? persona.id : P.personaId ?? null, modelId: model?.id || P.modelId || null, think: P.think,
-    agentOf: { parent: P.id, name: opts.name, files, ...(opts.route ? { route: opts.route } : {}), ...(groups.length ? { groups } : {}), ...(opts.team ? { team: opts.team } : {}), state: 'queued', ts: Date.now() },
+    agentOf: { parent: P.id, name: opts.name, files, ...(opts.route ? { route: opts.route } : {}), ...(groups.length ? { groups } : {}), ...(opts.team ? { team: opts.team } : {}), ...(opts.pool ? { pool: true } : {}), state: 'queued', ts: Date.now() },
   });
   S.convs.unshift(c);
   P.agents = [...(P.agents || []), { id, name: opts.name, files, ts: Date.now(), ...(opts.targetId ? { targetId: opts.targetId } : {}), ...(opts.persistent ? { persistent: true } : {}), ...(opts.delivered ? { delivered: true } : {}), ...(opts.iso ? { iso: opts.iso } : {}) }];
@@ -1465,7 +1465,8 @@ async function runAgentSpawn(tctx, args, tmsg) {
       if (association && !match.a.targetId) match.a.targetId = targetId;
       // a conversa tem quadro (ou pediu pool): o agente retomado entra na equipe dela
       const joins = (P.team || args.pool) && !match.c.agentOf.team;
-      if (joins) match.c.agentOf = { ...match.c.agentOf, team: P.id };
+      if (joins) match.c.agentOf = { ...match.c.agentOf, team: P.id, ...(args.pool ? { pool: true } : {}) };
+      else if (args.pool && match.c.agentOf.team === P.id) match.c.agentOf = { ...match.c.agentOf, pool: true, wakes: 0 };
       const message = joins ? assignment + '\n\n' + teamNote(args.pool, 'líder') + (args.pool ? '\n\n' + teamPoolNote() : '') : assignment;
       const sent = await runAgentSend(tctx, { id: match.a.id, message }, tmsg, route);
       if (sent.isError) return sent;
@@ -1487,7 +1488,7 @@ async function runAgentSpawn(tctx, args, tmsg) {
   // equipe da conversa: com quadro (team_board) ou pool, o agente pega tarefas dele e troca recados com o líder
   const joinTeam = !orch && !P.coord && (P.team || args.pool);
   const teamExtra = joinTeam ? teamNote(args.pool, 'líder') + (args.pool ? ' ' + teamPoolNote() : '') : '';
-  const c = agentCreate(P, { persistent, targetId, route, task: prep ? prep.task : assignment, name, files, persona, model: model || prep?.model || null, ws: prep?.ws || undefined, iso: prep?.iso || undefined, extra: prep?.extra || teamExtra, team: prep?.team || (joinTeam ? P.id : undefined) });
+  const c = agentCreate(P, { persistent, targetId, route, task: prep ? prep.task : assignment, name, files, persona, model: model || prep?.model || null, ws: prep?.ws || undefined, iso: prep?.iso || undefined, extra: prep?.extra || teamExtra, team: prep?.team || (joinTeam ? P.id : undefined), pool: !!args.pool });
   if (tmsg) tmsg.agents = [c.id];
   await agentStart(c);
   agentWatch();
@@ -1620,12 +1621,16 @@ function agentWatch() {
       // orquestrador: um evento por agente que termina (não espera todos) e lembrete quando nada mais roda
       if (P.orch?.status === 'active') { any = true; if (P.id === S.curId && (P.agents || []).some((a) => !a.delivered)) scheduleRender(); orchTick(P); continue; }
       if (P.orch) continue; // uma equipe pausada não pode acordar pelo caminho de agentes avulsos
+      // equipe da conversa (etapa 2): colegas ociosos acordam com tarefa livre ou recado; enquanto houver o que
+      // distribuir, o relatório ao líder espera (a conversa principal não acorda a cada tarefa)
+      const teamBusy = teamTick(P);
+      if (teamBusy) any = true;
       const list = (P.agents || []).filter((a) => !a.delivered && !AGENT_WAITING.has(a.id));
       if (!list.length) continue;
       any = true;
       if (P.id === S.curId) scheduleRender();
       if (list.some((a) => AGENT_LIVE.has(agentState(agentConv(a.id))))) continue;
-      if (running(P) || P.bg) continue;
+      if (teamBusy || running(P) || P.bg) continue;
       for (const a of list) a.delivered = true;
       const body = L('Os agentes que você criou terminaram. Relatórios:') + '\n\n' + list.map((a) => {
         const c = agentConv(a.id);
