@@ -133,6 +133,8 @@ function mentionItems(q) {
   const agents = agentTargets().filter(t => !t.unavailable && t.aliases.some(a => norm(a).includes(norm(q))))
     .sort((a, b) => Number(norm(b.name) === norm(q)) - Number(norm(a.name) === norm(q)))
     .map(t => ({ kind: 'agent', id: t.id, name: t.name, desc: t.desc, label: t.label }));
+  if (cur()?.agentRoster?.some(r => !r.paused) && ['todos', 'all', '所有人'].some(key => key.startsWith(q)))
+    agents.push({ kind: 'agent', id: '@all', name: L('Todos'), desc: L('Agentes associados'), label: L('Grupo') });
   // Mantenha os recursos existentes acessíveis mesmo com muitas APIs.
   return [...agents.slice(0, 4), ...items.slice(0, 14), ...agents.slice(4)];
 }

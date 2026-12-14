@@ -39,6 +39,7 @@ module.exports = async function teams(page) {
   await bar.getByRole('button', { name: 'Contínuo', exact: true }).tap();
   await bar.locator('[aria-pressed="true"]').filter({ hasText: 'Contínuo' }).waitFor();
   assert(await bar.evaluate(e => e.getBoundingClientRect().right <= innerWidth && e.scrollWidth <= e.clientWidth + 1));
+  await bar.getByLabel('Função nesta conversa').fill('Desenvolvedor');
   await bar.screenshot({ path: '/tmp/agentes-modos-320.png' });
   const dispatched = await page.evaluate(async () => {
     const p = cur(), item = takeEditor();
@@ -59,7 +60,7 @@ module.exports = async function teams(page) {
         return {};
       };
       p.modelId = 'ink-api';
-      item.parts.push({ t: 'pill', kind: 'agent', id: 'persona:ink-persona', name: 'Inkling' });
+      item.parts.splice(1, 0, { t: 'pill', kind: 'agent', id: 'persona:ink-persona', name: 'Inkling' });
       await submit(p, { ...item, content: partsToContent(item.parts), noBg: true });
       const c = agentConv(p.agents?.[0]?.id);
       const other = agentConv(p.agents?.[1]?.id);
@@ -114,9 +115,10 @@ module.exports = async function teams(page) {
     bindAgentRoster(p, item);
     saveConvsNow(true);
     const restored = store.get('c-' + p.id);
-    return { item, mode: restored.agentRoster[0].mode, calls: agentMentionCalls(item, p).length,
+    return { item, role: restored.agentRoster[0].role, mode: restored.agentRoster[0].mode, calls: agentMentionCalls(item, p).length,
       report: activeAgentParts(p.messages.find(m => m.agentReports), p).length };
   });
+  assert.equal(queued.role, 'Desenvolvedor');
   assert.deepEqual([queued.mode, queued.calls, queued.report], ['continuous', 1, 0]);
   if (await chip.getAttribute('aria-expanded') !== 'true') await chip.tap();
   await bar.getByRole('button', { name: 'Pausar' }).tap();
@@ -154,6 +156,121 @@ module.exports = async function teams(page) {
   });
   assert.deepEqual(once, [false, 0, true]);
   await bar.waitFor({ state: 'detached' });
+  // A regra fica só nesta conversa, inclusive depois de restaurar o estado.
+  await page.evaluate(() => {
+    const p = newConv();
+    p.messages.push({ role: 'user', content: 'Projeto' });
+    p.agentRoster = [{ id: 'model:d1', name: 'Inkling', mode: 'continuous' }, { id: 'model:d2', name: 'Step5', mode: 'persistent' }];
+    S.models.models.push({ id: 'd1', name: 'Inkling' }, { id: 'd2', name: 'Step5' });
+    renderChat();
+  });
+  await bar.locator('.roster-pill').filter({ hasText: 'Step5' }).tap();
+  await bar.getByLabel('Função nesta conversa').fill('Documentar as mudanças');
+  await bar.getByLabel('Receber delegações de').selectOption('model:d1');
+  await bar.getByLabel('Quando participar').selectOption('after');
+  assert(await bar.evaluate(e => e.scrollWidth <= e.clientWidth + 1));
+  await bar.locator('input').blur();
+  await bar.evaluate(async e => {
+    await Promise.all(e.getAnimations({ subtree: true }).filter(a => a.effect.getTiming().iterations !== Infinity).map(a => a.finished.catch(() => {})));
+    e.querySelector('.roster-settings').scrollTop = 0;
+    e.querySelector('.roster-scroll').scrollLeft = 0;
+  });
+  await bar.screenshot({ path: '/tmp/agentes-funcoes-320.png' });
+  const storedRule = await page.evaluate(() => {
+    saveConvsNow(true);
+    S.models.models.splice(-2);
+    return store.get('c-' + cur().id).agentRoster[1];
+  });
+  assert.deepEqual([storedRule.role, storedRule.source, storedRule.after], ['Documentar as mudanças', 'model:d1', true]);
+  // Fluxo completo com modelos simulados: Dev pede documentação, Docs dispara revisão.
+  const routing = await page.evaluate(async () => {
+    const previous = { api, streamRaw, approval: S.settings.approval, bg: S.settings.bgTasks };
+    const p = newConv();
+    const names = ['Dev', 'Docs', 'Review', 'Extra'];
+    const rows = names.map((name, i) => {
+      const id = 'test-' + name;
+      S.models.models.push({ id, name, model: 'remote:' + id });
+      S.info.apis.push({ id, name, ready: true, model: id, context: 128000 });
+      return { id: 'model:' + id, name, role: 'role-' + name, mode: i ? 'persistent' : 'continuous' };
+    });
+    p.modelId = 'test-Dev';
+    p.agentRoster = rows;
+    const parse = text => {
+      const parts = [{ t: 'text', v: text }];
+      const error = prepareAgentMentions(parts, p);
+      if (error) throw Error(error);
+      const item = { parts, content: partsToContent(parts), refs: [], noBg: true };
+      const issue = bindAgentRoster(p, item);
+      if (issue) throw Error(issue);
+      return item;
+    };
+    const calls = text => agentMentionCalls(parse(text), p).map(tc => {
+      const a = JSON.parse(tc.function.arguments);
+      return [a.name, a.task];
+    });
+    try {
+      const single = calls('@Docs Documente.');
+      const split = calls('@Docs Documente. @Dev Teste.');
+      const shared = calls('@Docs @Dev Revisem.');
+      rows[3].paused = true;
+      const all = calls('@todos Revisem.');
+      rows[3].paused = false;
+      rows[1].source = rows[0].id;
+      rows[2].source = rows[1].id; rows[2].after = true;
+      rows[0].source = rows[1].id; rows[0].after = true;
+      rows[3].source = rows[2].id; rows[3].after = true;
+      const roles = [];
+      S.settings.approval = 'never'; S.settings.bgTasks = false;
+      api = async (path, body) => {
+        if (path === '/api/jobs/start') throw Error('sem executor');
+        if (path !== '/api/tools') return previous.api(path, body);
+        return { tools: [{ type: 'function', function: { name: 'agent_spawn', parameters: {type:'object',properties:{}} } }],
+          meta: { agent_spawn: { source: 'builtin', group: 'explore', mutating: false } } };
+      };
+      let asked = false;
+      streamRaw = async (messages, tools, m) => {
+        const system = messages.find(x => x.role === 'system')?.content || '';
+        const role = system.match(/Sua função nesta conversa: role-(\w+)/)?.[1];
+        if (role) roles.push(role);
+        if (!asked && role === 'Dev' && tools?.some(t => t.function.name === 'agent_delegate')) {
+          asked = true;
+          m.tool_calls = [{ id: 'handoff1', type: 'function', function: { name: 'agent_delegate',
+            arguments: JSON.stringify({ target: rows[1].id, task: 'Documente o menu.' }) } }];
+        } else m.content = 'Relatório: concluído por ' + (role || 'principal');
+        return {};
+      };
+      await submit(p, parse('Implementar menu'));
+      const deadline = Date.now() + 12500;
+      while (Date.now() < deadline && (running(p) || p.agents?.some(a => !a.delivered))) await new Promise(done => setTimeout(done, 100));
+      const children = (p.agents || []).map(a => agentConv(a.id));
+      const first = children[0];
+      const repeated = requestHandoff(first, {target: rows[1].id, task: 'De novo'});
+      const forbidden = requestHandoff(first, {target: rows[3].id, task: 'Outro'});
+      const report = p.messages.find(m => m.handoffs?.length);
+      rows[1].paused = true;
+      return { single, split, shared, all, asked, roles: [...new Set(roles)],
+        blocked: [repeated.isError, forbidden.isError, pendingHandoffs(p, report).length],
+        ids: children.map(c => c.agentOf.name), count: p.messages[0].agentFlow?.count,
+        reports: p.messages.filter(m => m.agentReports).length, task: children[1]?.messages[0].content,
+        errors: p.messages.filter(m => m.role === 'error').map(m => m.content) };
+    } finally {
+      api = previous.api; streamRaw = previous.streamRaw;
+      S.settings.approval = previous.approval; S.settings.bgTasks = previous.bg;
+      S.models.models.splice(-4); S.info.apis.splice(-4);
+      for (const a of p.agents || []) a.delivered = true;
+    }
+  });
+  assert.deepEqual(routing.single, [['Docs', 'Documente.']]);
+  assert.deepEqual(routing.split, [['Docs', 'Documente.'], ['Dev', 'Teste.']]);
+  assert.deepEqual(routing.shared, [['Docs', 'Revisem.'], ['Dev', 'Revisem.']]);
+  assert.deepEqual(routing.all.map(x => x[0]), ['Dev', 'Docs', 'Review']);
+  assert.deepEqual(routing.errors, []);
+  assert.deepEqual(routing.ids, ['Dev', 'Docs', 'Review'], JSON.stringify(routing));
+  assert.deepEqual(routing.roles, routing.ids);
+  assert.deepEqual(routing.blocked, [true, true, 0]);
+  assert.equal(routing.count, 2);
+  assert.equal(routing.reports, 3);
+  assert.match(routing.task, /Documente o menu\.[\s\S]*concluído por Dev/);
   // O mesmo agente conserva contexto no mesmo escopo, inclusive após recarregar o estado.
   const continuity = await page.evaluate(async () => {
     const start = agentStart, watch = agentWatch;
