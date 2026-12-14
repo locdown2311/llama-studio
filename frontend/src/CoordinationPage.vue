@@ -5,6 +5,7 @@ import CoordinationActions from './CoordinationActions.vue';
 import CoordinationBoard from './CoordinationBoard.vue';
 import GoalBoard from './GoalBoard.vue';
 import OrchBoard from './OrchBoard.vue';
+import TeamBoard from './notices/TeamBoard.vue';
 
 const props = defineProps({ state: Object, labels: Object, icons: Object, actions: Object });
 const query = ref('');
@@ -68,6 +69,9 @@ watch(visible, rows => {
         <GoalBoard v-else-if="state.goal" :key="state.selected" :model="state.goal" />
         <div v-else-if="state.board" class="coord-view coord-pane">
           <CoordinationBoard :key="state.selected" :model="state.board" />
+        </div>
+        <div v-else-if="state.team?.model" class="coord-view coord-pane team-pane">
+          <TeamBoard :key="state.selected" :model="state.team.model" :icons="state.team.icons" />
         </div>
       </div>
     </template>

@@ -2542,6 +2542,41 @@ async function run() {
     await page.setViewportSize(turnView);
     console.log('Equipe, etapa 4: passar a vez ao agente (persona e faixa), conversar direto, devolver, e pelos botões: ok.');
 
+    // Equipe, etapa 5: um sistema só. A equipe de conversa entra na tela Equipes (com o mesmo quadro, reativo) e o
+    // /orquestrar usa o mesmo quadro (team_board)
+    const unifyView = page.viewportSize();
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const unifyId = await page.evaluate(() => {
+      const P = newConv(); P.title = 'Equipe da conversa';
+      P.messages.push({ role: 'user', content: 'Portar pagamentos e documentar' }, { role: 'assistant', content: 'Montei o quadro.' });
+      P.team = { ts: Date.now(), board: [
+        { id: 't1', title: 'Portar pagamentos.js', status: 'done', owner: 'Inkling', result: 'ok\nComo conferiu: npm test' },
+        { id: 't2', title: 'Documentar a API', status: 'claimed', owner: 'Step5' },
+      ] };
+      S.coordSel = P.id; setView('coord');
+      return P.id;
+    });
+    const teamItem = page.locator('#view-coord .ci-title', { hasText: 'Portar pagamentos e documentar' });
+    await teamItem.waitFor();
+    const teamCard = page.locator('#view-coord button').filter({ has: page.locator('.ci-title', { hasText: 'Portar pagamentos e documentar' }) });
+    assert.match(await teamCard.innerText(), /Equipe|Team/);
+    assert.match(await teamCard.innerText(), /1 de 2|1 of 2/);
+    await teamCard.click();
+    const teamPane = page.locator('#view-coord .team-pane .team-board');
+    await teamPane.waitFor();
+    assert.equal(await teamPane.locator('.tb-task').count(), 2);
+    // o quadro do painel acompanha a conversa sem redesenhar a página
+    await page.evaluate((id) => { const P = S.convs.find((c) => c.id === id); P.team = { ...P.team, board: P.team.board.map((t) => ({ ...t, status: 'done', result: 'ok\nComo conferiu: li a página' })) }; }, unifyId);
+    await page.waitForFunction(() => /2 de 2|2 of 2/.test(document.querySelector('#view-coord .team-pane .tb-head small')?.textContent || ''));
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: '/tmp/equipe-tela-equipes.png' });
+    assert.ok(await page.locator('#view-coord .coord-acts').getByRole('button', { name: /Abrir a conversa|Open the chat/ }).count() >= 1);
+    // o orquestrador recebe o mesmo quadro
+    assert.equal(await page.evaluate(() => ORCH_TOOLS.has('team_board') && ORCH_TOOLS.has('orch_tasks')), true);
+    await page.evaluate((id) => { const P = S.convs.find((c) => c.id === id); P.team = null; setView('chat'); }, unifyId);
+    await page.setViewportSize(unifyView);
+    console.log('Equipe, etapa 5: a equipe de conversa na tela Equipes (mesmo quadro, reativo) e o /orquestrar no mesmo quadro: ok.');
+
     // Revisor do /coordenar: função própria, nunca a API de quem fez, nem quando a escolhida falha
     const rev = await page.evaluate(async () => {
       const keep = { apis: S.info.apis, roles: S.settings.apiRoles, streamApi };

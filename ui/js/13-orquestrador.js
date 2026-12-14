@@ -26,7 +26,7 @@
 'use strict';
 /** O que o orquestrador usa: ler, pesquisar, lembrar, o registro e os agentes. Nada que escreva ou rode. */
 const ORCH_KEEP_GROUPS = ['read', 'web', 'history', 'memory', 'kb', 'coord', 'explore'];
-const ORCH_TOOLS = new Set(['list_directory', 'read_file', 'search_files', 'web_search', 'web_fetch', 'recall_history', 'memory', 'search_knowledge', 'orch_ledger', 'orch_tasks', 'orch_finish', 'agent_spawn', 'agent_send', 'agent_wait', 'agent_stop']);
+const ORCH_TOOLS = new Set(['list_directory', 'read_file', 'search_files', 'web_search', 'web_fetch', 'recall_history', 'memory', 'search_knowledge', 'orch_ledger', 'orch_tasks', 'team_board', 'orch_finish', 'agent_spawn', 'agent_send', 'agent_wait', 'agent_stop']);
 const ORCH_PLAN_STATUS = { pending: 'a fazer', running: 'em andamento', done: 'feito', failed: 'falhou', blocked: 'bloqueado' };
 /** Lembretes quando o orquestrador para sem agentes rodando e sem terminar; depois disso, a orquestração pausa. */
 const ORCH_NUDGES = 2;
@@ -121,7 +121,7 @@ function orchHow() {
     + '\n' + L('5. Crie os agentes independentes juntos, na mesma resposta, e encerre a vez. O studio acorda você quando um agente terminar, com o relatório. Não fique esperando com agent_wait.')
     + '\n' + L('6. A cada evento: confira o relatório, atualize o registro e decida: próximos agentes, um agente de correção, agent_send para corrigir o rumo de quem ainda roda.')
     + '\n' + L('7. Para terminar: confira o resultado (um agente que testa, rodando o que foi pedido) e chame orch_finish com o resumo; depois responda ao usuário.')
-    + '\n' + L('Muitas tarefas parecidas? Ponha na lista da equipe (orch_tasks, com dependências e arquivos) e crie alguns agentes com pool: true: eles pegam uma de cada vez até acabar. Os agentes trocam recados entre si e com você (team_message); os recados para você chegam como evento.');
+    + '\n' + L('Muitas tarefas parecidas? Ponha no quadro da equipe (team_board, com dependências e arquivos; orch_tasks faz o mesmo) e crie alguns agentes com pool: true: eles pegam uma de cada vez até acabar. Os agentes trocam recados entre si e com você (team_message); os recados para você chegam como evento.');
 }
 
 function orchLedgerText(conv) {
@@ -795,8 +795,9 @@ function teamWake(P, a, c, open, mail) {
 }
 /** O quadro da equipe na conversa (etapa 3): lido do quadro reativo (conv.team.board). No /orquestrar quem mostra é
  *  o painel da orquestração. */
-function teamBoardModel() {
-  const c = cur();
+function teamBoardModel() { return teamBoardModelFor(cur()); }
+/** O mesmo quadro para qualquer conversa (a da tela, ou a escolhida na tela Equipes). */
+function teamBoardModelFor(c) {
   const board = c && !c.orch && !c.agentOf ? c.team?.board : null;
   if (!board?.length) return null;
   const done = board.filter((t) => t.status === 'done').length;

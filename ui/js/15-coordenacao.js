@@ -7,11 +7,32 @@ function teamBusy(c) {
   return !!(running(c) || c.bg || c.goal?.checking || (c.agents || []).some(a => AGENT_LIVE.has(agentState(agentConv(a.id)))));
 }
 
+/** Equipe de conversa (etapa 5): uma conversa comum com quadro de equipe (team_board), sem orquestração nem meta. */
+function teamOnly(c) { return !!c.team?.board?.length && !c.orch && !c.coord && !c.goal; }
+
 function coordConvs() {
-  const act = (c) => (c.orch ? c.orch.status === 'active' : c.coord ? c.coord.status === 'active' : c.goal?.status === 'active');
-  const at = (c) => (c.orch?.at || c.coord?.at || c.goal?.at || 0);
+  const act = (c) => (c.orch ? c.orch.status === 'active' : c.coord ? c.coord.status === 'active' : c.goal ? c.goal.status === 'active' : teamBusy(c) || c.team.board.some((t) => t.status !== 'done'));
+  const at = (c) => (c.orch?.at || c.coord?.at || c.goal?.at || c.team?.ts || 0);
   const rank = (c) => (act(c) ? (teamBusy(c) ? 0 : 1) : 2);
-  return S.convs.filter((c) => (c.orch || c.coord || c.goal) && !c.agentOf && coordArchived(c) === !!S.coordArch).sort((a, b) => rank(a) - rank(b) || at(b) - at(a));
+  return S.convs.filter((c) => (c.orch || c.coord || c.goal || teamOnly(c)) && !c.agentOf && coordArchived(c) === !!S.coordArch).sort((a, b) => rank(a) - rank(b) || at(b) - at(a));
+}
+
+/** Linha da equipe de conversa na lista da tela Equipes. */
+function teamRow(c) {
+  const board = c.team.board;
+  const done = board.filter((t) => t.status === 'done').length;
+  const members = (c.agents || []).filter((a) => agentConv(a.id)?.agentOf?.team === c.id).length;
+  const busy = teamBusy(c);
+  const [status, statusLabel] = busy ? ['run', L('trabalhando')] : done === board.length ? ['end', L('concluída')] : ['idle', L('esperando')];
+  const first = c.messages.find((m) => m.role === 'user' && !m.hidden)?.content || c.title;
+  return {
+    id: c.id, status, statusLabel, goal: false, title: String(first || c.title), kind: L('Equipe'), icon: svg('users'),
+    progress: Math.round(done * 100 / board.length) + '%',
+    description: [L('{0} de {1} feitas', done, board.length), members ? L('{0} agente(s)', members) : '', teamFolder(c), fmtStamp(c.team.ts)].filter(Boolean).join(' · '),
+  };
+}
+function teamPageActions(c) {
+  return [coordinationAction('open', L('Abrir a conversa'), 'chat', () => { selectConv(c.id); setView('chat'); })];
 }
 
 /** Arquivada: some da lista principal (fica em "Arquivadas"). Voltando a trabalhar, reaparece sozinha. */
@@ -99,14 +120,16 @@ function renderCoordPage() {
   S.coordSel = selected?.id || null;
   Object.assign(coordinationPage, {
     items: list.map(c => {
-      const row = c.orch ? orchRow(c) : coordinationRow(c);
+      const row = c.orch ? orchRow(c) : teamOnly(c) ? teamRow(c) : coordinationRow(c);
       const waiting = [c, ...(c.agents || []).map(a => agentConv(a.id))].some(x => x && (S.waiting.has(x.id) || (x.bg || running(x)) && x.messages.some(m => m.status === 'approval')));
       const project = S.projects.find(p => p.id === c.projectId)?.name || '';
       return { ...row, shortTitle: teamTitle(c, row.title), project, waiting, filter: waiting || row.status === 'idle' ? 'wait' : row.status };
     }), selected: S.coordSel, archived: !!S.coordArch, archive: coordArchiveToggleData(),
-    selectedActions: selected ? (selected.orch ? orchPageActions(selected) : coordinationPageActions(selected)) : [],
+    selectedActions: selected ? (selected.orch ? orchPageActions(selected) : teamOnly(selected) ? teamPageActions(selected) : coordinationPageActions(selected)) : [],
     orch: selected?.orch ? orchPaneData(selected) : null,
-    goal: selected && !selected.orch && !selected.coord ? goalPaneData(selected) : null,
+    goal: selected && !selected.orch && !selected.coord && selected.goal ? goalPaneData(selected) : null,
+    // equipe de conversa: o mesmo quadro da conversa, lido na hora (o getter acompanha conv.team pela reatividade)
+    team: selected && teamOnly(selected) ? { get model() { return teamBoardModelFor(selected); }, icons: { list: svg('list'), down: svg('down'), check: svg('check') } } : null,
     board: selected?.coord && !selected.orch ? coordinationData(selected) : null,
   });
 }
