@@ -280,8 +280,11 @@ const RUN_TOOLS = new Set(['run_command', 'execute_code']);
    terminar, o modelo recebe uma lista do que conferir (uma vez por resposta). Inspirado no
    PreCompletionChecklist da LangChain, que subiu 13,7 pontos no Terminal Bench só mudando o harness. */
 function needsCheck(conv, g) {
-  if (S.settings.checkBeforeDone === false || g.checked || g.writes === 0 || conv.plan) return false;
-  return g.lastWrite > g.lastRun;
+  if (S.settings.checkBeforeDone === false || g.writes === 0 || conv.plan) return false;
+  if (!conv.agentOf) return !g.checked && g.lastWrite > g.lastRun;
+  // Só conferir de novo se houve outra edição. Uma falha de execução não valida o arquivo.
+  return g.lastWrite >= 0 && (g.checkRounds || 0) < 2 && g.lastWrite > (g.checkedWrite ?? -1) &&
+    (g.lastWrite > g.lastRun || g.runFailed);
 }
 function checkNote(conv, g) {
   const files = [...g.files.keys()].slice(0, 12);
@@ -334,7 +337,10 @@ function guardStep(conv, msg, meta, g, step) {
     if (!r || r.status === 'denied') continue;
     const name = tc.function.name;
     if (r.status === 'ok' && meta[name]?.mutating) { g.writes++; if (!RUN_TOOLS.has(name)) g.lastWrite = step; }
-    if (RUN_TOOLS.has(name) && r.status !== 'denied') g.lastRun = step;
+    if (RUN_TOOLS.has(name) && r.status !== 'denied') {
+      g.runFailed = (g.lastRun === step && g.runFailed) || r.status === 'error' || !!r.isError;
+      g.lastRun = step;
+    }
     const args = normArgs(tc.function.arguments);
     // o mesmo arquivo editado várias vezes: pede para parar e repensar (uma vez por arquivo)
     if (r.status === 'ok' && FILE_MUT.has(name)) {
@@ -760,6 +766,8 @@ async function runAgent(conv) {
       groups.includes('explore') && (sameApiMode(conv) ? mainApiForChat(conv) : apiFor('explorer')) && S.settings.exploreMore !== false ? EXPLORE_MORE_NOTE + (sameApiMode(conv) ? exploreTeamNote(conv) : started && typeof conv.teamNote === 'string' ? conv.teamNote : (conv.teamNote = exploreTeamNote(conv))) : '',
       groups.includes('explore') && preferMulti(conv) ? MULTI_NOTE : '',
       agentsNote(conv, groups),
+      conv.agentOf && S.settings.checkBeforeDone !== false && !conv.plan
+        ? L('Valide a entrega com as ferramentas permitidas. Se um teste falhar, corrija a causa e teste novamente. Se faltar permissão ou não houver progresso, relate o bloqueio. Diferencie o que verificou do que ficou sem testar.') : '',
       persona?.prompt?.trim() ? L('# Personalidade: {0}\n{1}', persona.name, persona.prompt.trim()) : '',
       bot ? botNote(conv, bot) : '',
       proj?.instructions?.trim() ? L('# Instruções do projeto "{0}"\n{1}', proj.name, proj.instructions.trim()) : '',
@@ -970,6 +978,11 @@ async function runAgent(conv) {
         // ia terminar, mas mudou arquivos e não conferiu: pede a checagem (pensando, no econômico/sanduíche)
         if (needsCheck(conv, g) && step < g.limit - 2 && !hmode) {
           g.checked = true;
+          if (conv.agentOf) {
+            g.checkedWrite = g.lastWrite;
+            g.checkRounds = (g.checkRounds || 0) + 1;
+            conv.agentOf = { ...conv.agentOf, checking: true };
+          }
           msg.precheck = true;
           conv.messages.push({ role: 'user', hidden: true, note: true, content: checkNote(conv, g) });
           conv.messages.push({ role: 'notice', icon: 'check', content: L('Antes de concluir, o modelo vai conferir o trabalho (rodar o que der e comparar com o pedido).') });

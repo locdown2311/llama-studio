@@ -2126,8 +2126,47 @@ function convAgentGroups(conv) {
   const extra = (conv.agents || []).map((a) => a.id).filter((id) => !shown.has(id));
   return agentGroupCards(conv, assistants, results, extra).filter((g) => g.live);
 }
-/** Assinatura do andamento dos agentes de um bloco: sem ela, a resposta antiga guardada em cache mostrava o cartão
-    parado ("começando") enquanto o agente seguia na conversa dele. */
+/** Só o último turno exibe a atividade dos agentes da conversa, inclusive nas retomadas. */
+function agentPresence(conv, tools) {
+  const ids = new Set((conv.agents || []).map(a => a.id));
+  for (const m of tools) {
+    for (const id of m.agents || []) ids.add(id);
+    for (const s of m.subs || []) if (s.conv) ids.add(s.conv);
+  }
+  if (!ids.size) return null;
+  void AGENTS_TICK.n;
+  const rows = [];
+  for (const id of ids) {
+    const c = agentConv(id);
+    if (c?.agentOf?.parent !== conv.id) continue;
+    const info = c.agentOf;
+    const state = agentState(c);
+    if (!AGENT_LIVE.has(state)) {
+      if (state === 'done') rows.push({ id, name: info.name, done: true });
+      continue;
+    }
+    const tool = c.messages.findLast(m => m.role === 'tool' && ['approval', 'running'].includes(m.status));
+    const waiting = tool?.status === 'approval';
+    const verifying = info.checking || info.review;
+    const stage = waiting ? L('esperando sua aprovação') : state === 'queued' ? L('na fila')
+      : tool?.name || (verifying ? L('Verificando a entrega') : L('pensando'));
+    rows.push({ id, name: info.name, waiting, verifying, stage, start: info.ts,
+      open: () => selectConv(id) });
+  }
+  const live = rows.filter(r => !r.done);
+  const one = live[0];
+  const label = live.length > 1 ? L('{0} agentes estão ajudando', live.length)
+    : !one ? '' : one.waiting ? L('{0} aguarda sua aprovação', one.name)
+    : one.verifying ? L('{0} está verificando a entrega', one.name) : L('{0} está ajudando', one.name);
+  return { key: conv.id, live, label, waiting: live.some(r => r.waiting), format: fmtMs, openLabel: L('Abrir a conversa do agente'),
+    finished(previous) {
+      const done = rows.filter(r => r.done && previous.some(p => p.id === r.id));
+      return done.length > 1 ? L('{0} agentes ajudaram nesta tarefa', done.length)
+        : done.length ? L('{0} ajudou nesta tarefa', done[0].name) : '';
+    } };
+}
+
+/** Assinatura para invalidar cartões de agentes no cache de respostas antigas. */
 function agentsSig(b) {
   let s = "";
   for (const m of b.msgs) {
@@ -2770,7 +2809,8 @@ function aiItem(b, conv, isLast) {
   return {
     kind: "ai", key: "b" + b.start, start: b.start,
     // o símbolo do studio fica sempre; a personalidade é um selo nele, lido na hora (troca e edição chegam pela reatividade)
-    head: { get persona() { return personaBadge(personaOf(conv)); }, name: "Llama", stamp: fmtStamp(t0), activity },
+    head: { get persona() { return personaBadge(personaOf(conv)); }, name: "Llama", stamp: fmtStamp(t0), activity,
+      get helpers() { return isLast ? agentPresence(conv, toolMsgs) : null; } },
     rateLimit: rateLimitWait ? L("Rate limit NIM") : "",
     review: toolMsgs.some(m => !m.undone && !m.isError && (!m.status || m.status === 'ok') &&
       (m.cps?.length || FILE_MUT.has(m.name))) ? {

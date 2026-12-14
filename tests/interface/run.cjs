@@ -787,6 +787,25 @@ async function run() {
       );
       selectConv(c.id); renderChat();
     });
+    const presence = page.locator('#messages .presence-toggle');
+    await presence.waitFor();
+    assert.match(await presence.innerText(), /fault está ajudando/);
+    await presence.hover();
+    const detail = page.locator('#messages .presence-panel');
+    await detail.waitFor();
+    assert.match(await detail.innerText(), /fault.*[\s\S]*1 min/);
+    await presence.click();
+    await presence.press('Escape');
+    await detail.waitFor({ state: 'hidden' });
+    await page.evaluate(() => {
+      const child = S.convs.find(c => c.agentOf?.name === 'fault');
+      child.agentOf = { ...child.agentOf, checking: true };
+    });
+    await presence.filter({ hasText: 'está verificando a entrega' }).waitFor();
+    await page.evaluate(() => {
+      const child = S.convs.find(c => c.agentOf?.name === 'fault');
+      child.agentOf = { ...child.agentOf, checking: false };
+    });
     const cards = page.locator('#messages .agc');
     await cards.first().waitFor();
     assert.equal(await cards.count(), 2, 'um cartão para o /coordenar, um para os agentes');
@@ -856,6 +875,7 @@ async function run() {
       S.convs.find(c => c.agentOf?.name === 'fault').agentOf.state = 'done';
       renderChat();
     });
+    await page.locator('.agent-presence', { hasText: 'fault ajudou nesta tarefa' }).waitFor();
     await spawn.locator('.agc-head[aria-expanded="false"]').waitFor();
     assert.equal(await flow.locator('.agc-head').getAttribute('aria-expanded'), 'true', 'respeita abertura manual');
     await flow.screenshot({ path: '/tmp/agentes-cartao-pc.png' });
@@ -1551,6 +1571,18 @@ async function run() {
         out.wait2 = (await runAgentWait(tctx, { ids: [kid.id] }, {})).content;
         out.kidMsgs = agentConv(kid.id).messages.filter((m) => m.role === 'user').length;
         out.kidTools = agentConv(kid.id).messages.filter((m) => m.role === 'tool').length;
+        saveConvsNow(true);
+        const restored = observeConversation(JSON.parse(JSON.stringify(store.get('c-' + P.id))));
+        out.resumeNote = agentsNote(restored, ['explore']).includes(kid.id);
+        const resumed = {};
+        await runAgentSpawn(tctx, { task: 'Revise o loader', name: 'Loader', files: ['src/loader.rs'], wait: true }, resumed);
+        out.reused = resumed.agents?.[0] === kid.id && P.agents.length === 1;
+        out.limitReview = !!(await runAgentSend(tctx, { id: kid.id, message: 'Mais uma revisão' }, {})).isError;
+        out.scope = sameAgentScope(['src/loader.rs'], ['outro.rs']);
+        const guard = { lastWrite: 5, lastRun: 6, writes: 1, runFailed: true };
+        out.checks = [needsCheck(kid, guard), needsCheck(kid, { ...guard, checkedWrite: 5 }),
+          needsCheck(kid, { ...guard, checkedWrite: 5, lastWrite: 7, checkRounds: 1 }),
+          needsCheck(kid, { ...guard, checkRounds: 2 })];
         // limite: 4 rodando
         const P2 = { id: 'p2', title: 'x', messages: [], agents: [] };
         for (let i = 0; i < 4; i++) { const c = observeConversation({ id: 'k' + i, title: 'k', messages: [], bg: { state: 'running' }, agentOf: { parent: 'p2', name: 'k' + i, state: 'running' } }); S.convs.push(c); P2.agents.push({ id: c.id, name: 'k' + i }); }
@@ -1578,6 +1610,11 @@ async function run() {
     assert.match(agents.wait2, /Relatório 2/);
     assert.equal(agents.kidMsgs, 2, 'o agente continuou a mesma conversa');
     assert.equal(agents.kidTools, 0, 'o cartão do agente fica só na mãe');
+    assert.equal(agents.resumeNote, true);
+    assert.equal(agents.reused, true);
+    assert.equal(agents.limitReview, true);
+    assert.equal(agents.scope, false);
+    assert.deepEqual(agents.checks, [true, false, true, false]);
     assert.match(agents.limit, /Já há 4 agentes rodando/);
     assert.deepEqual(agents.auto, { report: true, loaderAgain: false, parentRuns: 1, unseen: 0 });
     // cartão: linha do agente com Abrir; Abrir leva à conversa dele (computador e celular)

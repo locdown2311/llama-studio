@@ -1,5 +1,17 @@
 /* Traduções da interface por texto de origem. O texto em português é a chave. */
 const STUDIO_MESSAGES = {
+  "Como conferir: {0}": {"en":"How to verify: {0}","zh-CN":"验证方式：{0}"},
+  "{0} está ajudando": {"en":"{0} is helping","zh-CN":"{0} 正在协助"},
+  "{0} agentes estão ajudando": {"en":"{0} agents are helping","zh-CN":"{0} 个智能体正在协助"},
+  "{0} aguarda sua aprovação": {"en":"{0} needs your approval","zh-CN":"{0} 正在等待你的批准"},
+  "{0} está verificando a entrega": {"en":"{0} is checking the work","zh-CN":"{0} 正在检查成果"},
+  "Verificando a entrega": {"en":"Checking the work","zh-CN":"正在检查成果"},
+  "{0} ajudou nesta tarefa": {"en":"{0} helped with this task","zh-CN":"{0} 协助完成了此任务"},
+  "{0} agentes ajudaram nesta tarefa": {"en":"{0} agents helped with this task","zh-CN":"{0} 个智能体协助完成了此任务"},
+  "O espaço de trabalho mudou. Crie outro agente.": {"en":"The workspace changed. Create another agent.","zh-CN":"工作区已更改。请创建另一个智能体。"},
+  "Limite de revisões atingido. Informe o resultado e as pendências ao usuário.": {"en":"Review limit reached. Report the outcome and any remaining issues to the user.","zh-CN":"已达到复查次数上限。请向用户报告结果和未解决的问题。"},
+  "Para continuar uma tarefa relacionada ou pedir uma segunda revisão, use agent_send com o ID abaixo. Para trabalho independente, use outro nome com agent_spawn.": {"en":"To continue related work or request another review, use agent_send with an ID below. For independent work use another name with agent_spawn.","zh-CN":"要继续相关任务或请求再次复查，请使用 agent_send 和下方的 ID。对于独立任务，请使用 agent_spawn 并指定其他名称。"},
+  "Valide a entrega com as ferramentas permitidas. Se um teste falhar, corrija a causa e teste novamente. Se faltar permissão ou não houver progresso, relate o bloqueio. Diferencie o que verificou do que ficou sem testar.": {"en":"Verify the work with permitted tools. If a test fails, fix the cause and test again. If permission is missing or progress stalls, report the blocker. Distinguish verified results from untested work.","zh-CN":"使用获准的工具验证成果。若测试失败，请修复原因并重新测试。若缺少权限或没有进展，请报告阻碍。区分已验证和未测试的内容。"},
   "Seleção desfeita. A resposta já enviada não será alterada.": {"en":"Selection undone. The response already sent is unchanged.","zh-CN":"已撤销选择。已发送的回复不会改变。"},
   "Classificação semântica": {"en":"Semantic matching","zh-CN":"语义匹配"},
   "Nome ou apelido citado": {"en":"Name or alias mentioned","zh-CN":"提到了名称或别名"},
