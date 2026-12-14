@@ -1173,12 +1173,38 @@ function agentPathHit(a, b) {
   const x = n(a), y = n(b);
   return x === y || x.startsWith(y + '/') || y.startsWith(x + '/');
 }
-function agentFindModel(q) {
-  const k = String(q || '').trim().toLowerCase();
-  if (!k) return null;
-  const list = S.models.models || [];
-  return list.find((m) => m.id.toLowerCase() === k || String(m.name || '').toLowerCase() === k)
-    || list.find((m) => String(m.name || '').toLowerCase().includes(k) || String(m.model || '').toLowerCase().includes(k)) || null;
+// IDs tipados mantêm a escolha do @ mesmo com nomes iguais ou após restaurar a fila.
+function agentTargets() {
+  const entries = agentPersonas().map(persona => ({
+    id: 'persona:' + persona.id, name: persona.name, persona, aliases: [persona.name, persona.id],
+    label: L('Personalidade'), desc: persona.agent.desc || L('Personalidade'),
+  }));
+  for (const model of S.models.models || []) {
+    const remote = String(model.model || '').startsWith('remote:');
+    const api = remote && apiById(model.model.slice(7));
+    const name = model.name || api?.name || model.id;
+    entries.push({ id: 'model:' + model.id, name, model, unavailable: remote && !api?.ready,
+      aliases: [name, model.id, api?.name, api?.model, api?.id].filter(Boolean),
+      label: remote ? L('API') : L('Modelo local'), desc: api?.model || model.id });
+  }
+  for (const entry of entries) {
+    const modelId = entry.persona?.agent.modelId;
+    if (modelId) entry.unavailable = !entries.some(t => t.model?.id === modelId && !t.unavailable);
+  }
+  return entries;
+}
+
+function resolveAgentTarget(value, { modelsOnly = false, exactOnly = false } = {}) {
+  const key = norm(String(value || '').trim().replace(/^@/, ''));
+  if (!key) return {};
+  const targets = agentTargets().filter(t => !modelsOnly || t.model);
+  const direct = targets.find(t => t.id === value);
+  if (direct) return direct;
+  const exact = targets.filter(t => t.aliases.some(a => norm(a) === key));
+  if (!exact.length && /^(persona|model):/.test(key)) return {};
+  const matches = exact.length || exactOnly || key.length < 3 ? exact : targets.filter(t => t.aliases.some(a => norm(a).includes(key)));
+  if (matches.length > 1) return { error: L('Mais de um agente corresponde a “{0}”. Escolha pelo menu @.', value) };
+  return matches[0] || {};
 }
 /** Põe o agente para rodar: no executor (segundo plano) e, sem executor, nesta página mesmo. */
 async function agentStart(c) {
@@ -1279,20 +1305,21 @@ async function runAgentSpawn(tctx, args, tmsg) {
     const g = (k.a.files || []).find((x) => agentPathHit(x, f));
     if (g) return agentErr('"{0}" já é do agente "{1}", que ainda está rodando. Dê outros arquivos, ou espere ele terminar.', f, k.a.name);
   }
-  let persona = null;
-  if (args.agent) {
-    const q = String(args.agent).toLowerCase();
-    persona = S.personas.find((p) => String(p.name).toLowerCase() === q) || S.personas.find((p) => String(p.name).toLowerCase().includes(q));
-    if (!persona) return agentErr('Persona "{0}" não existe. Personas: {1}', args.agent, S.personas.map((p) => p.name).join(', '));
-  }
-  let model = null;
-  if (args.model) {
-    model = agentFindModel(args.model);
-    if (!model) return agentErr('Modelo "{0}" não existe. Modelos: {1}', args.model, (S.models.models || []).map((m) => m.name).filter(Boolean).slice(0, 20).join(', '));
-  }
+  const target = args.agent ? resolveAgentTarget(args.agent) : {};
+  if (target.error) return { isError: true, content: target.error };
+  if (args.agent && !target.id) return agentErr('Agente indisponível. Escolha uma personalidade ou modelo pelo menu @.');
+  const persona = target.persona || null;
+  const selected = args.model ? resolveAgentTarget(args.model, { modelsOnly: true }) : target;
+  if (selected.error) return { isError: true, content: selected.error };
+  if (args.model && !selected.model) return agentErr('Modelo "{0}" não existe. Modelos: {1}', args.model, (S.models.models || []).map((m) => m.name).filter(Boolean).slice(0, 20).join(', '));
+  if (target.model && args.model && target.model.id !== selected.model.id)
+    return agentErr('Agente indisponível. Escolha uma personalidade ou modelo pelo menu @.');
+  const model = selected.model || null;
+  if (selected.unavailable)
+    return agentErr('Agente indisponível. Escolha uma personalidade ou modelo pelo menu @.');
   if (P._dry) return { content: L('(Teste) Criaria o agente para: {0}', clipText(task, 200)) };
-  const name = String(args.name || '').trim().slice(0, 40) || (persona?.agent?.on ? persona.name : '') || L('agente {0}', kids.length + 1);
-  const persistent = !P.orch && !P.coord && !!(String(args.name || '').trim() || persona?.agent?.on);
+  const name = String(args.name || '').trim().slice(0, 40) || target.name || L('agente {0}', kids.length + 1);
+  const persistent = !P.orch && !P.coord && !!(String(args.name || '').trim() || target.id);
   const check = !orch && typeof args.check === 'string' ? args.check.trim() : '';
   const assignment = check ? task + '\n\n' + L('Como conferir: {0}', check) : task;
   if (persistent && !args.fresh) {

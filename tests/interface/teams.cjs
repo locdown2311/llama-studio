@@ -1,6 +1,80 @@
 const assert = require('node:assert/strict');
 
 module.exports = async function teams(page) {
+  // Nomes iguais exigem escolha. O ID do menu passa pelo ciclo normal de ferramentas.
+  const lookup = await page.evaluate(() => {
+    const p = newConv();
+    selectConv(p.id);
+    S.models.models.push({ id: 'ink-api', model: 'remote:ink', name: 'Inkling' });
+    S.info.apis.push({ id: 'ink', ready: true, name: 'Inkling', model: 'inkling-2' });
+    const parts = [{ t: 'text', v: 'Chame o Inkling para revisar o menu' }];
+    const error = prepareAgentMentions(parts, p);
+    const typed = [{ t: 'text', v: '@Inkling revise o menu' }];
+    prepareAgentMentions(typed, p);
+    const empty = prepareAgentMentions([{ t: 'text', v: 'Chame o Inkling' }], p);
+    S.info.apis.at(-1).ready = false;
+    const offline = prepareAgentMentions(typed, p);
+    S.info.apis.at(-1).ready = true;
+    const count = agentMentionCalls({ parts: [typed[0], ...typed] }).length;
+    S.personas.push({ id: 'ink-persona', name: 'Inkling', agent: { on: true, groups: ['read'] } });
+    return { error, typed: typed[0].id, empty, offline, count, id: parts[0].id, ambiguous: prepareAgentMentions([{ t: 'text', v: 'Chame o Inkling para revisar' }], p),
+      api: resolveAgentTarget('inkling-2').id, nested: canMentionAgent({ agentOf: {} }) };
+  });
+  assert.deepEqual([lookup.error, lookup.id, lookup.api, lookup.nested], ['', 'model:ink-api', 'model:ink-api', false]);
+  assert.match(lookup.ambiguous, /menu @/);
+  assert.equal(lookup.typed, 'model:ink-api');
+  assert.match(lookup.empty, /tarefa/);
+  assert.match(lookup.offline, /indisponível/);
+  assert.equal(lookup.count, 1);
+  const editor = page.locator('#input');
+  await editor.fill('');
+  await editor.pressSequentially('@Ink');
+  const options = page.locator('#pop-mention .kind.agent');
+  await options.filter({ hasText: 'API' }).tap();
+  await page.locator('#input .pill-agent').waitFor();
+  await page.keyboard.insertText('Revise o menu');
+  const dispatched = await page.evaluate(async () => {
+    const p = cur(), item = takeEditor();
+    const old = { api, streamRaw, approval: S.settings.approval, bg: S.settings.bgTasks };
+    try {
+      S.settings.approval = 'never';
+      S.settings.bgTasks = false;
+      api = async (path, body) => {
+        if (path === '/api/jobs/start') throw new Error('sem executor');
+        return path === '/api/tools' ? {
+          tools: [{ type: 'function', function: { name: 'agent_spawn', parameters: { type: 'object', properties: {} } } }],
+          meta: { agent_spawn: { source: 'builtin', group: 'explore', mutating: false } },
+        } : old.api(path, body);
+      };
+      streamRaw = async (msgs, tools, m) => {
+        m.content = msgs.some(x => x.role === 'user' && String(x.content).includes('Você é um agente criado'))
+          ? 'Relatório: revisão do menu concluída.' : 'Recebi os resultados.';
+        return {};
+      };
+      p.modelId = 'ink-api';
+      item.parts.push({ t: 'pill', kind: 'agent', id: 'persona:ink-persona', name: 'Inkling' });
+      await submit(p, { ...item, content: partsToContent(item.parts), noBg: true });
+      const c = agentConv(p.agents?.[0]?.id);
+      const other = agentConv(p.agents?.[1]?.id);
+      const until = Date.now() + 8000;
+      while ((!p.messages.some(m => m.agentReports?.includes(other?.id)) || running(p)) && Date.now() < until)
+        await new Promise(resolve => setTimeout(resolve, 100));
+      return { returned: p.messages.some(m => m.agentReports?.includes(c?.id) && m.content.includes('revisão do menu concluída')),
+        model: c?.modelId, task: c?.messages[0].content, persona: other?.personaId,
+        status: p.messages.filter(m => m.role === 'tool').map(m => m.status), errors: p.messages.filter(m => m.role === 'error') };
+    } finally {
+      for (const a of p.agents || []) a.delivered = true;
+      api = old.api; streamRaw = old.streamRaw; S.settings.bgTasks = old.bg;
+      S.settings.approval = old.approval;
+      S.info.apis.pop(); S.models.models.pop(); S.personas.pop();
+    }
+  });
+  assert.deepEqual(dispatched.errors, []);
+  assert.deepEqual(dispatched.status, ['ok', 'ok']);
+  assert.equal(dispatched.returned, true);
+  assert.equal(dispatched.model, 'ink-api');
+  assert.match(dispatched.task, /^Revise o menu/);
+  assert.equal(dispatched.persona, 'ink-persona');
   // O mesmo agente conserva contexto no mesmo escopo, inclusive após recarregar o estado.
   const continuity = await page.evaluate(async () => {
     const start = agentStart, watch = agentWatch;

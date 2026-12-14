@@ -575,6 +575,8 @@ async function runAgent(conv) {
   const t0 = Date.now();
   try {
     const request = routeMessage(conv);
+    const mentioned = request?.parts?.some(p => p.kind === 'agent') &&
+      !conv.messages.slice(conv.messages.lastIndexOf(request) + 1).some(m => m.role === 'assistant');
     if (request?.routePending) {
       await semanticRoute(conv, request, ac.signal);
       ac.signal.throwIfAborted();
@@ -742,7 +744,7 @@ async function runAgent(conv) {
         if (conv.agentOf?.team) { r.tools = [...(r.tools || []).filter((t) => !TEAM_TOOL_NAMES.has(t.function?.name)), ...teamToolDefs()]; r.meta = { ...(r.meta || {}), ...Object.fromEntries([...TEAM_TOOL_NAMES].map((n) => [n, { source: 'builtin', mutating: false }])) }; }
         if (hmode === 'bash') r.tools = (r.tools || []).filter((t) => BASH_ONLY.has(t.function?.name));
         if (codeMode) r.tools = (r.tools || []).filter((t) => !String(t.function?.name || '').includes('__') && t.function?.name !== 'search_tools');
-        return applyPrune(conv, r);
+        return applyPrune(conv, r, mentioned);
       });
     let [{ tools, meta, catalog, offered, savedTok }, ctx] = await Promise.all([
       fetchTools(),
@@ -791,6 +793,11 @@ async function runAgent(conv) {
     const lastAsk = [...conv.messages].reverse().find((m) => m.role === 'user' && !m.hidden);
     const planTurn = !!lastAsk?.plan;
     tctx.plan = planTurn;
+    // A seleção explícita passa pelos mesmos ganchos, permissões e cartões de uma chamada do modelo.
+    if (mentioned && (planTurn || !canMentionAgent(conv) || !groups.includes('explore') ||
+        !tools?.some(t => t.function?.name === 'agent_spawn')))
+      throw new Error(L('A chamada de agentes está desativada nesta conversa. Confira as ferramentas de subagentes.'));
+    const delegation = mentioned ? agentMentionCalls(request) : null;
     const esc = { fails: 0, sigs: new Set(), repeat: '', done: false };
 
     const predictions = new Map(); // nunca reutilizar entre pedidos
@@ -866,7 +873,8 @@ async function runAgent(conv) {
         try {
           const recoverLight = g.recoverLight;
           g.recoverLight = false;
-          await streamCompletion(conv, system, tools, msg, ac.signal, recoverLight);
+          if (step === 0 && delegation) msg.tool_calls = delegation;
+          else await streamCompletion(conv, system, tools, msg, ac.signal, recoverLight);
         } catch (e) {
           if (e.code !== 'LOOP' || ac.signal.aborted) throw e;
           // O leitor já retirou o ciclo. Preserve a parte útil sem recolocar o ciclo no contexto.
@@ -1235,6 +1243,8 @@ async function runAgent(conv) {
       if (urgent.length) { saveConvs(); scheduleRender(); g.stop = ''; g.seen.clear(); g.errs.clear(); g.warned.clear(); }
       if (g.stop) { conv.messages.push({ role: 'error', loop: true, content: L('Parei: {0}. Diga como prefere seguir, ou continue mesmo assim.', g.stop) }); await finalAnswer(conv, system, ac.signal); break; }
       if (S.view === 'coord' && (conv.agentOf || conv.orch || conv.goal)) coordPageSoon();
+      // Libera o modelo local. agentWatch retoma a conversa ao receber os relatórios.
+      if (step === 0 && delegation && !urgent.length && stepResults.some(m => m.agents?.length && m.status === 'ok')) break;
       guardBudget(conv, msg, g, step);
       if (refetch) {
         ({ tools, meta, catalog } = await fetchTools());
@@ -2257,11 +2267,11 @@ function browserWanted(conv) {
   return /navegador|browser|\bsite\b|p[aá]gina|\burl\b|link|localhost|127\.0\.0\.1|https?:\/\/|www\.|\blogin\b|entrar n[oa]|clicar|clique|formul[aá]rio|preencher|testar o (site|app)|abr[aei]r? (o|a|no|na) /i.test(userContent(u || {}) || '');
 }
 
-function applyPrune(conv, r) {
+function applyPrune(conv, r, mentioned = false) {
   // carregada de propósito (search_tools) não é cortada; as do navegador também não, quando o pedido é de navegador
   const keepNav = browserWanted(conv);
   const restored = currentRoute(conv).groups;
-  const cut = (conv.pruned || []).filter((n) => !restored.includes(r.meta?.[n]?.group) && !(conv.extraTools || []).includes(n) && !(keepNav && n.startsWith('browser_')));
+  const cut = (conv.pruned || []).filter((n) => !(mentioned && n === 'agent_spawn') && !restored.includes(r.meta?.[n]?.group) && !(conv.extraTools || []).includes(n) && !(keepNav && n.startsWith('browser_')));
   r.offered = (r.tools || []).map((t) => t.function?.name).filter(Boolean);
   if (!cut.length) return r;
   const out = (r.tools || []).filter((t) => cut.includes(t.function?.name));

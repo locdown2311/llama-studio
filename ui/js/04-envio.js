@@ -2,11 +2,56 @@
 'use strict';
 
 /* ============================================================ envio e ciclo do agente */
+function canMentionAgent(conv) {
+  return !conv?.agentOf && !conv?.botId && !conv?.plan && !conv?.orch && !conv?.coord &&
+    conv?.goal?.status !== 'active' && enabledGroups().includes('explore');
+}
+
+// Interprete apenas comandos escritos pelo usuário no editor, nunca texto de anexos ou relatórios.
+function prepareAgentMentions(parts, conv) {
+  const selected = parts.filter(p => p.kind === 'agent');
+  if (!selected.length && canMentionAgent(conv) && parts.length === 1 && parts[0].t === 'text') {
+    const match = parts[0].v.match(/^@([^\s,:@]+)(?:[,:]?\s+([\s\S]+))?$/) ||
+      parts[0].v.match(/^(?:(?:chame|invoque|acione)\s+(?:(?:o|a)\s+)?(?:agente\s+)?|(?:call|invoke)\s+)(@?[^,\n:]{1,80}?)(?:(?:\s+(?:para|to)\s+|[,:]\s*)([\s\S]+))?$/i);
+    if (match) {
+      const target = resolveAgentTarget(match[1], { exactOnly: true });
+      if (target.error) return target.error;
+      if (target.id) {
+        const pill = { t: 'pill', kind: 'agent', name: target.name, id: target.id };
+        selected.push(pill);
+        parts.splice(0, 1, pill, { t: 'text', v: ' ' + (match[2] || '') });
+      }
+    }
+  }
+  if (!selected.length) return '';
+  const targets = agentTargets();
+  if (!canMentionAgent(conv) || selected.some(p => !targets.some(t => t.id === p.id && !t.unavailable)))
+    return L('Agente indisponível. Escolha uma personalidade ou modelo pelo menu @.');
+  if (new Set(selected.map(p => p.id)).size > AGENT_MAX) return L('Escolha até {0} agentes por pedido.', AGENT_MAX);
+  if (!parts.some(p => p.t === 'text' && p.v.trim())) return L('Escreva uma tarefa para o agente.');
+  return '';
+}
+
+function agentMentionCalls(request) {
+  const parts = request.parts;
+  const ids = new Set(parts.filter(p => p.kind === 'agent').map(p => p.id));
+  const task = partsToContent(parts.filter(p => p.kind !== 'agent')).trim();
+  const targets = agentTargets();
+  return [...ids].map(id => {
+    const target = targets.find(t => t.id === id && !t.unavailable);
+    if (!target || !task) throw new Error(L('Agente indisponível. Escolha uma personalidade ou modelo pelo menu @.'));
+    const args = { name: target.name, task, ...(target.model ? { model: id } : { agent: id }) };
+    return { id: 'call_' + uid(), type: 'function', function: { name: 'agent_spawn', arguments: JSON.stringify(args) } };
+  });
+}
+
 /** Lê o editor como uma mensagem pronta para enviar (ou null). */
 function takeEditor() {
   if (S.refs.some((r) => r.status === 'loading' && refPillEls(r).length)) { toast(L('Aguarde: ainda localizando os arquivos arrastados.')); return null; }
   const parts = readEditor();
   if (!parts.length) return null;
+  const problem = prepareAgentMentions(parts, cur());
+  if (problem) { toast(problem, 'err'); return null; }
   const content = partsToContent(parts);
   const refs = parts.filter((p) => p.kind === 'file').map((p) => ({ name: p.name, path: p.path, dir: p.dir }));
   if (S.refs.some((r) => r.status === 'missing' && refPillEls(r).length)) toast(L('Arquivos não localizados ficaram de fora.'));
@@ -23,7 +68,7 @@ function followUpNow(alt) {
   return alt ? later : !later;
 }
 async function send(alt) {
-  const now = followUpNow(alt);
+  let now = followUpNow(alt);
   const busy = running(cur());
   if (busy && editorEmpty()) { stop(); return; }
   if (!busy && !cur()?.bg && !editorEmpty() && chatReadiness()) {
@@ -34,6 +79,8 @@ async function send(alt) {
   if (!busy && cur()?.transfer) { toast(transferLabel(cur()), 'err'); return; }
   let item = takeEditor();
   if (!item) return;
+  // Uma delegação precisa de um turno próprio, inclusive na fila do executor.
+  if (item.parts.some(p => p.kind === 'agent')) now = false;
   followBottom = true; // mandou mensagem: acompanha a resposta
   const conv = cur() || newConv();
   // /spec: especificação antes do código
