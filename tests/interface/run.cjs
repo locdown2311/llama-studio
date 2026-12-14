@@ -2405,6 +2405,66 @@ async function run() {
     await page.evaluate((id) => { const P = S.convs.find((c) => c.id === id); P.agentRoster = []; S.models.models = S.models.models.filter((m) => m.id !== 'w1'); }, cycle.convId);
     console.log('Equipe, etapa 2: ocioso e acordado com tarefa nova, feita só com check, não encerra com tarefa na mão, revisão do Autônomo e a barra: ok.');
 
+    // Equipe, etapa 3: o quadro na conversa, acima da barra. Reativo ao conv.team.board, com animações (linha nova
+    // entra, a etiqueta troca, a linha pisca), recolhe e não redesenha a conversa
+    const boardView = page.viewportSize();
+    await page.setViewportSize({ width: 1100, height: 760 });
+    await page.evaluate(() => {
+      const P = newConv(); P.title = 'Quadro';
+      P.messages.push({ role: 'user', content: 'Portar e testar' }, { role: 'assistant', content: 'Montei o quadro.' });
+      selectConv(P.id);
+      window.__boardRenders = 0; window.__boardKeep = renderMessages;
+      renderMessages = (...a) => { window.__boardRenders++; return window.__boardKeep(...a); };
+      P.team = { board: [
+        { id: 't1', title: 'Portar pagamentos.js', status: 'done', owner: 'Inkling', result: 'feito\nComo conferiu: npm test passou' },
+        { id: 't2', title: 'Testar pagamentos', status: 'claimed', owner: 'Step5', deps: ['t1'] },
+        { id: 't3', title: 'Atualizar a documentação', status: 'open' },
+      ] };
+    });
+    const tb = page.locator('#composer-notices .team-board, .team-board').first();
+    await tb.waitFor();
+    await tb.locator('.tb-task').nth(2).waitFor();
+    assert.equal(await tb.locator('.tb-task').count(), 3);
+    assert.match(await tb.locator('.tb-head small').innerText(), /1 de 3|1 of 3/);
+    assert.match(await tb.locator('.tb-task').nth(1).locator('.tb-st').innerText(), /Step5/);
+    assert.equal(await tb.locator('.tb-task.done .tb-note svg').count(), 1, 'feita e conferida mostra o visto');
+    await page.waitForTimeout(400);
+    const boardShot = async (path) => {
+      const r = await page.evaluate(() => { const a = document.querySelector('.team-board').getBoundingClientRect(); const b = document.querySelector('#composer').getBoundingClientRect(); return { x: Math.max(0, Math.min(a.x, b.x) - 8), y: Math.max(0, a.y - 8), width: Math.max(a.right, b.right) - Math.max(0, Math.min(a.x, b.x) - 8) + 8, height: b.bottom - a.y + 16 }; });
+      await page.screenshot({ path, clip: r });
+    };
+    await boardShot('/tmp/equipe-quadro.png');
+    // Step5 termina t2: a etiqueta troca e a linha pisca; t4 entra; t3 sai
+    await page.evaluate(() => {
+      const P = cur();
+      P.team = { ...P.team, board: P.team.board.map((t) => t.id === 't2' ? { ...t, status: 'done', result: 'ok\nComo conferiu: testes passando' } : t) };
+    });
+    await tb.locator('.tb-task.flash', { hasText: 'Testar pagamentos' }).waitFor();
+    await page.waitForFunction(() => /2 de 3|2 of 3/.test(document.querySelector('.team-board .tb-head small').textContent));
+    await page.evaluate(() => { const P = cur(); P.team = { ...P.team, board: [...P.team.board.filter((t) => t.id !== 't3'), { id: 't4', title: 'Revisar a API', status: 'open' }] }; });
+    await page.waitForFunction(() => document.querySelectorAll('.team-board .tb-task').length === 3 && [...document.querySelectorAll('.team-board .tb-task')].some((li) => /t4/.test(li.textContent)) && ![...document.querySelectorAll('.team-board .tb-task')].some((li) => /\[t3\]/.test(li.textContent)));
+    await page.screenshot({ path: '/tmp/equipe-quadro-tela.png' });
+    // recolher e abrir
+    await tb.locator('.tb-head').click();
+    await tb.locator('.tb-body').waitFor({ state: 'detached' });
+    assert.equal(await tb.locator('.tb-head').getAttribute('aria-expanded'), 'false');
+    await tb.locator('.tb-head').click();
+    await tb.locator('.tb-body').waitFor();
+    // celular
+    await page.setViewportSize({ width: 320, height: 640 });
+    await tb.locator('.tb-task').first().waitFor();
+    const over = await page.evaluate(() => document.querySelector('.team-board').scrollWidth > document.querySelector('.team-board').clientWidth + 1);
+    assert.equal(over, false, 'cabe a 320 px');
+    await page.waitForTimeout(300);
+    await boardShot('/tmp/equipe-quadro-320.png');
+    assert.equal(await page.evaluate(() => window.__boardRenders), 0, 'o quadro muda sem renderMessages');
+    // no /orquestrar quem mostra é o painel da orquestração
+    await page.evaluate(() => { cur().orch = observeState({ status: 'stopped', text: 'x', ledger: { facts: [], guesses: [], plan: [] }, events: [] }); });
+    await tb.waitFor({ state: 'detached' });
+    await page.evaluate(() => { renderMessages = window.__boardKeep; const P = cur(); delete P.orch; P.team = null; });
+    await page.setViewportSize(boardView);
+    console.log('Equipe, etapa 3: quadro na conversa, reativo e animado (etiqueta, linha nova e saída), recolhe e cabe a 320 px: ok.');
+
     // Revisor do /coordenar: função própria, nunca a API de quem fez, nem quando a escolhida falha
     const rev = await page.evaluate(async () => {
       const keep = { apis: S.info.apis, roles: S.settings.apiRoles, streamApi };

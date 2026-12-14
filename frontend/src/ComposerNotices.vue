@@ -4,6 +4,7 @@ import StatusBar from './notices/StatusBar.vue';
 import PlanProgress from './notices/PlanProgress.vue';
 import MessageQueue from './notices/MessageQueue.vue';
 import AgentRoster from './notices/AgentRoster.vue';
+import TeamBoard from './notices/TeamBoard.vue';
 import AgentsProgress from './notices/AgentsProgress.vue';
 
 // Tudo o que fica acima da caixa de mensagem, numa ordem fixa: tarefa em segundo plano, meta, especificação,
@@ -37,6 +38,7 @@ const fade = {
       <p role="status"><strong>{{ state.readiness.title }}</strong><small>{{ state.readiness.sub }}</small></p>
       <button v-if="state.readiness.canConfigure" ref="readinessButton" type="button" class="btn sm" @click="actions.configureModel()">{{ labels.configureModel }}</button>
     </div>
+    <TeamBoard v-if="state.board" :key="'board-' + state.board.key" :model="state.board" :icons="icons" />
     <AgentRoster v-if="state.roster" :key="'roster-' + state.roster.key" :model="state.roster" :icons="icons" />
   </TransitionGroup>
 </template>
