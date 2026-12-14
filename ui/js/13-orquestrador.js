@@ -819,6 +819,48 @@ function teamBoardModelFor(c) {
   };
 }
 
+/* ------------------------------------------------------------ toda delegação vira tarefa no quadro
+   O líder nem sempre escreve o quadro (modelos tendem a só delegar com agent_spawn). Então cada pedido a um agente,
+   fora do /orquestrar e do /coordenar, entra no quadro já em nome dele: o quadro aparece sempre que há trabalho
+   delegado, a pílula mostra a tarefa, e quando o agente termina sem marcar, o studio marca por ele. */
+async function teamAutoTask(P, name, assignment, part = '') {
+  if (!P || P.orch || P.coord || P.agentOf) return null;
+  const board = P.team?.board || [];
+  let n = board.length + 1;
+  while (board.some((t) => t.id === 'd' + n)) n++;
+  const id = 'd' + n;
+  const first = String(part || '').trim() || String(assignment || '').split('\n').map((l) => l.replace(/^[#>*\-\s]+/, '').trim()).find(Boolean) || name;
+  try {
+    const r = await teamApi(P.id, 'upsert', { tasks: [{ id, title: clipText(first, 90), detail: String(assignment || '').slice(0, 8000), status: 'claimed', owner: name }] });
+    P.team = { ...(P.team || {}), board: r.tasks || [], ts: Date.now() };
+    saveConvs();
+    return id;
+  } catch { return null; }
+}
+/** Nota no pedido do agente: qual é a tarefa dele no quadro. */
+function teamAutoNote(id) {
+  return L('Sua tarefa no quadro da equipe é [{0}]. Quando terminar, confira e marque com team_done (id {0}, com check dizendo como conferiu).', id);
+}
+/** Fim da rodada de um agente: se a tarefa automática dele ainda está com ele, o studio marca (feita sem o visto de
+ *  conferida, ou bloqueada se deu erro), e o quadro da conversa acompanha. */
+function teamAutoClose(c, state) {
+  const id = c.agentOf?.autoTask;
+  const P = c.agentOf?.parent && S.convs.find((x) => x.id === c.agentOf.parent);
+  if (!id || !P?.team || state === 'stopped') return;
+  const task = (P.team.board || []).find((t) => t.id === id);
+  (async () => {
+    const list = (await teamApi(P.id, 'list')).tasks || [];
+    const now = list.find((t) => t.id === id);
+    if (now?.status === 'claimed' && String(now.owner).toLowerCase() === String(c.agentOf.name).toLowerCase()) {
+      const report = String(c.agentOf.report || '').replace(/\s+/g, ' ').trim();
+      await teamApi(P.id, 'done', { who: c.agentOf.name, id, status: state === 'done' ? 'done' : 'blocked', result: clipText(report || (state === 'done' ? L('terminou') : L('deu erro')), 600) });
+    }
+    P.team = { ...P.team, board: (await teamApi(P.id, 'list')).tasks || [], ts: Date.now() };
+    saveConvs();
+  })().catch(() => {});
+  void task;
+}
+
 /** As tarefas do quadro que estão com este agente (para não encerrar com uma na mão). */
 async function teamHeldBy(c) {
   if (!c.agentOf?.team) return [];

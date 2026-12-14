@@ -186,6 +186,11 @@ pub fn op(dir: &Path, v: &Value) -> Result<Value, String> {
                     if st == "open" {
                         task.owner.clear();
                     }
+                    // tarefa criada já com alguém (a delegação vira tarefa no quadro, em nome do agente)
+                    let owner = s(&x, "owner");
+                    if st == "claimed" && !owner.is_empty() {
+                        task.owner = clip(&owner, 60);
+                    }
                 }
                 match pos {
                     Some(p) => t.tasks[p] = task,

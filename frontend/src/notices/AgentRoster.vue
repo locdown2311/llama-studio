@@ -90,9 +90,10 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', outside));
 
 <style scoped>
 .agent-roster { margin: 0 0 6px; min-width: 0; font-size: 12px; }
-.activity { flex: none; width: 7px; height: 7px; border: 1px solid currentColor; border-radius: 50%; }
-.activity.working { background: currentColor; }
-.activity.idle { opacity: .55; }
+.activity { flex: none; width: 7px; height: 7px; border: 1px solid var(--text-3, currentColor); border-radius: 50%; }
+/* trabalhando: verde cheio e pulsando (no tema escuro o currentColor era branco e não se distinguia) */
+.activity.working { background: var(--ok, #2f9e58); border-color: var(--ok, #2f9e58); }
+.activity.idle { opacity: .55; border-color: var(--ok, #2f9e58); }
 /* com a vez (etapa 4): borda de destaque e um anel que se expande devagar */
 .roster-pill { position: relative; }
 .roster-pill.has-turn { border-color: var(--accent); background: var(--accent-soft); }

@@ -2577,6 +2577,58 @@ async function run() {
     await page.setViewportSize(unifyView);
     console.log('Equipe, etapa 5: a equipe de conversa na tela Equipes (mesmo quadro, reativo) e o /orquestrar no mesmo quadro: ok.');
 
+    // Toda delegação vira tarefa no quadro: o líder só usa agent_spawn (sem team_board), e mesmo assim a tarefa entra
+    // no quadro em nome do agente, com a parte dele como título; terminando sem marcar, o studio marca por ele
+    backend.toolsReply = () => ({ tools: ['read_file', 'agent_spawn'].map((name) => ({ type: 'function', function: { name, parameters: { type: 'object', properties: {} } } })), meta: Object.fromEntries(['read_file', 'agent_spawn'].map((n) => [n, { source: 'builtin', group: n === 'read_file' ? 'read' : 'explore', mutating: false }])) });
+    const auto = await page.evaluate(async () => {
+      const keep = { streamRaw, api, approval: S.settings.approval };
+      S.settings.approval = 'never';
+      const teams = {};
+      const teamOp = (b) => {
+        const t = teams[b.team] ||= { tasks: [], mail: [], next: 0 };
+        if (b.op === 'list') return { tasks: t.tasks };
+        if (b.op === 'upsert') { for (const x of b.tasks) { const n = { status: 'open', owner: '', deps: [], files: [], ...x }; if (x.status === 'claimed') n.owner = x.owner; t.tasks.push(n); } return { tasks: t.tasks }; }
+        if (b.op === 'done') { const x = t.tasks.find((y) => y.id === b.id); if (x.owner !== b.who) throw new Error('não é sua'); x.status = b.status; x.result = b.result; return { task: x }; }
+        if (b.op === 'log' || b.op === 'inbox') return { mail: [], last: 0 };
+        return {};
+      };
+      api = async (path, body) => {
+        if (path === '/api/jobs/start') throw new Error('sem executor');
+        if (path === '/api/team') return teamOp(body);
+        return keep.api(path, body);
+      };
+      const out = {};
+      streamRaw = async (msgs, tools, m) => {
+        if (!tools?.length) { m.content = 'ok'; return {}; }
+        const conv = S.convs.find((c) => c.messages.includes(m));
+        const last = msgs.at(-1);
+        if (conv?.agentOf) { out.agentNote ||= msgs.some((x) => /Sua tarefa no quadro da equipe é \[d1\]/.test(String(x.content))); m.content = '## Relatório\n- O que fiz: revisei a aljava.'; return {}; }
+        if (last.role === 'tool' || /terminaram/.test(String(last.content))) { m.content = 'Delegado.'; return {}; }
+        m.tool_calls = [{ id: 'sp' + Date.now(), type: 'function', function: { name: 'agent_spawn', arguments: JSON.stringify({ task: 'Revise o script da aljava e confira o contador.', name: 'Ink', part: 'Revisar a aljava' }) } }];
+        return {};
+      };
+      let P;
+      try {
+        P = newConv(); P.title = 'Auto';
+        await submit(P, { content: 'Revisar a aljava', parts: [{ t: 'text', v: 'Revisar a aljava' }], refs: [], noBg: true });
+        const t0 = Date.now();
+        while (Date.now() - t0 < 4000 && !(P.team?.board || []).length) await new Promise((ok) => setTimeout(ok, 50));
+        out.first = (P.team?.board || []).map((t) => [t.id, t.title, t.status, t.owner]);
+        const t1 = Date.now();
+        while (Date.now() - t1 < 15000 && teams[P.id]?.tasks[0]?.status !== 'done') await new Promise((ok) => setTimeout(ok, 100));
+        while (Date.now() - t1 < 15000 && (P.team?.board || [])[0]?.status !== 'done') await new Promise((ok) => setTimeout(ok, 100));
+        out.final = (P.team?.board || []).map((t) => [t.id, t.status, /Como conferiu/.test(t.result || '')]);
+        out.member = agentConv(P.agents[0].id)?.agentOf?.team === P.id;
+      } finally { streamRaw = keep.streamRaw; api = keep.api; S.settings.approval = keep.approval; }
+      return out;
+    });
+    backend.toolsReply = null;
+    assert.deepEqual(auto.first, [['d1', 'Revisar a aljava', 'claimed', 'Ink']], JSON.stringify(auto));
+    assert.equal(auto.member, true, 'o agente entra na equipe da conversa');
+    assert.equal(auto.agentNote, true, 'o agente sabe qual é a tarefa dele no quadro');
+    assert.deepEqual(auto.final, [['d1', 'done', false]], 'terminou sem marcar: o studio marca feita, sem o visto de conferida');
+    console.log('Toda delegação vira tarefa no quadro (em nome do agente, com a parte dele) e é fechada sozinha no fim: ok.');
+
     // Revisor do /coordenar: função própria, nunca a API de quem fez, nem quando a escolhida falha
     const rev = await page.evaluate(async () => {
       const keep = { apis: S.info.apis, roles: S.settings.apiRoles, streamApi };

@@ -277,12 +277,30 @@ function agentMentionCalls(request, conv, handoffs = []) {
   const ids = new Set([...activeAgentParts(request, conv), ...handoffs].map(p => p.id));
   const tasks = addressedTasks(parts);
   const shared = partsToContent(parts.filter(p => p.kind !== 'agent')).trim();
+  // a mensagem inteira, com os @nomes: num texto corrido ("usando @A junto com @B… O @A cuida do código… Faça X"), o
+  // pedaço depois do @ não basta; cada um recebe tudo e a indicação de qual é a sua parte
+  const full = partsToContent(parts.filter(p => p.kind !== 'agent' || !p.automatic)).trim();
+  const norm = s => String(s || '').replace(/\s+/g, ' ').trim().replace(/^[,:]\s*/, '');
+  // a parte de cada um: as frases (ou linhas) que mencionam só ele; senão as que o mencionam; senão o pedaço após o @
+  const names = [...new Set(parts.filter(p => p.kind === 'agent').map(p => '@' + p.name))];
+  const sentences = full.split(/\n+|(?<=[.!?])\s+(?=\S)/).map(s => s.trim()).filter(Boolean);
+  const partOf = (name) => {
+    const tag = '@' + name;
+    const hits = sentences.filter(s => s.includes(tag));
+    const mine = hits.filter(s => names.every(n => n === tag || !s.includes(n)));
+    return (mine.length ? mine : hits).join(' ');
+  };
   const targets = agentTargets();
   return [...ids].map(id => {
     const target = targets.find(t => t.id === id && !t.unavailable);
-    const task = handoffs.find(h => h.id === id)?.task || tasks.get(id) || (parts.some(p => p.kind === 'agent' && p.id === id && p.automatic) ? shared : '');
-    if (!target || !task) throw new Error(L('Agente indisponível. Escolha uma personalidade ou modelo pelo menu @.'));
-    const args = { name: target.name, task, ...(target.model ? { model: id } : { agent: id }) };
+    const handoff = handoffs.find(h => h.id === id)?.task;
+    const own = handoff || tasks.get(id) || (parts.some(p => p.kind === 'agent' && p.id === id && p.automatic) ? shared : '');
+    if (!target || !own) throw new Error(L('Agente indisponível. Escolha uma personalidade ou modelo pelo menu @.'));
+    const mine = handoff ? '' : partOf(target.name) || norm(own);
+    const task = !handoff && norm(own) !== norm(shared)
+      ? full + '\n\n' + L('(Você é @{0} nesta mensagem. A sua parte: {1} Faça só a sua parte; os outros mencionados cuidam das deles.)', target.name, mine)
+      : own;
+    const args = { name: target.name, task, part: (mine || norm(own)).slice(0, 200), ...(target.model ? { model: id } : { agent: id }) };
     return { id: 'call_' + uid(), type: 'function', function: { name: 'agent_spawn', arguments: JSON.stringify(args) } };
   });
 }

@@ -261,6 +261,13 @@ module.exports = async function teams(page) {
       const single = calls('@Docs Documente.');
       const split = calls('@Docs Documente. @Dev Teste.');
       const shared = calls('@Docs @Dev Revisem.');
+      // texto corrido com as pílulas do menu @ (como no uso real)
+      const pill = n => ({ t: 'pill', kind: 'agent', name: n, id: 'model:test-' + n });
+      const proseParts = [{ t: 'text', v: 'Vamos lá. usando ' }, pill('Docs'), { t: 'text', v: ' juntamente com ' }, pill('Dev'), { t: 'text', v: '. O ' }, pill('Docs'),
+        { t: 'text', v: ' vai auxiliar no código. O ' }, pill('Dev'), { t: 'text', v: ' vai documentar. Faça um mecanismo de aljava realista.' }];
+      const proseItem = { parts: proseParts, content: partsToContent(proseParts), refs: [], noBg: true };
+      if (prepareAgentMentions(proseParts, p) || bindAgentRoster(p, proseItem)) throw Error('menções');
+      const prose = agentMentionCalls(proseItem, p).map(tc => { const a = JSON.parse(tc.function.arguments); return [a.name, a.task]; }).sort((a, b) => a[0] === 'Docs' ? -1 : 1);
       rows[3].paused = true;
       const all = calls('@todos Revisem.');
       rows[3].paused = false;
@@ -297,7 +304,7 @@ module.exports = async function teams(page) {
       const forbidden = requestHandoff(first, {target: rows[3].id, task: 'Outro'});
       const report = p.messages.find(m => m.handoffs?.length);
       rows[1].paused = true;
-      return { single, split, shared, all, asked, roles: [...new Set(roles)],
+      return { single, split, shared, prose, all, asked, roles: [...new Set(roles)],
         blocked: [repeated.isError, forbidden.isError, pendingHandoffs(p, report).length],
         ids: children.map(c => c.agentOf.name), count: p.messages[0].agentFlow?.count,
         reports: p.messages.filter(m => m.agentReports).length, task: children[1]?.messages[0].content,
@@ -310,7 +317,17 @@ module.exports = async function teams(page) {
     }
   });
   assert.deepEqual(routing.single, [['Docs', 'Documente.']]);
-  assert.deepEqual(routing.split, [['Docs', 'Documente.'], ['Dev', 'Teste.']]);
+  // com mais de uma parte, cada um recebe a mensagem inteira e a indicação da sua parte
+  assert.equal(routing.split.length, 2);
+  assert.match(routing.split[0][1], /^@Docs Documente\. @Dev Teste\.\n\n\(Você é @Docs nesta mensagem\. A sua parte: @Docs Documente\. Faça só a sua parte/);
+  assert.match(routing.split[1][1], /^@Docs Documente\. @Dev Teste\.\n\n\(Você é @Dev nesta mensagem\. A sua parte: @Dev Teste\./);
+  // texto corrido: ninguém recebe a frase cortada (os nomes e o pedido principal vão juntos)
+  for (const [name, task] of routing.prose) {
+    assert.match(task, /usando @Docs juntamente com @Dev/, name);
+    assert.match(task, /Faça um mecanismo de aljava/, name);
+  }
+  assert.match(routing.prose[0][1], /A sua parte: O @Docs vai auxiliar no código\. Faça só/);
+  assert.match(routing.prose[1][1], /A sua parte: O @Dev vai documentar\. Faça só/);
   assert.deepEqual(routing.shared, [['Docs', 'Revisem.'], ['Dev', 'Revisem.']]);
   assert.deepEqual(routing.all.map(x => x[0]), ['Dev', 'Docs', 'Review']);
   assert.deepEqual(routing.errors, []);
