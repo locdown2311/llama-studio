@@ -333,13 +333,15 @@ export function mountModelLoading(element, props) {
   return state;
 }
 
-export function mountWorkspace(element, { gitModel, gitWriting, ...props }) {
+export function mountWorkspace(element, { gitModel, gitWriting, agentsModel, ...props }) {
   const git = deriveLocalized(() => gitModel(state.path));
+  const agents = agentsModel ? deriveLocalized(agentsModel) : () => null;
   const state = shallowReactive({
     tab: 'files', explorer: 'tree', hidden: false, inert: false, pathName: '', path: '', hasArtifact: false,
     browserOpen: false, browserLabel: '', browserTitle: '', selected: '', tree: [], treeError: '',
     busyRows: [], busyPaths: [], marks: new Map(), markedFolders: new Set(),
     get git() { return git(); }, get gitWriting() { return gitWriting(); },
+    get agents() { return agents(); },
     changes: {}, notebook: {}, preview: null, artifact: {},
   });
   watchEffect(() => {

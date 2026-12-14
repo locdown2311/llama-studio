@@ -3507,6 +3507,11 @@ body.just-left-home #chat .messages { animation: vt-home-in .4s cubic-bezier(.2,
 .ws-tabs button[data-tab] .wt-i svg { width: 15px; height: 15px; }
 .ws-tabs button[data-tab] .wt-l { display: none; white-space: nowrap; }
 .ws-tabs button[data-tab].on .wt-l { display: inline; }
+/* aba Agentes: quantos estão trabalhando */
+.ws-tabs .wt-badge { min-width: 17px; height: 17px; padding: 0 5px; box-sizing: border-box; border-radius: 999px; background: var(--accent); color: var(--primary-text, #fff); font-size: 11px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; }
+.wt-badge-enter-active, .wt-badge-leave-active { transition: transform .18s ease, opacity .18s ease; }
+.wt-badge-enter-from, .wt-badge-leave-to { opacity: 0; transform: scale(.6); }
+@media (prefers-reduced-motion: reduce) { .wt-badge-enter-active, .wt-badge-leave-active { transition: none; } }
 .ws-tabs button[data-tab].on { color: var(--text); }
 .ws-tabs button[data-tab]:hover { color: var(--text); }
 body.frameless .ws-head { padding-right: 124px; }

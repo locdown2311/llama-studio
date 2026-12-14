@@ -1,0 +1,260 @@
+<script setup>
+import { computed, nextTick, reactive, ref, watch } from 'vue';
+import TeamBoard from './notices/TeamBoard.vue';
+
+// Aba Agentes do painel da direita (motor único, etapa 4). Tudo vem de agentsPanelModel() (13-orquestrador.js),
+// derivado das conversas reativas: aqui só há estado de tela (recado aberto, formulário da meta).
+const props = defineProps({ model: Object, icons: Object });
+const L = computed(() => props.model.labels);
+
+// recado aberto por agente (um de cada vez) e o texto que está sendo escrito
+const draft = reactive({ id: '', text: '' });
+let inputEl = null;
+const setInput = (el) => { if (el) inputEl = el; };
+function openDraft(row) {
+  draft.id = draft.id === row.id ? '' : row.id;
+  draft.text = '';
+  if (draft.id) nextTick(() => inputEl?.focus());
+}
+async function sendDraft(row) {
+  const text = draft.text.trim();
+  if (!text) return;
+  draft.id = ''; draft.text = '';
+  await row.send(text);
+}
+watch(() => props.model.key, () => { draft.id = ''; draft.text = ''; });
+
+// formulário da meta
+const form = reactive({ text: '', leader: 'llama', rounds: '', check: '' });
+watch(() => props.model.key, () => Object.assign(form, { text: '', leader: 'llama', rounds: '', check: '' }));
+const starting = ref(false);
+async function start() {
+  if (starting.value) return;
+  starting.value = true;
+  try {
+    const ok = await props.model.meta.start({ ...form, rounds: form.rounds === '' ? props.model.meta.rounds : form.rounds });
+    if (ok) form.text = '';
+  } finally { starting.value = false; }
+}
+const roundCells = computed(() => {
+  const m = props.model.meta;
+  if (!m?.running || !m.max) return [];
+  const n = Math.min(m.max, 12);
+  return Array.from({ length: n }, (_, i) => i < m.done ? 'done' : i === m.done ? 'now' : 'next');
+});
+</script>
+
+<template>
+  <div class="ag-pane" :data-mode="model.mode">
+    <div v-if="model.child" class="ag-child">
+      <p>{{ model.text }}</p>
+      <button v-if="model.back" type="button" class="btn" @click="model.back">{{ L.back }}</button>
+    </div>
+    <template v-else>
+      <div class="ag-top">
+        <div class="seg ag-modes" role="group" :aria-label="L.modes">
+          <button v-for="m in model.modes" :key="m.id" type="button" :data-mode="m.id" :class="{ on: model.mode === m.id }"
+            :aria-pressed="model.mode === m.id" @click="model.setMode(m.id)">{{ m.label }}</button>
+        </div>
+        <div class="ag-slots">
+          <span>{{ model.slots.label }}</span>
+          <span class="ag-slotbar" role="progressbar" :aria-valuenow="model.slots.used" aria-valuemin="0" :aria-valuemax="model.slots.max"
+            :aria-label="model.slots.label"><i :style="{ transform: `scaleX(${model.slots.pct / 100})` }"></i></span>
+        </div>
+      </div>
+
+      <Transition name="ag-swap" mode="out-in">
+        <div :key="model.mode" class="ag-body">
+          <!-- Meta: em andamento, ou o formulário para começar -->
+          <template v-if="model.mode === 'meta'">
+            <p v-if="!model.meta.running" class="ag-hint">{{ L.metaHint }}</p>
+            <section v-if="model.meta.running" class="ag-meta" :aria-label="L.meta">
+              <div class="ag-meta-head">
+                <span class="ag-phase" :class="model.meta.phase"><i></i>{{ model.meta.phaseLabel }}</span>
+                <small>{{ model.meta.leader }}</small>
+              </div>
+              <b class="ag-meta-goal">{{ model.meta.text }}</b>
+              <div v-if="roundCells.length" class="ag-rounds" role="img" :aria-label="model.meta.round">
+                <span v-for="(cell, i) in roundCells" :key="i" :class="cell"></span>
+              </div>
+              <small class="ag-muted">{{ model.meta.round }}</small>
+              <div v-if="model.meta.judge.length" class="ag-judge">
+                <small class="ag-label">{{ L.judge }}</small>
+                <TransitionGroup name="ag-row" tag="ul">
+                  <li v-for="j in model.meta.judge" :key="j.id"><i></i>{{ j.text }}</li>
+                </TransitionGroup>
+              </div>
+              <div class="ag-actions wide">
+                <button v-if="model.meta.pause" type="button" class="btn" @click="model.meta.pause">{{ L.pause }}</button>
+                <button v-if="model.meta.resume" type="button" class="btn" @click="model.meta.resume">{{ L.resume }}</button>
+                <button v-if="model.meta.adjust" type="button" class="btn" @click="model.meta.adjust">{{ L.adjust }}</button>
+                <button type="button" class="btn danger" @click="model.meta.end">{{ L.end }}</button>
+              </div>
+            </section>
+            <form v-else class="ag-form" @submit.prevent="start">
+              <label>{{ L.goal }}
+                <textarea v-model="form.text" class="input" rows="3" :placeholder="L.goalPlaceholder"></textarea>
+              </label>
+              <fieldset>
+                <legend>{{ L.leader }}</legend>
+                <label v-for="l in model.meta.leaders" :key="l.id" class="ag-leader" :class="{ on: form.leader === l.id, off: l.disabled }">
+                  <input v-model="form.leader" type="radio" name="ag-leader" :value="l.id" :disabled="l.disabled">
+                  <span><b>{{ l.label }}</b><small>{{ l.hint }}</small></span>
+                </label>
+              </fieldset>
+              <div class="ag-form-row">
+                <label>{{ L.rounds }}<input v-model="form.rounds" class="input" inputmode="numeric" :placeholder="String(model.meta.rounds)"></label>
+                <label>{{ L.check }}<input v-model="form.check" class="input mono" :placeholder="L.checkPlaceholder" spellcheck="false"></label>
+              </div>
+              <button type="submit" class="btn primary ag-start" :disabled="starting || !form.text.trim()">{{ L.start }}</button>
+            </form>
+          </template>
+
+          <!-- Ajuda e Equipe: a lista de agentes (na Equipe, o quadro em cima) -->
+          <template v-else>
+            <p class="ag-hint">{{ model.mode === 'team' ? L.teamHint : L.helpHint }}</p>
+            <template v-if="model.mode === 'team'">
+              <TeamBoard v-if="model.team" :key="'b-' + model.key" :model="model.team" :icons="icons" />
+              <p v-else class="ag-empty">{{ L.teamEmpty }}</p>
+            </template>
+            <p v-if="!model.rows.length && model.mode === 'help'" class="ag-empty">{{ L.empty }}</p>
+            <TransitionGroup tag="ul" name="ag-row" class="ag-list">
+              <li v-for="row in model.rows" :key="row.id" class="ag-row" :class="[row.state, { waiting: row.waiting }]" :data-agent="row.id">
+                <div class="ag-line">
+                  <span class="ag-dot" :class="row.state" aria-hidden="true">
+                    <span v-if="row.state === 'done'" class="tw:contents" v-html="icons.check"></span>
+                  </span>
+                  <b class="tw:truncate">{{ row.name }}</b>
+                  <small v-if="row.profile" class="ag-profile">{{ row.profile }}</small>
+                  <small v-if="!row.live || row.stepsLabel" class="ag-meta-r">{{ row.live ? row.stepsLabel : row.stateLabel }}</small>
+                </div>
+                <Transition name="ag-text" mode="out-in">
+                  <p :key="row.text" class="ag-text tw:truncate" :title="row.task">{{ row.text || row.task }}</p>
+                </Transition>
+                <span v-if="row.live && row.max" class="ag-progress" aria-hidden="true">
+                  <i :style="{ transform: `scaleX(${Math.min(1, row.steps / row.max)})` }"></i>
+                </span>
+                <div class="ag-actions">
+                  <button v-if="row.cont" type="button" class="ag-link" @click="row.cont">{{ L.cont }}</button>
+                  <button v-if="row.send" type="button" class="ag-link" :aria-expanded="draft.id === row.id" @click="openDraft(row)">{{ L.send }}</button>
+                  <button v-if="row.stop" type="button" class="ag-link danger" @click="row.stop">{{ L.stop }}</button>
+                  <button v-if="row.open" type="button" class="ag-link quiet" @click="row.open">{{ L.open }}</button>
+                </div>
+                <Transition name="ag-text">
+                  <form v-if="draft.id === row.id" class="ag-draft" @submit.prevent="sendDraft(row)">
+                    <input :ref="setInput" v-model="draft.text" class="input" :aria-label="L.send + ': ' + row.name" @keydown.esc.stop.prevent="draft.id = ''">
+                    <button type="submit" class="btn primary" :disabled="!draft.text.trim()">{{ L.sendNow }}</button>
+                  </form>
+                </Transition>
+                <ul v-if="row.kids.length" class="ag-kids">
+                  <li v-for="k in row.kids" :key="k.id" class="ag-kid" :class="k.state">
+                    <span class="ag-dot" :class="k.state" aria-hidden="true"></span><b>{{ k.name }}</b><small>{{ k.stateLabel }}</small>
+                  </li>
+                </ul>
+              </li>
+            </TransitionGroup>
+          </template>
+        </div>
+      </Transition>
+
+      <div v-if="model.mode !== 'meta'" class="ag-foot">
+        <button type="button" class="btn ag-call" @click="model.call"><span class="tw:contents" aria-hidden="true" v-html="icons.plus"></span>{{ L.call }}</button>
+      </div>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.ag-pane { display: flex; flex-direction: column; min-height: 100%; }
+.ag-top { display: flex; flex-direction: column; gap: 10px; padding: 12px 12px 8px; }
+.ag-modes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-self: stretch; }
+.ag-modes button { min-height: 30px; }
+.ag-slots { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12.5px; color: var(--muted); padding: 0 2px; }
+.ag-slotbar, .ag-progress { display: block; height: 4px; border-radius: 999px; background: var(--hover); overflow: hidden; }
+.ag-slotbar { width: 80px; }
+.ag-slotbar i, .ag-progress i { display: block; height: 100%; background: var(--accent); transform-origin: left; transition: transform .25s ease; }
+.ag-body { flex: 1; display: flex; flex-direction: column; gap: 8px; padding: 0 8px 8px; }
+.ag-hint { margin: 0 4px; font-size: 12.5px; line-height: 1.45; color: var(--muted); }
+.ag-empty { margin: 8px 4px; font-size: 13px; color: var(--text-2); }
+.ag-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.ag-row { border-radius: 10px; padding: 9px 10px; display: flex; flex-direction: column; gap: 4px; }
+.ag-row.running, .ag-row.queued { background: var(--accent-soft); }
+.ag-row.waiting { background: var(--warn-soft); }
+.ag-line { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13.5px; }
+.ag-line b { font-weight: 600; min-width: 0; flex: 0 1 auto; }
+.ag-profile { flex: none; font-size: 11.5px; color: var(--muted); }
+.ag-meta-r { margin-left: auto; font-size: 12px; color: var(--text-2); white-space: nowrap; }
+.ag-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--muted); box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; }
+.ag-dot.running { background: var(--accent); border-color: var(--accent); animation: ag-pulse 1.6s ease-in-out infinite; }
+.ag-dot.done { border: 0; width: 13px; height: 13px; color: var(--accent); }
+.ag-dot.done :deep(svg) { width: 13px; height: 13px; stroke-width: 2.8; }
+.ag-dot.error { border-color: var(--err); background: var(--err); }
+.ag-text { margin: 0 0 0 16px; font-size: 13px; color: var(--text-2); }
+.ag-progress { margin-left: 16px; }
+.ag-actions { display: flex; flex-wrap: wrap; gap: 2px; margin-left: 10px; }
+.ag-actions.wide { margin: 4px 0 0; gap: 6px; }
+.ag-link { border: 0; background: transparent; min-height: 28px; padding: 0 6px; border-radius: 7px; font: inherit; font-size: 12.5px; color: var(--accent-ink); cursor: pointer; }
+.ag-link:hover { background: var(--hover); }
+.ag-link.danger, .btn.danger { color: var(--err); }
+.ag-link.quiet { color: var(--text-2); }
+.ag-draft { display: flex; gap: 6px; margin-left: 10px; }
+.ag-draft .input { flex: 1; min-width: 0; }
+.ag-kids { list-style: none; margin: 2px 0 0 11px; padding: 0 0 0 12px; border-left: 1px solid var(--line-2); display: flex; flex-direction: column; gap: 2px; }
+.ag-kid { display: flex; align-items: center; gap: 8px; font-size: 13px; min-height: 24px; }
+.ag-kid small { color: var(--muted); }
+.ag-foot { margin-top: auto; padding: 10px 12px 12px; border-top: 1px solid var(--line); }
+.ag-call { width: 100%; justify-content: center; gap: 6px; }
+.ag-call :deep(svg) { width: 14px; height: 14px; }
+.ag-child { padding: 16px 14px; display: flex; flex-direction: column; gap: 10px; font-size: 13.5px; color: var(--text-2); }
+.ag-child p { margin: 0; }
+/* Meta */
+.ag-meta { display: flex; flex-direction: column; gap: 10px; padding: 4px 6px; }
+.ag-meta-head { display: flex; align-items: center; gap: 8px; }
+.ag-meta-head small, .ag-muted { font-size: 12.5px; color: var(--muted); }
+.ag-phase { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-ink); font-size: 12.5px; font-weight: 600; }
+.ag-phase i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.ag-phase.active i { animation: ag-pulse 1.6s ease-in-out infinite; }
+.ag-phase.paused { background: var(--field); color: var(--text-2); }
+.ag-phase.paused i { background: var(--muted); }
+.ag-meta-goal { font-size: 14.5px; line-height: 1.4; }
+.ag-rounds { display: flex; gap: 3px; }
+.ag-rounds span { flex: 1; height: 6px; border-radius: 3px; background: var(--hover); transition: background-color .25s ease; }
+.ag-rounds .done { background: var(--accent); }
+.ag-rounds .now { background: var(--accent); opacity: .5; }
+.ag-label { font-size: 12px; font-weight: 600; color: var(--muted); }
+.ag-judge ul { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.ag-judge li { display: flex; gap: 8px; font-size: 13px; line-height: 1.45; }
+.ag-judge li i { flex: none; width: 8px; height: 8px; margin-top: 5px; border-radius: 50%; background: var(--warn); }
+.ag-form { display: flex; flex-direction: column; gap: 14px; padding: 4px 6px; }
+.ag-form label, .ag-form legend { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500; }
+.ag-form fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.ag-form textarea { resize: vertical; min-height: 64px; }
+.ag-leader { flex-direction: row !important; align-items: center; gap: 10px !important; padding: 8px 10px; border-radius: 9px; cursor: pointer; font-weight: 400 !important; }
+.ag-leader.on { background: var(--accent-soft); }
+.ag-leader.off { opacity: .55; cursor: default; }
+.ag-leader input { accent-color: var(--accent); margin: 0; }
+.ag-leader span { display: flex; flex-direction: column; }
+.ag-leader b { font-size: 13px; font-weight: 600; }
+.ag-leader small { font-size: 12px; color: var(--text-2); }
+.ag-form-row { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 8px; }
+.ag-start { width: 100%; justify-content: center; min-height: 38px; }
+/* movimento: só transform e opacity, 150 a 250 ms */
+@keyframes ag-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .4; transform: scale(.75); } }
+.ag-row-enter-active, .ag-row-leave-active, .ag-row-move { transition: transform .22s ease, opacity .22s ease; }
+.ag-row-enter-from, .ag-row-leave-to { opacity: 0; transform: translateY(6px); }
+.ag-row-leave-active { position: absolute; }
+.ag-swap-enter-active, .ag-swap-leave-active { transition: opacity .15s ease, transform .15s ease; }
+.ag-swap-enter-from { opacity: 0; transform: translateX(8px); }
+.ag-swap-leave-to { opacity: 0; transform: translateX(-8px); }
+.ag-text-enter-active, .ag-text-leave-active { transition: opacity .18s ease, transform .18s ease; }
+.ag-text-enter-from, .ag-text-leave-to { opacity: 0; transform: translateY(-3px); }
+@media (prefers-reduced-motion: reduce) {
+  .ag-dot.running, .ag-phase.active i { animation: none; }
+  .ag-row-enter-active, .ag-row-leave-active, .ag-row-move, .ag-swap-enter-active, .ag-swap-leave-active,
+  .ag-text-enter-active, .ag-text-leave-active, .ag-slotbar i, .ag-progress i, .ag-rounds span { transition: none; }
+}
+@media (max-width: 860px) {
+  .ag-link, .ag-modes button { min-height: 44px; }
+  .ag-call, .ag-start { min-height: 44px; }
+}
+</style>

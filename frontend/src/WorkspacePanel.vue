@@ -7,6 +7,7 @@ import WorkspaceChanges from './WorkspaceChanges.vue';
 import WorkspaceNotebook from './WorkspaceNotebook.vue';
 import WorkspacePreview from './WorkspacePreview.vue';
 import WorkspaceArtifact from './WorkspaceArtifact.vue';
+import WorkspaceAgents from './WorkspaceAgents.vue';
 
 const props = defineProps({ state: Object, labels: Object, icons: Object, actions: Object, tabs: Array, modes: Array });
 const visibleTabs = computed(() => props.tabs.filter(({ id }) => {
@@ -33,6 +34,9 @@ watch([() => props.state.tab, () => props.state.explorer], ([tab, mode], [oldTab
         :title="tab.id === 'browser' ? state.browserTitle || tab.label : tab.label" @click="actions.selectTab(tab.id)">
         <span class="wt-i" aria-hidden="true" v-html="tab.icon"></span>
         <span class="wt-l">{{ tab.id === 'browser' ? state.browserLabel || tab.label : tab.label }}</span>
+        <Transition name="wt-badge">
+          <span v-if="tab.id === 'agents' && state.agents?.live" class="wt-badge" :aria-label="state.agents.slots.label">{{ state.agents.live }}</span>
+        </Transition>
         <span v-if="tab.id === 'browser'" class="wt-x" role="button" tabindex="0" :title="labels.closeBrowser"
           :aria-label="labels.closeBrowser" @click.stop="actions.closeBrowser" @keydown.enter.stop.prevent="actions.closeBrowser"
           @keydown.space.stop.prevent="actions.closeBrowser" v-html="icons.close"></span>
@@ -84,6 +88,9 @@ watch([() => props.state.tab, () => props.state.explorer], ([tab, mode], [oldTab
   </div>
   <div id="ws-artifact" class="ws-activity ws-artifact" :hidden="state.tab !== 'artifact'">
     <WorkspaceArtifact :model="state.artifact" />
+  </div>
+  <div id="ws-agents" class="ws-activity ws-agents" :hidden="state.tab !== 'agents'">
+    <WorkspaceAgents v-if="state.agents && state.tab === 'agents'" :model="state.agents" :icons="icons" />
   </div>
   <div id="ws-browser" class="ws-browser" :hidden="state.tab !== 'browser'"><div class="browser-dock"></div></div>
 </template>
