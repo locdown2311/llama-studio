@@ -30,13 +30,13 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', outside));
         @click="expanded = expanded === row.id ? null : row.id">
         <span class="tw:contents" aria-hidden="true" v-html="icons.robot"></span>
         <b class="tw:truncate">{{ row.name }}</b>
-        <span v-if="row.role" class="role-name tw:truncate" :title="row.role">{{ row.role }}</span>
-        <small>{{ row.status }}</small>
+        <span v-if="row.role && !row.task" class="role-name tw:truncate" :title="row.role">{{ row.role }}</span>
+        <small v-if="!row.task || row.turn">{{ row.status }}</small>
         <!-- a tarefa do quadro com ele: entra e sai com transição quando ele pega a próxima -->
         <Transition name="roster-task" mode="out-in">
           <span v-if="row.task" :key="row.task" class="roster-task tw:truncate" :title="row.task">{{ row.task }}</span>
         </Transition>
-        <span v-if="row.activity" class="activity" :class="{ working: row.working, idle: row.idle }" role="img" :aria-label="row.activity" :title="row.activity"></span>
+        <span v-if="row.activity" class="activity" :data-state="row.state" :class="{ working: row.working, idle: row.idle }" role="img" :aria-label="row.activity" :title="row.activity"></span>
         <span class="tw:contents" aria-hidden="true" v-html="icons.down"></span>
       </button>
     </div>
@@ -45,12 +45,13 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', outside));
         <div class="tw:flex tw:items-center tw:gap-2">
           <b class="tw:truncate">{{ current.name }}</b>
           <small class="tw:truncate">{{ current.kind }}</small>
+          <small class="roster-state"><span class="activity" :data-state="current.state"></span>{{ current.stateLabel }}</small>
         </div>
         <div class="roster-modes" role="group" :aria-label="model.title">
           <button v-for="mode in model.modes" :key="mode.id" type="button" :aria-pressed="current.mode === mode.id"
             @click="current.update(mode.id)">{{ mode.label }}</button>
         </div>
-        <p><strong v-if="current.activity">{{ current.activity }} · </strong>{{ current.hint }}</p>
+        <p>{{ current.hint }}</p>
         <label>{{ model.policyLabel }}
           <select :value="current.policy" @change="current.update('policy', $event.target.value)">
             <option v-for="policy in model.policies" :key="policy.id" :value="policy.id">{{ policy.label }}</option>
@@ -61,6 +62,11 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', outside));
           <input type="text" maxlength="240" :value="current.role || ''" :placeholder="model.roleExample"
             @input="current.update('role', $event.target.value)" @keydown.enter.prevent="close" />
         </label>
+        <template v-if="current.mode === 'persistent' && current.role?.trim()">
+          <label class="focus-toggle"><input type="checkbox" :checked="!!current.focus"
+            @change="current.update('focus', $event.target.checked)" />{{ model.focusLabel }}</label>
+          <p v-if="current.focus">{{ model.focusHint }}</p>
+        </template>
         <template v-if="current.mode !== 'once' && current.sources.length">
           <label>{{ model.sourceLabel }}
             <select :value="current.source || ''" @change="current.update('source', $event.target.value)">
@@ -92,7 +98,14 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', outside));
 .agent-roster { margin: 0 0 6px; min-width: 0; font-size: 12px; }
 .activity { flex: none; width: 7px; height: 7px; border: 1px solid var(--text-3, currentColor); border-radius: 50%; }
 /* trabalhando: verde cheio e pulsando (no tema escuro o currentColor era branco e não se distinguia) */
-.activity.working { background: var(--ok, #2f9e58); border-color: var(--ok, #2f9e58); }
+.roster-state { display: inline-flex; align-items: center; gap: 5px; margin-inline-start: auto; flex: none; }
+.activity[data-state] { background: var(--text-2); border: none; }
+.activity[data-state="ready"] { background: var(--ok, #2f9e58); }
+.activity[data-state="working"] { background: #539bf5; }
+.activity[data-state="waiting"] { background: #d69e24; }
+.activity[data-state="offline"] { background: #e45e59; }
+.roster-settings label.focus-toggle { display: flex; align-items: center; gap: 8px; min-height: 32px; cursor: pointer; }
+.roster-settings .focus-toggle input { width: 16px; height: 16px; accent-color: var(--accent); }
 .activity.idle { opacity: .55; border-color: var(--ok, #2f9e58); }
 /* com a vez (etapa 4): borda de destaque e um anel que se expande devagar */
 .roster-pill { position: relative; }

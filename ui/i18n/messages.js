@@ -1,5 +1,10 @@
 /* Traduções da interface por texto de origem. O texto em português é a chave. */
 const STUDIO_MESSAGES = {
+  "Contribua apenas no seu foco ({0}). Sua parte: {1}. Deixe as demais partes com o líder e a equipe.": {"en":"Contribute only within your focus ({0}). Your part: {1}. Leave the rest to the lead and the team.","zh-CN":"仅处理职责范围内的工作（{0}）。你的部分：{1}。其余交给负责人和团队。"},
+  "Por foco": {"en":"By focus","zh-CN":"按职责"},
+  "Participar por foco": {"en":"Join by focus","zh-CN":"按职责参与"},
+  "Recebe pedidos relacionados à função, mesmo sem @. Pode consumir tokens.": {"en":"Receives requests related to this role even without an @mention. May use tokens.","zh-CN":"即使没有 @ 提及，也会收到与职责相关的请求。可能消耗令牌。"},
+  "Mantenha a liderança e sintetize as contribuições. Só use agent_handoff se o usuário pedir para falar diretamente com outro agente.": {"en":"Keep leading the conversation and synthesize contributions. Use agent_handoff only if the user asks to speak directly with another agent.","zh-CN":"继续主导对话并汇总各方意见。只有当用户要求直接与另一智能体交谈时，才使用 agent_handoff。"},
   "Assistente": {"en":"Assistant","zh-CN":"助手"},
   "Especialista": {"en":"Specialist","zh-CN":"专家"},
   "Autônomo": {"en":"Autonomous","zh-CN":"自主执行"},

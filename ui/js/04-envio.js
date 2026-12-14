@@ -54,6 +54,7 @@ function agentRosterModel() {
   ];
   const targets = agentTargets();
   return {
+    focusLabel: L('Participar por foco'), focusHint: L('Recebe pedidos relacionados à função, mesmo sem @. Pode consumir tokens.'),
     policies, policyLabel: L('Autonomia'),
     key: conv?.id || 'draft', title: L('Agentes associados'), remove: L('Remover'),
     roleLabel: L('Função nesta conversa'), roleExample: L('Ex.: documentar as mudanças em Markdown'),
@@ -70,14 +71,22 @@ function agentRosterModel() {
       const member = conv?.agents?.map(a => a.targetId === entry.id && !a.detached ? agentConv(a.id) : null).findLast(c => c?.agentOf?.team === conv.id);
       const held = member && (conv.team?.board || []).find(t => t.status === 'claimed' && String(t.owner).toLowerCase() === String(member.agentOf.name).toLowerCase());
       const idle = !!member && !active && !entry.paused && agentState(member) === 'done';
+      const waiting = active && conv.agents.some(a => a.targetId === entry.id && !a.detached &&
+        (S.waiting.has(a.id) || agentState(agentConv(a.id)) === 'queued'));
+      const state = waiting ? 'waiting' : active ? 'working' : entry.paused ? 'paused' : unavailable ? 'offline' : 'ready';
+      const stateLabel = { waiting: L('Aguardando'), working: L('Trabalhando'), paused: L('Pausado'),
+        offline: L('Indisponível'), ready: L('Disponível') }[state];
       return {
+        state, stateLabel,
         ...entry, policy: policy.id, policyHint: policy.hint, task: held && active ? held.title || held.id : '', idle,
         // passar a vez (etapa 4): quem está com a vez na conversa
         turn: conv?.handoff?.targetId === entry.id, turnLabel: conv?.handoff?.targetId === entry.id ? L('Devolver ao líder') : L('Passar a vez'),
         working: !!active,
-        activity: active ? (held ? L('Trabalhando em {0}', held.title || held.id) : L('Trabalhando')) : idle ? L('Ocioso: acorda com tarefa ou recado') : entry.paused || unavailable ? '' : L('Disponível'),
+        activity: state === 'working' && held ? L('Trabalhando em {0}', held.title || held.id) :
+          idle && state === 'ready' ? L('Ocioso: acorda com tarefa ou recado') : stateLabel,
         name: target?.name || entry.name, kind: target?.label || '',
-        status: conv?.handoff?.targetId === entry.id ? L('Com a vez') : entry.paused ? L('Pausado') : unavailable ? L('Indisponível') : mode.label,
+        status: conv?.handoff?.targetId === entry.id ? L('Com a vez') : entry.paused ? L('Pausado') : unavailable ? L('Indisponível') :
+          entry.focus && entry.role?.trim() && entry.mode === 'persistent' ? L('Por foco') : mode.label,
         hint: entry.paused ? L('Pausado para novos pedidos. A tarefa atual pode terminar.') : mode.hint,
         pauseLabel: entry.paused ? L('Retomar') : L('Pausar'),
         sources: entries.filter(r => r.id !== entry.id && r.mode !== 'once').map(r => {
@@ -91,6 +100,7 @@ function agentRosterModel() {
           const next = { ...entry };
           if (action === 'pause') next.paused = !entry.paused;
           else if (action === 'policy') next.policy = rosterPolicy({ policy: value });
+          else if (action === 'focus') next.focus = !!value;
           else if (action === 'role') next.role = String(value).slice(0, 240);
           else if (action === 'source') {
             next.source = value;
@@ -124,6 +134,29 @@ function detachAgent(conv, id) {
   }
 }
 
+// O foco é local. Só consideramos o texto digitado, sem histórico, anexos ou relatórios.
+const FOCUS_TOPICS = [
+  [/\b(programacao|programador\w*|codigo|desenvolv\w*|engenharia de software|code|coding|developer|programming)\b|编程|代码/,
+   /\b(implemente|implementar|refatore|refatorar|debug\w*|compile|compilar|bug[s]?|funcao|metodo|script[s]?|codigo|programacao|implement|refactor|fix|function|code|coding)\b|\.(js|ts|rs|gd|py|lua|vue|cpp|cs)\b|编程|代码|实现|修复/],
+  [/\b(doc[s]?|documenta\w*|readme|changelog|markdown|documentation|writer)\b|文档/,
+   /\b(doc[s]?|document\w*|readme|changelog|markdown|md)\b|文档|更新日志/],
+  [/\b(teste[s]?|testar|qa|test[s]?|testing|tester)\b|测试/,
+   /\b(testes?|testar|specs?|suite|cobertura|tests?|testing|coverage)\b|测试/],
+  [/\b(design|visual|interface|ui|ux|frontend)\b|界面/,
+   /\b(design|visual|interface|ui|ux|layout|css|frontend|tela|botao|menu|mobile)\b|界面/],
+];
+const FOCUS_IGNORE = new Set('ajudar ajuda auxiliar apoiar cuidar responsavel ficar foco voce para pela pelo sobre deve sempre nesta conversa projeto tarefas trabalho apenas como quando fazer criar atualizar manter rever revisar analisar help with this will your role project work tasks'.split(' '));
+function matchesAgentFocus(row, parts) {
+  if (row.mode !== 'persistent' || !row.focus || !row.role?.trim()) return false;
+  const text = norm(parts.filter(p => p.t === 'text').map(p => p.v).join(' ')).trim();
+  if (!text || /^(?:nao (?:chame|acione|use) (?:os )?agentes|sem agentes|no agents)\b/.test(text)) return false;
+  const role = norm(row.role);
+  const topics = FOCUS_TOPICS.filter(([pattern]) => pattern.test(role));
+  if (topics.length) return topics.some(([, pattern]) => pattern.test(text));
+  const words = new Set(text.match(/[\p{L}\d]+/gu));
+  return (role.match(/[\p{L}\d]{4,}/gu) || []).some(w => !FOCUS_IGNORE.has(w) && words.has(w));
+}
+
 // Apenas pedidos do editor recebem participantes automáticos. Relatórios e rotinas internas não passam aqui.
 function bindAgentRoster(conv, item) {
   if (!canMentionAgent(conv) || /^\s*\//.test(item.content) || stopIntent(item.content)) return;
@@ -133,15 +166,22 @@ function bindAgentRoster(conv, item) {
   const explicit = new Set(selected.map(p => p.id));
   if (entries.some(e => e.paused && explicit.has(e.id))) return L('Retome o agente pausado antes de chamá-lo.');
   const automatic = selected.length ? [] : entries.filter(e => !e.paused && e.mode !== 'persistent');
+  const targets = selected.length ? [] : agentTargets();
+  if (!selected.length && !conv?.handoff) {
+    for (const e of entries) {
+      if (automatic.length >= AGENT_MAX) break;
+      if (!e.paused && matchesAgentFocus(e, item.parts) && targets.some(t => t.id === e.id && !t.unavailable))
+        automatic.push(e);
+    }
+  }
   if (explicit.size + automatic.length > AGENT_MAX) return L('Escolha até {0} agentes por pedido.', AGENT_MAX);
   if (automatic.length) {
-    const targets = agentTargets();
     if (automatic.some(e => !targets.some(t => t.id === e.id && !t.unavailable)))
       return L('Agente indisponível. Escolha uma personalidade ou modelo pelo menu @.');
   }
   if (automatic.length && !item.parts.some(p => p.t === 'text' && p.v.trim())) return L('Escreva uma tarefa para o agente.');
   for (const entry of automatic) {
-    item.parts.push({ t: 'pill', kind: 'agent', id: entry.id, name: entry.name, automatic: true });
+    item.parts.push({ t: 'pill', kind: 'agent', id: entry.id, name: entry.name, automatic: true, byFocus: entry.mode === 'persistent' });
   }
   for (const p of item.parts) if (p.kind === 'agent') p.bound = true;
   if (selected.length) {
@@ -158,15 +198,17 @@ function prepareRosterSetup(item, entries, explicit) {
   for (const id of explicit) {
     const task = tasks.get(id) || '';
     const match = task.match(/^(?:para\s+|voc[eê]\s+(?:ser[aá]|vai ser)\s+|fun[cç][aã]o\s*:\s*|role\s*:\s*|you (?:are|will be)\s+|职责[：:]\s*|你负责)([\s\S]+)/iu);
-    if (match) roles.set(id, match[1].trim());
+    const focus = task.match(/^(?:(?:voc[eê]|vc)\s+(?:vai|ir[aá]|deve)\s+)?(?:me\s+)?(?:ajudar|auxiliar|apoiar|cuidar|focar|ficar respons[aá]vel)\s+(?:(?:na|no|com|em|da|do|pela|pelo)\s+)?(.+)$/iu)
+      || task.match(/^(?:(?:voc[eê]|vc)\s+(?:fica|ficar[aá])\s+(?:respons[aá]vel\s+)?(?:pela|pelo|com)|(?:fique|seja)\s+respons[aá]vel\s+(?:pela|pelo)|your focus is|you will help with|foco\s*:)\s*(.+)$/iu);
+    if (focus || match) roles.set(id, (focus || match)[1].trim());
     else if (!task) roles.set(id, '');
   }
   if (!roles.size) return;
   if (roles.size !== explicit.size || entries.some(e => explicit.has(e.id) && e.mode === 'once'))
     return L('Envie as funções separadamente das tarefas. Use Persistente ou Contínuo para associar agentes.');
   if ([...roles.values()].some(role => role.length > 240)) return L('Resuma cada função em até 240 caracteres.');
-  item.associations = entries.map(e => roles.get(e.id) ? { ...e, role: roles.get(e.id) } : e);
-  item.setup = item.associations.filter(e => explicit.has(e.id)).map(e => e.name).join(', ');
+  item.associations = entries.map(e => roles.get(e.id) ? { ...e, role: roles.get(e.id), focus: e.focus ?? true } : e);
+  item.setup = item.associations.filter(e => explicit.has(e.id)).map(e => e.role ? e.name + ' · ' + e.role : e.name).join(', ');
 }
 
 // Só interpretar @ no começo de uma instrução. Não procurar nomes dentro de anexos,
@@ -238,7 +280,8 @@ function prepareAgentMentions(parts, conv) {
   if (error) return error;
   const selected = parts.filter(p => p.kind === 'agent');
   if (!selected.length && canMentionAgent(conv) && parts.length === 1 && parts[0].t === 'text') {
-    const match = parts[0].v.match(/^@([^\s,:@]+)(?:[,:]?\s+([\s\S]+))?$/) ||
+    const invite = parts[0].v.match(/^(?:(?:adicione|inclua|associe|traga)\s+(?:(?:o|a)\s+)?(?:agente\s+)?|quero que (?:o |a )?)([^,\n:]{1,80}?)\s+(?:para|pra|(?:me\s+)?(?:ajude|auxilie)\s+(?:na|no|com))\s+(.+)$/iu);
+    const match = invite || parts[0].v.match(/^@([^\s,:@]+)(?:[,:]?\s+([\s\S]+))?$/) ||
       parts[0].v.match(/^(?:(?:chame|invoque|acione)\s+(?:(?:o|a)\s+)?(?:agente\s+)?|(?:call|invoke)\s+)(@?[^,\n:]{1,80}?)(?:(?:\s+(?:para|to)\s+|[,:]\s*)([\s\S]+))?$/i);
     if (match) {
       const target = resolveAgentTarget(match[1], { exactOnly: true });
@@ -246,7 +289,7 @@ function prepareAgentMentions(parts, conv) {
       if (target.id) {
         const pill = { t: 'pill', kind: 'agent', name: target.name, id: target.id };
         selected.push(pill);
-        parts.splice(0, 1, pill, { t: 'text', v: ' ' + (match[2] || '') });
+        parts.splice(0, 1, pill, { t: 'text', v: (invite ? ' para ' : ' ') + (match[2] || '') });
       }
     }
   }
@@ -268,7 +311,9 @@ function activeAgentParts(request, conv) {
     if (p.kind !== 'agent' || (directed && p.automatic)) return false;
     if (!p.bound) return true;
     const entry = conv?.agentRoster?.find(r => r.id === p.id);
-    return entry && !entry.paused && (!p.automatic || entry.mode !== 'persistent');
+    if (!entry || entry.paused) return false;
+    if (!p.automatic || entry.mode !== 'persistent') return true;
+    return p.byFocus && !conv.handoff && matchesAgentFocus(entry, parts);
   });
 }
 
@@ -296,10 +341,18 @@ function agentMentionCalls(request, conv, handoffs = []) {
     const handoff = handoffs.find(h => h.id === id)?.task;
     const own = handoff || tasks.get(id) || (parts.some(p => p.kind === 'agent' && p.id === id && p.automatic) ? shared : '');
     if (!target || !own) throw new Error(L('Agente indisponível. Escolha uma personalidade ou modelo pelo menu @.'));
-    const mine = handoff ? '' : partOf(target.name) || norm(own);
-    const task = !handoff && norm(own) !== norm(shared)
+    let mine = handoff ? '' : partOf(target.name) || norm(own);
+    let task = !handoff && norm(own) !== norm(shared)
       ? full + '\n\n' + L('(Você é @{0} nesta mensagem. A sua parte: {1} Faça só a sua parte; os outros mencionados cuidam das deles.)', target.name, mine)
       : own;
+    // Manter o pedido inteiro como contexto, destacando a parte do colega no quadro.
+    if (!handoff && parts.some(p => p.kind === 'agent' && p.id === id && p.byFocus)) {
+      const row = conv.agentRoster.find(r => r.id === id);
+      const scope = shared.split(/(?:\n+|;\s*|(?<=[.!?])\s+|\s+(?:e|and)\s+)/iu)
+        .filter(v => matchesAgentFocus(row, [{ t: 'text', v }])).join('; ');
+      mine = scope || shared;
+      task = shared + '\n\n' + L('Contribua apenas no seu foco ({0}). Sua parte: {1}. Deixe as demais partes com o líder e a equipe.', row.role, mine);
+    }
     const args = { name: target.name, task, part: (mine || norm(own)).slice(0, 200), ...(target.model ? { model: id } : { agent: id }) };
     return { id: 'call_' + uid(), type: 'function', function: { name: 'agent_spawn', arguments: JSON.stringify(args) } };
   });
