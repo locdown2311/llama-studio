@@ -1597,7 +1597,30 @@ async function run() {
         const rep = P.messages.find((m) => m.agentReports)?.content || '';
         out.auto = { report: /Os agentes que você criou terminaram[\s\S]*## testes \(.+\) — concluído/.test(rep), loaderAgain: /## loader/.test(rep), parentRuns, unseen: S.convs.filter((c) => c.agentOf && c.unseen).length };
         out.kidId = kid.id; out.parentId = P.id;
-      } finally { streamRaw = keep.streamRaw; api = keep.api; S.info.apis = keep.apis; S.models.models = keep.models; S.settings.approval = keep.approval; }
+        // motor único (etapa 1): agent_list com vagas, resultado com campos fixos, vagas configuráveis
+        out.list = (await runAgentList(tctx)).content;
+        out.listEmpty = (await runAgentList({ conv: newConv() })).content;
+        const R = observeConversation({ id: 'res1', title: 'r', agentOf: { parent: 'px', name: 'escritor', state: 'done', report: 'Resposta: escrevi o parser.\nArquivos alterados: src/a.rs\nConferência: cargo test passou.\nPendências:\n- falta o caso de erro\n- revisar nomes' },
+          messages: [{ role: 'user', content: 'Escreva o parser' },
+            { role: 'assistant', content: '', tool_calls: [{ id: 'w1', type: 'function', function: { name: 'write_file', arguments: JSON.stringify({ path: 'src/a.rs', content: 'x' }) } }, { id: 'w2', type: 'function', function: { name: 'edit_file', arguments: JSON.stringify({ path: 'src/falhou.rs' }) } }] },
+            { role: 'tool', tool_call_id: 'w1', status: 'ok', content: 'ok' }, { role: 'tool', tool_call_id: 'w2', status: 'error', isError: true, content: 'erro' },
+            { role: 'assistant', content: '', tool_calls: [{ id: 'r1', type: 'function', function: { name: 'read_file', arguments: JSON.stringify({ path: 'src/b.rs' }) } }] },
+            { role: 'tool', tool_call_id: 'r1', status: 'ok', content: 'b' },
+            { role: 'error', limit: true, content: 'Parei depois de 2 passos' }] });
+        S.convs.push(R);
+        out.result = agentResult(R);
+        out.resultText = agentResultText({ id: 'res1', name: 'escritor' }, R);
+        out.noPending = agentPending('Resposta: ok\nPendências: nenhuma');
+        S.convs = S.convs.filter((c) => c.id !== 'res1');
+        const P3 = { id: 'p3', title: 'x', messages: [], agents: [] };
+        for (let i = 0; i < 2; i++) { const c = observeConversation({ id: 'm' + i, title: 'm', messages: [], bg: { state: 'running' }, agentOf: { parent: 'p3', name: 'm' + i, state: 'running' } }); S.convs.push(c); P3.agents.push({ id: c.id, name: 'm' + i }); }
+        S.settings.agentMax = 2;
+        out.limit2 = (await runAgentSpawn({ conv: P3, signal: ac.signal }, { task: 'mais um' }, {})).content;
+        out.vagas2 = agentVagas(P3);
+        delete S.settings.agentMax;
+        out.vagas4 = agentVagas(P3);
+        S.convs = S.convs.filter((c) => !/^m\d$/.test(c.id));
+      } finally { streamRaw = keep.streamRaw; api = keep.api; S.info.apis = keep.apis; S.models.models = keep.models; S.settings.approval = keep.approval; delete S.settings.agentMax; }
       return out;
     });
     backend.toolsReply = null;
@@ -1618,6 +1641,15 @@ async function run() {
     assert.deepEqual(agents.checks, [true, false, true, false]);
     assert.match(agents.limit, /Já há 4 agentes rodando/);
     assert.deepEqual(agents.auto, { report: true, loaderAgain: false, parentRuns: 1, unseen: 0 });
+    assert.match(agents.list, /^Vagas: 0\/4 em uso\.\n- loader \(.+\) — concluído/);
+    assert.match(agents.list, /- testes \(.+\) — concluído[\s\S]*arquivos: nenhum/);
+    assert.match(agents.listEmpty, /Vagas: 0\/4 em uso\.\nNenhum agente nesta conversa ainda/);
+    assert.deepEqual(agents.result, { state: 'done', steps: 2, files: ['src/a.rs'], limit: true, pending: 'falta o caso de erro; revisar nomes' });
+    assert.match(agents.resultText, /^## escritor \(res1\) — concluído · 2 passos\nArquivos alterados: src\/a\.rs\nParou no limite de passos[^\n]*\nPendências: falta o caso de erro; revisar nomes\n\nResposta: escrevi o parser/);
+    assert.equal(agents.noPending, '');
+    assert.match(agents.limit2, /Já há 2 agentes rodando/);
+    assert.equal(agents.vagas2, 'Vagas: 2/2 em uso.');
+    assert.equal(agents.vagas4, 'Vagas: 2/4 em uso.');
     // cartão: linha do agente com Abrir; Abrir leva à conversa dele (computador e celular)
     for (const vp of [{ width: 1280, height: 800, name: 'desk' }, { width: 390, height: 800, name: 'cel' }]) {
       const vpA = page.viewportSize();

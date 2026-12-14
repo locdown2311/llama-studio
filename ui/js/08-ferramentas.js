@@ -212,6 +212,7 @@ async function execTool(name, args, info, tctx, tmsg) {
     if (name === 'agent_wait') return await runAgentWait(tctx, args || {}, tmsg);
     if (name === 'agent_send') return await runAgentSend(tctx, args || {}, tmsg);
     if (name === 'agent_stop') return await runAgentStop(tctx, args || {}, tmsg);
+    if (name === 'agent_list') return await runAgentList(tctx);
     if (name === 'bot_propose') return runBotPropose(tctx, args || {});
     if (name === 'search_knowledge') return await runSearchKnowledge(tctx, args || {});
     if (name === 'list_chats') return runListChats(tctx);
@@ -1156,6 +1157,8 @@ async function outsideGate(name, tctx, tmsg, mode, path) {
    Regras: agentes não criam agentes; até AGENT_MAX rodando por conversa; dois agentes não recebem os mesmos arquivos.
    Quando a mãe está parada e todos os agentes dela terminam, os relatórios voltam sozinhos numa mensagem nova. */
 const AGENT_MAX = 4;
+/** Vagas: agentes rodando ao mesmo tempo numa conversa (Configurações › Ferramentas › Limites; padrão 4, até 8). */
+function agentMax() { const n = Math.round(Number(S.settings?.agentMax)); return n >= 1 ? Math.min(8, n) : AGENT_MAX; }
 const AGENT_LIVE = new Set(['queued', 'running']);
 /** Agentes que um agent_wait está esperando agora: a entrega automática não pega esses. */
 const AGENT_WAITING = new Set();
@@ -1180,6 +1183,48 @@ function agentReport(c) {
   if (c.agentOf?.report) return c.agentOf.report;
   const last = c.messages.findLast((m) => m.role === 'assistant' && String(m.content || '').trim());
   return last ? splitThink(String(last.content)).text.trim() : '';
+}
+/* Resultado do agente com campos fixos (motor único, etapa 1). Passos e arquivos vêm das chamadas de verdade, não do
+   texto: o modelo pode esquecer de citar um arquivo, a chamada não. Pendências vêm da seção do relatório. */
+const AGENT_WRITE_TOOLS = new Set(['write_file', 'edit_file', 'apply_edit']);
+function agentPending(report) {
+  const lines = String(report || '').split('\n');
+  const i = lines.findIndex((l) => /^\W*(pend[êe]ncias?|o que falta|falta|pending|to ?do)\b/i.test(l));
+  if (i < 0) return '';
+  const rest = lines[i].replace(/^\W*(pend[êe]ncias?|o que falta|falta|pending|to ?do)\b\W*/i, '').trim();
+  const items = rest ? [rest] : [];
+  for (const l of lines.slice(i + 1, i + 6)) { if (!/^\s*([-*•]|\d+[.)])\s+/.test(l)) break; items.push(l.replace(/^\s*([-*•]|\d+[.)])\s+/, '').trim()); }
+  const text = items.join('; ').replace(/\*\*/g, '').trim();
+  return /^(nenhuma?|nada|none|nothing)\b\W*$/i.test(text) ? '' : clipText(text, 300);
+}
+function agentResult(c) {
+  if (!c) return null;
+  const files = new Set();
+  let steps = 0;
+  for (const m of c.messages || []) {
+    if (m.role !== 'assistant' || !m.tool_calls?.length) continue;
+    steps++;
+    for (const tc of m.tool_calls) {
+      if (!AGENT_WRITE_TOOLS.has(tc.function?.name)) continue;
+      let a = {};
+      try { a = JSON.parse(tc.function.arguments || '{}'); } catch { /* argumentos quebrados: a chamada falhou */ }
+      const failed = c.messages.some((x) => x.role === 'tool' && x.tool_call_id === tc.id && (x.isError || x.status === 'error'));
+      if (a.path && !failed) files.add(String(a.path));
+    }
+  }
+  return { state: agentState(c), steps, files: [...files].slice(0, 30), limit: c.messages.some((m) => m.role === 'error' && m.limit), pending: agentPending(agentReport(c)) };
+}
+function agentStepsLabel(n) { return n === 1 ? L('1 passo') : L('{0} passos', n); }
+/** O bloco que volta para quem criou o agente: cabeçalho, campos fixos e o relatório. */
+function agentResultText(a, c) {
+  const r = agentResult(c), st = r?.state || 'gone';
+  const head = `## ${a.name} (${a.id}) — ${agentStateLabel(st)}` + (r?.steps ? ' · ' + agentStepsLabel(r.steps) : '');
+  if (AGENT_LIVE.has(st)) return head + '\n\n' + L('Segue rodando; espere de novo com agent_wait ou mande instruções com agent_send.');
+  if (!r) return head + '\n\n' + agentReport(c);
+  const fields = [L('Arquivos alterados: {0}', r.files.length ? r.files.join(', ') : L('nenhum'))];
+  if (r.limit) fields.push(L('Parou no limite de passos: o trabalho pode estar incompleto.'));
+  if (r.pending) fields.push(L('Pendências: {0}', r.pending));
+  return head + '\n' + fields.join('\n') + '\n\n' + clipText(agentReport(c) || L('(terminou sem relatório)'), 12000);
 }
 function agentErr(msg, ...a) { return { content: L(msg, ...a), isError: true }; }
 function agentPathHit(a, b) {
@@ -1245,7 +1290,7 @@ function agentCreate(P, opts) {
   const note = (opts.route ? L('(Você é um agente criado pela conversa "{0}". Responda somente à tarefa recebida.', P.title) : L('(Você é um agente criado pela conversa "{0}" para esta tarefa. Ninguém está olhando agora e ninguém responde perguntas no meio: decida sozinho e trabalhe até terminar.', P.title))
     + (files.length ? ' ' + L('Só altere estes arquivos: {0}.', files.join(', ')) : '')
     + (opts.extra ? ' ' + opts.extra : '')
-    + ' ' + L('Termine com um relatório curto: o que fez, arquivos alterados, como conferiu e o que falta.)');
+    + ' ' + L('Termine com um relatório curto, nesta ordem: Resposta (o que fez ou descobriu), Arquivos alterados, Conferência (como conferiu) e Pendências (o que falta, ou "nenhuma").)');
   const content = opts.task + '\n\n' + note;
   const id = uid();
   const c = observeConversation({
@@ -1343,7 +1388,7 @@ function collectHandoffs(parent, list) {
     if (a.detached || agentState(child) !== 'done' || !child.agentOf.report || wsOf(child) !== wsOf(parent)) continue;
     const flow = parent.messages.findLast(m => m.agentFlow?.id === route.flow)?.agentFlow;
     for (const row of allowedHandoffs(parent, flow, route.id)) {
-      if (flow.count >= MAX_HANDOFFS || handoffs.length >= AGENT_MAX) break;
+      if (flow.count >= MAX_HANDOFFS || handoffs.length >= agentMax()) break;
       const task = row.after ? row.role?.trim() || L('Revise a entrega e informe o que ainda falta.')
         : route.pending?.find(p => p.target === row.id)?.task;
       if (!task) continue;
@@ -1434,7 +1479,7 @@ async function runAgentSpawn(tctx, args, tmsg) {
   const kids = (P.agents || []).map((a) => ({ a, c: agentConv(a.id) }));
   const live = kids.filter((k) => AGENT_LIVE.has(agentState(k.c)));
   const orch = orchOn(P);
-  const max = orch ? orchMaxLive() : AGENT_MAX;
+  const max = orch ? orchMaxLive() : agentMax();
   const files = (Array.isArray(args.files) ? args.files : []).map((f) => String(f).trim()).filter(Boolean).slice(0, 40);
   // orquestrador: arquivos que se cruzam não barram; o agente novo vai para uma cópia isolada (orchSpawnPrep)
   if (!orch) for (const k of live) for (const f of files) {
@@ -1555,11 +1600,10 @@ async function runAgentWait(tctx, args, tmsg) {
     const a = mine.find((x) => x.id === id), c = agentConv(id), st = agentState(c);
     const done = !AGENT_LIVE.has(st);
     if (done) a.delivered = true;
-    const label = agentStateLabel(st);
-    out.push(`## ${a.name} (${id}) — ${label}\n\n` + (done ? clipText(agentReport(c) || L('(terminou sem relatório)'), 12000) : L('Segue rodando; espere de novo com agent_wait ou mande instruções com agent_send.')));
+    out.push(agentResultText(a, c));
   }
   saveConvs();
-  return { content: out.join('\n\n') };
+  return { content: agentVagas(P) + '\n\n' + out.join('\n\n') };
 }
 
 async function runAgentSend(tctx, args, tmsg, route) {
@@ -1580,7 +1624,7 @@ async function runAgentSend(tctx, args, tmsg, route) {
     return agentErr('Aguarde a tarefa atual terminar antes de enviar outra com o novo perfil.');
   if (!P.orch && !P.coord && !AGENT_LIVE.has(st)) {
     const live = P.agents.filter(x => AGENT_LIVE.has(agentState(agentConv(x.id))));
-    if (live.length >= AGENT_MAX) return agentErr('Já há {0} agentes rodando nesta conversa (o máximo). Espere algum terminar (agent_wait) antes de criar outro.', live.length);
+    if (live.length >= agentMax()) return agentErr('Já há {0} agentes rodando nesta conversa (o máximo). Espere algum terminar (agent_wait) antes de criar outro.', live.length);
     if (wsOf(P) !== wsOf(c) || (P.projectId || null) !== (c.projectId || null) || (P.forkWs?.dir || null) !== (c.forkWs?.dir || null))
       return agentErr('O espaço de trabalho mudou. Crie outro agente.');
     for (const other of live) for (const file of a.files || []) {
@@ -1617,22 +1661,63 @@ async function runAgentSend(tctx, args, tmsg, route) {
   return { content: L('"{0}" voltou a trabalhar com a sua mensagem (com todo o contexto que já tinha). O relatório novo vem com agent_wait.', a.name) };
 }
 
+/** Para um agente (aqui ou no executor) e devolve ao quadro as tarefas que ele segurava. Devolve se ele estava rodando. */
+async function agentStopOne(P, a, why, back) {
+  const c = agentConv(a.id);
+  if (!c) return false;
+  const was = AGENT_LIVE.has(agentState(c));
+  if (was) {
+    if (running(c)) stop(c);
+    else { await api('/api/jobs/answer', { stop: c.id }).catch(() => {}); if (c.bg?.state === 'queued') c.bg = null; }
+    c.agentOf = agentActivation({ ...c.agentOf, state: 'stopped' }, why);
+  }
+  if (P.team?.board?.length && typeof teamApi === 'function') {
+    const me = String(c.agentOf?.name || a.name).toLowerCase();
+    const mine = P.team.board.filter((t) => t.status === 'claimed' && String(t.owner).toLowerCase() === me);
+    for (const t of mine) await teamApi(P.id, 'done', { who: c.agentOf?.name || a.name, id: t.id, status: 'open', result: back }).catch(() => {});
+    if (mine.length) P.team = { ...P.team, board: (await teamApi(P.id, 'list').catch(() => ({}))).tasks || P.team.board, ts: Date.now() };
+  }
+  return was;
+}
+
 async function runAgentStop(tctx, args, tmsg) {
   const P = tctx.conv;
   const list = (P.agents || []).filter((a) => !args.id || a.id === String(args.id));
   if (!list.length) return agentErr('Nenhum agente com esse id nesta conversa.');
   if (tmsg) tmsg.agents = list.map((a) => a.id);
   const stopped = [];
-  for (const a of list) {
-    const c = agentConv(a.id);
-    if (!c || !AGENT_LIVE.has(agentState(c))) continue;
-    if (running(c)) stop(c);
-    else { await api('/api/jobs/answer', { stop: c.id }).catch(() => {}); if (c.bg?.state === 'queued') c.bg = null; }
-    c.agentOf = { ...c.agentOf, state: 'stopped' };
-    stopped.push(a.name);
-  }
+  for (const a of list) if (await agentStopOne(P, a, 'parado', L('Devolvida: o agente foi parado.'))) stopped.push(a.name);
   saveConvsNow(true);
-  return { content: stopped.length ? L('Parado(s): {0}.', stopped.join(', ')) : L('Nenhum agente estava rodando.') };
+  return { content: (stopped.length ? L('Parado(s): {0}.', stopped.join(', ')) : L('Nenhum agente estava rodando.')) + ' ' + agentVagas(P) };
+}
+
+/** "Vagas: 1/4 em uso." para as respostas das ferramentas de agentes. */
+function agentVagas(P) {
+  const live = (P.agents || []).filter((a) => !a.detached && AGENT_LIVE.has(agentState(agentConv(a.id)))).length;
+  return L('Vagas: {0}/{1} em uso.', live, orchOn(P) ? orchMaxLive() : agentMax());
+}
+
+/** agent_list: os agentes desta conversa (e os de cada um, quando houver), com estado, tarefa, passos e campos. */
+function agentListRow(a, c, indent, depth) {
+  const r = agentResult(c), st = r?.state || 'gone';
+  const ask = c?.messages?.findLast((m) => m.role === 'user' && !m.hidden && !m.note);
+  const task = clipText(String(ask?.content || '').split('\n')[0].trim(), 100);
+  let row = `${indent}- ${a.name} (${a.id}) — ${agentStateLabel(st)}` + (r?.steps ? ' · ' + agentStepsLabel(r.steps) : '') + (task ? ' · ' + task : '');
+  if (r && !AGENT_LIVE.has(st)) {
+    const bits = [L('arquivos: {0}', r.files.length ? r.files.slice(0, 6).join(', ') : L('nenhum'))];
+    if (r.limit) bits.push(L('parou no limite'));
+    if (r.pending) bits.push(L('pendências: {0}', clipText(r.pending, 120)));
+    row += `\n${indent}  ` + bits.join(' · ');
+  }
+  if (depth < 3) for (const k of (c?.agents || []).filter((x) => !x.detached)) row += '\n' + agentListRow(k, agentConv(k.id), indent + '  ', depth + 1);
+  return row;
+}
+async function runAgentList(tctx) {
+  const P = tctx.conv;
+  const mine = (P.agents || []).filter((a) => !a.detached);
+  if (!mine.length) return { content: agentVagas(P) + '\n' + L('Nenhum agente nesta conversa ainda. Crie com agent_spawn.') };
+  const rows = mine.slice(-20).map((a) => agentListRow(a, agentConv(a.id), '', 1));
+  return { content: agentVagas(P) + '\n' + rows.join('\n') + '\n\n' + L('Para falar com um agente: agent_send com o id. Para o relatório completo: agent_wait.') };
 }
 
 /** Fim de uma rodada do agente (aqui ou no executor): grava o estado e o relatório para a mãe. */
@@ -1643,6 +1728,8 @@ function agentAfterRun(conv, aborted) {
   // sem relatório de verdade (só narração do próximo passo): avisa quem lê, em vez de passar por relatório
   if (state === 'done' && !agentLooksFinal(report)) report = L('(O agente terminou sem relatório final. Última mensagem dele:)') + '\n\n' + report;
   conv.agentOf = { ...conv.agentOf, state, checking: false, report: clipText(report, 20000), finished: Date.now() };
+  const result = agentResult(conv);
+  conv.agentOf.result = { steps: result.steps, files: result.files, limit: result.limit, pending: result.pending };
   // a tarefa automática dele no quadro: se ele não marcou, o studio marca
   if (typeof teamAutoClose === 'function') teamAutoClose(conv, state);
 }
@@ -1668,10 +1755,7 @@ function agentWatch() {
       if (list.some((a) => AGENT_LIVE.has(agentState(agentConv(a.id))))) continue;
       if (teamBusy || running(P) || P.bg) continue;
       for (const a of list) a.delivered = true;
-      const body = L('Os agentes que você criou terminaram. Relatórios:') + '\n\n' + list.map((a) => {
-        const c = agentConv(a.id);
-        return `## ${a.name} (${a.id}) — ${agentStateLabel(agentState(c))}\n\n` + clipText(agentReport(c) || L('(terminou sem relatório)'), 12000);
-      }).join('\n\n') + '\n\n' + L('(Mensagem automática do studio. Confira o trabalho deles e continue a tarefa; se já estiver tudo pronto, responda ao usuário com o resultado.)');
+      const body = L('Os agentes que você criou terminaram. Relatórios:') + '\n\n' + list.map((a) => agentResultText(a, agentConv(a.id))).join('\n\n') + '\n\n' + L('(Mensagem automática do studio. Confira o trabalho deles e continue a tarefa; se já estiver tudo pronto, responda ao usuário com o resultado.)');
       const routing = collectHandoffs(P, list);
       const transfers = routing.handoffs?.map(h => L('Delegação de {0} para {1}', h.fromName, h.name)) || [];
       const content = [body, ...transfers].join('\n');

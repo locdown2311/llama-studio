@@ -179,12 +179,12 @@ function bindAgentRoster(conv, item) {
   const targets = selected.length ? [] : agentTargets();
   if (!selected.length && !conv?.handoff) {
     for (const e of entries) {
-      if (automatic.length >= AGENT_MAX) break;
+      if (automatic.length >= agentMax()) break;
       if (!e.paused && matchesAgentFocus(e, item.parts) && targets.some(t => t.id === e.id && !t.unavailable))
         automatic.push(e);
     }
   }
-  if (explicit.size + automatic.length > AGENT_MAX) return L('Escolha até {0} agentes por pedido.', AGENT_MAX);
+  if (explicit.size + automatic.length > agentMax()) return L('Escolha até {0} agentes por pedido.', agentMax());
   if (automatic.length) {
     if (automatic.some(e => !targets.some(t => t.id === e.id && !t.unavailable)))
       return L('Agente indisponível. Escolha uma personalidade ou modelo pelo menu @.');
@@ -307,7 +307,7 @@ function prepareAgentMentions(parts, conv) {
   const targets = agentTargets();
   if (!canMentionAgent(conv) || selected.some(p => !targets.some(t => t.id === p.id && !t.unavailable)))
     return L('Agente indisponível. Escolha uma personalidade ou modelo pelo menu @.');
-  if (new Set(selected.map(p => p.id)).size > AGENT_MAX) return L('Escolha até {0} agentes por pedido.', AGENT_MAX);
+  if (new Set(selected.map(p => p.id)).size > agentMax()) return L('Escolha até {0} agentes por pedido.', agentMax());
   const tasks = addressedTasks(parts);
   if (direct && !tasks.size && parts.every(p => p.kind === 'agent' || (p.t === 'text' && !p.v.trim()))) return '';
   if (selected.some(p => !tasks.get(p.id))) return L('Escreva uma tarefa para o agente.');
