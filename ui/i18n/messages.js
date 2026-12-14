@@ -5273,4 +5273,10 @@ const STUDIO_MESSAGES = {
   "configure em APIs › Orquestrador": { "en": "set it up in APIs › Orchestrator", "zh-CN": "在 API › 编排器中设置" },
   "Modo Equipe ligado nesta conversa: para trabalho com várias partes, escreva as tarefas com team_board e chame agentes com agent_spawn pool: true; eles pegam uma de cada vez, inclusive as que ficam livres depois. Para falar com um agente, use agent_send.": { "en": "Team mode is on in this chat: for work with several parts, write the tasks with team_board and call agents with agent_spawn pool: true; they take one at a time, including the ones that become free later. To talk to an agent, use agent_send.", "zh-CN": "此对话已开启团队模式：多部分的工作请用 team_board 写下任务，并用 agent_spawn pool: true 调用代理；他们一次领取一个，之后变为可领取的任务也会领取。要与代理对话，请用 agent_send。" },
   "Na Equipe, o Llama divide o pedido em tarefas num quadro e chama colegas para pegar cada uma; quem é de lista pega sozinho as tarefas que ficam livres. Em Ajuda, a equipe fica desligada.": { "en": "In Team, Llama splits the request into tasks on a board and calls teammates to take each one; list members take free tasks on their own. In Help, the team is off.", "zh-CN": "在团队模式中，Llama 把请求拆成看板上的任务并调用同伴各自领取；列表成员会自行领取空出的任务。在协助模式中，团队关闭。" },
+  "Bloqueada": { "en": "Blocked", "zh-CN": "受阻" },
+  "Concluída": { "en": "Done", "zh-CN": "已完成" },
+  "líder: Coordenador": { "en": "lead: Coordinator", "zh-CN": "主导：协调者" },
+  "Ver na aba": { "en": "View in tab", "zh-CN": "在标签页查看" },
+  "Trabalhar até terminar": { "en": "Work until done", "zh-CN": "持续工作直到完成" },
+  "Meta: o Llama continua sozinho, com juiz a cada rodada": { "en": "Goal: Llama keeps going on its own, with a judge each round", "zh-CN": "目标：Llama 独自继续，每轮都有评审" },
 };

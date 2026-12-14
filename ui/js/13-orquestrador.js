@@ -56,9 +56,11 @@ function orchTrip(P, why) {
 
 /** "/orquestrar <objetivo>" (também /orq, /orchestrate e o antigo /coordenar): as opções da meta (--conferir). */
 function parseOrch(raw) {
-  const m = String(raw || '').trim().match(/^\/(?:orquestrar|orq|orchestrate|coordenar|coord|coordinate)(?=\s|$)/i);
+  const m = String(raw || '').trim().match(/^\/(orquestrar|orq|orchestrate|coordenar|coord|coordinate)(?=\s|$)/i);
   if (!m) return null;
-  return parseGoal(String(raw).trim().replace(/^\/\S+/, '/meta'));
+  const g = parseGoal(String(raw).trim().replace(/^\/\S+/, '/meta'));
+  // atalhos da Meta (etapa 6): /coordenar = líder que só planeja e delega; /orquestrar = modelo forte
+  return g && { ...g, leader: /^coord/i.test(m[1]) ? 'coord' : 'strong' };
 }
 /** "/orquestrar parar|continuar". true se tratou. */
 function orchCommand(conv, g) {
@@ -99,7 +101,7 @@ function orchResume(conv, retry = true) {
 
 function orchStart(conv, g) {
   api('/api/nivel/sinal', { sinal: 'coordenacao' }).catch(() => {});
-  conv.orch = observeState({ text: g.text, check: g.check || '', ...taskBudget(g), startIndex: conv.messages.length, at: Date.now(), status: 'active', ledger: { facts: [], guesses: [], plan: [] }, events: [], spawned: 0, nudges: 0 });
+  conv.orch = observeState({ text: g.text, check: g.check || '', leader: g.leader === 'coord' ? 'coord' : 'strong', ...taskBudget(g), startIndex: conv.messages.length, at: Date.now(), status: 'active', ledger: { facts: [], guesses: [], plan: [] }, events: [], spawned: 0, nudges: 0 });
   orchEvent(conv, 'start', L('começou: {0}', g.text));
   // o orquestrador é o modelo forte: o escolhido em "Orquestrador" (Configurações › API externa), senão o da conversa;
   // com líder "Coordenador" (aba Agentes) quem lidera é o modelo da conversa, que só planeja e delega
@@ -1109,7 +1111,7 @@ function orchLlmJudge(P, a, c) {
 const AGENT_PANEL_MODES = ['help', 'team', 'meta'];
 function agentPanelMode(P) {
   if (AGENT_PANEL_MODES.includes(P.agentMode)) return P.agentMode;
-  if (P.goal?.status === 'active' || P.orch?.status === 'active') return 'meta';
+  if (metaOf(P)?.phase === 'active') return 'meta';
   return P.team?.board?.length ? 'team' : 'help';
 }
 function agentPanelText(c, st, res, act) {
@@ -1158,7 +1160,7 @@ function agentsPanelModel() {
     metaHint: L('O Llama continua sozinho até cumprir o objetivo. A cada rodada um juiz confere.'),
     goal: L('Objetivo'), goalPlaceholder: L('Ex.: Login com Google funcionando, com testes passando'), leader: L('Quem lidera'),
     rounds: L('Rodadas'), check: L('Conferir com (opcional)'), checkPlaceholder: 'npm test', start: L('Começar'),
-    pause: L('Pausar'), adjust: L('Ajustar'), end: L('Encerrar'), resume: L('Continuar'), judge: L('Juiz'), childOf: L('Esta é a conversa de um agente.'), back: L('Voltar à conversa-mãe'),
+    pause: L('Pausar'), adjust: L('Ajustar'), end: L('Encerrar'), resume: L('Continuar'), fresh: L('Nova meta'), judge: L('Juiz'), childOf: L('Esta é a conversa de um agente.'), back: L('Voltar à conversa-mãe'),
   };
   if (!P) return null;
   if (P.agentOf) {
@@ -1182,23 +1184,52 @@ function agentsPanelModel() {
     meta: agentPanelMeta(P, labels),
   };
 }
+/* Meta unificada (etapa 6): meta (/meta, líder Llama) e orquestração (líder Coordenador ou Modelo forte) aparecem com
+   as mesmas quatro fases: ativa, pausada (por você), bloqueada (parou por um problema, com o motivo) e concluída. */
+const META_PHASES = ['active', 'paused', 'blocked', 'done'];
+function metaOf(c) {
+  const o = c?.orch, g = c?.goal;
+  if (o) {
+    const phase = o.status === 'active' ? 'active' : o.status === 'done' ? 'done' : o.status === 'stopped' ? 'paused' : o.why ? 'blocked' : 'paused';
+    return { kind: 'orch', leader: o.leader === 'coord' ? 'coord' : 'strong', phase, text: o.text, why: o.why || (o.status === 'stopped' ? L('Parada por você.') : ''), summary: o.summary || '' };
+  }
+  if (g) {
+    const phase = g.status === 'active' ? 'active' : g.status === 'done' ? 'done' : ['limit', 'stuck', 'review'].includes(g.status) ? 'blocked' : 'paused';
+    const why = g.why || (phase === 'blocked' ? goalState(g, c) : '');
+    return { kind: 'goal', leader: 'llama', phase, text: g.text, why, summary: '' };
+  }
+  return null;
+}
+function metaPhaseLabel(phase) { return { active: L('Ativa'), paused: L('Pausada'), blocked: L('Bloqueada'), done: L('Concluída') }[phase] || phase; }
+function metaLeaderLabel(leader) { return { llama: L('líder: Llama'), coord: L('líder: Coordenador'), strong: L('líder: modelo forte') }[leader] || ''; }
+
+/** Abre o painel da direita na aba Agentes, no modo pedido (o menu "+" e a faixa da meta usam). */
+function openAgentsTab(mode) {
+  const P = cur();
+  if (P && !P.agentOf && AGENT_PANEL_MODES.includes(mode)) { P.agentMode = mode; saveConvs(); AGENTS_TICK.n++; }
+  if (workspacePanel.inert || workspacePanel.hidden) toggleWs();
+  setWsTab('agents');
+}
+
 /** A parte da Meta na aba: a meta (ou orquestração) em andamento, ou o formulário para começar uma. */
 function agentPanelMeta(P, labels) {
-  const g = P.goal, o = P.orch;
-  if (o && (o.status === 'active' || o.status === 'paused')) {
-    return { running: true, phase: o.status, phaseLabel: o.status === 'active' ? L('Ativa') : L('Pausada'), leader: L('líder: modelo forte'), text: o.text,
-      round: L('{0} agentes criados', o.spawned || 0), judge: [],
-      pause: o.status === 'active' ? () => orchCommand(P, { text: 'parar' }) : null,
-      resume: o.status !== 'active' ? () => orchCommand(P, { text: 'continuar' }) : null, end: () => orchCommand(P, { text: 'parar' }) };
+  const g = P.goal, o = P.orch, meta = metaOf(P);
+  const base = meta && !P._metaNew && { running: true, kind: meta.kind, phase: meta.phase, phaseLabel: metaPhaseLabel(meta.phase), leader: metaLeaderLabel(meta.leader), text: meta.text, why: meta.why, summary: meta.summary,
+    fresh: meta.phase !== 'active' ? () => { P._metaNew = true; AGENTS_TICK.n++; } : null };
+  if (base && meta.kind === 'orch') {
+    return { ...base, round: L('{0} agentes criados', o.spawned || 0), judge: [],
+      pause: meta.phase === 'active' ? () => orchCommand(P, { text: 'parar' }) : null,
+      resume: meta.phase === 'paused' || meta.phase === 'blocked' ? () => orchCommand(P, { text: 'continuar' }) : null,
+      end: meta.phase === 'active' ? () => orchCommand(P, { text: 'parar' }) : null };
   }
-  if (g && (g.status === 'active' || g.status === 'paused')) {
+  if (base && meta.kind === 'goal') {
     const judge = P.messages.filter((m) => m.goal && m.role === 'user').slice(-2).reverse()
       .map((m) => ({ id: m.ts || m.content.length, text: clipText(String(m.content).split('\n')[0].replace(/^\(Meta, [^)]*\)\s*/, ''), 140) }));
-    return { running: true, phase: g.status, phaseLabel: g.status === 'active' ? L('Ativa') : L('Pausada'), leader: L('líder: Llama'), text: g.text,
-      round: goalState(g, P), max: g.max || 0, done: Math.min(g.round || 0, g.max || 0), judge,
-      pause: g.status === 'active' ? () => pauseGoal(P) : null,
-      resume: g.status !== 'active' ? () => goalCommand(P, '/meta continuar') : null,
-      adjust: g.status !== 'active' ? () => adjustGoal(P) : null, end: () => goalStopBtn(P) };
+    return { ...base, round: goalState(g, P), max: g.max || 0, done: Math.min(g.round || 0, g.max || 0), judge,
+      pause: meta.phase === 'active' ? () => pauseGoal(P) : null,
+      resume: meta.phase === 'paused' || meta.phase === 'blocked' ? () => goalCommand(P, '/meta continuar') : null,
+      adjust: meta.phase !== 'active' && meta.phase !== 'done' ? () => adjustGoal(P) : null,
+      end: meta.phase === 'active' ? () => goalStopBtn(P) : null };
   }
   const strong = apiFor('orchestrator');
   return {
@@ -1215,6 +1246,7 @@ function agentPanelMeta(P, labels) {
       if (running(P) || P.bg) { toast(L('Espere esta resposta terminar para começar uma meta.'), 'err'); return false; }
       const g0 = { text, check: String(check || '').trim(), max: goalClamp(rounds === '' || rounds == null ? GOAL_MAX : Number(rounds)), here: false };
       const item = leader === 'llama' ? goalStart(P, g0) : orchStart(P, { ...g0, leader });
+      delete P._metaNew;
       await submit(P, item);
       AGENTS_TICK.n++;
       return true;

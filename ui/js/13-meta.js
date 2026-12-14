@@ -22,7 +22,10 @@ function parseGoal(raw) {
   text = text.replace(/--(?:rodadas|max|rounds)\s+(\d+)/i, (_, n) => { max = Number(n); return ''; });
   let here = false;
   text = text.replace(/--(?:aqui|here)\b/i, () => { here = true; return ''; });
-  return { text: text.trim(), check: check.trim(), here, max: goalClamp(max !== null ? max : (S.settings.goalMax ?? GOAL_MAX)) };
+  // quem lidera (etapa 6): --lider coordenador|forte leva a meta para a orquestração; Llama (padrão) fica na meta
+  let leader = '';
+  text = text.replace(/--(?:l[ií]der|leader)\s+(\S+)/i, (_, w) => { leader = /^coord/i.test(w) ? 'coord' : /^(forte|strong|orq)/i.test(w) ? 'strong' : 'llama'; return ''; });
+  return { text: text.trim(), check: check.trim(), here, max: goalClamp(max !== null ? max : (S.settings.goalMax ?? GOAL_MAX)), ...(leader ? { leader } : {}) };
 }
 
 /** Comandos sobre a meta atual: "/meta" (mostra), "/meta parar", "/meta continuar". true se tratou. */
@@ -328,12 +331,20 @@ function goalDialog(fresh = false) {
 
 /** A faixa da meta, acima da caixa de mensagem. */
 function goalBarModel(c) {
+  // orquestração ativa (líder Coordenador ou Modelo forte): a mesma faixa da Meta
+  if (c?.orch?.status === 'active' && typeof metaOf === 'function') {
+    return {
+      id: 'goalbar', cls: 'goalbar', icon: 'target' in ICONS ? 'target' : 'flag' in ICONS ? 'flag' : 'sparkles', title: c.orch.text,
+      text: L('Meta · {0}', metaLeaderLabel(metaOf(c).leader)) + ' · ' + c.orch.text,
+      actions: [{ label: L('Ver na aba'), run: () => openAgentsTab('meta') }, { label: L('Pausar'), run: () => orchCommand(c, { text: 'parar' }) }],
+    };
+  }
   const g = c?.goal;
   if (!g || g.status !== 'active') return null;
   return {
     id: 'goalbar', cls: 'goalbar', icon: 'target' in ICONS ? 'target' : 'flag' in ICONS ? 'flag' : 'sparkles', title: g.text,
     text: (g.checking ? (g.checking.api ? L('Conferindo a meta com {0}...', g.checking.api) : L('Conferindo a meta...')) : L('Meta · {0}', goalState(g, c))) + ' · ' + g.text,
-    actions: [{ label: L('Parar a meta'), run: () => goalStopBtn(c) }],
+    actions: [{ label: L('Ver na aba'), run: () => openAgentsTab('meta') }, { label: L('Parar a meta'), run: () => goalStopBtn(c) }],
   };
 }
 

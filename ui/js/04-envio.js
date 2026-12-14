@@ -443,7 +443,7 @@ async function send(alt) {
   if (g) {
     if (goalCommand(conv, item.content)) return;
     if (busy || conv.bg) { toast(L('Espere esta resposta terminar para começar uma meta.'), 'err'); return; }
-    item = goalStart(conv, g);
+    item = g.leader && g.leader !== 'llama' ? orchStart(conv, g) : goalStart(conv, g);
   }
   // coordenação rodando: a mensagem vira recado para a equipe na hora
   if (coordOn(conv) && (busy || conv.bg) && !co && !g && !sp) { coordUserMail(conv, item.content); return; }
