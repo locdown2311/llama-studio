@@ -768,7 +768,7 @@ function teamMailFor(c, mail) {
 }
 /** Uma passada do vigia. Devolve true quando a equipe ainda tem trabalho a distribuir (o relatório ao líder espera). */
 function teamTick(P) {
-  if (!P.team || P.orch || P.agentOf) return false;
+  if (!P.team || P.orch || P.agentOf || teamModeOff(P)) return false;
   const members = teamMembers(P);
   if (!members.length) return false;
   if (!P._teamBusy && Date.now() - (P._teamAt || 0) >= TEAM_POLL_MS) {
@@ -896,8 +896,13 @@ function teamBoardModelFor(c, compact = false) {
    O líder nem sempre escreve o quadro (modelos tendem a só delegar com agent_spawn). Então cada pedido a um agente,
    fora do /orquestrar e do /coordenar, entra no quadro já em nome dele: o quadro aparece sempre que há trabalho
    delegado, a pílula mostra a tarefa, e quando o agente termina sem marcar, o studio marca por ele. */
+/* Equipe como modo da conversa (etapa 5). "Ajuda" escolhida na aba Agentes desliga a equipe: sem quadro automático,
+   sem team_board para o líder e sem acordar ninguém. Ligada (Equipe), ou com um quadro já criado (sem escolha feita),
+   delegar vira tarefa no quadro e colegas de lista pegam tarefas livres. */
+function teamModeOff(P) { return P?.agentMode === 'help'; }
+function teamModeOn(P) { return !!P && !P.agentOf && (P.agentMode === 'team' || (!teamModeOff(P) && !!P.team?.board?.length)); }
 async function teamAutoTask(P, name, assignment, part = '') {
-  if (!P || P.orch || P.coord || P.agentOf) return null;
+  if (!P || P.orch || P.coord || P.agentOf || !teamModeOn(P)) return null;
   const board = P.team?.board || [];
   let n = board.length + 1;
   while (board.some((t) => t.id === 'd' + n)) n++;
@@ -1045,6 +1050,8 @@ async function teamBoard(args, tctx) {
     if (!r) r = await teamApi(P.id, 'list');
     // salvo na conversa (reativa): o quadro aparece na tela e os agentes chamados daqui entram na equipe
     P.team = { ...(P.team || {}), board: r.tasks || [], ts: Date.now() };
+    // o líder montou um quadro: a conversa passa ao modo Equipe (a aba mostra o quadro)
+    if (!P.agentMode) P.agentMode = 'team';
     saveConvs();
     // colegas ociosos acordam com tarefa nova: o vigia pode ter desligado quando a equipe ficou sem trabalho
     if (teamMembers(P).length) { P._teamAt = 0; agentWatch(); }
@@ -1146,7 +1153,7 @@ function agentsPanelModel() {
     stop: L('Parar'), cont: L('Continuar'), open: L('Abrir'), sendNow: L('Enviar'), cancel: L('Cancelar'),
     empty: L('Nenhum agente nesta conversa ainda. Peça no chat (o Llama chama ajuda quando vale a pena) ou chame um agente.'),
     helpHint: L('O Llama chama agentes sozinho quando a tarefa tem partes independentes. Para escolher, escreva @ e o nome.'),
-    teamHint: L('Na Equipe, o Llama divide o pedido em tarefas num quadro e chama colegas para pegar cada uma. Mexer no quadro não acorda ninguém: para um colega agir agora, mande um recado.'),
+    teamHint: L('Na Equipe, o Llama divide o pedido em tarefas num quadro e chama colegas para pegar cada uma; quem é de lista pega sozinho as tarefas que ficam livres. Em Ajuda, a equipe fica desligada.'),
     teamEmpty: L('O quadro aparece aqui quando o Llama dividir o próximo pedido.'),
     metaHint: L('O Llama continua sozinho até cumprir o objetivo. A cada rodada um juiz confere.'),
     goal: L('Objetivo'), goalPlaceholder: L('Ex.: Login com Google funcionando, com testes passando'), leader: L('Quem lidera'),

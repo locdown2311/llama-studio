@@ -1461,7 +1461,8 @@ function agentsNote(conv, groups) {
   if (conv.handoff) notes.push(L('Você está com a vez nesta conversa como {0}, passada pelo líder{1}. Converse direto com o usuário dentro da sua função. Quando terminar, ou se o assunto sair dela, devolva com agent_handoff to: "líder".', conv.handoff.name, conv.handoff.why ? ' (' + conv.handoff.why + ')' : ''));
   else if (conv.agentRoster?.some((r) => !r.paused) && !conv.orch && !conv.coord) notes.push(L('Mantenha a liderança e sintetize as contribuições. Só use agent_handoff se o usuário pedir para falar diretamente com outro agente.'));
   // equipe: trabalho com várias partes vai para o quadro, e os agentes pegam de lá
-  if (!conv.orch && !conv.coord && (conv.team || conv.agents?.length || conv.agentRoster?.length)) notes.push(conv.team?.board?.length
+  if (conv.agentMode === 'team' && !conv.orch && !conv.coord && !conv.team?.board?.length) notes.push(L('Modo Equipe ligado nesta conversa: para trabalho com várias partes, escreva as tarefas com team_board e chame agentes com agent_spawn pool: true; eles pegam uma de cada vez, inclusive as que ficam livres depois. Para falar com um agente, use agent_send.'));
+  else if (!conv.orch && !conv.coord && !teamModeOff(conv) && (conv.team || conv.agents?.length || conv.agentRoster?.length)) notes.push(conv.team?.board?.length
     ? L('Quadro da equipe desta conversa: {0} tarefa(s), {1} aberta(s). Veja e atualize com team_board; agentes chamados daqui pegam tarefas dele e mandam recados para "líder".', conv.team.board.length, conv.team.board.filter((t) => t.status === 'open').length)
     : L('Trabalho com várias partes independentes: escreva as tarefas com team_board e chame agentes com agent_spawn pool: true (ou os da barra); eles pegam uma de cada vez, conferem e marcam.'));
   if (!conv.orch && !conv.coord) {
@@ -1549,7 +1550,7 @@ async function runAgentSpawn(tctx, args, tmsg) {
       const autoId = await teamAutoTask(P, match.a.name, assignment, args.part);
       if (autoId) match.c.agentOf = { ...match.c.agentOf, autoTask: autoId };
       // a conversa tem quadro (ou pediu pool): o agente retomado entra na equipe dela
-      const joins = (P.team || args.pool) && !match.c.agentOf.team;
+      const joins = !teamModeOff(P) && (teamModeOn(P) || args.pool) && !match.c.agentOf.team;
       if (joins) match.c.agentOf = { ...match.c.agentOf, team: P.id, ...(args.pool ? { pool: true } : {}) };
       else if (args.pool && match.c.agentOf.team === P.id) match.c.agentOf = { ...match.c.agentOf, pool: true, wakes: 0 };
       // as notas da equipe vão como nota oculta: a mensagem dele continua sendo o pedido
@@ -1581,7 +1582,7 @@ async function runAgentSpawn(tctx, args, tmsg) {
   // toda delegação vira tarefa no quadro, em nome do agente (cria o quadro se ainda não há); com pool ele só pega do quadro
   const autoId = !orch && !P.coord && !args.pool ? await teamAutoTask(P, name, assignment, args.part) : null;
   // equipe da conversa: com quadro (team_board) ou pool, o agente pega tarefas dele e troca recados com o líder
-  const joinTeam = !orch && !P.coord && (P.team || args.pool);
+  const joinTeam = !orch && !P.coord && !teamModeOff(P) && (teamModeOn(P) || args.pool);
   const teamExtra = joinTeam ? teamNote(args.pool, 'líder') + (args.pool ? ' ' + teamPoolNote() : '') + (autoId ? ' ' + teamAutoNote(autoId) : '') : '';
   const profileExtra = profile ? L(profile.note) : '';
   const c = agentCreate(P, { persistent, targetId, route, task: prep ? prep.task : assignment, name, files, persona, model: model || prep?.model || (profile && !persona ? agentProfileModel(profile) : null) || null, ws: prep?.ws || undefined, iso: prep?.iso || undefined, extra: [profileExtra, prep?.extra || teamExtra].filter(Boolean).join(' '), team: prep?.team || (joinTeam ? P.id : undefined), pool: !!args.pool, ...(profile?.groups && !persona?.agent?.groups?.length ? { groups: profile.groups } : {}) });
