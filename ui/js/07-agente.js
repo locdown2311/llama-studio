@@ -246,6 +246,14 @@ function parKind(name, info, args) {
   if (name === 'run_command' && !args?.background) return 'cmd';
   return '';
 }
+/** Passos de uma resposta (etapa 2 do motor único): o perfil diz o que o agente pode fazer, não o fôlego. Todos usam o
+ *  limite geral (Configurações › Ferramentas › Limites), que estica sozinho até 3 vezes enquanto a tarefa avança; o
+ *  Autônomo (ou o modo autônomo da conversa) não tem limite. Só uma passagem de vez fixa um teto. */
+function agentStepBudget(conv, policy) {
+  const normal = Math.max(1, Number(S.settings.maxSteps) || 40);
+  const base = autonomous(conv) || (policy === 'autonomous' && S.settings.autoUnlimited !== false) ? AUTO_STEPS : normal;
+  return conv._transferLimit ? { base: Math.min(base, conv._transferLimit), fixed: true } : { base, fixed: false };
+}
 function stepGuard(base) {
   return { base, limit: base, cap: base * 3, seen: new Map(), errs: new Map(), warned: new Set(), lastWarn: -99, writes: 0, mark: { done: 0, writes: 0 }, stop: '',
     visual: { edits: new Set(), probes: new Map(), checked: new Map(), pending: new Set() },
@@ -800,11 +808,9 @@ async function runAgent(conv) {
     conv._sys = system; // a comparação A/B usa o mesmo prompt de sistema
     conv.ctxParts = ctxBreakdown(system, ctx.text, catalogSys, tools, meta, conv);
     // Mais passos não dispensam aprovações, mesmo no executor em segundo plano.
-    const normalSteps = Math.max(1, Number(S.settings.maxSteps) || 40);
-    const baseSteps = autonomous(conv) || (policy === 'autonomous' && S.settings.autoUnlimited !== false)
-      ? AUTO_STEPS : policy === 'assistant' ? Math.min(12, normalSteps) : normalSteps;
-    const g = stepGuard(conv._transferLimit ? Math.min(baseSteps, conv._transferLimit) : baseSteps);
-    if (conv._transferLimit || policy === 'assistant' || policy === 'specialist') g.cap = g.limit;
+    const budget = agentStepBudget(conv, policy);
+    const g = stepGuard(budget.base);
+    if (budget.fixed) g.cap = g.limit;
     const lastAsk = [...conv.messages].reverse().find((m) => m.role === 'user' && !m.hidden);
     const planTurn = !!lastAsk?.plan;
     tctx.plan = planTurn;
