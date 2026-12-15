@@ -2351,7 +2351,8 @@ async function run() {
         const first = String(msgs.find((x) => x.role === 'user')?.content || '');
         const last = msgs.at(-1);
         if (/# Modo orquestrador/.test(sys)) {
-          if (last.role === 'user' && /Mensagens para você[\s\S]*achei o formato/.test(String(last.content))) out.orchMail = true;
+          // o evento com o recado pode chegar com o orquestrador ainda trabalhando (CI lento): vale em qualquer ponto do contexto
+          if (msgs.some((x) => x.role === 'user' && /Mensagens para você[\s\S]*achei o formato/.test(String(x.content)))) out.orchMail = true;
           if (last.role === 'tool' && /Orquestração encerrada/.test(String(last.content))) { m.content = 'Pronto.'; return {}; }
           if (last.role === 'user' && /Evento:/.test(String(last.content))) {
             if (P.agents.every((a) => a.delivered)) { m.tool_calls = [call('f', 'orch_finish', { summary: 'Lista feita.' })]; return {}; }
