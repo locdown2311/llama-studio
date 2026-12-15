@@ -520,6 +520,8 @@ function commitAgentRoster(conv, item) {
 }
 
 async function submit(conv, item) {
+  // conversa arquivada que recebe mensagem volta para a lista (com os agentes)
+  if (conv?.archived && typeof archiveConv === 'function') archiveConv(conv, false);
   commitAgentRoster(conv, item);
   const { content, refs, convRefs, specNote } = item;
   // A fila pode ter mudado de modo enquanto o pedido aguardava.

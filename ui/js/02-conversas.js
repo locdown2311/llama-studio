@@ -330,39 +330,122 @@ function selectConv(id) {
   renderChat();
 }
 
-async function deleteConv(c) {
-  if (
-    !(await confirmBox(
-      L('Apagar a conversa "{0}"?', c.title),
-      L("Apagar"),
-      true
-    ))
-  )
-    return;
-
-  S.runs.get(c.id)?.abort();
-  forkCleanup(c);
-
-  S.convs = observeState(S.convs.filter((x) => x.id !== c.id));
-
-  if (S.curId === c.id) S.curId = S.convs[0]?.id || null;
-
-  saveConvs();
-  renderConvList();
-  renderChat();
-
-  api("/api/kvcache/prune", { keep: 6, drop: [c.id] }).catch(() => {});
-
-  api("/api/checkpoints/prune", { forget: [c.id] }).catch(() => {});
-
-  if (!c.projectId) {
-    NB.delete("conv-" + c.id);
-    api("/api/notebook/save", {
-      key: "conv-" + c.id,
-      cards: [],
-      next: 1,
-    }).catch(() => {});
+/* ------------------------------------------------------------ utilidades da conversa
+   Apagar, arquivar e limpar levam junto as conversas dos agentes (a "família": a conversa e os agentes dela, e os
+   agentes desses), param quem ainda trabalha e oferecem Desfazer por alguns segundos. */
+function convFamily(c) {
+  const out = [c];
+  for (let i = 0; i < out.length; i++) for (const k of S.convs) if (k.agentOf?.parent === out[i].id && !out.includes(k)) out.push(k);
+  return out;
+}
+function convBusy(k) {
+  return running(k) || !!k.bg || (!!k.agentOf && typeof agentState === "function" && AGENT_LIVE.has(agentState(k)));
+}
+/** Para tudo o que roda na família: a resposta aqui, a tarefa no executor e os agentes. */
+async function stopFamily(list) {
+  for (const k of list) {
+    S.runs.get(k.id)?.abort();
+    if (k.bg) { await api("/api/jobs/answer", { stop: k.id }).catch(() => {}); if (k.bg?.state === "queued") k.bg = null; }
+    if (k.agentOf && typeof agentState === "function" && AGENT_LIVE.has(agentState(k))) k.agentOf = { ...k.agentOf, state: "stopped" };
   }
+}
+/** Depois de tirar a conversa aberta da lista: a próxima visível (sem arquivadas e sem agentes soltos). */
+function nextVisibleConv(skip) {
+  return S.convs.find((x) => !skip.has(x.id) && !x.archived && !x.agentOf)?.id || null;
+}
+function convFamilyText(kids, live) {
+  return [kids ? (kids === 1 ? L("A conversa de 1 agente vai junto.") : L("As conversas de {0} agentes vão junto.", kids)) : "",
+    live ? (live === 1 ? L("1 ainda está trabalhando e será parado.") : L("{0} ainda estão trabalhando e serão parados.", live)) : ""].filter(Boolean).join(" ");
+}
+
+async function deleteConv(c, { ask = true } = {}) {
+  const family = convFamily(c);
+  const kids = family.length - 1, live = family.filter(convBusy).length;
+  if (ask) {
+    const text = [L('Apagar a conversa "{0}"?', c.title), convFamilyText(kids, live)].filter(Boolean).join(" ");
+    const answer = await confirmChoice(text, L("Apagar"), true, c.agentOf || c.archived ? null : { label: L("Arquivar") });
+    if (!answer) return;
+    if (answer === "alt") return archiveConv(c, true);
+  }
+  await stopFamily(family);
+  const ids = new Set(family.map((k) => k.id));
+  const wasCur = S.curId;
+  const parent = c.agentOf ? S.convs.find((x) => x.id === c.agentOf.parent) : null;
+  const parentEntry = parent?.agents?.find((a) => a.id === c.id);
+  S.convs = observeState(S.convs.filter((x) => !ids.has(x.id)));
+  if (parent) parent.agents = (parent.agents || []).filter((a) => a.id !== c.id);
+  if (ids.has(S.curId)) S.curId = nextVisibleConv(ids);
+  saveConvs(); renderConvList(); renderChat();
+  // a limpeza do disco (cache, pontos de restauração, caderno, cópias isoladas) espera o Desfazer passar
+  let undone = false;
+  const prune = setTimeout(() => {
+    if (undone) return;
+    for (const k of family) forkCleanup(k);
+    api("/api/kvcache/prune", { keep: 6, drop: [...ids] }).catch(() => {});
+    api("/api/checkpoints/prune", { forget: [...ids] }).catch(() => {});
+    for (const k of family) if (!k.projectId) {
+      NB.delete("conv-" + k.id);
+      api("/api/notebook/save", { key: "conv-" + k.id, cards: [], next: 1 }).catch(() => {});
+    }
+  }, 9000);
+  toastUndo(kids ? L("Conversa apagada, com {0} de agentes", kids) : L("Conversa apagada"), () => {
+    undone = true; clearTimeout(prune);
+    S.convs = observeState([...S.convs, ...family.filter((k) => !S.convs.some((x) => x.id === k.id))]);
+    if (parent && parentEntry && !parent.agents?.some((a) => a.id === c.id)) parent.agents = [...(parent.agents || []), parentEntry];
+    if (wasCur && ids.has(wasCur)) S.curId = wasCur;
+    saveConvs(); renderConvList(); renderChat();
+  });
+}
+
+/** Arquivar: sai da lista (vai para Arquivadas, no fim), com os agentes, que param. Mandar mensagem traz de volta. */
+async function archiveConv(c, on = true) {
+  const family = convFamily(c);
+  if (on) {
+    await stopFamily(family);
+    const at = Date.now();
+    for (const k of family) k.archived = at;
+    if (family.some((k) => k.id === S.curId)) S.curId = nextVisibleConv(new Set(family.map((k) => k.id)));
+    saveConvs(); renderConvList(); renderChat();
+    toastUndo(L('"{0}" arquivada', clipText(c.title, 40)), () => archiveConv(c, false));
+    return;
+  }
+  for (const k of family) delete k.archived;
+  saveConvs(); renderConvList(); renderChat();
+}
+
+/** Limpar: as mensagens saem (e os agentes dela); título, pasta, modelo, personalidade, projeto e caderno ficam. */
+async function clearConv(c) {
+  const family = convFamily(c);
+  const kids = family.length - 1, live = family.filter(convBusy).length;
+  if (!c.messages.length && !kids) { toast(L("A conversa já está vazia.")); return; }
+  const text = [L('Limpar a conversa "{0}"? As mensagens saem; título, pasta, modelo, personalidade e projeto ficam.', c.title), convFamilyText(kids, live)].filter(Boolean).join(" ");
+  if (!(await confirmBox(text, L("Limpar"), true))) return;
+  await stopFamily(family);
+  const keys = ["messages", "todos", "goal", "orch", "coord", "team", "agents", "plan", "queue", "summary", "pruned", "handoff"];
+  const snap = Object.fromEntries(keys.filter((k) => k in c).map((k) => [k, c[k]]));
+  const kidIds = new Set(family.slice(1).map((k) => k.id));
+  const kidsRemoved = family.slice(1);
+  c.messages = [];
+  for (const k of keys) if (k !== "messages") delete c[k];
+  c.updatedAt = Date.now();
+  S.convs = observeState(S.convs.filter((x) => !kidIds.has(x.id)));
+  saveConvs(); renderConvList(); renderChat();
+  toastUndo(L("Conversa limpa"), () => {
+    Object.assign(c, snap);
+    S.convs = observeState([...S.convs, ...kidsRemoved.filter((k) => !S.convs.some((x) => x.id === k.id))]);
+    saveConvs(); renderConvList(); renderChat();
+  });
+}
+
+/** Fixar no topo da lista (Tarefas e projetos). */
+function pinConv(c) {
+  if (c.pinned) delete c.pinned; else c.pinned = Date.now();
+  saveConvs(); renderConvList();
+}
+
+/** Conversas de agentes cuja conversa principal já não existe (apagadas antes desta versão). */
+function orphanAgentConvs() {
+  return S.convs.filter((c) => c.agentOf && !c.archived && !S.convs.some((x) => x.id === c.agentOf.parent));
 }
 
 /** A conversa de um agente fica logo abaixo da conversa que o criou (aninhada), não solta na lista. */
@@ -426,6 +509,9 @@ function conversationItem(c, section, nested = false, fold = null) {
         const bounds = e.currentTarget.getBoundingClientRect();
         tagMenu(c, bounds.left, bounds.bottom + 4);
       } },
+      c.archived
+        ? { id: "unarchive", label: L("Desarquivar"), icon: svg("archive"), run: () => archiveConv(c, false) }
+        : { id: "archive", label: L("Arquivar"), icon: svg("archive"), run: () => archiveConv(c, true) },
       { id: "delete", label: L("Apagar"), icon: svg("trash"), run: () => deleteConv(c) },
     ],
   };
@@ -685,9 +771,9 @@ function renderConvList() {
     c.messages.some((m) => m.role === "user" && (m.content || "").toLowerCase().includes(q)));
   const rows = [];
   const addText = (key, label, classes = "side-empty", run) => rows.push({ key, label, classes, run });
-  const addSection = (id, label, extra, count) => {
+  const addSection = (id, label, extra, count, openByDefault = true) => {
     const key = "sec:" + id;
-    const open = store.get(key, true);
+    const open = store.get(key, openByDefault);
     rows.push({ kind: "section", key, label, open, extra, count, run: () => { store.set(key, !open); renderConvList(); } });
     return open;
   };
@@ -724,9 +810,9 @@ function renderConvList() {
     const limit = 6;
     const limitProjects = recent && !S.allProj && projects.length > limit;
     for (const [index, project] of projects.entries()) {
-      const all = S.convs.filter((c) => c.projectId === project.id);
+      const all = S.convs.filter((c) => c.projectId === project.id && !c.archived);
       if (limitProjects && index >= limit && project.id !== current?.id && !all.some(running)) continue;
-      const convs = all.filter(match).sort((a, b) => b.updatedAt - a.updatedAt);
+      const convs = all.filter(match).sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || b.updatedAt - a.updatedAt);
       if ((q || tf) && !convs.length && !(q && !tf && project.name.toLowerCase().includes(q))) continue;
       const key = "project:" + project.id;
       const open = project.open || q || tf;
@@ -765,8 +851,19 @@ function renderConvList() {
       ["week", L("Últimos 7 dias"), (t) => t >= today - 7 * day && t < today - day],
       ["older", L("Mais antigas"), (t) => t < today - 7 * day],
     ];
-    const sorted = S.convs.filter((c) => !projectOf(c) && match(c) && (!c.botId || q)).sort((a, b) => b.updatedAt - a.updatedAt);
+    const orphans = orphanAgentConvs();
+    if (orphans.length && !q && !tf) {
+      addText("orphans", orphans.length === 1 ? L("1 conversa de agente ficou sem a conversa principal · Arquivar") : L("{0} conversas de agentes ficaram sem a conversa principal · Arquivar", orphans.length),
+        "side-empty link orphans", async () => { for (const k of orphanAgentConvs()) await archiveConv(k, true); });
+    }
+    const sorted = S.convs.filter((c) => !projectOf(c) && !c.archived && match(c) && (!c.botId || q)).sort((a, b) => b.updatedAt - a.updatedAt);
     let remainder = sorted;
+    const pinnedTasks = byTag ? [] : sorted.filter((c) => c.pinned);
+    if (pinnedTasks.length) {
+      addText("pinned-heading", L("Fixadas"), "conv-group");
+      rows.push(...withAgents(pinnedTasks, "pinned"));
+      remainder = sorted.filter((c) => !c.pinned);
+    }
     if (byTag) {
       for (const tag of [...S.tags].sort((a, b) => a.name.localeCompare(b.name, LOCALE))) {
         const items = sorted.filter((c) => c.tags?.includes(tag.id));
@@ -788,9 +885,14 @@ function renderConvList() {
       if (label) addText(key + "-heading", label, "conv-group");
       rows.push(...withAgents(items, "recent"));
     }
-    if (!remainder.length && !(byTag && S.convs.some((c) => !projectOf(c) && match(c)))) {
+    if (!remainder.length && !pinnedTasks.length && !(byTag && S.convs.some((c) => !projectOf(c) && !c.archived && match(c)))) {
       addText("no-conversations", q || tf ? L("Nada encontrado.") : L("Suas conversas aparecem aqui."));
     }
+  }
+  const archived = S.convs.filter((c) => c.archived && match(c)).sort((a, b) => (b.archived || 0) - (a.archived || 0));
+  if (archived.length) {
+    const aOpen = addSection("archived", L("Arquivadas"), null, archived.filter((c) => !c.agentOf || !archived.some((x) => x.id === c.agentOf.parent)).length, false);
+    if (aOpen || q) rows.push(...withAgents(archived, "archived"));
   }
   navigation.rows = rows;
 }
@@ -1056,6 +1158,9 @@ function conversationHeaderMenu() {
         toast(c.autoApprove ? L('Ferramentas liberadas nesta conversa') : L('Confirmação reativada'));
       },
     },
+    { id: 'pin', icon: svg('pin'), label: c.pinned ? L('Desafixar') : L('Fixar no topo'), action: () => pinConv(c) },
+    { id: 'archive', icon: svg('archive'), label: c.archived ? L('Desarquivar') : L('Arquivar'), action: () => archiveConv(c, !c.archived) },
+    { id: 'clear', icon: svg('eraser'), label: L('Limpar conversa'), action: () => clearConv(c) },
     { id: 'delete', icon: svg('trash'), label: L('Apagar conversa'), danger: true, action: () => deleteConv(c) },
   );
   return { items };
