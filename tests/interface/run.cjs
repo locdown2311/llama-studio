@@ -1801,8 +1801,35 @@ async function run() {
       const pane = page.locator('#ws-agents');
       await pane.locator('.ag-row').first().waitFor();
       assert.deepEqual(await pane.locator('.ag-row').evaluateAll((els) => els.map((e) => e.dataset.agent)), ['ag-run', 'ag-done', 'ag-lim'], 'quem trabalha vem primeiro');
+      // grupos por atenção: Trabalhando e Parados, sem o grupo vazio de quem espera
+      assert.deepEqual(await pane.locator('.ag-group').evaluateAll((els) => els.map((e) => e.dataset.group + ':' + [...e.querySelectorAll('.ag-row')].map((r) => r.dataset.agent).join(','))),
+        ['working:ag-run', 'stopped:ag-done,ag-lim']);
+      assert.equal(await pane.locator('.ag-search').count(), 0, 'com poucos agentes não há busca');
       assert.match(await pane.locator('.ag-slots').textContent(), /1 de 4 vagas em uso/);
       assert.equal((await page.locator('.ws-tabs button[data-tab="agents"] .wt-badge').textContent()).trim(), '1');
+      assert.equal(await page.locator('.ws-tabs button[data-tab="tasks"]').count(), 0, 'sem quadro não há aba Tarefas');
+      if (vp.name === 'desk') {
+        // alguém pergunta: o agente sobe para "Esperando você" e o número da aba fica laranja
+        await page.evaluate(() => { agentConv('ag-run').messages.push({ role: 'tool', name: 'ask', status: 'question', content: '' }); AGENTS_TICK.n++; });
+        await pane.locator('.ag-group[data-group="waiting"] [data-agent="ag-run"]').waitFor();
+        await page.locator('.ws-tabs button[data-tab="agents"] .wt-badge.warn').waitFor();
+        assert.equal((await page.locator('.ws-tabs button[data-tab="agents"] .wt-badge').getAttribute('aria-label')), '1 esperando você');
+        await page.waitForFunction(() => document.querySelectorAll('#ws-agents .ag-group').length === 2);
+        await page.screenshot({ path: '/tmp/aba-agentes-esperando.png' });
+        await page.evaluate(() => { const c = agentConv('ag-run'); c.messages = c.messages.filter((m) => m.status !== 'question'); AGENTS_TICK.n++; });
+        await page.locator('.ws-tabs button[data-tab="agents"] .wt-badge.live').waitFor();
+        await pane.locator('.ag-group[data-group="working"] [data-agent="ag-run"]').waitFor();
+        // a linha que saiu de "Esperando você" termina a animação de saída antes de seguir
+        await page.waitForFunction(() => document.querySelectorAll('#ws-agents [data-agent="ag-run"]').length === 1 && !document.querySelector('#ws-agents .ag-group[data-group="waiting"]'));
+        // recolher um grupo e abrir de novo
+        await page.evaluate(() => { window.__agRenders = 0; window.__agKeep = renderConvList; renderConvList = (...a) => { window.__agRenders++; return window.__agKeep(...a); }; });
+        await pane.locator('.ag-group[data-group="stopped"] .ag-group-head').click();
+        await pane.locator('[data-agent="ag-done"]').waitFor({ state: 'detached' });
+        assert.equal(await pane.locator('.ag-group[data-group="stopped"] .ag-group-head').getAttribute('aria-expanded'), 'false');
+        await pane.locator('.ag-group[data-group="stopped"] .ag-group-head').click();
+        await pane.locator('[data-agent="ag-done"]').waitFor();
+        assert.equal(await page.evaluate(() => { renderConvList = window.__agKeep; return window.__agRenders; }), 0, 'recolher e abrir um grupo não redesenha a lista de conversas');
+      }
       assert.match(await pane.locator('[data-agent="ag-done"]').textContent(), /Pendências: falta a chave OAuth/);
       assert.match(await pane.locator('[data-agent="ag-run"] .ag-text').textContent(), /^implementar · /);
       await pane.locator('[data-agent="ag-done"] .ag-level select').selectOption('high');
@@ -3123,7 +3150,14 @@ async function run() {
     });
     assert.equal(await page.locator('#composer-notices .team-board').count(), 0, 'o quadro não fica mais acima da caixa');
     await page.evaluate(() => openAgentsTab('team'));
-    const tb = page.locator('#ws-agents .team-board');
+    // na Equipe, a aba Agentes resume o quadro; o quadro mora na aba Tarefas, que aparece com o número das que faltam
+    await page.locator('#ws-agents .ag-board').waitFor();
+    assert.match(await page.locator('#ws-agents .ag-board').innerText(), /1 de 3 tarefas feitas/);
+    assert.equal(await page.locator('#ws-agents .team-board').count(), 0, 'o quadro não fica duplicado na aba Agentes');
+    assert.equal((await page.locator('.ws-tabs button[data-tab="tasks"] .wt-badge').textContent()).trim(), '2');
+    await page.locator('#ws-agents .ag-board').click();
+    await page.waitForFunction(() => S.wsTab === 'tasks');
+    const tb = page.locator('#ws-tasks .team-board');
     await tb.waitFor();
     await tb.locator('.tb-task.claimed').waitFor();
     assert.equal(await tb.locator('.tb-task').count(), 2);
