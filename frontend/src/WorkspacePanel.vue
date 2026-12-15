@@ -8,11 +8,21 @@ import WorkspaceNotebook from './WorkspaceNotebook.vue';
 import WorkspacePreview from './WorkspacePreview.vue';
 import WorkspaceArtifact from './WorkspaceArtifact.vue';
 import WorkspaceAgents from './WorkspaceAgents.vue';
+import TeamBoard from './notices/TeamBoard.vue';
 
 const props = defineProps({ state: Object, labels: Object, icons: Object, actions: Object, tabs: Array, modes: Array });
+// número da aba Agentes: quem espera você (laranja) vale mais que quem trabalha (verde)
+const agentsBadge = computed(() => {
+  const a = props.state.agents;
+  if (!a || a.child) return null;
+  if (a.waiting) return { n: a.waiting, tone: 'warn', label: a.waitingLabel };
+  return a.live ? { n: a.live, tone: 'live', label: a.slots.label } : null;
+});
 const visibleTabs = computed(() => props.tabs.filter(({ id }) => {
   if (id === 'artifact') return props.state.hasArtifact || props.state.tab === id;
   if (id === 'browser') return props.state.browserOpen || props.state.tab === id;
+  // Tarefas só existe quando a conversa tem quadro (a Equipe dividiu o pedido); entra e sai com animação
+  if (id === 'tasks') return !!props.state.agents?.team || props.state.tab === id;
   return true;
 }));
 // Os painéis continuam montados, inclusive a posição da rolagem de cada aba.
@@ -28,20 +38,21 @@ watch([() => props.state.tab, () => props.state.explorer], ([tab, mode], [oldTab
 
 <template>
   <div class="ws-head tw:flex">
-    <div class="ws-tabs tw:flex tw:flex-1" role="tablist" :aria-label="labels.workspace">
+    <TransitionGroup tag="div" name="wt-tab" class="ws-tabs tw:flex tw:flex-1" role="tablist" :aria-label="labels.workspace">
       <button v-for="tab in visibleTabs" :key="tab.id" type="button" role="tab" :data-tab="tab.id"
         :class="{ on: state.tab === tab.id }" :aria-selected="state.tab === tab.id" :aria-label="tab.label"
         :title="tab.id === 'browser' ? state.browserTitle || tab.label : tab.label" @click="actions.selectTab(tab.id)">
         <span class="wt-i" aria-hidden="true" v-html="tab.icon"></span>
         <span class="wt-l">{{ tab.id === 'browser' ? state.browserLabel || tab.label : tab.label }}</span>
         <Transition name="wt-badge">
-          <span v-if="tab.id === 'agents' && state.agents?.live" class="wt-badge" :aria-label="state.agents.slots.label">{{ state.agents.live }}</span>
+          <span v-if="tab.id === 'agents' && agentsBadge" class="wt-badge" :class="agentsBadge.tone" :aria-label="agentsBadge.label">{{ agentsBadge.n }}</span>
+          <span v-else-if="tab.id === 'tasks' && state.agents?.tasksOpen" class="wt-badge quiet" :aria-label="state.agents.board?.label">{{ state.agents.tasksOpen }}</span>
         </Transition>
         <span v-if="tab.id === 'browser'" class="wt-x" role="button" tabindex="0" :title="labels.closeBrowser"
           :aria-label="labels.closeBrowser" @click.stop="actions.closeBrowser" @keydown.enter.stop.prevent="actions.closeBrowser"
           @keydown.space.stop.prevent="actions.closeBrowser" v-html="icons.close"></span>
       </button>
-    </div>
+    </TransitionGroup>
     <button id="ws-close" class="icon-btn sm" type="button" :title="labels.close" :aria-label="labels.closePanel"
       @click="actions.close" v-html="icons.close"></button>
   </div>
@@ -88,6 +99,12 @@ watch([() => props.state.tab, () => props.state.explorer], ([tab, mode], [oldTab
   </div>
   <div id="ws-artifact" class="ws-activity ws-artifact" :hidden="state.tab !== 'artifact'">
     <WorkspaceArtifact :model="state.artifact" />
+  </div>
+  <div id="ws-tasks" class="ws-activity ws-tasks" :hidden="state.tab !== 'tasks'">
+    <template v-if="state.tab === 'tasks'">
+      <TeamBoard v-if="state.agents?.team" :key="'b-' + state.agents.key" :model="state.agents.team" :icons="icons" />
+      <p v-else class="ws-tasks-empty">{{ state.agents?.labels?.tasksEmpty }}</p>
+    </template>
   </div>
   <div id="ws-agents" class="ws-activity ws-agents" :hidden="state.tab !== 'agents'">
     <WorkspaceAgents v-if="state.agents && state.tab === 'agents'" :model="state.agents" :icons="icons" />

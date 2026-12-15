@@ -3522,7 +3522,18 @@ body.just-left-home #chat .messages { animation: vt-home-in .4s cubic-bezier(.2,
 .ws-tabs .wt-badge { min-width: 17px; height: 17px; padding: 0 5px; box-sizing: border-box; border-radius: 999px; background: var(--accent); color: var(--primary-text, #fff); font-size: 11px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; }
 .wt-badge-enter-active, .wt-badge-leave-active { transition: transform .18s ease, opacity .18s ease; }
 .wt-badge-enter-from, .wt-badge-leave-to { opacity: 0; transform: scale(.6); }
-@media (prefers-reduced-motion: reduce) { .wt-badge-enter-active, .wt-badge-leave-active { transition: none; } }
+/* Agentes: laranja quando alguém espera você; Tarefas: quantas faltam, discreto */
+.ws-tabs .wt-badge { transition: background-color .2s ease, color .2s ease; }
+.ws-tabs .wt-badge.warn { background: var(--warn); color: #1d1f22; }
+.ws-tabs .wt-badge.quiet { background: var(--hover); color: var(--text-2); }
+/* a aba Tarefas entra e sai quando o quadro aparece ou some */
+.wt-tab-enter-active, .wt-tab-leave-active { transition: opacity .2s ease, transform .2s ease; }
+.wt-tab-enter-from, .wt-tab-leave-to { opacity: 0; transform: translateY(-4px); }
+.wt-tab-leave-active { position: absolute; }
+.wt-tab-move { transition: transform .2s ease; }
+.ws-tasks .team-board { margin: 10px; }
+.ws-tasks-empty { margin: 16px 14px; font-size: 13px; line-height: 1.45; color: var(--text-2); }
+@media (prefers-reduced-motion: reduce) { .wt-badge-enter-active, .wt-badge-leave-active, .ws-tabs .wt-badge, .wt-tab-enter-active, .wt-tab-leave-active, .wt-tab-move { transition: none; } }
 .ws-tabs button[data-tab].on { color: var(--text); }
 .ws-tabs button[data-tab]:hover { color: var(--text); }
 body.frameless .ws-head { padding-right: 124px; }

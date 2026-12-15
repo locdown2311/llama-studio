@@ -1,6 +1,5 @@
 <script setup>
 import { computed, nextTick, reactive, ref, watch } from 'vue';
-import TeamBoard from './notices/TeamBoard.vue';
 import ProofThumb from './overlays/ProofThumb.vue';
 
 // Aba Agentes do painel da direita (motor único, etapa 4). Tudo vem de agentsPanelModel() (13-orquestrador.js),
@@ -37,6 +36,23 @@ async function start() {
     if (ok) form.text = '';
   } finally { starting.value = false; }
 }
+// grupos por atenção: quem espera você em cima, depois quem trabalha, depois quem parou. Cada grupo recolhe
+// (por conversa, fora do componente) e a busca filtra pelo nome ou pelo que o agente faz.
+const query = ref('');
+watch(() => props.model.key, () => { query.value = ''; });
+const closedGroups = reactive(new Map());
+const groupClosed = (id) => !!closedGroups.get(props.model.key + ':' + id);
+function toggleGroup(id) { const k = props.model.key + ':' + id; closedGroups.set(k, !closedGroups.get(k)); }
+const groups = computed(() => {
+  const q = query.value.trim().toLowerCase();
+  const rows = q ? props.model.rows.filter((r) => [r.name, r.text, r.task, r.profile].some((t) => String(t || '').toLowerCase().includes(q))) : props.model.rows;
+  return [
+    { id: 'waiting', label: L.value.groupWaiting, rows: rows.filter((r) => r.waiting) },
+    { id: 'working', label: L.value.groupWorking, rows: rows.filter((r) => r.live && !r.waiting) },
+    { id: 'stopped', label: L.value.groupStopped, rows: rows.filter((r) => !r.live && !r.waiting) },
+  ].filter((g) => g.rows.length);
+});
+const modeIndex = computed(() => Math.max(0, props.model.modes.findIndex((m) => m.id === props.model.mode)));
 const roundCells = computed(() => {
   const m = props.model.meta;
   if (!m?.running || !m.max) return [];
@@ -53,7 +69,8 @@ const roundCells = computed(() => {
     </div>
     <template v-else>
       <div class="ag-top">
-        <div class="seg ag-modes" role="group" :aria-label="L.modes">
+        <div class="seg ag-modes" role="group" :aria-label="L.modes" :style="{ '--ag-mode': modeIndex }">
+          <span class="ag-modes-pill" aria-hidden="true"></span>
           <button v-for="m in model.modes" :key="m.id" type="button" :data-mode="m.id" :class="{ on: model.mode === m.id }"
             :aria-pressed="model.mode === m.id" @click="model.setMode(m.id)">{{ m.label }}</button>
         </div>
@@ -118,53 +135,71 @@ const roundCells = computed(() => {
           <template v-else>
             <p class="ag-hint">{{ model.mode === 'team' ? L.teamHint : L.helpHint }}</p>
             <template v-if="model.mode === 'team'">
-              <TeamBoard v-if="model.team" :key="'b-' + model.key" :model="model.team" :icons="icons" />
+              <button v-if="model.board" type="button" class="ag-board" @click="model.board.open">
+                <span class="tw:contents" aria-hidden="true" v-html="icons.list"></span>
+                <span class="tw:flex-1 tw:truncate">{{ model.board.label }}</span>
+                <span class="ag-board-go">{{ L.seeBoard }}</span>
+              </button>
               <p v-else class="ag-empty">{{ L.teamEmpty }}</p>
             </template>
             <p v-if="!model.rows.length && model.mode === 'help'" class="ag-empty">{{ L.empty }}</p>
-            <TransitionGroup tag="ul" name="ag-row" class="ag-list">
-              <li v-for="row in model.rows" :key="row.id" class="ag-row" :class="[row.state, { waiting: row.waiting }]" :data-agent="row.id">
-                <div class="ag-line">
-                  <span class="ag-dot" :class="row.state" aria-hidden="true">
-                    <span v-if="row.state === 'done'" class="tw:contents" v-html="icons.check"></span>
-                  </span>
-                  <button v-if="row.open" type="button" class="ag-name tw:truncate" :title="L.open" @click="row.open">{{ row.name }}</button>
-                  <b v-else class="tw:truncate">{{ row.name }}</b>
-                  <label v-if="row.setLevel" class="ag-level" :title="row.levelUp || L.level">
-                    <span class="ag-sr">{{ L.level }}</span>
-                    <select :value="row.level" :aria-label="L.level + ': ' + row.name" @change="row.setLevel($event.target.value)">
-                      <option v-for="lv in model.levels" :key="lv.id" :value="lv.id">{{ lv.label }}</option>
-                    </select>
-                  </label>
-                </div>
-                <Transition name="ag-text" mode="out-in">
-                  <p :key="row.text + row.stepsLabel" class="ag-text tw:truncate" :title="row.task">{{ [row.profile, row.live ? '' : row.stateLabel, row.text || row.task, row.live ? row.stepsLabel : ''].filter(Boolean).join(' · ') }}</p>
-                </Transition>
-                <span v-if="row.live && row.max" class="ag-progress" aria-hidden="true">
-                  <i :style="{ transform: `scaleX(${Math.min(1, row.steps / row.max)})` }"></i>
-                </span>
-                <div class="ag-actions">
-                  <ProofThumb v-if="row.proof?.shot" class="ag-thumb" :shot="row.proof.shot" :more="row.proof.more" :label="row.proof.openLabel" @open="row.proof.open('shots')" />
-                  <component :is="row.proof.open ? 'button' : 'span'" v-if="row.proof" :type="row.proof.open ? 'button' : null" class="ag-proof" :class="['p-' + row.proof.kind, { open: row.proof.open }]" :title="row.proof.title" @click="row.proof.open?.()"><span v-if="row.proof.icon" class="tw:contents" aria-hidden="true" v-html="row.proof.icon"></span>{{ row.proof.label }}</component>
-                  <button v-if="row.proof?.ask" type="button" class="ag-link" @click="row.proof.ask">{{ row.proof.askLabel }}</button>
-                  <button v-if="row.proof?.comment" type="button" class="ag-link" @click="row.proof.comment">{{ row.proof.commentLabel }}</button>
-                  <button v-if="row.cont" type="button" class="ag-link" @click="row.cont">{{ L.cont }}</button>
-                  <button v-if="row.send" type="button" class="ag-link" :aria-expanded="draft.id === row.id" @click="openDraft(row)">{{ L.send }}</button>
-                  <button v-if="row.stop" type="button" class="ag-link danger" @click="row.stop">{{ L.stop }}</button>
-                  <button v-if="row.open" type="button" class="ag-link quiet ag-open" @click="row.open">{{ L.open }}</button>
-                </div>
-                <Transition name="ag-text">
-                  <form v-if="draft.id === row.id" class="ag-draft" @submit.prevent="sendDraft(row)">
-                    <input :ref="setInput" v-model="draft.text" class="input" :aria-label="L.send + ': ' + row.name" @keydown.esc.stop.prevent="draft.id = ''">
-                    <button type="submit" class="btn primary" :disabled="!draft.text.trim()">{{ L.sendNow }}</button>
-                  </form>
-                </Transition>
-                <ul v-if="row.kids.length" class="ag-kids">
-                  <li v-for="k in row.kids" :key="k.id" class="ag-kid" :class="k.state">
-                    <span class="ag-dot" :class="k.state" aria-hidden="true"></span><b>{{ k.name }}</b><small>{{ k.stateLabel }}</small>
+            <label v-if="model.rows.length > 4" class="ag-search">
+              <span class="tw:contents" aria-hidden="true" v-html="icons.search"></span>
+              <input v-model="query" type="search" :placeholder="L.search" :aria-label="L.search" @keydown.esc.stop="query = ''">
+            </label>
+            <p v-if="query && !groups.length" class="ag-empty">{{ L.noMatch }}</p>
+            <TransitionGroup tag="div" name="ag-row" class="ag-groups">
+              <section v-for="g in groups" :key="g.id" class="ag-group" :data-group="g.id">
+                <button type="button" class="ag-group-head" :aria-expanded="!groupClosed(g.id)" @click="toggleGroup(g.id)">
+                  <span class="ag-chev" :class="{ closed: groupClosed(g.id) }" aria-hidden="true" v-html="icons.down"></span>
+                  <i v-if="g.id === 'waiting'" class="ag-gdot" aria-hidden="true"></i>
+                  <span>{{ g.label }}</span><small>{{ g.rows.length }}</small>
+                </button>
+                <TransitionGroup v-if="!groupClosed(g.id)" tag="ul" name="ag-row" class="ag-list">
+                  <li v-for="row in g.rows" :key="row.id" class="ag-row" :class="[row.state, { waiting: row.waiting }]" :data-agent="row.id">
+                    <div class="ag-line">
+                      <span class="ag-dot" :class="row.state" aria-hidden="true">
+                        <span v-if="row.state === 'done'" class="tw:contents" v-html="icons.check"></span>
+                      </span>
+                      <button v-if="row.open" type="button" class="ag-name tw:truncate" :title="L.open" @click="row.open">{{ row.name }}</button>
+                      <b v-else class="tw:truncate">{{ row.name }}</b>
+                      <label v-if="row.setLevel" class="ag-level" :title="row.levelUp || L.level">
+                        <span class="ag-sr">{{ L.level }}</span>
+                        <select :value="row.level" :aria-label="L.level + ': ' + row.name" @change="row.setLevel($event.target.value)">
+                          <option v-for="lv in model.levels" :key="lv.id" :value="lv.id">{{ lv.label }}</option>
+                        </select>
+                      </label>
+                    </div>
+                    <Transition name="ag-text" mode="out-in">
+                      <p :key="row.text + row.stepsLabel" class="ag-text tw:truncate" :title="row.task">{{ [row.profile, row.live ? '' : row.stateLabel, row.text || row.task, row.live ? row.stepsLabel : ''].filter(Boolean).join(' · ') }}</p>
+                    </Transition>
+                    <span v-if="row.live && row.max" class="ag-progress" aria-hidden="true">
+                      <i :style="{ transform: `scaleX(${Math.min(1, row.steps / row.max)})` }"></i>
+                    </span>
+                    <div class="ag-actions">
+                      <ProofThumb v-if="row.proof?.shot" class="ag-thumb" :shot="row.proof.shot" :more="row.proof.more" :label="row.proof.openLabel" @open="row.proof.open('shots')" />
+                      <component :is="row.proof.open ? 'button' : 'span'" v-if="row.proof" :type="row.proof.open ? 'button' : null" class="ag-proof" :class="['p-' + row.proof.kind, { open: row.proof.open }]" :title="row.proof.title" @click="row.proof.open?.()"><span v-if="row.proof.icon" class="tw:contents" aria-hidden="true" v-html="row.proof.icon"></span>{{ row.proof.label }}</component>
+                      <button v-if="row.proof?.ask" type="button" class="ag-link" @click="row.proof.ask">{{ row.proof.askLabel }}</button>
+                      <button v-if="row.proof?.comment" type="button" class="ag-link" @click="row.proof.comment">{{ row.proof.commentLabel }}</button>
+                      <button v-if="row.cont" type="button" class="ag-link" @click="row.cont">{{ L.cont }}</button>
+                      <button v-if="row.send" type="button" class="ag-link" :aria-expanded="draft.id === row.id" @click="openDraft(row)">{{ L.send }}</button>
+                      <button v-if="row.stop" type="button" class="ag-link danger" @click="row.stop">{{ L.stop }}</button>
+                      <button v-if="row.open" type="button" class="ag-link quiet ag-open" @click="row.open">{{ L.open }}</button>
+                    </div>
+                    <Transition name="ag-text">
+                      <form v-if="draft.id === row.id" class="ag-draft" @submit.prevent="sendDraft(row)">
+                        <input :ref="setInput" v-model="draft.text" class="input" :aria-label="L.send + ': ' + row.name" @keydown.esc.stop.prevent="draft.id = ''">
+                        <button type="submit" class="btn primary" :disabled="!draft.text.trim()">{{ L.sendNow }}</button>
+                      </form>
+                    </Transition>
+                    <ul v-if="row.kids.length" class="ag-kids">
+                      <li v-for="k in row.kids" :key="k.id" class="ag-kid" :class="k.state">
+                        <span class="ag-dot" :class="k.state" aria-hidden="true"></span><b>{{ k.name }}</b><small>{{ k.stateLabel }}</small>
+                      </li>
+                    </ul>
                   </li>
-                </ul>
-              </li>
+                </TransitionGroup>
+              </section>
             </TransitionGroup>
           </template>
         </div>
@@ -180,8 +215,30 @@ const roundCells = computed(() => {
 <style scoped>
 .ag-pane { display: flex; flex-direction: column; min-height: 100%; }
 .ag-top { display: flex; flex-direction: column; gap: 10px; padding: 12px 12px 8px; }
-.ag-modes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-self: stretch; }
-.ag-modes button { min-height: 30px; }
+.ag-modes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-self: stretch; position: relative; padding: 3px; gap: 2px; }
+.ag-modes button { min-height: 30px; position: relative; z-index: 1; transition: color .2s ease; }
+/* o fundo do modo escolhido desliza entre Ajuda, Equipe e Meta em vez de pular */
+.ag-modes button.on { background: transparent; box-shadow: none; }
+.ag-modes-pill { position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc((100% - 10px) / 3); border-radius: 7px;
+  background: var(--card); box-shadow: 0 1px 2px rgba(0,0,0,.08); transform: translateX(calc(var(--ag-mode, 0) * (100% + 2px)));
+  transition: transform .22s cubic-bezier(.3,.7,.2,1); }
+.ag-search { display: flex; align-items: center; gap: 8px; margin: 0 4px; height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); }
+.ag-search :deep(svg) { width: 14px; height: 14px; flex: none; }
+.ag-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: inherit; font-size: 13px; color: var(--text); }
+.ag-groups { display: flex; flex-direction: column; gap: 6px; position: relative; }
+.ag-group { display: flex; flex-direction: column; gap: 2px; }
+.ag-group-head { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 30px; padding: 0 8px; border: 0; border-radius: 8px;
+  background: var(--hover); color: var(--text-2); font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer; text-align: left; }
+.ag-group-head small { color: var(--muted); font-weight: 400; }
+.ag-chev { display: inline-flex; transition: transform .18s ease; }
+.ag-chev :deep(svg) { width: 11px; height: 11px; stroke-width: 2.6; }
+.ag-chev.closed { transform: rotate(-90deg); }
+.ag-gdot { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); flex: none; }
+.ag-board { display: flex; align-items: center; gap: 8px; margin: 0 4px; min-height: 36px; padding: 0 10px; border: 1px solid var(--line); border-radius: 9px;
+  background: transparent; color: var(--text); font: inherit; font-size: 13px; cursor: pointer; text-align: left; }
+.ag-board:hover { background: var(--hover); }
+.ag-board :deep(svg) { width: 15px; height: 15px; flex: none; color: var(--muted); }
+.ag-board-go { color: var(--accent-ink); font-size: 12.5px; flex: none; }
 .ag-slots { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12.5px; color: var(--muted); padding: 0 2px; }
 .ag-slotbar, .ag-progress { display: block; height: 4px; border-radius: 999px; background: var(--hover); overflow: hidden; }
 .ag-slotbar { width: 80px; }
@@ -282,10 +339,12 @@ const roundCells = computed(() => {
 @media (prefers-reduced-motion: reduce) {
   .ag-dot.running, .ag-phase.active i { animation: none; }
   .ag-row-enter-active, .ag-row-leave-active, .ag-row-move, .ag-swap-enter-active, .ag-swap-leave-active,
-  .ag-text-enter-active, .ag-text-leave-active, .ag-slotbar i, .ag-progress i, .ag-rounds span { transition: none; }
+  .ag-text-enter-active, .ag-text-leave-active, .ag-slotbar i, .ag-progress i, .ag-rounds span,
+  .ag-modes-pill, .ag-modes button, .ag-chev { transition: none; }
 }
 @media (max-width: 860px) {
-  .ag-link, .ag-modes button { min-height: 44px; }
+  .ag-link, .ag-modes button, .ag-group-head, .ag-board { min-height: 44px; }
+  .ag-search { height: 44px; }
   .ag-level select { min-height: 36px; }
   .ag-open { display: none; }
   .ag-actions { gap: 0; margin-left: 4px; }
