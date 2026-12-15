@@ -2125,6 +2125,39 @@ async function run() {
     assert.deepEqual(mem.lazy, [true, 'data:image/png;base64,iVBORw0KGgo=']);
     console.log('Memória da página: imagens com teto (LRU), conversas por impressão digital, imagens antigas só pelo caminho e de volta do disco: ok.');
 
+    // Imagens para o modelo: reduzidas ao tamanho escolhido, em JPEG; a original e a prévia não mudam
+    const shrink = await page.evaluate(async () => {
+      const cv = document.createElement('canvas'); cv.width = 3840; cv.height = 2160;
+      const g = cv.getContext('2d');
+      // ruído para a imagem ficar pesada como uma captura de verdade
+      const d = g.createImageData(3840, 2160); for (let i = 0; i < d.data.length; i++) d.data[i] = (i * 2654435761) >>> 24; g.putImageData(d, 0, 0);
+      const big = cv.toDataURL('image/png');
+      S.imgData.set('anexos/tela-4k.png', big);
+      const size = (src) => new Promise((ok) => { const im = new Image(); im.onload = () => ok([im.naturalWidth, im.naturalHeight]); im.src = src; });
+      const keep = S.settings.imgMax;
+      const out = {};
+      delete S.settings.imgMax;
+      const std = await modelImg('anexos/tela-4k.png');
+      out.std = { dims: await size(std), jpeg: std.startsWith('data:image/jpeg'), smaller: std.length < big.length / 4, now: modelImgNow('anexos/tela-4k.png') === std, orig: S.imgData.get('anexos/tela-4k.png') === big };
+      S.settings.imgMax = 1024;
+      out.eco = await size(await modelImg('anexos/tela-4k.png'));
+      S.settings.imgMax = 0;
+      out.original = (await modelImg('anexos/tela-4k.png')) === big;
+      const sm = document.createElement('canvas'); sm.width = 64; sm.height = 64; sm.getContext('2d').fillRect(0, 0, 10, 10);
+      const small = sm.toDataURL('image/png');
+      S.imgData.set('anexos/icone.png', small);
+      S.settings.imgMax = 1568;
+      out.small = (await modelImg('anexos/icone.png')) === small;
+      if (keep === undefined) delete S.settings.imgMax; else S.settings.imgMax = keep;
+      S.imgData.delete('anexos/tela-4k.png'); S.imgData.delete('anexos/icone.png'); S.imgModel.clear();
+      return out;
+    });
+    assert.deepEqual(shrink.std, { dims: [1568, 882], jpeg: true, smaller: true, now: true, orig: true });
+    assert.deepEqual(shrink.eco, [1024, 576]);
+    assert.equal(shrink.original, true, 'Original manda a imagem como está');
+    assert.equal(shrink.small, true, 'imagem pequena e leve vai como está');
+    console.log('Imagens para o modelo: 4K reduzida a 1568 px (ou 1024) em JPEG, original intacta, pequena como está: ok.');
+
     // Meta unificada (etapa 6): /coordenar e /orquestrar são atalhos com líder; fases iguais para meta e orquestração
     const meta6 = await page.evaluate(() => {
       const out = {};
