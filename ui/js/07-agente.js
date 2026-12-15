@@ -1988,7 +1988,7 @@ async function reconcileBg() {
           // o executor não gravou o fim (caiu): limpa só aqui, sem regravar as mensagens velhas no servidor
           c.bg = null;
           const strip = (m) => Object.fromEntries(Object.entries(m).filter(([k]) => !k.startsWith('_')));
-          CONV_SAVED.set(c.id, JSON.stringify({ ...strip(c), messages: c.messages.map(strip) }));
+          CONV_SAVED.set(c.id, convSig(JSON.stringify({ ...strip(c), messages: c.messages.map(strip) })));
         }
       }
       renderConvList(); renderComposer();

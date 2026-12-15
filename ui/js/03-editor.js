@@ -941,7 +941,35 @@ function statRef(p) {
 // Imagem colada (Ctrl+V) vira um arquivo em anexos\ do espaço de trabalho e entra como etiqueta.
 // Etiquetas de imagem (coladas ou arrastadas) vão como imagem para modelos com visão.
 const IMG_RE = /\.(png|jpe?g|webp|gif|bmp)$/i;
-S.imgData = new Map();
+/* Imagens já carregadas (data URL por caminho), com teto: guardava toda imagem mostrada na sessão inteira (capturas
+   do navegador, provas, anexos) e a página passava de 1 GB num projeto com muitas capturas. Agora guarda as usadas
+   mais recentemente até IMG_CACHE_MAX caracteres (~1 byte cada); as mais antigas saem e voltam do disco
+   (/api/img) se alguém precisar de novo. Ler ou gravar uma conta como uso recente. */
+const IMG_CACHE_MAX = 60e6;
+class ImgCache extends Map {
+  constructor() { super(); this.size_ = 0; this.max = IMG_CACHE_MAX; }
+  get(k) {
+    if (!super.has(k)) return undefined;
+    const v = super.get(k);
+    super.delete(k); super.set(k, v);
+    return v;
+  }
+  set(k, v) {
+    if (super.has(k)) this.size_ -= String(super.get(k) || '').length;
+    super.delete(k); super.set(k, v);
+    this.size_ += String(v || '').length;
+    // a mais antiga sai primeiro; a que acabou de entrar fica, mesmo se sozinha passar do teto
+    for (const [old, ov] of super.entries()) {
+      if (this.size_ <= this.max || old === k) break;
+      super.delete(old); this.size_ -= String(ov || '').length;
+    }
+    return this;
+  }
+  delete(k) { if (super.has(k)) this.size_ -= String(super.get(k) || '').length; return super.delete(k); }
+  clear() { this.size_ = 0; super.clear(); }
+  get bytes() { return this.size_; }
+}
+S.imgData = new ImgCache();
 const imgLoading = new Set();
 function isImgRef(r) { return !!r?.path && !r.dir && IMG_RE.test(r.path); }
 async function loadImg(path, ws) {
