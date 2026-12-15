@@ -1863,8 +1863,15 @@ async function run() {
         steps: [{ text: 'Abriu index.html', at: 0 }, { text: 'Apertou Space', at: 5 }],
         shots: [{ path: 'capturas/pulo-1.png', step: 'Abriu index.html', at: 1 }, { path: 'capturas/pulo-2.png', step: 'Apertou Space', at: 5 }] });
       mk('pv-miss', 'nivel', { missing: true });
+      agentConv('pv-ok').todos = [{ text: 'Física do pulo', status: 'completed' }, { text: 'Adicionar som ao pular', status: 'pending' }];
       window._proofSent = [];
       window._runAgentSendBefore = runAgentSend;
+      window._apiBefore = api;
+      window.api = (path, body, ...rest) => {
+        if (path === '/api/checkpoints' && body?.conv === 'pv-ok') return Promise.resolve({ ck1: { path: 'src/fisica.js', at: 1 } });
+        if (path === '/api/checkpoints/diff' && body?.conv === 'pv-ok') return Promise.resolve({ before: { text: 'export function pular(p) {\n  p.vy = -18;\n}\n' }, after: { text: 'export function pular(p) {\n  if (!p.noChao) return;\n  p.vy = -FORCA_PULO;\n  p.noChao = false;\n}\n' } });
+        return window._apiBefore(path, body, ...rest);
+      };
       window.runAgentSend = async (tctx, args) => { window._proofSent.push(args); return { content: 'ok' }; };
       selectConv(P.id); renderChat();
       return P.id;
@@ -1898,14 +1905,41 @@ async function run() {
       await pv.getByRole('tab', { name: 'Teste' }).click();
       await pv.locator('.pv-cmd', { hasText: 'npm test' }).waitFor();
       assert.match(await pv.locator('.pv-out').textContent(), /12 passing/);
+      // comentários (ideia 4): uma linha das mudanças e um item do plano vão juntos ao agente
       await pv.getByRole('tab', { name: 'Mudanças' }).click();
-      await pv.getByText('src/fisica.js').waitFor();
+      const line = pv.locator('.pv-line', { hasText: 'p.vy = -FORCA_PULO;' });
+      await line.waitFor();
+      assert.match(await pv.locator('.pv-pm').textContent(), /\+3\s+−1/);
+      await line.click();
+      await pv.locator('.pv-draft textarea').fill('FORCA_PULO deve vir das configurações do jogo.');
+      await page.keyboard.press('Enter');
+      await pv.locator('.pv-cm', { hasText: 'FORCA_PULO deve vir' }).waitFor();
+      await pv.locator('.pv-queue', { hasText: '1 comentário pronto' }).waitFor();
+      await pv.getByRole('tab', { name: 'Plano' }).click();
+      await pv.locator('.pv-todo', { hasText: 'Adicionar som' }).getByRole('button', { name: 'Comentar' }).click();
+      await pv.locator('.pv-draft textarea').fill('Pule isso por agora, sem áudio.');
+      await pv.locator('.pv-draft').getByRole('button', { name: 'Guardar' }).click();
+      await pv.locator('.pv-cm', { hasText: 'Pule isso' }).waitFor();
+      await pv.locator('.pv-queue', { hasText: '2 comentários prontos' }).waitFor();
+      await page.waitForTimeout(250);
+      await page.screenshot({ path: '/tmp/prova-comentarios-' + vp.name + '.png' });
+      await pv.getByRole('tab', { name: 'Mudanças' }).click();
+      await pv.locator('.pv-cm', { hasText: 'FORCA_PULO deve vir' }).waitFor();
+      await page.waitForTimeout(250);
+      await page.screenshot({ path: '/tmp/prova-mudancas-' + vp.name + '.png' });
       if (vp.width < 400) {
         const box = await pv.boundingBox();
         assert.ok(box.width <= 320 && box.x >= 0, 'a prova ocupa a tela no celular');
+        const sw = await pv.evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
+        assert.ok(sw, 'sem rolagem lateral no celular');
       }
-      await page.keyboard.press('Escape');
+      const sentBefore = await page.evaluate(() => window._proofSent.length);
+      await pv.getByRole('button', { name: 'Enviar ao agente fisica' }).click();
       await pv.waitFor({ state: 'detached' });
+      const msg = await page.evaluate((n) => window._proofSent[n], sentBefore);
+      assert.equal(msg.id, 'pv-ok');
+      assert.match(msg.message, /^Comentários sobre o seu trabalho\.[^\n]*\n1\. Em src\/fisica\.js, linha 3 \(`p\.vy = -FORCA_PULO;`\): FORCA_PULO deve vir das configurações do jogo\.\n2\. No plano, "Adicionar som ao pular": Pule isso por agora, sem áudio\.$/);
+      assert.equal(await page.evaluate(() => agentConv('pv-ok').agentOf.comments.length), 0, 'a fila esvazia ao enviar');
       await page.evaluate(() => { if (workspacePanel.inert || workspacePanel.hidden) toggleWs(); setWsTab('agents'); });
       const pane = page.locator('#ws-agents');
       await pane.locator('[data-agent="pv-ok"] .ag-proof').waitFor();
@@ -1923,10 +1957,11 @@ async function run() {
       await page.setViewportSize(before);
     }
     const sent = await page.evaluate(() => window._proofSent);
-    assert.equal(sent[0].id, 'pv-miss');
-    assert.match(sent[0].message, /Mostre que funciona: rode agora/);
+    assert.equal(sent.find((x) => x.id === 'pv-miss')?.id, 'pv-miss');
+    assert.match(sent.find((x) => x.id === 'pv-miss').message, /Mostre que funciona: rode agora/);
     await page.evaluate((id) => {
       window.runAgentSend = window._runAgentSendBefore;
+      window.api = window._apiBefore;
       S.convs = S.convs.filter((c) => c.id !== id && c.agentOf?.parent !== id); S.curId = S.convs[0]?.id; setWsTab('files');
       if (S.wsDrawer) closeDrawers();
       store.set('wsHidden', window._wsHiddenBefore); applyLayout(); renderChat();

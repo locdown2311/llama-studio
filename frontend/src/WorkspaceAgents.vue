@@ -147,6 +147,7 @@ const roundCells = computed(() => {
                   <ProofThumb v-if="row.proof?.shot" class="ag-thumb" :shot="row.proof.shot" :more="row.proof.more" :label="row.proof.openLabel" @open="row.proof.open('shots')" />
                   <component :is="row.proof.open ? 'button' : 'span'" v-if="row.proof" :type="row.proof.open ? 'button' : null" class="ag-proof" :class="['p-' + row.proof.kind, { open: row.proof.open }]" :title="row.proof.title" @click="row.proof.open?.()"><span v-if="row.proof.icon" class="tw:contents" aria-hidden="true" v-html="row.proof.icon"></span>{{ row.proof.label }}</component>
                   <button v-if="row.proof?.ask" type="button" class="ag-link" @click="row.proof.ask">{{ row.proof.askLabel }}</button>
+                  <button v-if="row.proof?.comment" type="button" class="ag-link" @click="row.proof.comment">{{ row.proof.commentLabel }}</button>
                   <button v-if="row.cont" type="button" class="ag-link" @click="row.cont">{{ L.cont }}</button>
                   <button v-if="row.send" type="button" class="ag-link" :aria-expanded="draft.id === row.id" @click="openDraft(row)">{{ L.send }}</button>
                   <button v-if="row.stop" type="button" class="ag-link danger" @click="row.stop">{{ L.stop }}</button>

@@ -26,12 +26,28 @@ const show = (k) => { const n = props.proof.shots.length; if (n) index.value = (
 const stepOn = (st) => shot.value && shot.value.step === st.text;
 function goStep(st) { const i = props.proof.shots.findIndex((s) => s.step === st.text); if (i >= 0) index.value = i; }
 
+// Mudanças: cada arquivo abre a diferença (o primeiro já aberto); a linha ganha um "+" para comentar
+const openFiles = reactive(new Set(props.proof.files.slice(0, 1).map((f) => f.path)));
+const diffs = reactive({});
+async function loadDiff(path) { if (diffs[path]) return; diffs[path] = { loading: true }; diffs[path] = await props.proof.diff(path); }
+function toggleFile(path) { if (openFiles.has(path)) openFiles.delete(path); else { openFiles.add(path); loadDiff(path); } }
+watch(tab, (t) => { if (t === 'files') for (const p of openFiles) loadDiff(p); }, { immediate: true });
+// rascunho de um comentário: onde (arquivo e linha, ou item do plano) e o texto
+const draft = reactive({ at: '', text: '' });
+const draftInput = ref(null);
+async function startDraft(at) { draft.at = at; draft.text = ''; await nextTick(); draftInput.value?.[0]?.focus?.() ?? draftInput.value?.focus?.(); }
+function saveDraft(x) { if (!draft.text.trim()) return; props.proof.add({ ...x, text: draft.text }); draft.at = ''; draft.text = ''; }
+const lineAt = (path, row) => 'f:' + path + ':' + row.key;
+const queued = (pred) => props.proof.queue.filter(pred);
+const sending = ref(false);
+async function send() { if (sending.value) return; sending.value = true; try { if (await props.proof.send()) emit('close'); } finally { sending.value = false; } }
+
 function key(e) {
-  if (e.key === 'Escape') { e.preventDefault(); emit('close'); }
-  else if (tab.value === 'shots' && e.key === 'ArrowRight' && !e.target.closest?.('[role=tablist]')) show(index.value + 1);
-  else if (tab.value === 'shots' && e.key === 'ArrowLeft' && !e.target.closest?.('[role=tablist]')) show(index.value - 1);
+  if (e.key === 'Escape') { e.preventDefault(); if (draft.at) { draft.at = ''; return; } emit('close'); }
+  else if (tab.value === 'shots' && e.key === 'ArrowRight' && !e.target.closest?.('[role=tablist], textarea, input')) show(index.value + 1);
+  else if (tab.value === 'shots' && e.key === 'ArrowLeft' && !e.target.closest?.('[role=tablist], textarea, input')) show(index.value - 1);
   else if (e.key === 'Tab') {
-    const list = [...back.value.querySelectorAll('button:not([disabled]), a[href]')];
+    const list = [...back.value.querySelectorAll('button:not([disabled]), a[href], textarea')];
     const i = list.indexOf(document.activeElement);
     if (e.shiftKey && i <= 0) { e.preventDefault(); list.at(-1).focus(); }
     else if (!e.shiftKey && i === list.length - 1) { e.preventDefault(); list[0].focus(); }
@@ -85,14 +101,69 @@ onBeforeUnmount(() => { document.removeEventListener('keydown', key); before?.fo
           <h3 class="pv-h">{{ L.output }} <span class="pv-code" :class="{ fail: !proof.test.ok }">{{ proof.test.label }} · {{ proof.test.codeLabel }}</span></h3>
           <pre class="pv-out">{{ proof.test.out }}</pre>
         </div>
-        <div v-else key="files" class="pv-body pv-files">
-          <h3 class="pv-h">{{ L.files }}</h3>
-          <ul><li v-for="f in proof.files" :key="f.path" :title="f.path"><span class="tw:contents" aria-hidden="true" v-html="icons.file"></span><span class="tw:truncate">{{ f.path }}</span></li></ul>
+        <div v-else-if="tab === 'files'" key="files" class="pv-body pv-files">
+          <p class="pv-hint">{{ L.lineHint }}</p>
+          <section v-for="f in proof.files" :key="f.path" class="pv-file">
+            <button type="button" class="pv-file-head" :aria-expanded="openFiles.has(f.path)" @click="toggleFile(f.path)">
+              <span class="tw:inline-grid tw:transition-transform tw:motion-reduce:transition-none" :class="{ 'tw:rotate-90': openFiles.has(f.path) }" v-html="icons.chev"></span>
+              <span class="tw:truncate">{{ f.path }}</span>
+              <span v-if="diffs[f.path]?.rows" class="pv-pm"><b class="plus">+{{ diffs[f.path].plus }}</b> <b class="minus">−{{ diffs[f.path].minus }}</b></span>
+            </button>
+            <div v-if="openFiles.has(f.path)" class="pv-diff">
+              <p v-if="!diffs[f.path] || diffs[f.path].loading" class="pv-empty">{{ L.loading }}</p>
+              <p v-else-if="diffs[f.path].note" class="pv-empty">{{ diffs[f.path].note }}</p>
+              <template v-else v-for="row in diffs[f.path].rows" :key="row.key">
+                <div v-if="row.sep" class="pv-sep">⋯</div>
+                <template v-else>
+                  <button type="button" class="pv-line" :class="'t' + (row.t === '+' ? 'add' : row.t === '-' ? 'del' : 'ctx')" :aria-label="L.commentLine(row.n)" @click="startDraft(lineAt(f.path, row))">
+                    <span class="pv-n">{{ row.n }}</span><span class="pv-sign">{{ row.t === ' ' ? '' : row.t === '-' ? '−' : '+' }}</span><span class="pv-code-l">{{ row.text }}</span><span class="pv-plus" aria-hidden="true">+</span>
+                  </button>
+                  <TransitionGroup name="pv-cm">
+                    <div v-for="x in queued((q) => q.kind === 'file' && q.path === f.path && q.line === row.n && q.quote === row.text)" :key="x.id" class="pv-cm">
+                      <span>{{ x.text }}</span><button type="button" class="link" @click="proof.remove(x.id)">{{ L.remove }}</button>
+                    </div>
+                    <form v-if="draft.at === lineAt(f.path, row)" key="draft" class="pv-draft" @submit.prevent="saveDraft({ kind: 'file', path: f.path, line: row.n, quote: row.text })">
+                      <textarea ref="draftInput" v-model="draft.text" rows="2" class="input" :placeholder="L.placeholder" :aria-label="L.commentLine(row.n)" @keydown.enter.exact.prevent="saveDraft({ kind: 'file', path: f.path, line: row.n, quote: row.text })"></textarea>
+                      <div class="pv-draft-act"><button type="button" class="btn ghost sm" @click="draft.at = ''">{{ L.cancel }}</button><button type="submit" class="btn primary sm" :disabled="!draft.text.trim()">{{ L.save }}</button></div>
+                    </form>
+                  </TransitionGroup>
+                </template>
+              </template>
+            </div>
+          </section>
+        </div>
+        <div v-else key="plan" class="pv-body pv-plan">
+          <h3 class="pv-h">{{ L.plan }}</h3>
+          <ol class="pv-todos">
+            <li v-for="t in proof.todos" :key="t.id" :class="{ done: t.done }">
+              <div class="pv-todo">
+                <span class="pv-tick" aria-hidden="true"><span v-if="t.done" class="tw:contents" v-html="icons.check"></span></span>
+                <span class="pv-todo-t">{{ t.text }}</span>
+                <button type="button" class="btn ghost sm" @click="startDraft('p:' + t.id)">{{ L.comment }}</button>
+              </div>
+              <TransitionGroup name="pv-cm">
+                <div v-for="x in queued((q) => q.kind === 'plan' && q.item === t.text)" :key="x.id" class="pv-cm">
+                  <span>{{ x.text }}</span><button type="button" class="link" @click="proof.remove(x.id)">{{ L.remove }}</button>
+                </div>
+                <form v-if="draft.at === 'p:' + t.id" key="draft" class="pv-draft" @submit.prevent="saveDraft({ kind: 'plan', item: t.text })">
+                  <textarea ref="draftInput" v-model="draft.text" rows="2" class="input" :placeholder="L.placeholder" :aria-label="L.comment + ': ' + t.text" @keydown.enter.exact.prevent="saveDraft({ kind: 'plan', item: t.text })"></textarea>
+                  <div class="pv-draft-act"><button type="button" class="btn ghost sm" @click="draft.at = ''">{{ L.cancel }}</button><button type="submit" class="btn primary sm" :disabled="!draft.text.trim()">{{ L.save }}</button></div>
+                </form>
+              </TransitionGroup>
+            </li>
+          </ol>
         </div>
       </Transition>
 
-      <footer class="pv-foot">
+      <footer class="pv-foot" :class="{ queued: proof.queue.length }">
+        <Transition name="pv-tab">
+          <div v-if="proof.queue.length" class="pv-queue">
+            <span class="pv-count">{{ proof.queue.length }}</span>
+            <span class="pv-queue-t"><b>{{ L.ready(proof.queue.length) }}</b><small>{{ L.hint }}</small></span>
+          </div>
+        </Transition>
         <button type="button" class="btn ghost sm" @click="proof.openConv()">{{ L.openConv }}</button>
+        <button v-if="proof.queue.length" type="button" class="btn primary pv-send" :disabled="sending" @click="send">{{ sending ? L.sending : L.sendTo }}</button>
       </footer>
     </div>
   </div>
@@ -140,7 +211,51 @@ onBeforeUnmount(() => { document.removeEventListener('keydown', key); before?.fo
 .pv-files ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .pv-files li { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 7px 8px; border-radius: 8px; font-family: var(--mono, monospace); font-size: 12.5px; }
 .pv-files li :deep(svg) { width: 14px; height: 14px; flex: none; color: var(--muted); }
-.pv-foot { flex: none; display: flex; justify-content: flex-end; padding: 8px 12px; border-top: 1px solid var(--line); }
+.pv-foot { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--line); }
+.pv-queue { margin-right: auto; display: flex; align-items: center; gap: 10px; min-width: 0; }
+.pv-count { flex: none; min-width: 22px; height: 22px; padding: 0 6px; box-sizing: border-box; border-radius: 999px; background: var(--accent); color: #fff; font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+.pv-queue-t { display: flex; flex-direction: column; min-width: 0; font-size: 13px; }
+.pv-queue-t small { color: var(--muted); font-size: 12px; }
+.pv-send { min-height: 36px; }
+.pv-hint { margin: 0 0 4px; font-size: 12.5px; color: var(--muted); }
+.pv-file { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.pv-file-head { width: 100%; display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 0 10px; border: 0; background: var(--side); color: var(--text); font: inherit; font-family: var(--mono, monospace); font-size: 12.5px; text-align: left; cursor: pointer; }
+.pv-pm { margin-left: auto; flex: none; font-size: 12px; }
+.pv-pm .plus { color: var(--accent-ink, var(--accent)); font-weight: 600; }
+.pv-pm .minus { color: var(--err); font-weight: 600; }
+.pv-diff { padding: 4px 0; }
+.pv-diff .pv-empty { padding: 8px 12px; }
+.pv-sep { padding: 2px 0 2px 46px; color: var(--muted); font-size: 12px; }
+.pv-line { position: relative; width: 100%; display: grid; grid-template-columns: 40px 16px minmax(0, 1fr) 22px; align-items: center; padding: 0; border: 0; background: transparent; color: var(--text); font-family: var(--mono, monospace); font-size: 12.5px; line-height: 22px; text-align: left; cursor: pointer; }
+.pv-line.tadd { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.pv-line.tdel { background: color-mix(in srgb, var(--err) 7%, transparent); }
+.pv-line:hover, .pv-line:focus-visible { box-shadow: inset 3px 0 0 var(--accent); outline: none; }
+.pv-n { color: var(--muted); text-align: right; padding-right: 8px; font-variant-numeric: tabular-nums; }
+.pv-sign { color: var(--muted); }
+.pv-line.tadd .pv-sign { color: var(--accent-ink, var(--accent)); }
+.pv-line.tdel .pv-sign { color: var(--err); }
+.pv-code-l { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.pv-plus { width: 18px; height: 18px; border-radius: 5px; background: var(--accent); color: #fff; font-family: var(--font, sans-serif); font-size: 14px; line-height: 18px; text-align: center; opacity: 0; transform: scale(.8); transition: opacity .15s ease, transform .15s ease; }
+.pv-line:hover .pv-plus, .pv-line:focus-visible .pv-plus { opacity: 1; transform: none; }
+.pv-cm, .pv-draft { margin: 4px 12px 6px 56px; padding: 8px 10px; border-radius: 10px; background: var(--side); font-size: 13px; line-height: 1.45; }
+.pv-cm { display: flex; align-items: flex-start; gap: 10px; }
+.pv-cm span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.pv-cm .link { flex: none; font-size: 12.5px; }
+.pv-draft { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--accent); background: var(--bg); }
+.pv-draft textarea { width: 100%; box-sizing: border-box; resize: vertical; min-height: 52px; font: inherit; }
+.pv-draft-act { display: flex; justify-content: flex-end; gap: 4px; }
+.pv-plan { overflow: auto; padding: 16px 20px; }
+.pv-todos { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.pv-todo { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 2px 6px 2px 8px; border-radius: 8px; font-size: 13.5px; }
+.pv-todo:hover { background: var(--hover); }
+.pv-todo-t { flex: 1; min-width: 0; }
+.pv-todos li.done .pv-todo-t { color: var(--text-2); }
+.pv-tick { flex: none; width: 15px; height: 15px; border-radius: 50%; border: 2px solid var(--line-2, #00000025); box-sizing: border-box; display: inline-grid; place-items: center; color: var(--accent); }
+.pv-todos li.done .pv-tick { border: 0; }
+.pv-tick :deep(svg) { width: 14px; height: 14px; stroke-width: 2.8; }
+.pv-todos .pv-cm, .pv-todos .pv-draft { margin-left: 31px; }
+.pv-cm-enter-active, .pv-cm-leave-active { transition: opacity .18s ease, transform .18s ease; }
+.pv-cm-enter-from, .pv-cm-leave-to { opacity: 0; transform: translateY(-4px); }
 .pv-tab-enter-active, .pv-tab-leave-active, .pv-img-enter-active, .pv-img-leave-active { transition: opacity .15s ease; }
 .pv-tab-enter-from, .pv-tab-leave-to, .pv-img-enter-from, .pv-img-leave-to { opacity: 0; }
 @media (max-width: 700px) {
@@ -154,11 +269,17 @@ onBeforeUnmount(() => { document.removeEventListener('keydown', key); before?.fo
   .pv-frame { min-height: 180px; }
   .pv-side { border-left: 0; border-top: 1px solid var(--line); }
   .pv-ctrl .btn { min-width: 44px; min-height: 44px; }
-  .pv-test, .pv-files { padding: 12px 14px; }
+  .pv-test, .pv-files, .pv-plan { padding: 12px 14px; }
+  .pv-plus { opacity: .55; transform: none; background: transparent; color: var(--muted); }
+  .pv-cm, .pv-draft { margin-left: 12px; }
+  .pv-todos .pv-cm, .pv-todos .pv-draft { margin-left: 12px; }
+  .pv-foot { flex-wrap: wrap; }
+  .pv-queue { width: 100%; }
+  .pv-send { flex: 1; min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .pv { animation: none; }
   .pv-loading { animation-duration: 2s; }
-  .pv-tab-enter-active, .pv-tab-leave-active, .pv-img-enter-active, .pv-img-leave-active, .pv-steps button { transition: none; }
+  .pv-tab-enter-active, .pv-tab-leave-active, .pv-img-enter-active, .pv-img-leave-active, .pv-steps button, .pv-plus, .pv-cm-enter-active, .pv-cm-leave-active { transition: none; }
 }
 </style>

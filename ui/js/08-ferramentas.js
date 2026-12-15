@@ -1746,15 +1746,16 @@ function agentProofView(c, res) {
   if (!c || !p || agentState(c) !== 'done') return null;
   const P = agentConv(c.agentOf?.parent);
   const shots = (p.shots || []).map((s) => agentProofShot(c, s));
-  const open = (p.test || shots.length) ? (tab) => { overlays().proof = agentProofViewer(c, res, tab); } : null;
-  const base = { shot: shots[0] || null, more: shots.length > 1 ? shots.length : 0, open, openLabel: L('Ver a prova') };
+  const open = (p.test || shots.length || res.files?.length || c.todos?.length) ? (tab) => { overlays().proof = agentProofViewer(c, res, tab); } : null;
+  const queued = agentCommentList(c).length;
+  const base = { shot: shots[0] || null, more: shots.length > 1 ? shots.length : 0, open, openLabel: L('Ver a prova'), comment: open ? () => open(res.files?.length ? 'files' : 'shots') : null, commentLabel: queued ? L('Comentários ({0})', queued) : L('Comentar') };
   if (p.test) {
     const cmd = clipText(p.test.cmd.split('\n')[0], 36);
     return { ...base, kind: p.test.ok ? 'ok' : 'fail', icon: svg(p.test.ok ? 'check' : 'alert'), label: p.test.ok ? L('{0} passou', cmd) : L('{0} falhou', cmd), title: p.test.cmd + '\n\n' + p.test.out };
   }
   if (shots.length) return { ...base, kind: 'ok', icon: svg('check'), label: shots.length === 1 ? L('1 captura') : L('{0} capturas', shots.length), title: (p.steps || []).map((s) => s.text).join('\n') };
   return { kind: 'missing', icon: '', label: L('sem prova'), title: L('Mudou arquivos sem rodar um teste ou comando depois.'),
-    ask: P ? () => agentAskProof(P, c.id) : null, askLabel: L('Pedir prova') };
+    ask: P ? () => agentAskProof(P, c.id) : null, askLabel: L('Pedir prova'), open: null, comment: open ? () => open('files') : null, commentLabel: queued ? L('Comentários ({0})', queued) : L('Comentar') };
 }
 /** Uma captura da prova: carrega a imagem da pasta do agente quando alguém for desenhá-la. */
 function agentProofShot(c, s) {
@@ -1762,21 +1763,86 @@ function agentProofShot(c, s) {
   return { path: s.path, step: s.step, at: s.at, title: basename(s.path),
     load: () => loadImg(s.path, ws).then((src) => src || '') };
 }
-/** O visualizador da prova (Gravação, Teste, Mudanças): dados prontos para o ProofViewer.vue. */
+/* Comentários (ideia 4): comentar uma linha das mudanças, um item do plano ou uma captura; os comentários esperam
+   numa fila do agente e vão juntos, numa mensagem só (agent_send). Terminado, o agente continua de onde parou. */
+const AGENT_COMMENT_LISTS = new WeakSet();
+function agentCommentList(c) {
+  const cur = c.agentOf.comments;
+  if (cur && AGENT_COMMENT_LISTS.has(cur)) return cur;
+  const list = observeState(Array.isArray(cur) ? cur : []);
+  AGENT_COMMENT_LISTS.add(list);
+  c.agentOf.comments = list;
+  return list;
+}
+function agentCommentWhere(x) {
+  if (x.kind === 'file') return x.line ? L('Em {0}, linha {1}', x.path, x.line) : L('Em {0}', x.path);
+  if (x.kind === 'plan') return L('No plano, "{0}"', x.item);
+  return L('Na captura {0}', x.shot);
+}
+/** A mensagem que leva os comentários ao agente. */
+function agentCommentsText(list) {
+  const items = list.map((x, i) => `${i + 1}. ${agentCommentWhere(x)}${x.quote ? ' (`' + clipText(x.quote.trim(), 160) + '`)' : ''}: ${x.text.trim()}`);
+  return L('Comentários sobre o seu trabalho. Ajuste o que cada um pede, confira de novo (com a prova) e relate o que mudou:') + '\n' + items.join('\n');
+}
+async function agentSendComments(c) {
+  const P = agentConv(c.agentOf?.parent), list = agentCommentList(c);
+  if (!P || !list.length) return false;
+  const r = await runAgentSend({ conv: P }, { id: c.id, message: agentCommentsText(list) }, null);
+  if (r.isError) { toast(r.content, 'err'); return false; }
+  list.splice(0);
+  toast(L('Comentários enviados a {0}.', c.agentOf.name));
+  saveConvs(); AGENTS_TICK.n++;
+  return true;
+}
+/** As mudanças de um arquivo do agente, em trechos com 3 linhas de contexto e os números da linha. */
+async function agentFileDiff(c, path) {
+  const list = await api('/api/checkpoints', { conv: c.id });
+  const items = Object.entries(list || {}).filter(([, v]) => String(v.path || '') === path).sort((x, y) => (x[1].at || 0) - (y[1].at || 0));
+  if (!items.length) return { note: L('A diferença deste arquivo não está mais guardada.') };
+  const r = await api('/api/checkpoints/diff', { conv: c.id, id: items[0][0] });
+  if (r.error) return { note: r.error };
+  if (r.before?.tooBig || r.after?.tooBig) return { note: L('Arquivo grande demais para mostrar a diferença.') };
+  if (r.before?.binary || r.after?.binary) return { note: L('Arquivo binário: a diferença não é mostrada.') };
+  if (r.after === null) return { note: L('O arquivo não existe mais.') };
+  const a = typeof r.before?.text === 'string' ? r.before.text : '', b = typeof r.after?.text === 'string' ? r.after.text : '';
+  if (a === b) return { note: L('Sem diferença: o arquivo está igual ao original.') };
+  const ops = lineDiff(a, b);
+  let na = 0, nb = 0;
+  const rows = ops.map(([t, text]) => { if (t !== '+') na++; if (t !== '-') nb++; return { t, text, n: t === '-' ? na : nb }; });
+  const keep = new Set();
+  rows.forEach((x, i) => { if (x.t !== ' ') for (let k = i - 3; k <= i + 3; k++) keep.add(k); });
+  const out = [];
+  rows.forEach((x, i) => { if (!keep.has(i)) return; if (out.length && !keep.has(i - 1)) out.push({ sep: true, key: 's' + i }); out.push({ ...x, key: x.t + x.n + ':' + i }); });
+  return { rows: out.slice(0, 600), plus: rows.filter((x) => x.t === '+').length, minus: rows.filter((x) => x.t === '-').length };
+}
+/** O visualizador do resultado (Gravação, Teste, Mudanças, Plano), com a fila de comentários: dados prontos para o
+ *  ProofViewer.vue. */
 function agentProofViewer(c, res, tab) {
   const p = res.proof || {};
   const shots = (p.shots || []).map((s) => agentProofShot(c, s));
-  const tabs = [shots.length && { id: 'shots', label: L('Gravação') }, p.test && { id: 'test', label: L('Teste') }, res.files?.length && { id: 'files', label: L('Mudanças') }].filter(Boolean);
+  const todos = (c.todos || []).map((t, i) => ({ id: 'p' + i, text: t.text, done: t.status === 'completed' || t.status === 'done' }));
+  const tabs = [shots.length && { id: 'shots', label: L('Gravação') }, p.test && { id: 'test', label: L('Teste') }, res.files?.length && { id: 'files', label: L('Mudanças') }, todos.length && { id: 'plan', label: L('Plano') }].filter(Boolean);
   const at = (n) => n == null ? '' : Math.floor(n / 60) + ':' + String(n % 60).padStart(2, '0');
+  const queue = agentCommentList(c), name = c.agentOf?.name || c.title;
   return {
-    key: c.id + ':' + Date.now(), title: L('Prova · {0}', c.agentOf?.name || c.title), tabs, tab: tabs.some((t) => t.id === tab) ? tab : tabs[0]?.id,
+    key: c.id + ':' + Date.now(), title: (p.test || shots.length ? L('Prova · {0}', name) : L('Resultado · {0}', name)), tabs, tab: tabs.some((t) => t.id === tab) ? tab : tabs[0]?.id,
     test: p.test ? { ...p.test, label: p.test.ok ? L('passou') : L('falhou'), codeLabel: L('código {0}', p.test.code) } : null,
     badge: p.test ? { ok: p.test.ok, text: clipText(p.test.cmd.split('\n')[0], 36) + ' ' + (p.test.ok ? L('passou') : L('falhou')) } : null,
     shots: shots.map((s) => ({ ...s, time: at(s.at) })),
     steps: (p.steps || []).map((s) => ({ ...s, time: at(s.at) })),
     files: (res.files || []).map((f) => ({ path: f, name: basename(f) })),
+    diff: (path) => agentFileDiff(c, path).catch((e) => ({ note: e.message || String(e) })),
+    todos,
+    queue,
+    where: (x) => agentCommentWhere(x),
+    add: (x) => { queue.push({ id: uid(), ...x, text: String(x.text || '').trim() }); saveConvs(); },
+    remove: (id) => { const i = queue.findIndex((x) => x.id === id); if (i >= 0) queue.splice(i, 1); saveConvs(); },
+    send: () => agentSendComments(c),
     openConv: () => { overlays().proof = null; selectConv(c.id); },
-    labels: { close: L('Fechar'), steps: L('Passos'), noSteps: L('Sem passos no navegador.'), prev: L('Anterior'), next: L('Próxima'), command: L('Comando'), output: L('Saída'), files: L('Arquivos alterados'), openConv: L('Abrir a conversa do agente'), shot: (i, n) => L('Captura {0} de {1}', i, n) },
+    labels: { close: L('Fechar'), steps: L('Passos'), noSteps: L('Sem passos no navegador.'), prev: L('Anterior'), next: L('Próxima'), command: L('Comando'), output: L('Saída'), files: L('Arquivos alterados'), openConv: L('Abrir a conversa do agente'), shot: (i, n) => L('Captura {0} de {1}', i, n),
+      comment: L('Comentar'), commentLine: (n) => L('Comentar a linha {0}', n), placeholder: L('O que o agente deve mudar aqui?'), save: L('Guardar'), cancel: L('Cancelar'), remove: L('Remover'),
+      ready: (n) => n === 1 ? L('1 comentário pronto') : L('{0} comentários prontos', n), sendTo: L('Enviar ao agente {0}', name), sending: L('Enviando…'),
+      hint: L('Junta tudo numa mensagem só. O agente continua de onde parou.'), lineHint: L('Toque numa linha para comentar.'), loading: L('Carregando a diferença…'), plan: L('Plano do agente') },
   };
 }
 /** "Pedir prova": o recado que pede ao agente para mostrar que funciona. */
