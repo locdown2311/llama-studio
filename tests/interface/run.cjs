@@ -1827,6 +1827,7 @@ async function run() {
         // a linha que saiu de "Esperando você" termina a animação de saída antes de seguir
         await page.waitForFunction(() => document.querySelectorAll('#ws-agents [data-agent="ag-run"]').length === 1 && !document.querySelector('#ws-agents .ag-group[data-group="waiting"]'));
         // recolher um grupo e abrir de novo
+        await page.waitForTimeout(400); // redesenhos já agendados pela mudança de estado acima terminam antes da espia
         await page.evaluate(() => { window.__agRenders = 0; window.__agKeep = renderConvList; renderConvList = (...a) => { window.__agRenders++; return window.__agKeep(...a); }; });
         await pane.locator('.ag-group[data-group="stopped"] .ag-group-head').click();
         await pane.locator('[data-agent="ag-done"]').waitFor({ state: 'detached' });
