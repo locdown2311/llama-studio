@@ -143,6 +143,8 @@ const roundCells = computed(() => {
                   <i :style="{ transform: `scaleX(${Math.min(1, row.steps / row.max)})` }"></i>
                 </span>
                 <div class="ag-actions">
+                  <span v-if="row.proof" class="ag-proof" :class="'p-' + row.proof.kind" :title="row.proof.title"><span v-if="row.proof.icon" class="tw:contents" aria-hidden="true" v-html="row.proof.icon"></span>{{ row.proof.label }}</span>
+                  <button v-if="row.proof?.ask" type="button" class="ag-link" @click="row.proof.ask">{{ row.proof.askLabel }}</button>
                   <button v-if="row.cont" type="button" class="ag-link" @click="row.cont">{{ L.cont }}</button>
                   <button v-if="row.send" type="button" class="ag-link" :aria-expanded="draft.id === row.id" @click="openDraft(row)">{{ L.send }}</button>
                   <button v-if="row.stop" type="button" class="ag-link danger" @click="row.stop">{{ L.stop }}</button>
@@ -182,6 +184,11 @@ const roundCells = computed(() => {
 .ag-slotbar { width: 80px; }
 .ag-slotbar i, .ag-progress i { display: block; height: 100%; background: var(--accent); transform-origin: left; transition: transform .25s ease; }
 .ag-body { flex: 1; display: flex; flex-direction: column; gap: 8px; padding: 0 8px 8px; }
+.ag-proof { margin-right: 6px; display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 999px; }
+.ag-proof :deep(svg) { width: 11px; height: 11px; stroke-width: 2.8; flex: none; }
+.ag-proof.p-ok { background: var(--accent-soft); color: var(--accent-ink, var(--accent)); }
+.ag-proof.p-fail { background: var(--err-soft); color: var(--err); }
+.ag-proof.p-missing { background: var(--warn-soft); color: var(--text-2); font-weight: 500; }
 .ag-hint { margin: 0 4px; font-size: 12.5px; line-height: 1.45; color: var(--muted); }
 .ag-empty { margin: 8px 4px; font-size: 13px; color: var(--text-2); }
 .ag-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
@@ -201,7 +208,7 @@ const roundCells = computed(() => {
 .ag-dot.error { border-color: var(--err); background: var(--err); }
 .ag-text { margin: 0 0 0 16px; font-size: 13px; color: var(--text-2); }
 .ag-progress { margin-left: 16px; }
-.ag-actions { display: flex; flex-wrap: wrap; gap: 2px; margin-left: 10px; }
+.ag-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin-left: 10px; }
 .ag-actions.wide { margin: 4px 0 0; gap: 6px; }
 .ag-link { border: 0; background: transparent; min-height: 28px; padding: 0 6px; border-radius: 7px; font: inherit; font-size: 12.5px; color: var(--accent-ink); cursor: pointer; }
 .ag-link:hover { background: var(--hover); }

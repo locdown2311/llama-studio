@@ -1689,8 +1689,8 @@ async function run() {
     assert.match(agents.list, /^Vagas: 0\/4 em uso\.\n- loader \(.+\) — concluído/);
     assert.match(agents.list, /- testes \(.+\) — concluído[\s\S]*arquivos: nenhum/);
     assert.match(agents.listEmpty, /Vagas: 0\/4 em uso\.\nNenhum agente nesta conversa ainda/);
-    assert.deepEqual({ ...agents.result, level: undefined }, { state: 'done', steps: 2, files: ['src/a.rs'], limit: true, pending: 'falta o caso de erro; revisar nomes', level: undefined, looped: false });
-    assert.match(agents.resultText, /^## escritor \(res1\) — concluído · 2 passos · pensamento \S+\nArquivos alterados: src\/a\.rs\nParou no limite de passos[^\n]*\nPendências: falta o caso de erro; revisar nomes\n\nResposta: escrevi o parser/);
+    assert.deepEqual({ ...agents.result, level: undefined }, { state: 'done', steps: 2, files: ['src/a.rs'], limit: true, pending: 'falta o caso de erro; revisar nomes', level: undefined, looped: false, proof: { missing: true } });
+    assert.match(agents.resultText, /^## escritor \(res1\) — concluído · 2 passos · pensamento \S+\nArquivos alterados: src\/a\.rs\nParou no limite de passos[^\n]*\nProva: nenhuma\.[^\n]*\nPendências: falta o caso de erro; revisar nomes\n\nResposta: escrevi o parser/);
     assert.equal(agents.noPending, '');
     assert.match(agents.limit2, /Já há 2 agentes rodando/);
     assert.equal(agents.vagas2, 'Vagas: 2/2 em uso.');
@@ -1795,6 +1795,103 @@ async function run() {
       store.set('wsHidden', window._wsHiddenBefore); applyLayout(); renderChat();
     }, tabConv);
     console.log('Aba Agentes: lista viva, vagas, recado, continuar, modos Ajuda, Equipe e Meta, computador e 320 px: ok.');
+
+    // Prova do agente (ideia 1): o último run_command depois da última mudança vira prova; sem ele, "sem prova"
+    const proof = await page.evaluate(() => {
+      const call = (id, name, args) => ({ id, type: 'function', function: { name, arguments: JSON.stringify(args) } });
+      const conv = (profile, steps) => {
+        const messages = [{ role: 'user', content: 'faça' }];
+        steps.forEach(([name, args, out, err], i) => {
+          messages.push({ role: 'assistant', content: '', tool_calls: [call('c' + i, name, args)] });
+          messages.push({ role: 'tool', tool_call_id: 'c' + i, name, content: out, ...(err ? { isError: true } : {}) });
+        });
+        messages.push({ role: 'assistant', content: 'Resposta: feito.' });
+        return { id: 'x', messages, agentOf: { profile, state: 'done' } };
+      };
+      const w = ['write_file', { path: 'src/a.js', content: '1' }, 'ok'];
+      const ok = ['run_command', { command: 'npm test' }, '[código de saída 0 em 1.2s, pasta x]\n12 passing'];
+      const bad = ['run_command', { command: 'npm test' }, '[código de saída 1 em 1.2s, pasta x]\n1 failing', true];
+      const bg = ['run_command', { command: 'npm run dev', background: true }, 'job 1'];
+      return {
+        ok: agentResult(conv('implementar', [w, ok])).proof,
+        stale: agentResult(conv('implementar', [ok, w])).proof,
+        bad: agentResult(conv('', [w, bad])).proof.test.ok,
+        bg: agentResult(conv('', [w, bg])).proof,
+        explorar: agentResult(conv('explorar', [w])).proof,
+        nothing: agentResult(conv('', [ok])).proof?.test?.ok,
+        text: agentResultText({ id: 'x', name: 'fisica' }, conv('implementar', [w, ok])),
+        missingText: agentResultText({ id: 'x', name: 'fisica' }, conv('implementar', [w])),
+      };
+    });
+    assert.deepEqual(proof.ok, { test: { cmd: 'npm test', ok: true, code: '0', out: '12 passing' } });
+    assert.deepEqual(proof.stale, { missing: true }, 'mudou depois do teste: a prova não vale');
+    assert.equal(proof.bad, false);
+    assert.deepEqual(proof.bg, { missing: true }, 'comando em segundo plano não é prova');
+    assert.equal(proof.explorar, null, 'perfis que não alteram não precisam de prova');
+    assert.equal(proof.nothing, true, 'sem mudanças, um teste rodado conta como prova');
+    assert.match(proof.text, /Prova: `npm test` passou \(código 0\)/);
+    assert.match(proof.missingText, /Prova: nenhuma\./);
+    const proofConv = await page.evaluate(() => {
+      window._wsHiddenBefore = store.get('wsHidden', false);
+      const P = newConv(); P.title = 'Prova dos agentes';
+      P.messages.push({ role: 'user', content: 'Faça o pulo e o deslizar.', ts: Date.now() },
+        { role: 'assistant', content: '', tool_calls: [{ id: 'sp1', type: 'function', function: { name: 'agent_spawn', arguments: '{}' } }], ts: Date.now() },
+        { role: 'tool', tool_call_id: 'sp1', name: 'agent_spawn', content: 'ok', agents: ['pv-ok', 'pv-miss'], ts: Date.now() },
+        { role: 'assistant', content: 'Os dois terminaram.', ts: Date.now() });
+      const mk = (id, name, proof) => {
+        S.convs.push(observeConversation({ id, title: name, messages: [{ role: 'user', content: 'Tarefa de ' + name }, { role: 'assistant', content: 'Resposta: feito.' }], createdAt: Date.now(),
+          agentOf: { parent: P.id, name, ts: Date.now() - 5000, finished: Date.now(), state: 'done', report: 'feito', profile: 'implementar', result: { steps: 4, files: ['src/fisica.js'], limit: false, pending: '', proof } } }));
+        P.agents = [...(P.agents || []), { id, name, files: [], ts: Date.now(), delivered: true }];
+      };
+      mk('pv-ok', 'fisica', { test: { cmd: 'npm test', ok: true, code: '0', out: '12 passing' } });
+      mk('pv-miss', 'nivel', { missing: true });
+      window._proofSent = [];
+      window._runAgentSendBefore = runAgentSend;
+      window.runAgentSend = async (tctx, args) => { window._proofSent.push(args); return { content: 'ok' }; };
+      selectConv(P.id); renderChat();
+      return P.id;
+    });
+    for (const vp of [{ width: 1280, height: 800, name: 'desk' }, { width: 320, height: 740, name: 'cel' }]) {
+      const before = page.viewportSize();
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      await page.evaluate(() => { if (S.wsDrawer) closeDrawers(); renderChat(); });
+      await page.waitForTimeout(400);
+      const head = page.locator('#messages .agc-head').first();
+      await head.waitFor();
+      if (await head.getAttribute('aria-expanded') === 'false') await head.click();
+      const chips = page.locator('#messages .ss-proof');
+      await chips.first().waitFor();
+      assert.deepEqual(await chips.allTextContents(), ['npm test passou', 'sem prova']);
+      await page.locator('#messages .substep', { hasText: 'nivel' }).getByRole('button', { name: 'Pedir prova' }).waitFor();
+      await page.locator('#messages .substep', { hasText: 'nivel' }).scrollIntoViewIfNeeded();
+      await page.waitForTimeout(300);
+      await page.screenshot({ path: '/tmp/prova-chat-' + vp.name + '.png' });
+      await page.evaluate(() => { if (workspacePanel.inert || workspacePanel.hidden) toggleWs(); setWsTab('agents'); });
+      const pane = page.locator('#ws-agents');
+      await pane.locator('[data-agent="pv-ok"] .ag-proof').waitFor();
+      assert.equal((await pane.locator('[data-agent="pv-ok"] .ag-proof').textContent()).trim(), 'npm test passou');
+      assert.equal((await pane.locator('[data-agent="pv-miss"] .ag-proof').textContent()).trim(), 'sem prova');
+      await page.waitForTimeout(400);
+      await page.screenshot({ path: '/tmp/prova-aba-' + vp.name + '.png' });
+      await pane.locator('[data-agent="pv-miss"]').getByRole('button', { name: 'Pedir prova' }).click();
+      await page.waitForFunction(() => window._proofSent.length > 0);
+      if (vp.width < 400) {
+        const wd = await pane.evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth }));
+        assert.ok(wd.scroll <= wd.client + 1, 'a prova cabe em 320 px');
+        await page.evaluate(() => { if (S.wsDrawer) closeDrawers(); });
+      }
+      await page.setViewportSize(before);
+    }
+    const sent = await page.evaluate(() => window._proofSent);
+    assert.equal(sent[0].id, 'pv-miss');
+    assert.match(sent[0].message, /Mostre que funciona: rode agora/);
+    await page.evaluate((id) => {
+      window.runAgentSend = window._runAgentSendBefore;
+      S.convs = S.convs.filter((c) => c.id !== id && c.agentOf?.parent !== id); S.curId = S.convs[0]?.id; setWsTab('files');
+      if (S.wsDrawer) closeDrawers();
+      store.set('wsHidden', window._wsHiddenBefore); applyLayout(); renderChat();
+    }, proofConv);
+    console.log('Prova do agente: teste depois da última mudança, sem prova, Pedir prova, cartão e aba, computador e 320 px: ok.');
 
     // Meta unificada (etapa 6): /coordenar e /orquestrar são atalhos com líder; fases iguais para meta e orquestração
     const meta6 = await page.evaluate(() => {

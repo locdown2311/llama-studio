@@ -1149,6 +1149,7 @@ function agentPanelRow(P, a, depth) {
     stop: live ? async () => { await agentStopOne(P, a, 'parado', L('Devolvida: o agente foi parado.')); saveConvsNow(true); AGENTS_TICK.n++; } : null,
     send: c && st !== 'queued' ? sendTo : null,
     cont: !live && res?.limit ? () => sendTo('continue') : null,
+    proof: agentProofView(c, res),
   };
 }
 function agentsPanelModel() {

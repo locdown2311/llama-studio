@@ -27,6 +27,10 @@ function toggle(a) {
         <span class="ss-name" :class="{ expanded: open.has(a.key) }" :title="a.task">{{ a.task }}</span>
         <span class="ss-sub">{{ a.sub }}</span>
         <span v-if="a.stepText" class="ss-steps">{{ a.stepText }}</span>
+        <Transition name="ss-proof">
+          <span v-if="a.proof" class="ss-proof" :class="'p-' + a.proof.kind" :title="a.proof.title"><span v-if="a.proof.icon" class="tw:contents" aria-hidden="true" v-html="a.proof.icon"></span>{{ a.proof.label }}</span>
+        </Transition>
+        <button v-if="a.proof?.ask" type="button" class="btn ghost sm ss-ask" @click.stop="a.proof.ask()">{{ a.proof.askLabel }}</button>
         <RunOnChip v-if="a.runOn" :chip="a.runOn" :icons="icons" />
         <button v-if="a.openConv" type="button" class="btn ghost sm ss-open" :class="{ 'tw:text-[var(--warn,#d97706)]': a.asking }" :title="a.openTitle" @click.stop="a.openConv()">{{ a.openLabel }}</button>
       </div>
