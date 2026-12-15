@@ -1157,6 +1157,8 @@ async function outsideGate(name, tctx, tmsg, mode, path) {
    Regras: agentes não criam agentes; até AGENT_MAX rodando por conversa; dois agentes não recebem os mesmos arquivos.
    Quando a mãe está parada e todos os agentes dela terminam, os relatórios voltam sozinhos numa mensagem nova. */
 const AGENT_MAX = 4;
+/** Espera máxima de agent_wait numa conversa com o usuário (segundos): passa disso, a vez acaba e os relatórios chegam sozinhos. */
+const AGENT_WAIT_SOFT = 20;
 /** Vagas: agentes rodando ao mesmo tempo numa conversa (Configurações › Ferramentas › Limites; padrão 4, até 8). */
 function agentMax() { const n = Math.round(Number(S.settings?.agentMax)); return n >= 1 ? Math.min(8, n) : AGENT_MAX; }
 const AGENT_LIVE = new Set(['queued', 'running']);
@@ -1221,7 +1223,7 @@ function agentStepsLabel(n) { return n === 1 ? L('1 passo') : L('{0} passos', n)
 function agentResultText(a, c) {
   const r = agentResult(c), st = r?.state || 'gone';
   const head = `## ${a.name} (${a.id}) — ${agentStateLabel(st)}` + (r?.steps ? ' · ' + agentStepsLabel(r.steps) : '') + (r ? ' · ' + L('pensamento {0}', agentLevelLabel(r.level).toLowerCase()) : '');
-  if (AGENT_LIVE.has(st)) return head + '\n\n' + L('Segue rodando; espere de novo com agent_wait ou mande instruções com agent_send.');
+  if (AGENT_LIVE.has(st)) return head + '\n\n' + L('Segue trabalhando; o relatório chega sozinho quando terminar (para mudar o rumo, use agent_send).');
   if (!r) return head + '\n\n' + agentReport(c);
   const fields = [L('Arquivos alterados: {0}', r.files.length ? r.files.join(', ') : L('nenhum'))];
   if (r.limit) fields.push(L('Parou no limite de passos: o trabalho pode estar incompleto. Para continuar de onde parou, use agent_send com "continue".'));
@@ -1640,14 +1642,20 @@ async function runAgentWait(tctx, args, tmsg) {
   if (!ids.length) ids = mine.filter((a) => !a.delivered || AGENT_LIVE.has(agentState(agentConv(a.id)))).map((a) => a.id);
   if (!ids.length) return { content: L('Nenhum agente para esperar nesta conversa.') };
   if (tmsg) tmsg.agents = ids;
-  const secs = Math.min(3600, Math.max(5, Number(args.timeout) || 600));
+  // Numa conversa com o usuário a espera é curta e não prende a conversa: depois de AGENT_WAIT_SOFT segundos (ou
+  // na hora, se o usuário mandou mensagem ou se já esperou nesta resposta) devolve o estado e o modelo encerra a
+  // vez; os relatórios chegam sozinhos (agentWatch). Meta e orquestração continuam esperando (o juiz precisa deles).
+  const soft = !(P.goal?.status === 'active') && !orchOn(P);
+  const asked = Math.min(3600, Math.max(5, Number(args.timeout) || 600));
+  const secs = soft ? (tctx.agentWaited ? 0 : Math.min(asked, AGENT_WAIT_SOFT)) : asked;
   const until = Date.now() + secs * 1000;
   for (const id of ids) AGENT_WAITING.add(id);
   try {
     while (Date.now() < until && !tctx.signal?.aborted) {
       if (ids.every((id) => !AGENT_LIVE.has(agentState(agentConv(id))))) break;
+      if (soft && P.queue?.length) break;
       scheduleRender();
-      await new Promise((ok) => setTimeout(ok, 1500));
+      await new Promise((ok) => setTimeout(ok, 1000));
     }
   } finally { for (const id of ids) AGENT_WAITING.delete(id); }
   const out = [];
@@ -1658,7 +1666,11 @@ async function runAgentWait(tctx, args, tmsg) {
     out.push(agentResultText(a, c));
   }
   saveConvs();
-  return { content: agentVagas(P) + '\n\n' + out.join('\n\n') };
+  const still = ids.some((id) => AGENT_LIVE.has(agentState(agentConv(id))));
+  // esperou e eles seguem rodando: outra espera nesta mesma resposta volta na hora (o modelo não fica aguardando)
+  if (soft) tctx.agentWaited = still;
+  const note = soft && still ? '\n\n' + L('(Os agentes seguem trabalhando. Encerre sua vez agora com uma frase curta ao usuário dizendo o que eles estão fazendo; não chame agent_wait de novo. Os relatórios chegam sozinhos quando terminarem, e você continua a partir deles.)') : '';
+  return { content: agentVagas(P) + '\n\n' + out.join('\n\n') + note };
 }
 
 async function runAgentSend(tctx, args, tmsg, route) {

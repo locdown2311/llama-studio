@@ -878,13 +878,15 @@ function teamBoardModelFor(c, compact = false) {
     doneLabel: done === 1 ? L('1 tarefa concluída') : L('{0} tarefas concluídas', done),
     key: c.id, title: finished && compact ? L('Trabalho concluído') : L('Quadro da equipe'), progress: L('{0} de {1} feitas', done, board.length), done, total: board.length,
     expand: L('Mostrar o quadro'), collapse: L('Recolher o quadro'),
+    // o mesmo pedido para todos (ex.: competição): o título aparece uma vez em cima e cada linha mostra o dono
+    shared: board.length > 1 && board.every((t) => (t.title || '') === (board[0].title || '')) ? board[0].title || '' : '',
     tasks: board.map((t) => {
       const child = t.owner && byOwner.get(t.owner.toLowerCase());
       const activity = child && t.status === 'claimed' && AGENT_LIVE.has(agentState(child)) ? agentActivity(child).text : '';
       const checked = t.status === 'done' && /Como conferiu:|How it was checked:/.test(t.result || '');
       const waiting = t.status === 'open' && (t.deps || []).some((d) => by.get(d)?.status !== 'done');
       return {
-        id: t.id, title: t.title || L('Tarefa'), status: t.status, checked, activity, owner: t.owner,
+        id: t.id, title: (board.length > 1 && board.every((x) => (x.title || '') === (board[0].title || '')) ? t.owner || L('livre') : t.title) || L('Tarefa'), status: t.status, checked, activity, owner: t.owner,
         waiting,
         label: t.status === 'claimed' ? L('com {0}', t.owner || '?') : label[t.status] || t.status,
         note: checked ? L('conferida') : t.status === 'blocked' ? clipText(t.result || '', 80) : waiting ? L('depois de {0}', t.deps.map(id => by.get(id)?.title || L('Tarefa')).join(', ')) : t.status === 'open' ? L('livre') : '',
@@ -1183,7 +1185,7 @@ function agentsPanelModel() {
     slots: { used, max, label: L('{0} de {1} vagas em uso', used, max), pct: Math.min(100, Math.round(100 * used / max)) },
     rows, live: used,
     call: () => { focusEditor(); document.execCommand('insertText', false, '@'); checkMention(); },
-    team: teamBoardModelFor(P, false),
+    team: teamBoardModelFor(P, true),
     meta: agentPanelMeta(P, labels),
   };
 }
@@ -1205,6 +1207,34 @@ function metaOf(c) {
 }
 function metaPhaseLabel(phase) { return { active: L('Ativa'), paused: L('Pausada'), blocked: L('Bloqueada'), done: L('Concluída') }[phase] || phase; }
 function metaLeaderLabel(leader) { return { llama: L('líder: Llama'), coord: L('líder: Coordenador'), strong: L('líder: modelo forte') }[leader] || ''; }
+
+/* Faixa dos agentes acima da caixa (etapa 8): uma linha só no lugar dos cartões presos, do quadro e da atividade
+   nas pílulas. Quantos trabalham, há quanto tempo, as tarefas do quadro e quem espera aprovação; tocar abre a aba. */
+function agentsStripSummary(P, groups = []) {
+  void AGENTS_TICK.n;
+  // os agentes da conversa: os da lista dela e os que as ferramentas lançaram (como "está ajudando")
+  const ids = new Set((P?.agents || []).filter((a) => !a.detached).map((a) => a.id));
+  for (const m of P?.messages || []) if (m.role === 'tool') { for (const id of m.agents || []) ids.add(id); for (const s of m.subs || []) if (s.conv) ids.add(s.conv); }
+  const live = [...ids].map((id) => agentConv(id)).filter((c) => c?.agentOf?.parent === P.id && AGENT_LIVE.has(agentState(c)));
+  const rows = live.map((c) => { const act = agentActivity(c); return { id: c.id, name: c.agentOf.name, text: act.text || '', waiting: !!act.asking, open: () => selectConv(c.id) }; });
+  // exploradores e coordenação (cartões que não são agentes da conversa): um item por cartão ao vivo
+  for (const g of groups) if (g.live && g.kind !== L('Agentes')) rows.push({ id: g.key, name: clipText(g.title || g.kind || '', 40), text: g.now || '', waiting: false, open: null, t0: g.t0 });
+  if (!rows.length) return null;
+  const waiting = rows.find((r) => r.waiting);
+  const board = teamModeOn(P) && P.team?.board?.length ? P.team.board : null;
+  const done = board ? board.filter((t) => t.status === 'done').length : 0;
+  return {
+    key: P.id, rows,
+    started: Math.min(...live.map((c) => c.agentOf?.ts || c.createdAt || Date.now()), ...rows.map((r) => r.t0 || Date.now())),
+    title: rows.length === 1 ? rows[0].name : L('{0} agentes trabalhando', rows.length),
+    detail: waiting ? L('{0} aguarda sua aprovação', waiting.name) : rows.length === 1 ? rows[0].text : '',
+    tip: rows.map((r) => r.name + (r.text ? ': ' + r.text : '')).join('\n'),
+    tasks: board ? L('{0} de {1} tarefas', done, board.length) : '',
+    approve: waiting ? { label: L('Aprovar'), run: waiting.open } : null,
+    open: () => openAgentsTab(board ? 'team' : 'help'),
+    openLabel: L('Ver na aba Agentes'),
+  };
+}
 
 /** Abre o painel da direita na aba Agentes, no modo pedido (o menu "+" e a faixa da meta usam). */
 function openAgentsTab(mode) {
