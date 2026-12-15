@@ -42,6 +42,7 @@ const ICONS = {
   filePen: '<path d="M12 22H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8.5L20 7.5V11"/><path d="M14 2v6h6"/><path d="M18.4 14.6a1.9 1.9 0 0 1 2.7 2.7L16 22.4l-3.5.8.8-3.5z"/>',
   image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/>',
   archive: '<rect x="2" y="3" width="20" height="5" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8M10 12h4"/>',
+  eraser: '<path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/>',
   mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M8 21h8"/>',
   captions: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 15h5M13 15h5M6 11h12"/>',
   film: '<rect x="2" y="2" width="20" height="20" rx="2"/><path d="M7 2v20M17 2v20M2 12h20M2 7h5M2 17h5M17 17h5M17 7h5"/>',
@@ -347,6 +348,14 @@ function toast(msg, kind = '') {
   window.StudioChat.showToast($('#toasts'), { message: String(msg), kind, icon: svg(kind === 'err' ? 'alert' : 'check') }, kind === 'err' ? 5000 : 2600);
 }
 
+/** Aviso com uma ação (ex.: Desfazer). A ação some sozinha depois de ms. */
+let TOAST_UNDO = null;
+function toastUndo(msg, run, label = L('Desfazer'), ms = 8000) {
+  // um Desfazer por vez: o novo substitui o anterior (desfazer vale para a última ação)
+  TOAST_UNDO?.();
+  TOAST_UNDO = window.StudioChat.showToast($('#toasts'), { message: String(msg), kind: 'undo', icon: svg('check'), action: { label, run } }, ms);
+}
+
 function prefersReducedMotion() { return document.documentElement.dataset.motion === 'off' || matchMedia('(prefers-reduced-motion: reduce)').matches; }
 function scrollMotion() { return prefersReducedMotion() ? 'auto' : 'smooth'; }
 
@@ -429,6 +438,19 @@ function confirmBox(text, okLabel = L('Confirmar'), danger = false) {
       title: L('Confirmar'),
       confirmation: { text, labelOK: okLabel, danger, accept: () => { accepted = true; dialog.close(); } },
       onClose: () => resolve(accepted),
+    });
+  });
+}
+
+/** Confirmação com uma segunda saída (ex.: Arquivar em vez de Apagar). Resolve 'ok', 'alt' ou null. */
+function confirmChoice(text, okLabel, danger, alt) {
+  return new Promise((resolve) => {
+    let answer = null;
+    const dialog = modal({
+      title: L('Confirmar'),
+      confirmation: { text, labelOK: okLabel, danger, accept: () => { answer = 'ok'; dialog.close(); },
+        ...(alt ? { alt: { label: alt.label, run: () => { answer = 'alt'; dialog.close(); } } } : {}) },
+      onClose: () => resolve(answer),
     });
   });
 }

@@ -834,6 +834,7 @@ code { font-size: .9em; }
 #toasts { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); z-index: 200; display: flex; flex-direction: column; gap: 8px; align-items: center; pointer-events: none; }
 .toast { display: flex; align-items: center; gap: 10px; padding: 9px 15px; border-radius: 10px; font-size: 13.5px; background: #22252d; color: #fff; box-shadow: var(--sh-3); max-width: min(560px, calc(100vw - 24px)); overflow-wrap: anywhere; }
 .toast.err { background: var(--err); }
+.toast.undo { pointer-events: auto; }
 .toast svg { width: 15px; height: 15px; flex: none; }
 
 /* responsivo */

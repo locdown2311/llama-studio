@@ -83,6 +83,7 @@ const editors = {
         </div>
         <footer v-if="model.confirmation || model.prompt" class="modal-foot">
           <button type="button" class="btn" @click="model.close">{{ model.cancelLabel }}</button>
+          <button v-if="model.confirmation?.alt" type="button" class="btn" @click="model.confirmation.alt.run">{{ model.confirmation.alt.label }}</button>
           <button v-if="model.prompt" type="submit" class="btn primary" :form="model.prompt.id + '-form'">{{ model.prompt.labelOK }}</button>
           <button v-else type="button" class="btn" :class="model.confirmation.danger ? 'danger' : 'primary'"
             @click="model.confirmation.accept">{{ model.confirmation.labelOK }}</button>
