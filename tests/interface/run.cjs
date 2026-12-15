@@ -1837,6 +1837,79 @@ async function run() {
     }, meta6.id);
     console.log('Meta unificada: /coordenar e /orquestrar com líder, /meta --lider, fases ativa/pausada/bloqueada/concluída e Nova meta na aba: ok.');
 
+    // Utilidades da conversa: apagar leva os agentes (com Desfazer), arquivar, limpar, fixar e agentes soltos
+    const utilView = page.viewportSize();
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const util = await page.evaluate(() => {
+      const mk = (title, extra = {}) => { const c = newConv(); c.title = title; c.messages.push({ role: 'user', content: 'Pedido de ' + title, ts: Date.now() }, { role: 'assistant', content: 'ok', ts: Date.now() }); Object.assign(c, extra); return c; };
+      const P = mk('Clone Tomb Raider', { todos: [{ text: 'a', status: 'done' }] });
+      const kids = ['fisica', 'nivel'].map((name, i) => {
+        const k = observeConversation({ id: 'util-' + name, title: name, messages: [{ role: 'user', content: 'tarefa' }], createdAt: Date.now(),
+          ...(i === 0 ? { bg: { state: 'running' } } : {}), agentOf: { parent: P.id, name, state: i === 0 ? 'running' : 'done', ts: Date.now() } });
+        S.convs.push(k); return k;
+      });
+      P.agents = kids.map((k) => ({ id: k.id, name: k.agentOf.name, files: [], ts: Date.now() }));
+      const Q = mk('Login com Google');
+      const O = observeConversation({ id: 'util-solta', title: 'solta', messages: [{ role: 'user', content: 'x' }], agentOf: { parent: 'nao-existe', name: 'solta', state: 'done' } });
+      S.convs.push(O);
+      selectConv(P.id); renderConvList();
+      return { P: P.id, Q: Q.id, kids: kids.map((k) => k.id), O: O.id };
+    });
+    const dlg = page.locator('.modal');
+    // apagar: a confirmação conta os agentes e quem trabalha; Desfazer traz tudo de volta
+    await page.evaluate((id) => { deleteConv(S.convs.find((c) => c.id === id)); }, util.P);
+    await dlg.waitFor();
+    assert.match(await dlg.textContent(), /As conversas de 2 agentes vão junto\. 1 ainda está trabalhando e será parado\./);
+    await dlg.getByRole('button', { name: 'Arquivar' }).waitFor();
+    await dlg.getByRole('button', { name: 'Apagar' }).click();
+    await dlg.waitFor({ state: 'detached' });
+    assert.deepEqual(await page.evaluate((ids) => ids.map((id) => !!S.convs.find((c) => c.id === id)), [util.P, ...util.kids]), [false, false, false], 'a conversa e os agentes saem juntos');
+    const undoBtn = page.locator('#toasts .toast-action', { hasText: 'Desfazer' }).last();
+    await undoBtn.click();
+    await page.waitForFunction((ids) => ids.every((id) => S.convs.some((c) => c.id === id)), [util.P, ...util.kids]);
+    // apagar → Arquivar: a família vai para Arquivadas
+    await page.evaluate((id) => { deleteConv(S.convs.find((c) => c.id === id)); }, util.P);
+    await dlg.getByRole('button', { name: 'Arquivar' }).click();
+    await page.waitForFunction((ids) => ids.every((id) => S.convs.find((c) => c.id === id)?.archived), [util.P, ...util.kids]);
+    const convList = page.locator('#conv-list');
+    await convList.getByText('Arquivadas', { exact: true }).waitFor();
+    await convList.locator('.conv', { hasText: 'Clone Tomb Raider' }).first().waitFor({ state: 'detached' }); // arquivada sai da lista (seção recolhida)
+    await convList.getByText('Arquivadas', { exact: true }).click();
+    await convList.locator('.conv', { hasText: 'Clone Tomb Raider' }).first().waitFor();
+    await page.evaluate((id) => archiveConv(S.convs.find((c) => c.id === id), false), util.P);
+    assert.equal(await page.evaluate((ids) => ids.some((id) => S.convs.find((c) => c.id === id)?.archived), [util.P, ...util.kids]), false);
+    // agentes soltos (mãe apagada antes): aviso único que arquiva
+    const orphanRow = convList.getByText(/1 conversa de agente ficou sem a conversa principal/);
+    await orphanRow.click();
+    await page.waitForFunction((id) => !!S.convs.find((c) => c.id === id)?.archived, util.O);
+    await orphanRow.waitFor({ state: 'detached' });
+    // fixar: vai para "Fixadas" no topo das tarefas
+    await page.evaluate((id) => pinConv(S.convs.find((c) => c.id === id)), util.Q);
+    await convList.getByText('Fixadas', { exact: true }).waitFor();
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: '/tmp/utilidades-lista-desk.png' });
+    // limpar: as mensagens e os agentes saem; título e o resto ficam; Desfazer volta
+    await page.evaluate((id) => { selectConv(id); clearConv(S.convs.find((c) => c.id === id)); }, util.P);
+    await dlg.waitFor();
+    assert.match(await dlg.textContent(), /As mensagens saem; título, pasta, modelo, personalidade e projeto ficam/);
+    await dlg.getByRole('button', { name: 'Limpar' }).click();
+    await dlg.waitFor({ state: 'detached' });
+    assert.deepEqual(await page.evaluate((id) => { const c = S.convs.find((x) => x.id === id); return [c.title, c.messages.length, !!c.todos, (c.agents || []).length]; }, util.P), ['Clone Tomb Raider', 0, false, 0]);
+    await page.locator('#toasts .toast-action', { hasText: 'Desfazer' }).last().click();
+    await page.waitForFunction((id) => S.convs.find((x) => x.id === id).messages.length === 2, util.P);
+    assert.equal(await page.evaluate((ids) => ids.every((id) => S.convs.some((c) => c.id === id)), util.kids), true, 'Desfazer devolve os agentes');
+    await page.setViewportSize({ width: 320, height: 740 });
+    await page.evaluate((id) => { deleteConv(S.convs.find((c) => c.id === id)); }, util.P);
+    await dlg.waitFor();
+    await page.waitForTimeout(250);
+    await page.screenshot({ path: '/tmp/utilidades-apagar-cel.png' });
+    await dlg.getByRole('button', { name: 'Cancelar' }).click();
+    await dlg.waitFor({ state: 'detached' });
+    await page.setViewportSize(utilView);
+    await page.evaluate((u) => { S.convs = S.convs.filter((c) => ![u.P, u.Q, u.O, ...u.kids].includes(c.id)); S.curId = S.convs[0]?.id; renderConvList(); renderChat(); }, util);
+    console.log('Utilidades da conversa: apagar leva os agentes (com Desfazer), Arquivar na confirmação, Arquivadas, agentes soltos, fixar e limpar: ok.');
+
     // Etapa 2: persona como agente (ferramentas e modelo próprios), /coordenar com agente real e os indicadores
     backend.toolsReply = () => ({ tools: [{ type: 'function', function: { name: 'read_file', parameters: { type: 'object', properties: {} } } }], meta: { read_file: { source: 'builtin', mutating: false } } });
     const ag2 = await page.evaluate(async () => {
@@ -2278,7 +2351,8 @@ async function run() {
         const first = String(msgs.find((x) => x.role === 'user')?.content || '');
         const last = msgs.at(-1);
         if (/# Modo orquestrador/.test(sys)) {
-          if (last.role === 'user' && /Mensagens para você[\s\S]*achei o formato/.test(String(last.content))) out.orchMail = true;
+          // o evento com o recado pode chegar com o orquestrador ainda trabalhando (CI lento): vale em qualquer ponto do contexto
+          if (msgs.some((x) => x.role === 'user' && /Mensagens para você[\s\S]*achei o formato/.test(String(x.content)))) out.orchMail = true;
           if (last.role === 'tool' && /Orquestração encerrada/.test(String(last.content))) { m.content = 'Pronto.'; return {}; }
           if (last.role === 'user' && /Evento:/.test(String(last.content))) {
             if (P.agents.every((a) => a.delivered)) { m.tool_calls = [call('f', 'orch_finish', { summary: 'Lista feita.' })]; return {}; }

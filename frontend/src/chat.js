@@ -151,7 +151,9 @@ export function showToast(element, item, duration) {
     const index = notifications.findIndex((toast) => toast.id === id);
     if (index !== -1) notifications.splice(index, 1);
   };
-  notifications.push({ id, ...item });
+  // aviso com ação (Desfazer): tocar roda a ação e fecha o aviso
+  const action = item.action ? { label: item.action.label, run: () => { dismiss(); item.action.run(); } } : null;
+  notifications.push({ id, ...item, action });
   if (duration) setTimeout(dismiss, duration);
   return dismiss;
 }
