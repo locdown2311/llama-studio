@@ -5368,4 +5368,9 @@ const STUDIO_MESSAGES = {
   "Prova": { "en": "Proof", "zh-CN": "证明" },
   "{0} terminou sem prova: mudou arquivos, mas não mostrou que funciona.": { "en": "{0} finished without proof: it changed files but did not show that they work.", "zh-CN": "{0} 已完成但没有证明：修改了文件，却没有展示其有效。" },
   "o studio parou de responder no canal": { "en": "the studio stopped responding on the channel", "zh-CN": "Studio 在通道上停止了响应" },
+  "Tamanho das imagens para o modelo": { "en": "Image size for the model", "zh-CN": "发送给模型的图片尺寸" },
+  "Econômico (lado maior até 1024 px)": { "en": "Economy (longest side up to 1024 px)", "zh-CN": "节省（长边最多 1024 像素）" },
+  "Padrão (até 1568 px)": { "en": "Standard (up to 1568 px)", "zh-CN": "标准（最多 1568 像素）" },
+  "Original": { "en": "Original", "zh-CN": "原始" },
+  "Imagens arrastadas, coladas e as de analyze_image vão ao modelo reduzidas a esse tamanho, em JPEG: uma captura de tela 4K cai de vários MB para algumas centenas de KB e gasta bem menos contexto. O arquivo original na pasta não muda.": { "en": "Dragged and pasted images, and those from analyze_image, go to the model scaled down to this size, as JPEG: a 4K screenshot drops from several MB to a few hundred KB and uses much less context. The original file in the folder does not change.", "zh-CN": "拖入、粘贴的图片以及 analyze_image 的图片会按此尺寸缩小并以 JPEG 发送给模型：一张 4K 截图会从几 MB 降到几百 KB，占用的上下文少得多。文件夹中的原始文件不会改变。" },
 };
