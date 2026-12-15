@@ -1799,8 +1799,12 @@ async function run() {
       await page.setViewportSize({ width: vp.width, height: vp.height });
       await page.evaluate(() => { if (workspacePanel.inert || workspacePanel.hidden) toggleWs(); setWsTab('agents'); });
       const pane = page.locator('#ws-agents');
+      // cada agente é uma linha; os detalhes abrem embaixo pelo botão da linha
+      const expand = async (id) => { const b = pane.locator(`[data-agent="${id}"] .ag-more`); if ((await b.getAttribute('aria-expanded')) !== 'true') await b.click(); await pane.locator(`[data-agent="${id}"] .ag-detail`).waitFor(); };
       await pane.locator('.ag-row').first().waitFor();
       assert.deepEqual(await pane.locator('.ag-row').evaluateAll((els) => els.map((e) => e.dataset.agent)), ['ag-run', 'ag-done', 'ag-lim'], 'quem trabalha vem primeiro');
+      if (vp.name === 'desk') assert.equal(await pane.locator('.ag-detail').count(), 0, 'as linhas começam fechadas');
+      assert.ok((await pane.locator('[data-agent="ag-run"] .ag-line').boundingBox()).height <= 46, 'uma linha só por agente');
       // grupos por atenção: Trabalhando e Parados, sem o grupo vazio de quem espera
       assert.deepEqual(await pane.locator('.ag-group').evaluateAll((els) => els.map((e) => e.dataset.group + ':' + [...e.querySelectorAll('.ag-row')].map((r) => r.dataset.agent).join(','))),
         ['working:ag-run', 'stopped:ag-done,ag-lim']);
@@ -1812,6 +1816,7 @@ async function run() {
         // alguém pergunta: o agente sobe para "Esperando você" e o número da aba fica laranja
         await page.evaluate(() => { agentConv('ag-run').messages.push({ role: 'tool', name: 'ask', status: 'question', content: '' }); AGENTS_TICK.n++; });
         await pane.locator('.ag-group[data-group="waiting"] [data-agent="ag-run"]').waitFor();
+        await pane.locator('[data-agent="ag-run"] .ag-reply').waitFor();
         await page.locator('.ws-tabs button[data-tab="agents"] .wt-badge.warn').waitFor();
         assert.equal((await page.locator('.ws-tabs button[data-tab="agents"] .wt-badge').getAttribute('aria-label')), '1 esperando você');
         await page.waitForFunction(() => document.querySelectorAll('#ws-agents .ag-group').length === 2);
@@ -1831,11 +1836,16 @@ async function run() {
         assert.equal(await page.evaluate(() => { renderConvList = window.__agKeep; return window.__agRenders; }), 0, 'recolher e abrir um grupo não redesenha a lista de conversas');
       }
       assert.match(await pane.locator('[data-agent="ag-done"]').textContent(), /Pendências: falta a chave OAuth/);
-      assert.match(await pane.locator('[data-agent="ag-run"] .ag-text').textContent(), /^implementar · /);
+      assert.doesNotMatch(await pane.locator('[data-agent="ag-run"] .ag-text').textContent(), /^implementar/, 'a linha mostra só o que o agente faz');
+      await expand('ag-run');
+      assert.match(await pane.locator('[data-agent="ag-run"] .ag-meta-line').textContent(), /^implementar/, 'o perfil fica nos detalhes');
+      await expand('ag-done');
       await pane.locator('[data-agent="ag-done"] .ag-level select').selectOption('high');
       assert.deepEqual(await page.evaluate(() => { const c = agentConv('ag-done'); return [c.think, c.thinkLen]; }), ['on', 'long'], 'o nível escolhido na aba vale para o agente');
       assert.equal(await pane.locator('[data-agent="ag-done"] .ag-level select').inputValue(), 'high');
+      await expand('ag-lim');
       await pane.locator('[data-agent="ag-lim"]').getByRole('button', { name: 'Continuar' }).waitFor();
+      await expand('ag-run');
       await pane.locator('[data-agent="ag-run"]').getByRole('button', { name: 'Mandar recado' }).click();
       await pane.locator('[data-agent="ag-run"] .ag-draft input').waitFor();
       assert.equal(await page.evaluate(() => document.activeElement?.closest('.ag-draft') !== null), true, 'o recado abre com foco');
@@ -2070,6 +2080,8 @@ async function run() {
       assert.equal(await page.evaluate(() => agentConv('pv-ok').agentOf.comments.length), 0, 'a fila esvazia ao enviar');
       await page.evaluate(() => { if (workspacePanel.inert || workspacePanel.hidden) toggleWs(); setWsTab('agents'); });
       const pane = page.locator('#ws-agents');
+      await pane.locator('[data-agent="pv-ok"] .ag-chip.p-ok').waitFor();
+      for (const id of ['pv-ok', 'pv-miss']) { const b = pane.locator(`[data-agent="${id}"] .ag-more`); if ((await b.getAttribute('aria-expanded')) !== 'true') await b.click(); }
       await pane.locator('[data-agent="pv-ok"] .ag-proof').waitFor();
       assert.equal((await pane.locator('[data-agent="pv-ok"] .ag-proof').textContent()).trim(), 'npm test passou');
       assert.match(await pane.locator('[data-agent="pv-miss"] .ag-result.miss').textContent(), /sem prova/);
@@ -3157,66 +3169,49 @@ async function run() {
     assert.equal((await page.locator('.ws-tabs button[data-tab="tasks"] .wt-badge').textContent()).trim(), '2');
     await page.locator('#ws-agents .ag-board').click();
     await page.waitForFunction(() => S.wsTab === 'tasks');
-    const tb = page.locator('#ws-tasks .team-board');
+    const tb = page.locator('#ws-tasks .tk-pane');
     await tb.waitFor();
-    await tb.locator('.tb-task.claimed').waitFor();
-    assert.equal(await tb.locator('.tb-task').count(), 2);
-    assert.match(await tb.locator('.tb-task').first().innerText(), /Step5/);
-    await tb.locator('.tb-history').click();
-    await tb.locator('.tb-task').nth(2).waitFor();
-    assert.equal(await tb.locator('.tb-task').count(), 3);
-    assert.match(await tb.locator('.tb-head small').innerText(), /1 de 3|1 of 3/);
-    assert.match(await tb.locator('.tb-task').first().locator('.tb-st').innerText(), /Step5/);
-    assert.equal(await tb.locator('.tb-task.done .tb-note svg').count(), 1, 'feita e conferida mostra o visto');
+    // grupos por estado: em andamento e a fazer abertos, as feitas recolhidas
+    assert.deepEqual(await tb.locator('.tk-group').evaluateAll((els) => els.map((e) => e.dataset.group)), ['claimed', 'open', 'done']);
+    assert.equal(await tb.locator('.tk-task').count(), 2, 'as feitas começam recolhidas');
+    assert.match(await tb.locator('[data-task="t2"]').innerText(), /Step5/);
+    assert.match(await tb.locator('.tk-foot').innerText(), /1 de 3|1 of 3/);
+    await tb.locator('.tk-group[data-group="done"] .tk-head').click();
+    await tb.locator('[data-task="t1"]').waitFor();
+    assert.equal(await tb.locator('.tk-task').count(), 3);
+    // abrir uma tarefa mostra o detalhe
+    await tb.locator('[data-task="t1"] .tk-line').click();
+    await tb.locator('[data-task="t1"] .tk-detail').waitFor();
+    assert.match(await tb.locator('[data-task="t1"] .tk-detail').innerText(), /npm test passou/);
     await page.waitForTimeout(400);
-    const boardShot = async (path) => {
-      const r = await page.evaluate(() => { const a = document.querySelector('.team-board').getBoundingClientRect(); const b = document.querySelector('#composer').getBoundingClientRect(); return { x: Math.max(0, Math.min(a.x, b.x) - 8), y: Math.max(0, a.y - 8), width: Math.max(a.right, b.right) - Math.max(0, Math.min(a.x, b.x) - 8) + 8, height: b.bottom - a.y + 16 }; });
-      await page.screenshot({ path, clip: r });
-    };
-    await boardShot('/tmp/equipe-quadro.png');
-    // Step5 termina t2: a etiqueta troca e a linha pisca; t4 entra; t3 sai
+    await page.screenshot({ path: '/tmp/equipe-quadro.png' });
+    // Step5 termina t2: a linha muda de grupo e pisca; o número da aba cai; t4 entra; t3 sai
     await page.evaluate(() => {
       const P = cur();
       P.team = { ...P.team, board: P.team.board.map((t) => t.id === 't2' ? { ...t, status: 'done', result: 'ok\nComo conferiu: testes passando' } : t) };
     });
-    await tb.locator('.tb-task.flash', { hasText: 'Testar pagamentos' }).waitFor();
-    await page.waitForFunction(() => /2 de 3|2 of 3/.test(document.querySelector('.team-board .tb-head small').textContent));
+    await tb.locator('.tk-group[data-group="done"] [data-task="t2"].flash').waitFor();
+    await page.waitForFunction(() => /2 de 3|2 of 3/.test(document.querySelector('#ws-tasks .tk-foot').textContent));
+    await page.waitForFunction(() => document.querySelector('.ws-tabs button[data-tab="tasks"] .wt-badge')?.textContent.trim() === '1');
     await page.evaluate(() => { const P = cur(); P.team = { ...P.team, board: [...P.team.board.filter((t) => t.id !== 't3'), { id: 't4', title: 'Revisar a API', status: 'open' }] }; });
-    await page.waitForFunction(() => document.querySelectorAll('.team-board .tb-task').length === 3 && [...document.querySelectorAll('.team-board .tb-task')].some((li) => li.dataset.task === 't4') && ![...document.querySelectorAll('.team-board .tb-task')].some((li) => li.dataset.task === 't3'));
+    await page.waitForFunction(() => document.querySelector('#ws-tasks [data-task="t4"]') && !document.querySelector('#ws-tasks [data-task="t3"]'));
     await page.screenshot({ path: '/tmp/equipe-quadro-tela.png' });
-    // recolher e abrir
-    await tb.locator('.tb-head').click();
-    await tb.locator('.tb-body').waitFor({ state: 'detached' });
-    assert.equal(await tb.locator('.tb-head').getAttribute('aria-expanded'), 'false');
-    await tb.locator('.tb-head').click();
-    await tb.locator('.tb-body').waitFor();
+    // recolher e abrir um grupo
+    await tb.locator('.tk-group[data-group="open"] .tk-head').click();
+    await tb.locator('[data-task="t4"]').waitFor({ state: 'detached' });
+    assert.equal(await tb.locator('.tk-group[data-group="open"] .tk-head').getAttribute('aria-expanded'), 'false');
+    await tb.locator('.tk-group[data-group="open"] .tk-head').click();
+    await tb.locator('[data-task="t4"]').waitFor();
+    // bloqueada sobe para o topo
+    await page.evaluate(() => { const P = cur(); P.team = { ...P.team, board: P.team.board.map((t) => t.id === 't4' ? { ...t, status: 'blocked', result: 'falta a chave' } : t) }; });
+    await page.waitForFunction(() => document.querySelector('#ws-tasks .tk-group')?.dataset.group === 'blocked');
     // celular
     await page.setViewportSize({ width: 320, height: 640 });
-    await tb.locator('.tb-task').first().waitFor();
-    const over = await page.evaluate(() => document.querySelector('.team-board').scrollWidth > document.querySelector('.team-board').clientWidth + 1);
+    await tb.locator('.tk-task').first().waitFor();
+    const over = await page.evaluate(() => { const el = document.querySelector('#ws-tasks'); return el.scrollWidth > el.clientWidth + 1; });
     assert.equal(over, false, 'cabe a 320 px');
     await page.waitForTimeout(300);
-    await boardShot('/tmp/equipe-quadro-320.png');
-    await page.evaluate(() => {
-      cur().team = { board: Array.from({length: 9}, (_, i) => ({
-        id: 'd' + (i + 1), title: 'Revisar arquivo ' + (i + 1), detail: 'Detalhes da etapa ' + (i + 1),
-        status: i === 8 ? 'claimed' : 'done', owner: 'Inkling',
-      })) };
-    });
-    await tb.locator('.tb-history[aria-expanded=true]').click();
-    await tb.locator('.tb-task.done').first().waitFor({state:'detached'});
-    assert.equal(await tb.locator('.tb-task').count(), 1);
-    assert.doesNotMatch(await tb.innerText(), /\[d9\]/);
-    await tb.locator('.tb-line').click();
-    await tb.getByText(/Detalhes da etapa 9/).waitFor();
-    await page.evaluate(() => { cur().team = { board: cur().team.board.map(t => ({ ...t, status: 'done' })) }; });
-    await tb.locator('.tb-summary').waitFor();
-    await tb.locator('.tb-body').waitFor({state:'detached'});
-    await tb.locator('.tb-head').click();
-    await tb.locator('.tb-task').nth(8).waitFor();
-    await page.evaluate(() => { cur().team = { board: [...cur().team.board, {id:'d10', title:'Nova etapa', status:'open'}] }; });
-    await tb.locator('.tb-task.open').waitFor();
-    await tb.locator('.tb-history[aria-expanded=false]').waitFor();
+    await page.screenshot({ path: '/tmp/equipe-quadro-320.png' });
     assert.equal(await page.evaluate(() => window.__boardRenders), 0, 'o quadro muda sem renderMessages');
     // no /orquestrar quem mostra é o painel da orquestração
     await page.evaluate(() => { cur().orch = observeState({ status: 'stopped', text: 'x', ledger: { facts: [], guesses: [], plan: [] }, events: [] }); });

@@ -3531,7 +3531,6 @@ body.just-left-home #chat .messages { animation: vt-home-in .4s cubic-bezier(.2,
 .wt-tab-enter-from, .wt-tab-leave-to { opacity: 0; transform: translateY(-4px); }
 .wt-tab-leave-active { position: absolute; }
 .wt-tab-move { transition: transform .2s ease; }
-.ws-tasks .team-board { margin: 10px; }
 .ws-tasks-empty { margin: 16px 14px; font-size: 13px; line-height: 1.45; color: var(--text-2); }
 @media (prefers-reduced-motion: reduce) { .wt-badge-enter-active, .wt-badge-leave-active, .ws-tabs .wt-badge, .wt-tab-enter-active, .wt-tab-leave-active, .wt-tab-move { transition: none; } }
 .ws-tabs button[data-tab].on { color: var(--text); }
