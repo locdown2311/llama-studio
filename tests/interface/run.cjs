@@ -1902,6 +1902,33 @@ async function run() {
       await pv.locator('.pv-cap', { hasText: 'Captura 2 de 2' }).waitFor();
       await page.waitForTimeout(300);
       await page.screenshot({ path: '/tmp/prova-viewer-' + vp.name + '.png' });
+      // marcador: tocar na captura marca o ponto e abre o comentário (no celular, uma folha que sobe)
+      const pic = pv.locator('.pv-pic img');
+      const pb = await pic.boundingBox();
+      await page.mouse.click(pb.x + pb.width * 0.6, pb.y + pb.height * 0.3);
+      await pv.locator('.pv-pin-draft textarea').waitFor();
+      assert.equal(await page.evaluate(() => document.activeElement?.closest('.pv-pin-draft') !== null), true, 'o comentário do ponto abre com foco');
+      await pv.locator('.pv-pin-draft textarea').fill('O pulo está alto demais, deixe uns 30% menor.');
+      await page.waitForTimeout(250);
+      await page.screenshot({ path: '/tmp/prova-pino-draft-' + vp.name + '.png' });
+      await page.keyboard.press('Enter');
+      await pv.locator('.pv-pin:not(.draft)', { hasText: '1' }).waitFor();
+      await page.waitForTimeout(300);
+      const pinBox = await pv.locator('.pv-pin:not(.draft)').boundingBox();
+      const pb2 = await pic.boundingBox();
+      if (vp.width > 400) assert.ok(Math.abs(pb2.y - pb.y) < 1, 'a imagem não pula quando a fila aparece');
+      assert.ok(Math.abs(pinBox.x - (pb2.x + pb2.width * 0.6)) < 3 && Math.abs(pinBox.y + pinBox.height - (pb2.y + pb2.height * 0.3)) < 3, 'o marcador fica no ponto tocado');
+      await pv.locator('.pv-pins li', { hasText: 'O pulo está alto demais' }).waitFor();
+      await pv.locator('.pv-queue', { hasText: '1 comentário pronto' }).waitFor();
+      await page.waitForTimeout(250);
+      await page.screenshot({ path: '/tmp/prova-pino-' + vp.name + '.png' });
+      await page.keyboard.press('ArrowLeft');
+      await pv.locator('.pv-cap', { hasText: 'Captura 1 de 2' }).waitFor();
+      await pv.locator('.pv-pin').first().waitFor({ state: 'detached' }); // o marcador é só da captura em que foi feito
+      await pv.locator('.pv-pic img').waitFor();
+      assert.equal(await pv.locator('.pv-pin').count(), 0);
+      await pv.locator('.pv-pins li').getByRole('button').first().click();
+      await pv.locator('.pv-cap', { hasText: 'Captura 2 de 2' }).waitFor();
       await pv.getByRole('tab', { name: 'Teste' }).click();
       await pv.locator('.pv-cmd', { hasText: 'npm test' }).waitFor();
       assert.match(await pv.locator('.pv-out').textContent(), /12 passing/);
@@ -1914,13 +1941,13 @@ async function run() {
       await pv.locator('.pv-draft textarea').fill('FORCA_PULO deve vir das configurações do jogo.');
       await page.keyboard.press('Enter');
       await pv.locator('.pv-cm', { hasText: 'FORCA_PULO deve vir' }).waitFor();
-      await pv.locator('.pv-queue', { hasText: '1 comentário pronto' }).waitFor();
+      await pv.locator('.pv-queue', { hasText: '2 comentários prontos' }).waitFor();
       await pv.getByRole('tab', { name: 'Plano' }).click();
       await pv.locator('.pv-todo', { hasText: 'Adicionar som' }).getByRole('button', { name: 'Comentar' }).click();
       await pv.locator('.pv-draft textarea').fill('Pule isso por agora, sem áudio.');
       await pv.locator('.pv-draft').getByRole('button', { name: 'Guardar' }).click();
       await pv.locator('.pv-cm', { hasText: 'Pule isso' }).waitFor();
-      await pv.locator('.pv-queue', { hasText: '2 comentários prontos' }).waitFor();
+      await pv.locator('.pv-queue', { hasText: '3 comentários prontos' }).waitFor();
       await page.waitForTimeout(250);
       await page.screenshot({ path: '/tmp/prova-comentarios-' + vp.name + '.png' });
       await pv.getByRole('tab', { name: 'Mudanças' }).click();
@@ -1938,7 +1965,7 @@ async function run() {
       await pv.waitFor({ state: 'detached' });
       const msg = await page.evaluate((n) => window._proofSent[n], sentBefore);
       assert.equal(msg.id, 'pv-ok');
-      assert.match(msg.message, /^Comentários sobre o seu trabalho\.[^\n]*\n1\. Em src\/fisica\.js, linha 3 \(`p\.vy = -FORCA_PULO;`\): FORCA_PULO deve vir das configurações do jogo\.\n2\. No plano, "Adicionar som ao pular": Pule isso por agora, sem áudio\.$/);
+      assert.match(msg.message, /^Comentários sobre o seu trabalho\.[^\n]*\n1\. Na captura 2 \(0:05 · Apertou Space, arquivo capturas\/pulo-2\.png\), no ponto a (59\.\d|60(\.\d)?)% da largura e (29\.\d|30(\.\d)?)% da altura: O pulo está alto demais, deixe uns 30% menor\.\n2\. Em src\/fisica\.js, linha 3 \(`p\.vy = -FORCA_PULO;`\): FORCA_PULO deve vir das configurações do jogo\.\n3\. No plano, "Adicionar som ao pular": Pule isso por agora, sem áudio\.\nPara ver os pontos marcados, abra as capturas com analyze_image\.$/);
       assert.equal(await page.evaluate(() => agentConv('pv-ok').agentOf.comments.length), 0, 'a fila esvazia ao enviar');
       await page.evaluate(() => { if (workspacePanel.inert || workspacePanel.hidden) toggleWs(); setWsTab('agents'); });
       const pane = page.locator('#ws-agents');

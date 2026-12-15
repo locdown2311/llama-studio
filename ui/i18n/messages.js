@@ -5355,4 +5355,10 @@ const STUDIO_MESSAGES = {
   "Carregando a diferença…": { "en": "Loading the difference…", "zh-CN": "正在加载差异…" },
   "Plano do agente": { "en": "Agent's plan", "zh-CN": "代理的计划" },
   "Comentários ({0})": { "en": "Comments ({0})", "zh-CN": "评论（{0}）" },
+  "Na captura {0} ({1}, arquivo {2}), no ponto a {3}% da largura e {4}% da altura": { "en": "On screenshot {0} ({1}, file {2}), at the point {3}% across and {4}% down", "zh-CN": "在截图 {0}（{1}，文件 {2}）上，位于宽度 {3}%、高度 {4}% 的位置" },
+  "Para ver os pontos marcados, abra as capturas com analyze_image.": { "en": "To see the marked points, open the screenshots with analyze_image.", "zh-CN": "要查看标记的位置，请用 analyze_image 打开截图。" },
+  "Comentário {0}": { "en": "Comment {0}", "zh-CN": "评论 {0}" },
+  "Toque na imagem para comentar um ponto": { "en": "Tap the image to comment on a spot", "zh-CN": "点按图片以评论某个位置" },
+  "Comentar neste ponto": { "en": "Comment on this spot", "zh-CN": "评论此位置" },
+  "Seus comentários": { "en": "Your comments", "zh-CN": "你的评论" },
 };
