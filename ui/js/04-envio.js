@@ -1045,7 +1045,8 @@ function activeAgents() {
   }
   if (!c || typeof convAgentGroups !== 'function') return null;
   const groups = convAgentGroups(c);
-  return groups.length ? { conversationId: c.id, groups } : null;
+  const summary = typeof agentsStripSummary === 'function' ? agentsStripSummary(c, groups) : null;
+  return groups.length ? { conversationId: c.id, groups, summary } : null;
 }
 
 /* ============================================================ fila de mensagens */
