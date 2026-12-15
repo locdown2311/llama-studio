@@ -2918,6 +2918,7 @@ function aiItem(b, conv, isLast) {
       live,
       more: hidden ? { label: L("Mostrar {0} passos anteriores", hidden), run: () => { S.openTools.add(key); renderMessages(); } } : null,
       entries: !collapsed && cleanUI() ? groupSteps(shownSteps, b, live) : shownSteps,
+      called: (n) => (n === 1 ? L('Chamou 1 agente') : L('Chamou {0} agentes', n)),
     };
   }
 
@@ -3555,6 +3556,7 @@ function groupSteps(items, b, live) {
       },
       more: hidden ? { label: L('+{0} passos anteriores', hidden), run: () => { S.openTools.add(allKey); renderMessages(); } } : null,
       steps: visible,
+      called: (n) => (n === 1 ? L('Chamou 1 agente') : L('Chamou {0} agentes', n)),
       alert: run.find(s => s.tool?.group?.asking)?.tool.group.asking || (hasAgents && c.err ? (c.err === 1 ? L('1 erro') : L('{0} erros', c.err)) : ''),
       model: {
         label: nowRun ? L('Trabalhando') : L('Concluído'),

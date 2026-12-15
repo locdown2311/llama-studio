@@ -1,5 +1,7 @@
 /* Traduções da interface por texto de origem. O texto em português é a chave. */
 const STUDIO_MESSAGES = {
+  "Chamou 1 agente": {"en":"Called 1 agent","zh-CN":"调用了 1 个智能体"},
+  "Chamou {0} agentes": {"en":"Called {0} agents","zh-CN":"调用了 {0} 个智能体"},
   "Bloqueadas": {"en":"Blocked","zh-CN":"已阻塞"},
   "A fazer": {"en":"To do","zh-CN":"待办"},
   "Esperando você": {"en":"Waiting on you","zh-CN":"等你处理"},

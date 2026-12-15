@@ -1870,6 +1870,35 @@ async function run() {
       }
       await page.setViewportSize(before);
     }
+
+    // árvore no chat: agentes chamados em seguida ficam sob "Chamou N agentes", com o estado de cada um
+    const treeConv = await page.evaluate(() => {
+      const P = newConv(); P.title = 'Árvore';
+      const names = ['investiga-perf', 'investiga-combate', 'investiga-ui'];
+      P.messages.push({ role: 'user', content: 'Investigue o projeto.', ts: Date.now() });
+      P.messages.push({ role: 'assistant', content: '', ts: Date.now(), tool_calls: names.map((n, i) => ({ id: 'tr' + i, type: 'function', function: { name: 'agent_spawn', arguments: JSON.stringify({ task: 'Investigar', agent: n }) } })) });
+      names.forEach((n, i) => {
+        const id = 'tree-' + i, state = i === 1 ? 'done' : 'running';
+        const msgs = [{ role: 'user', content: 'Investigar ' + n }];
+        if (i === 2) msgs.push({ role: 'tool', name: 'ask', status: 'question', content: '' });
+        S.convs.push(observeConversation({ id, title: n, messages: msgs, createdAt: Date.now(), bg: state === 'running' ? { state: 'running' } : undefined,
+          agentOf: { parent: P.id, name: n, ts: Date.now(), state, ...(state === 'done' ? { report: 'ok', result: { steps: 2, files: [], limit: false, pending: '' } } : {}) } }));
+        P.agents = [...(P.agents || []), { id, name: n, files: [], ts: Date.now() }];
+        P.messages.push({ role: 'tool', tool_call_id: 'tr' + i, name: 'agent_spawn', status: 'ok', content: 'ok', agents: [id], ts: Date.now() });
+      });
+      P.messages.push({ role: 'assistant', content: 'Três agentes investigando.', ts: Date.now() });
+      selectConv(P.id); renderChat();
+      return P.id;
+    });
+    const tree = page.locator('#messages .agent-tree').first();
+    await tree.waitFor();
+    assert.equal((await tree.locator('.at-head').textContent()).trim(), 'Chamou 3 agentes');
+    assert.equal(await tree.locator('.agc.single').count(), 3);
+    assert.equal(await tree.locator('.tl-node:visible').count(), 0, 'na árvore o ícone de ferramenta dá lugar ao do estado');
+    assert.equal(await tree.locator('.single-icon.s-ok').count(), 1, 'quem terminou mostra o visto');
+    await tree.locator('.single-ask').waitFor();
+    await page.screenshot({ path: '/tmp/arvore-chat.png' });
+    await page.evaluate((id) => { S.convs = S.convs.filter((c) => c.id !== id && c.agentOf?.parent !== id); S.curId = S.convs[0]?.id; renderChat(); }, treeConv);
     await page.evaluate((id) => {
       S.convs = S.convs.filter((c) => c.id !== id && c.agentOf?.parent !== id); S.curId = S.convs[0]?.id; setWsTab('files');
       if (S.wsDrawer) closeDrawers();

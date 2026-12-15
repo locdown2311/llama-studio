@@ -37,7 +37,10 @@ const time = computed(() => {
   <div ref="host" class="agc" :class="{ live: card.live, single, open, 'agc-dock': dock }">
     <button type="button" class="agc-head" :aria-expanded="String(open)" :aria-label="card.title + ' · ' + card.kind + ' · ' + card.count + ' · ' + card.progress + ' ' + card.asking + ' ' + card.error" @click="toggle">
       <template v-if="single">
-        <span class="single-icon" aria-hidden="true" v-html="card.rows[0].icon"></span>
+        <Transition name="agc-step" mode="out-in">
+          <span v-if="card.asking" key="ask" class="single-ask" aria-hidden="true"><i></i></span>
+          <span v-else :key="card.rows[0].status" class="single-icon" :class="'s-' + card.rows[0].status" aria-hidden="true" v-html="card.rows[0].icon"></span>
+        </Transition>
         <span class="agc-title">{{ card.title }}</span>
         <Transition name="agc-step" mode="out-in">
           <span class="agc-now" :key="card.rows[0].sub" :title="card.rows[0].sub">{{ card.rows[0].sub }}</span>
@@ -82,6 +85,11 @@ const time = computed(() => {
 .single .agc-time { font-size: 12px; color: var(--text-2); white-space: nowrap; }
 .single-icon { display: inline-flex; color: var(--accent-ink); }
 .single-icon :deep(svg) { width: 14px; height: 14px; }
+.single-icon.s-ok { color: var(--accent); }
+.single-icon.s-error { color: var(--err); }
+/* quem espera você: ponto laranja no lugar do anel */
+.single-ask { display: inline-flex; width: 14px; justify-content: center; }
+.single-ask i { width: 8px; height: 8px; border-radius: 50%; background: var(--warn, #c58b32); }
 @media (prefers-reduced-motion: no-preference) {
   .agc-step-enter-active, .agc-step-leave-active { transition: transform var(--motion-enter, .18s) ease, opacity var(--motion-fast, .14s) ease; }
   .agc-step-enter-from { opacity: 0; transform: translateY(4px); }

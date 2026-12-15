@@ -1,6 +1,8 @@
 <script setup>
-import { ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import TimelineStep from './TimelineStep.vue';
+import AgentTree from './AgentTree.vue';
+import { treeParts } from './agentTree.js';
 import ToolGroupIndicator from '../ToolGroupIndicator.vue';
 
 // Visual limpo: passos seguidos viram um bloco "Trabalhando · 5 passos" que abre e fecha. Abrir e fechar é estado
@@ -8,6 +10,7 @@ import ToolGroupIndicator from '../ToolGroupIndicator.vue';
 const props = defineProps({ group: { type: Object, required: true }, icons: { type: Object, required: true } });
 const open = ref(props.group.open);
 watch(() => props.group.open, (v) => { open.value = v; });
+const parts = computed(() => treeParts(props.group.steps));
 function toggle() {
   open.value = !open.value;
   props.group.toggle(open.value);
@@ -24,8 +27,12 @@ function toggle() {
     <Transition name="activity-reveal">
       <div v-show="open" class="grp-body" :inert="!open">
         <button v-if="group.more" type="button" class="grp-more" @click.stop="group.more.run()">{{ group.more.label }}</button>
-        <TimelineStep v-for="s in group.steps" :key="s.key" :step="s" :icons="icons" />
+        <template v-for="p in parts" :key="p.key">
+          <AgentTree v-if="p.tree" :steps="p.steps" :label="group.called?.(p.steps.length)" :icons="icons" />
+          <TimelineStep v-else :step="p.step" :icons="icons" />
+        </template>
       </div>
     </Transition>
   </div>
 </template>
+
