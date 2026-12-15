@@ -283,7 +283,7 @@ export function mountVoiceMode(element, { settings, onToggle, ...props }) {
 
 /** Camada de sobreposições (avisos dos robôs, galeria, menu flutuante, sombra de arrastar); devolve o estado. */
 export function mountOverlays(element, props) {
-  const state = shallowReactive({ notes: [], gallery: null, menu: null, ghost: null });
+  const state = shallowReactive({ notes: [], gallery: null, menu: null, ghost: null, proof: null });
   createApp(Overlays, { ...props, state }).mount(element);
   return state;
 }

@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, reactive, ref, watch } from 'vue';
 import TeamBoard from './notices/TeamBoard.vue';
+import ProofThumb from './overlays/ProofThumb.vue';
 
 // Aba Agentes do painel da direita (motor único, etapa 4). Tudo vem de agentsPanelModel() (13-orquestrador.js),
 // derivado das conversas reativas: aqui só há estado de tela (recado aberto, formulário da meta).
@@ -143,7 +144,8 @@ const roundCells = computed(() => {
                   <i :style="{ transform: `scaleX(${Math.min(1, row.steps / row.max)})` }"></i>
                 </span>
                 <div class="ag-actions">
-                  <span v-if="row.proof" class="ag-proof" :class="'p-' + row.proof.kind" :title="row.proof.title"><span v-if="row.proof.icon" class="tw:contents" aria-hidden="true" v-html="row.proof.icon"></span>{{ row.proof.label }}</span>
+                  <ProofThumb v-if="row.proof?.shot" class="ag-thumb" :shot="row.proof.shot" :more="row.proof.more" :label="row.proof.openLabel" @open="row.proof.open('shots')" />
+                  <component :is="row.proof.open ? 'button' : 'span'" v-if="row.proof" :type="row.proof.open ? 'button' : null" class="ag-proof" :class="['p-' + row.proof.kind, { open: row.proof.open }]" :title="row.proof.title" @click="row.proof.open?.()"><span v-if="row.proof.icon" class="tw:contents" aria-hidden="true" v-html="row.proof.icon"></span>{{ row.proof.label }}</component>
                   <button v-if="row.proof?.ask" type="button" class="ag-link" @click="row.proof.ask">{{ row.proof.askLabel }}</button>
                   <button v-if="row.cont" type="button" class="ag-link" @click="row.cont">{{ L.cont }}</button>
                   <button v-if="row.send" type="button" class="ag-link" :aria-expanded="draft.id === row.id" @click="openDraft(row)">{{ L.send }}</button>
@@ -184,6 +186,9 @@ const roundCells = computed(() => {
 .ag-slotbar { width: 80px; }
 .ag-slotbar i, .ag-progress i { display: block; height: 100%; background: var(--accent); transform-origin: left; transition: transform .25s ease; }
 .ag-body { flex: 1; display: flex; flex-direction: column; gap: 8px; padding: 0 8px 8px; }
+.ag-thumb { margin-right: 6px; }
+.ag-proof.open, .ag-proof.open:hover { border: 0; cursor: pointer; font-family: inherit; }
+.ag-proof.open:hover { filter: brightness(.97); }
 .ag-proof { margin-right: 6px; display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 999px; }
 .ag-proof :deep(svg) { width: 11px; height: 11px; stroke-width: 2.8; flex: none; }
 .ag-proof.p-ok { background: var(--accent-soft); color: var(--accent-ink, var(--accent)); }
