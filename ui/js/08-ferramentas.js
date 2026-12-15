@@ -1900,9 +1900,28 @@ function agentLooksVisual(c, files) {
   const real = (files || []).filter((f) => !/(^|[\\/])(tests?|__tests__)[\\/]|\.(test|spec)\./i.test(f));
   if (real.some((f) => AGENT_VISUAL_EXT.test(f))) return true;
   if (!real.some((f) => /\.(m?js|ts)$/i.test(f))) return false;
+  // o projeto tem página: o agente leu ou mexeu num .html (index.html de um jogo web, por exemplo)
+  for (const m of c.messages || []) for (const tc of m.tool_calls || []) if (/\.html?\b/i.test(tc.function?.arguments || '')) return true;
   const P = agentConv(c.agentOf?.parent);
   const ask = [c.messages?.find((m) => m.role === 'user')?.content, P?.messages?.findLast((m) => m.role === 'user' && !m.hidden)?.content].join(' ');
-  return /\b(jogo|game|p[áa]gina|site|tela|navegador|browser|bot[ãa]o|interface|html|canvas|layout|visual|personagem|anima)/i.test(ask);
+  return /\b(jogo|game|clone|p[áa]gina|page|site|website|tela|screen|navegador|browser|bot[ãa]o|button|interface|ui|html|canvas|webgl|three|3d|layout|visual|personagem|player|level|fase|sprite|anima)/i.test(ask);
+}
+/* Prova dentro do próprio agente (vale para agent_wait, Equipe, Orquestrador e o executor): quando ele vai
+   encerrar tendo mudado arquivos, o studio confere a prova e, se faltar, pede uma vez antes do relatório. Devolve
+   a nota a mandar, ou '' quando a prova está boa (ou não dá para provar com as ferramentas que ele tem). */
+function agentProofGap(c, toolNames) {
+  if (!c?.agentOf || c.agentOf.proofAsked || AGENT_NO_PROOF.has(c.agentOf.profile || '')) return '';
+  const r = agentResult(c);
+  if (!r?.files?.length) return '';
+  const canRun = toolNames.includes('run_command'), canSee = toolNames.includes('browser_navigate') && toolNames.includes('browser_screenshot');
+  const visual = canSee && agentLooksVisual(c, r.files);
+  const needTest = canRun && !r.proof?.test;
+  const needShots = visual && !r.proof?.shots?.length;
+  if (!needTest && !needShots) return '';
+  const parts = [];
+  if (needTest) parts.push(L('rode agora (com run_command) o teste ou o comando que prova a sua mudança; se algo falhar, corrija e rode de novo'));
+  if (needShots) parts.push(L('a mudança aparece no navegador: suba o projeto se precisar (servidor com run_command em segundo plano), abra com browser_navigate, use como uma pessoa usaria (clique, digite, aperte as teclas) e tire browser_screenshot de cada coisa funcionando'));
+  return L('(Nota do studio: antes do relatório, mostre que funciona — {0}. O que você rodar e capturar agora vira a prova no resultado; sem isso ele sai marcado "sem prova". Depois relate.)', parts.join('; '));
 }
 /** O agente terminou e o studio pede a prova uma vez antes de entregar: mudou arquivos sem prova, ou mudou algo que
  *  aparece no navegador e não tirou capturas. */
