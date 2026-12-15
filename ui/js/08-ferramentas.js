@@ -1777,12 +1777,14 @@ function agentCommentList(c) {
 function agentCommentWhere(x) {
   if (x.kind === 'file') return x.line ? L('Em {0}, linha {1}', x.path, x.line) : L('Em {0}', x.path);
   if (x.kind === 'plan') return L('No plano, "{0}"', x.item);
-  return L('Na captura {0}', x.shot);
+  // o agente vê o ponto: o arquivo da captura (analyze_image) e o lugar em porcentagem da largura e da altura
+  return L('Na captura {0} ({1}, arquivo {2}), no ponto a {3}% da largura e {4}% da altura', x.shot, [x.time, x.step].filter(Boolean).join(' · '), x.path, x.x, x.y);
 }
 /** A mensagem que leva os comentários ao agente. */
 function agentCommentsText(list) {
   const items = list.map((x, i) => `${i + 1}. ${agentCommentWhere(x)}${x.quote ? ' (`' + clipText(x.quote.trim(), 160) + '`)' : ''}: ${x.text.trim()}`);
-  return L('Comentários sobre o seu trabalho. Ajuste o que cada um pede, confira de novo (com a prova) e relate o que mudou:') + '\n' + items.join('\n');
+  const shots = list.some((x) => x.kind === 'shot') ? '\n' + L('Para ver os pontos marcados, abra as capturas com analyze_image.') : '';
+  return L('Comentários sobre o seu trabalho. Ajuste o que cada um pede, confira de novo (com a prova) e relate o que mudou:') + '\n' + items.join('\n') + shots;
 }
 async function agentSendComments(c) {
   const P = agentConv(c.agentOf?.parent), list = agentCommentList(c);
@@ -1842,7 +1844,7 @@ function agentProofViewer(c, res, tab) {
     labels: { close: L('Fechar'), steps: L('Passos'), noSteps: L('Sem passos no navegador.'), prev: L('Anterior'), next: L('Próxima'), command: L('Comando'), output: L('Saída'), files: L('Arquivos alterados'), openConv: L('Abrir a conversa do agente'), shot: (i, n) => L('Captura {0} de {1}', i, n),
       comment: L('Comentar'), commentLine: (n) => L('Comentar a linha {0}', n), placeholder: L('O que o agente deve mudar aqui?'), save: L('Guardar'), cancel: L('Cancelar'), remove: L('Remover'),
       ready: (n) => n === 1 ? L('1 comentário pronto') : L('{0} comentários prontos', n), sendTo: L('Enviar ao agente {0}', name), sending: L('Enviando…'),
-      hint: L('Junta tudo numa mensagem só. O agente continua de onde parou.'), lineHint: L('Toque numa linha para comentar.'), loading: L('Carregando a diferença…'), plan: L('Plano do agente') },
+      hint: L('Junta tudo numa mensagem só. O agente continua de onde parou.'), pin: (n) => L('Comentário {0}', n), pinHint: L('Toque na imagem para comentar um ponto'), pinHere: L('Comentar neste ponto'), yours: L('Seus comentários'), lineHint: L('Toque numa linha para comentar.'), loading: L('Carregando a diferença…'), plan: L('Plano do agente') },
   };
 }
 /** "Pedir prova": o recado que pede ao agente para mostrar que funciona. */

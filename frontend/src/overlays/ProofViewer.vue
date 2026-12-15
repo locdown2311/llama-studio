@@ -42,8 +42,32 @@ const queued = (pred) => props.proof.queue.filter(pred);
 const sending = ref(false);
 async function send() { if (sending.value) return; sending.value = true; try { if (await props.proof.send()) emit('close'); } finally { sending.value = false; } }
 
+// Marcadores (ideia 4, parte 2): tocar na captura marca um ponto; o comentário guarda o lugar em porcentagem
+const pin = ref(null);
+const pinText = ref('');
+const pinInput = ref(null);
+const allPins = computed(() => props.proof.queue.map((x, i) => ({ ...x, n: i + 1 })).filter((x) => x.kind === 'shot'));
+const shotPins = computed(() => allPins.value.filter((x) => x.path === shot.value?.path));
+async function pinAt(e) {
+  const r = e.target.getBoundingClientRect();
+  if (!r.width || !r.height) return;
+  const round = (v) => Math.round(Math.min(100, Math.max(0, v)) * 10) / 10;
+  pin.value = { x: round((e.clientX - r.left) / r.width * 100), y: round((e.clientY - r.top) / r.height * 100) };
+  pinText.value = '';
+  await nextTick();
+  pinInput.value?.focus();
+}
+function savePin() {
+  if (!pin.value || !pinText.value.trim()) return;
+  const s = shot.value;
+  props.proof.add({ kind: 'shot', path: s.path, shot: index.value + 1, step: s.step, time: s.time, x: pin.value.x, y: pin.value.y, text: pinText.value });
+  pin.value = null; pinText.value = '';
+}
+function focusPin(p) { const i = props.proof.shots.findIndex((s) => s.path === p.path); if (i >= 0) index.value = i; }
+watch(index, () => { pin.value = null; });
+
 function key(e) {
-  if (e.key === 'Escape') { e.preventDefault(); if (draft.at) { draft.at = ''; return; } emit('close'); }
+  if (e.key === 'Escape') { e.preventDefault(); if (draft.at) { draft.at = ''; return; } if (pin.value) { pin.value = null; return; } emit('close'); }
   else if (tab.value === 'shots' && e.key === 'ArrowRight' && !e.target.closest?.('[role=tablist], textarea, input')) show(index.value + 1);
   else if (tab.value === 'shots' && e.key === 'ArrowLeft' && !e.target.closest?.('[role=tablist], textarea, input')) show(index.value - 1);
   else if (e.key === 'Tab') {
@@ -74,9 +98,16 @@ onBeforeUnmount(() => { document.removeEventListener('keydown', key); before?.fo
           <section class="pv-stage">
             <div class="pv-frame">
               <Transition name="pv-img" mode="out-in">
-                <img v-if="srcs[shot.path]" :key="shot.path" :src="srcs[shot.path]" :alt="shot.step">
+                <div v-if="srcs[shot.path]" :key="shot.path" class="pv-pic">
+                  <img :src="srcs[shot.path]" :alt="shot.step" @click="pinAt($event)">
+                  <TransitionGroup name="pv-pin">
+                    <button v-for="p in shotPins" :key="p.id" type="button" class="pv-pin" :style="{ left: p.x + '%', top: p.y + '%' }" :title="p.text" :aria-label="L.pin(p.n) + ': ' + p.text" @click.stop="focusPin(p)">{{ p.n }}</button>
+                    <span v-if="pin" key="draft" class="pv-pin draft" :style="{ left: pin.x + '%', top: pin.y + '%' }" aria-hidden="true">{{ proof.queue.length + 1 }}</span>
+                  </TransitionGroup>
+                </div>
                 <span v-else :key="'l' + shot.path" class="pv-loading" aria-hidden="true"></span>
               </Transition>
+              <span v-if="srcs[shot.path] && !pin && !shotPins.length" class="pv-pin-hint">{{ L.pinHint }}</span>
             </div>
             <div class="pv-ctrl">
               <button type="button" class="btn ghost sm" :disabled="proof.shots.length < 2" :aria-label="L.prev" @click="show(index - 1)"><span class="tw:inline-grid tw:rotate-180" v-html="icons.chev"></span></button>
@@ -93,6 +124,22 @@ onBeforeUnmount(() => { document.removeEventListener('keydown', key); before?.fo
               </li>
             </ol>
             <p v-else class="pv-empty">{{ L.noSteps }}</p>
+            <template v-if="allPins.length">
+              <h3 class="pv-h pv-h2">{{ L.yours }}</h3>
+              <TransitionGroup tag="ul" name="pv-cm" class="pv-pins">
+                <li v-for="p in allPins" :key="p.id" :class="{ on: p.path === shot.path }">
+                  <button type="button" class="pv-pin-row" @click="focusPin(p)"><span class="pv-num">{{ p.n }}</span><span class="pv-pin-t">{{ p.text }}<small v-if="p.time"> · {{ p.time }}</small></span></button>
+                  <button type="button" class="link" @click="proof.remove(p.id)">{{ L.remove }}</button>
+                </li>
+              </TransitionGroup>
+            </template>
+            <Transition name="pv-sheet">
+              <form v-if="pin" class="pv-pin-draft" @submit.prevent="savePin">
+                <div class="pv-pin-head"><span class="pv-num">{{ proof.queue.length + 1 }}</span><b>{{ L.pinHere }}</b><small v-if="shot.time">{{ shot.time }}</small></div>
+                <textarea ref="pinInput" v-model="pinText" rows="3" class="input" :placeholder="L.placeholder" :aria-label="L.pinHere" @keydown.enter.exact.prevent="savePin"></textarea>
+                <div class="pv-draft-act"><button type="button" class="btn ghost sm" @click="pin = null">{{ L.cancel }}</button><button type="submit" class="btn primary sm" :disabled="!pinText.trim()">{{ L.save }}</button></div>
+              </form>
+            </Transition>
           </aside>
         </div>
         <div v-else-if="tab === 'test'" key="test" class="pv-body pv-test">
@@ -171,7 +218,7 @@ onBeforeUnmount(() => { document.removeEventListener('keydown', key); before?.fo
 
 <style scoped>
 .pv-back { display: flex; align-items: center; justify-content: center; padding: 24px; }
-.pv { width: min(1020px, 100%); height: min(640px, 100%); background: var(--bg); color: var(--text); border-radius: 16px; box-shadow: 0 16px 48px rgb(0 0 0 / 22%); display: flex; flex-direction: column; overflow: hidden; animation: pv-in .2s ease; }
+.pv { position: relative; width: min(1020px, 100%); height: min(640px, 100%); background: var(--bg); color: var(--text); border-radius: 16px; box-shadow: 0 16px 48px rgb(0 0 0 / 22%); display: flex; flex-direction: column; overflow: hidden; animation: pv-in .2s ease; }
 @keyframes pv-in { from { opacity: 0; transform: translateY(8px) scale(.98); } }
 .pv-head { flex: none; display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 0 12px 0 20px; border-bottom: 1px solid var(--line); }
 .pv-title { font-size: 15px; font-weight: 600; min-width: 0; }
@@ -187,8 +234,29 @@ onBeforeUnmount(() => { document.removeEventListener('keydown', key); before?.fo
 .pv-body { flex: 1; min-height: 0; }
 .pv-shots { display: grid; grid-template-columns: minmax(0, 1fr) 280px; }
 .pv-stage { display: flex; flex-direction: column; gap: 10px; padding: 16px 20px; min-width: 0; min-height: 0; }
-.pv-frame { flex: 1; min-height: 0; border-radius: 10px; background: var(--side); display: grid; place-items: center; overflow: hidden; }
-.pv-frame img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
+.pv-frame { position: relative; flex: 1; min-height: 0; border-radius: 10px; background: var(--side); display: grid; place-items: center; overflow: hidden; container-type: size; }
+.pv-pic { position: relative; line-height: 0; }
+.pv-pic img { max-width: 100cqw; max-height: 100cqh; display: block; cursor: crosshair; }
+.pv-pin { position: absolute; z-index: 1; width: 26px; height: 26px; margin: 0; padding: 0; border: 0; border-radius: 50% 50% 50% 4px; background: var(--accent); color: #fff; font: 700 12px/26px var(--font, sans-serif); text-align: center; outline: 3px solid var(--bg); transform: translate(0, -100%); cursor: pointer; }
+.pv-pin.draft { background: var(--text); pointer-events: none; }
+.pv-pin-hint { position: absolute; left: 12px; top: 12px; padding: 4px 10px; border-radius: 999px; background: rgb(0 0 0 / 55%); color: #fff; font-size: 12px; line-height: 1.4; pointer-events: none; }
+.pv-pin-enter-active, .pv-pin-leave-active { transition: opacity .18s ease, transform .18s ease; }
+.pv-pin-enter-from, .pv-pin-leave-to { opacity: 0; transform: translate(0, -100%) scale(.6); }
+.pv-h.pv-h2 { margin-top: 20px; }
+.pv-pins { list-style: none; margin: 0; padding: 0 4px; display: flex; flex-direction: column; gap: 4px; }
+.pv-pins li { display: flex; align-items: flex-start; gap: 6px; padding: 6px 8px; border-radius: 10px; background: var(--side); font-size: 13px; }
+.pv-pins li.on { box-shadow: inset 0 0 0 1px var(--accent-line, var(--accent)); }
+.pv-pins .link { flex: none; font-size: 12.5px; }
+.pv-pin-row { flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: 8px; padding: 0; border: 0; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; line-height: 1.4; }
+.pv-pin-t { min-width: 0; overflow-wrap: anywhere; }
+.pv-pin-t small { color: var(--muted); }
+.pv-num { flex: none; width: 20px; height: 20px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 11px; font-weight: 700; display: inline-grid; place-items: center; line-height: 1; }
+.pv-pin-draft { margin: 12px 4px 0; padding: 10px; border: 1px solid var(--accent); border-radius: 10px; background: var(--bg); display: flex; flex-direction: column; gap: 8px; }
+.pv-pin-head { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.pv-pin-head small { margin-left: auto; color: var(--muted); }
+.pv-pin-draft textarea { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; }
+.pv-sheet-enter-active, .pv-sheet-leave-active { transition: opacity .2s ease, transform .2s ease; }
+.pv-sheet-enter-from, .pv-sheet-leave-to { opacity: 0; transform: translateY(8px); }
 .pv-loading { width: 28px; height: 28px; border-radius: 50%; border: 3px solid var(--line-2, #00000025); border-top-color: var(--accent); animation: pv-spin .8s linear infinite; }
 @keyframes pv-spin { to { transform: rotate(360deg); } }
 .pv-ctrl { flex: none; display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -211,7 +279,7 @@ onBeforeUnmount(() => { document.removeEventListener('keydown', key); before?.fo
 .pv-files ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .pv-files li { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 7px 8px; border-radius: 8px; font-family: var(--mono, monospace); font-size: 12.5px; }
 .pv-files li :deep(svg) { width: 14px; height: 14px; flex: none; color: var(--muted); }
-.pv-foot { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--line); }
+.pv-foot { flex: none; box-sizing: border-box; min-height: 58px; display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--line); }
 .pv-queue { margin-right: auto; display: flex; align-items: center; gap: 10px; min-width: 0; }
 .pv-count { flex: none; min-width: 22px; height: 22px; padding: 0 6px; box-sizing: border-box; border-radius: 999px; background: var(--accent); color: #fff; font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
 .pv-queue-t { display: flex; flex-direction: column; min-width: 0; font-size: 13px; }
@@ -266,20 +334,24 @@ onBeforeUnmount(() => { document.removeEventListener('keydown', key); before?.fo
   .pv-tabs button { flex: 1; min-height: 36px; }
   .pv-shots { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); overflow: auto; }
   .pv-stage { padding: 12px 14px; }
-  .pv-frame { min-height: 180px; }
+  .pv-frame { min-height: 0; height: 200px; flex: none; }
+  .pv-pin-draft { position: absolute; z-index: 3; left: 0; right: 0; bottom: 0; margin: 0; padding: 8px 14px 16px; border: 0; border-radius: 16px 16px 0 0; box-shadow: 0 -8px 28px rgb(0 0 0 / 16%); }
+  .pv-pin-draft::before { content: ''; align-self: center; width: 36px; height: 4px; border-radius: 2px; background: var(--line-2, #00000025); }
+  .pv-pin-draft .btn { min-height: 42px; flex: 1; justify-content: center; }
+  .pv-pin-draft .btn.primary { flex: 1.4; }
   .pv-side { border-left: 0; border-top: 1px solid var(--line); }
   .pv-ctrl .btn { min-width: 44px; min-height: 44px; }
   .pv-test, .pv-files, .pv-plan { padding: 12px 14px; }
   .pv-plus { opacity: .55; transform: none; background: transparent; color: var(--muted); }
   .pv-cm, .pv-draft { margin-left: 12px; }
   .pv-todos .pv-cm, .pv-todos .pv-draft { margin-left: 12px; }
-  .pv-foot { flex-wrap: wrap; }
+  .pv-foot { flex-wrap: wrap; min-height: 0; }
   .pv-queue { width: 100%; }
   .pv-send { flex: 1; min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .pv { animation: none; }
   .pv-loading { animation-duration: 2s; }
-  .pv-tab-enter-active, .pv-tab-leave-active, .pv-img-enter-active, .pv-img-leave-active, .pv-steps button, .pv-plus, .pv-cm-enter-active, .pv-cm-leave-active { transition: none; }
+  .pv-tab-enter-active, .pv-tab-leave-active, .pv-img-enter-active, .pv-img-leave-active, .pv-steps button, .pv-plus, .pv-cm-enter-active, .pv-cm-leave-active, .pv-pin-enter-active, .pv-pin-leave-active, .pv-sheet-enter-active, .pv-sheet-leave-active { transition: none; }
 }
 </style>
