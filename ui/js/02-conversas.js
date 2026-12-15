@@ -2349,7 +2349,7 @@ function agentCardRow(id) {
     key: id, status, icon, task: name, sub, stepText: tools.length === 1 ? L("1 passo") : tools.length ? L("{0} passos", tools.length) : "",
     steps, open: !!c.agentOf?._open, toggle: (on) => { c.agentOf._open = on; },
     openLabel: L("Abrir"), openTitle: L("Abrir a conversa do agente"), openConv: () => selectConv(id), asking,
-    proof: agentProofView(c, c.agentOf?.result || (st === "done" ? agentResult(c) : null)),
+    proof: agentProofView(c, st === "done" ? agentResultOf(c) : null),
   };
 }
 

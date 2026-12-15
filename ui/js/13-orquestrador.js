@@ -1127,7 +1127,7 @@ function agentPanelText(c, st, res, act) {
 }
 function agentPanelRow(P, a, depth) {
   const c = agentConv(a.id), st = agentState(c), live = AGENT_LIVE.has(st);
-  const res = live ? null : (c?.agentOf?.result || agentResult(c));
+  const res = live ? null : agentResultOf(c);
   const act = live && c ? agentActivity(c) : null;
   const steps = c ? c.messages.filter((m) => m.role === 'assistant' && m.tool_calls?.length).length : 0;
   const ask = c?.messages?.findLast((m) => m.role === 'user' && !m.hidden && !m.note);
