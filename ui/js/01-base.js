@@ -319,18 +319,28 @@ const store = {
   },
 };
 
+/** Pedidos que podem demorar (ferramentas: run_command, navegador) vão pelo canal único quando ele está aberto:
+ *  pelo HTTP, cada um segurava uma das 6 conexões do navegador com o studio e, com vários agentes, a interface
+ *  ficava sem nenhuma (salvar, Parar, as outras conversas esperavam). */
+const API_CANAL = new Set(['/api/tools/call']);
 async function api(path, body, { raw, signal } = {}) {
   const isBin = body instanceof Blob || body instanceof ArrayBuffer;
-  const r = await fetch(path, {
-    signal,
-    method: body === undefined ? 'GET' : 'POST',
-    headers: { 'X-Studio': '1', ...(body !== undefined && !isBin ? { 'Content-Type': 'application/json' } : {}) },
-    body: body === undefined ? undefined : isBin ? body : JSON.stringify(body),
-  });
-  if (raw) return r;
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error?.message || j.error || `${r.status} ${r.statusText}`);
-  return j;
+  const slow = API_CANAL.has(path) && body !== undefined && !isBin;
+  const viaCanal = slow && typeof canalOpen === 'function' && await canalOpen();
+  // sem canal (celular pelo túnel): as ferramentas dividem as 4 vagas das respostas e sobram 2 para a interface
+  const release = slow && !viaCanal && !raw && typeof streamSlot === 'function' ? await streamSlot(false, signal) : null;
+  try {
+    const r = viaCanal ? await canalFetch(path, body, signal) : await fetch(path, {
+      signal,
+      method: body === undefined ? 'GET' : 'POST',
+      headers: { 'X-Studio': '1', ...(body !== undefined && !isBin ? { 'Content-Type': 'application/json' } : {}) },
+      body: body === undefined ? undefined : isBin ? body : JSON.stringify(body),
+    });
+    if (raw) return r;
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error?.message || j.error || `${r.status} ${r.statusText}`);
+    return j;
+  } finally { release?.(); }
 }
 
 // histórico dos avisos (Configurações › Avançado): o que apareceu e de onde veio, para ver depois

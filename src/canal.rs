@@ -25,10 +25,12 @@ use serde_json::{json, Value};
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
 
-/// Caminhos que podem passar pelo canal (respostas de modelo; nada de rotas que mudam arquivos).
+/// Caminhos que podem passar pelo canal: as respostas de modelo e as chamadas de ferramenta (um run_command de cada
+/// agente segurava uma das 6 conexões do navegador; com vários agentes, a interface ficava sem nenhuma). A
+/// origem é conferida na abertura e o pedido interno leva o mesmo X-Studio e o mesmo cookie do HTTP.
 fn allowed(path: &str) -> bool {
     let p = path.split('?').next().unwrap_or("");
-    matches!(p, "/v1/chat/completions" | "/remote/v1/chat/completions" | "/completion" | "/v1/completions")
+    matches!(p, "/v1/chat/completions" | "/remote/v1/chat/completions" | "/completion" | "/v1/completions" | "/api/tools/call")
 }
 
 /// A página que abre o canal tem de ser o próprio studio: o navegador manda a origem em todo WebSocket, e um
@@ -48,6 +50,9 @@ pub async fn upgrade(ws: WebSocketUpgrade, headers: HeaderMap) -> Response {
     ws.max_message_size(64 * 1024 * 1024).on_upgrade(move |s| run(s, cookie))
 }
 
+/// Silêncio máximo da página (ela pinga a cada 15 s).
+pub const CANAL_IDLE: Duration = Duration::from_secs(60);
+
 fn client() -> &'static reqwest::Client {
     static C: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
     C.get_or_init(|| reqwest::Client::builder().no_proxy().http1_only().pool_idle_timeout(Duration::from_secs(30)).build().unwrap_or_default())
@@ -66,7 +71,13 @@ async fn run(socket: WebSocket, cookie: Option<String>) {
     });
     let jobs: Arc<std::sync::Mutex<HashMap<u64, AbortHandle>>> = Default::default();
     let port = crate::cloud::PORT.get().copied().unwrap_or(8080);
-    while let Some(Ok(msg)) = rx.next().await {
+    // a página manda um ping a cada 15 s: sem nada por CANAL_IDLE, a conexão morreu (PC hibernou, aba congelada)
+    // e os pedidos dela são cortados, em vez de ficarem rodando para ninguém
+    loop {
+        let msg = match tokio::time::timeout(CANAL_IDLE, rx.next()).await {
+            Ok(Some(Ok(m))) => m,
+            _ => break,
+        };
         let text = match msg {
             Message::Text(t) => t.to_string(),
             Message::Close(_) => break,
@@ -183,6 +194,7 @@ mod tests {
     fn so_respostas_de_modelo() {
         assert!(allowed("/remote/v1/chat/completions?p=p3&bg=1"));
         assert!(allowed("/v1/chat/completions"));
+        assert!(allowed("/api/tools/call"));
         assert!(!allowed("/api/fs/write"));
         assert!(!allowed("/api/shell"));
     }

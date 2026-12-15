@@ -652,17 +652,41 @@ async function run() {
       return [STREAM_GATE.used, STREAM_GATE.wait.length, !!m.content];
     }), [0, 0, true]);
     backend.requests = 0; // o pedido de cima não conta para os testes seguintes
-    console.log('Vagas de conexão: no máximo 4 respostas (3 de fundo), conversa antes do fundo, cancelar sai da fila: ok.');
+    // sem canal, as ferramentas dividem as mesmas 4 vagas: com 4 ocupadas, a ferramenta espera e a interface não
+    const toolGate = await page.evaluate(async () => {
+      const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
+      const held = await Promise.all([streamSlot(false), streamSlot(false), streamSlot(true), streamSlot(true)]);
+      let done = false;
+      const call = api('/api/tools/call', { name: 'read_file', arguments: { path: 'a' } }).then(() => { done = true; });
+      await tick(150);
+      const waited = !done && STREAM_GATE.wait.length === 1;
+      const ui = await fetch('/api/ui?since=0', { headers: { 'X-Studio': '1' }, cache: 'no-store' }).then((r) => r.ok);
+      held[0](); await call;
+      held.slice(1).forEach((f) => f());
+      return { waited, ui, done, end: [STREAM_GATE.used, STREAM_GATE.wait.length] };
+    });
+    assert.deepEqual(toolGate, { waited: true, ui: true, done: true, end: [0, 0] });
+    console.log('Vagas de conexão: no máximo 4 respostas (3 de fundo), ferramentas na mesma conta, conversa antes do fundo, cancelar sai da fila: ok.');
 
     // Canal único (WebSocket): dezenas de respostas ao mesmo tempo, sem vagas; cancelar avisa o servidor; se o
     // canal cair no meio, a resposta termina pelo HTTP
-    const canalLog = { open: 0, live: 0, peak: 0, cancels: [], reqs: 0 };
+    const canalLog = { open: 0, live: 0, peak: 0, cancels: [], reqs: 0, pings: 0, tools: [], mute: false };
     let canalSock = null;
     await page.routeWebSocket('ws://studio.test/canal', (ws) => {
       canalLog.open++; canalSock = ws;
       ws.onMessage(async (raw) => {
         const j = JSON.parse(String(raw));
         if (j.cancel) { canalLog.cancels.push(j.id); return; }
+        // servidor travado: não responde nem o batimento
+        if (canalLog.mute) return;
+        if (j.ping) { canalLog.pings++; ws.send(JSON.stringify({ id: j.id, pong: true })); return; }
+        if (j.path === '/api/tools/call') {
+          canalLog.tools.push(j.body.name);
+          ws.send(JSON.stringify({ id: j.id, s: 200, ct: 'application/json' }));
+          ws.send(JSON.stringify({ id: j.id, d: JSON.stringify({ content: 'pelo canal: ' + j.body.name }) }));
+          ws.send(JSON.stringify({ id: j.id, end: true }));
+          return;
+        }
         canalLog.reqs++; canalLog.live++; canalLog.peak = Math.max(canalLog.peak, canalLog.live);
         const chunk = (t) => `data: ${JSON.stringify({ choices: [{ delta: { content: t } }] })}\n\n`;
         ws.send(JSON.stringify({ id: j.id, s: 200, ct: 'text/event-stream' }));
@@ -696,6 +720,26 @@ async function run() {
     assert.equal(canalRun.cutRes, 'AbortError');
     assert.equal(canalLog.cancels.length, 1, 'cancelar avisa o servidor');
     assert.deepEqual([canalRun.on, canalRun.left], [true, 0]);
+    // ferramentas pelo canal: não seguram conexão do navegador
+    assert.equal(await page.evaluate(async () => (await api('/api/tools/call', { name: 'run_command', arguments: { command: 'npm test' } })).content), 'pelo canal: run_command');
+    assert.deepEqual(canalLog.tools, ['run_command']);
+    // batimento: com o servidor respondendo, o canal fica; travado (nem o ping volta), cai sozinho e quem esperava
+    // recebe o erro em vez de ficar pendurado
+    await page.evaluate(() => { CANAL.pingMs = 100; CANAL.deadMs = 350; canalBeat(CANAL.ws); });
+    await page.waitForTimeout(600);
+    assert.equal(await page.evaluate(() => canalOn()), true, 'com resposta ao ping, o canal continua');
+    assert.ok(canalLog.pings >= 3, 'pings: ' + canalLog.pings);
+    canalLog.mute = true;
+    const hung = await page.evaluate(async () => {
+      const t0 = Date.now();
+      const r = await canalFetch('/v1/chat/completions', { messages: [] }, null).then(() => 'respondeu', (e) => e.message);
+      return { r, ms: Date.now() - t0, on: canalOn(), left: CANAL.reqs.size };
+    });
+    assert.equal(hung.r, 'o studio parou de responder no canal');
+    assert.ok(hung.ms < 1500, 'cai em menos de 1,5 s no teste: ' + hung.ms);
+    assert.deepEqual([hung.on, hung.left], [false, 0]);
+    canalLog.mute = false;
+    assert.equal(await page.evaluate(async () => { CANAL.pingMs = 15000; CANAL.deadMs = 25000; CANAL.down = 0; return canalOpen(); }), true, 'o canal reabre');
     // o canal cai no meio da resposta: ela recomeça pelo HTTP (servidor falso) e termina
     backend.requests = 0;
     const dropped = await page.evaluate(async () => {
@@ -717,7 +761,7 @@ async function run() {
     assert.ok(backend.requests >= 1);
     backend.requests = 0;
     await page.evaluate(() => { delete S.settings.canal; CANAL.down = Date.now() + 3600000; });
-    console.log('Canal único: 16 respostas ao mesmo tempo sem vagas, cancelar avisa o servidor e a queda volta ao HTTP: ok.');
+    console.log('Canal único: 16 respostas ao mesmo tempo sem vagas, ferramentas pelo canal, batimento derruba canal travado, cancelar avisa o servidor e a queda volta ao HTTP: ok.');
 
     // Paleta Cobalto: cores, fonte Inter e estilos; troca e volta sem recarregar
     const palShots = page.viewportSize();

@@ -196,15 +196,7 @@ fn main() {
     let backend = std::thread::Builder::new()
         .name("studio-servidor".into())
         .spawn(move || {
-            let rt = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                // No Windows cada pipe de processo filho (llama-server, conectores MCP) ocupa uma
-                // thread de bloqueio enquanto lê; com poucas, a escrita para o conector nunca saía.
-                .max_blocking_threads(128)
-                .thread_stack_size(1024 * 1024)
-                .thread_keep_alive(Duration::from_secs(10))
-                .build()
-                .expect("runtime");
+            let rt = app::server_runtime().expect("runtime");
             let _ = app2.rt.set(rt.handle().clone());
             rt.block_on(async move {
                 let l = tokio::net::TcpListener::from_std(listener).expect("listener");
