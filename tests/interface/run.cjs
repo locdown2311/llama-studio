@@ -1812,6 +1812,11 @@ async function run() {
       const ok = ['run_command', { command: 'npm test' }, '[código de saída 0 em 1.2s, pasta x]\n12 passing'];
       const bad = ['run_command', { command: 'npm test' }, '[código de saída 1 em 1.2s, pasta x]\n1 failing', true];
       const bg = ['run_command', { command: 'npm run dev', background: true }, 'job 1'];
+      const nav = ['browser_navigate', { url: 'http://localhost:5173' }, 'Jogo\n[3] botão Jogar\n[4] campo Nome'];
+      const click = ['browser_click', { id: 3 }, 'Cliquei em [3].'];
+      const press = ['browser_press', { key: 'Space' }, 'Tecla Space enviada.'];
+      const shot = ['browser_screenshot', {}, 'Captura salva em C:\\p\\capturas\\navegador-1.jpg'];
+      const shots = ['browser_screenshot', { count: 2 }, '2 capturas salvas (nenhuma foi analisada ainda):\n- C:\\p\\capturas\\seq-1.jpg (0 ms)\n- C:\\p\\capturas\\seq-2.jpg (1000 ms)\n\nPara ver'];
       return {
         ok: agentResult(conv('implementar', [w, ok])).proof,
         stale: agentResult(conv('implementar', [ok, w])).proof,
@@ -1821,6 +1826,9 @@ async function run() {
         nothing: agentResult(conv('', [ok])).proof?.test?.ok,
         text: agentResultText({ id: 'x', name: 'fisica' }, conv('implementar', [w, ok])),
         missingText: agentResultText({ id: 'x', name: 'fisica' }, conv('implementar', [w])),
+        browser: agentResult(conv('implementar', [w, nav, click, shot, press, shots])).proof,
+        browserStale: agentResult(conv('implementar', [nav, shot, w])).proof,
+        browserText: agentResultText({ id: 'x', name: 'fisica' }, conv('implementar', [w, nav, click, shot])),
       };
     });
     assert.deepEqual(proof.ok, { test: { cmd: 'npm test', ok: true, code: '0', out: '12 passing' } });
@@ -1831,6 +1839,11 @@ async function run() {
     assert.equal(proof.nothing, true, 'sem mudanças, um teste rodado conta como prova');
     assert.match(proof.text, /Prova: `npm test` passou \(código 0\)/);
     assert.match(proof.missingText, /Prova: nenhuma\./);
+    assert.deepEqual(proof.browser.steps.map((s) => s.text), ['Abriu http://localhost:5173', 'Clicou em botão Jogar', 'Apertou Space']);
+    assert.deepEqual(proof.browser.shots.map((s) => [s.path, s.step]), [['C:\\p\\capturas\\navegador-1.jpg', 'Clicou em botão Jogar'], ['C:\\p\\capturas\\seq-1.jpg', 'Apertou Space'], ['C:\\p\\capturas\\seq-2.jpg', 'Apertou Space']]);
+    assert.equal(proof.browser.test, undefined);
+    assert.deepEqual(proof.browserStale, { missing: true }, 'capturas antes da mudança não provam nada');
+    assert.match(proof.browserText, /Capturas da prova: C:\\p\\capturas\\navegador-1\.jpg \(Clicou em botão Jogar\)/);
     const proofConv = await page.evaluate(() => {
       window._wsHiddenBefore = store.get('wsHidden', false);
       const P = newConv(); P.title = 'Prova dos agentes';
@@ -1843,7 +1856,12 @@ async function run() {
           agentOf: { parent: P.id, name, ts: Date.now() - 5000, finished: Date.now(), state: 'done', report: 'feito', profile: 'implementar', result: { steps: 4, files: ['src/fisica.js'], limit: false, pending: '', proof } } }));
         P.agents = [...(P.agents || []), { id, name, files: [], ts: Date.now(), delivered: true }];
       };
-      mk('pv-ok', 'fisica', { test: { cmd: 'npm test', ok: true, code: '0', out: '12 passing' } });
+      const draw = (y) => { const cv = document.createElement('canvas'); cv.width = 480; cv.height = 300; const g = cv.getContext('2d');
+        g.fillStyle = '#1d2433'; g.fillRect(0, 0, 480, 300); g.fillStyle = '#39445c'; g.fillRect(0, 230, 480, 70); g.fillStyle = '#51d6ac'; g.fillRect(220, y, 36, 52); return cv.toDataURL('image/png'); };
+      S.imgData.set('capturas/pulo-1.png', draw(178)); S.imgData.set('capturas/pulo-2.png', draw(90));
+      mk('pv-ok', 'fisica', { test: { cmd: 'npm test', ok: true, code: '0', out: '12 passing' },
+        steps: [{ text: 'Abriu index.html', at: 0 }, { text: 'Apertou Space', at: 5 }],
+        shots: [{ path: 'capturas/pulo-1.png', step: 'Abriu index.html', at: 1 }, { path: 'capturas/pulo-2.png', step: 'Apertou Space', at: 5 }] });
       mk('pv-miss', 'nivel', { missing: true });
       window._proofSent = [];
       window._runAgentSendBefore = runAgentSend;
@@ -1866,6 +1884,28 @@ async function run() {
       await page.locator('#messages .substep', { hasText: 'nivel' }).scrollIntoViewIfNeeded();
       await page.waitForTimeout(300);
       await page.screenshot({ path: '/tmp/prova-chat-' + vp.name + '.png' });
+      // a miniatura abre a prova: capturas com os passos, setas trocam, Teste e Mudanças, Esc fecha
+      await page.locator('#messages .substep', { hasText: 'fisica' }).locator('.proof-thumb img').waitFor();
+      await page.locator('#messages .substep', { hasText: 'fisica' }).locator('.proof-thumb').click();
+      const pv = page.getByRole('dialog', { name: 'Prova · fisica' });
+      await pv.locator('.pv-frame img').waitFor();
+      assert.match(await pv.locator('.pv-cap').textContent(), /Captura 1 de 2 · Abriu index\.html/);
+      assert.equal(await pv.locator('.pv-steps button.on').textContent(), '0:00Abriu index.html');
+      await page.keyboard.press('ArrowRight');
+      await pv.locator('.pv-cap', { hasText: 'Captura 2 de 2' }).waitFor();
+      await page.waitForTimeout(300);
+      await page.screenshot({ path: '/tmp/prova-viewer-' + vp.name + '.png' });
+      await pv.getByRole('tab', { name: 'Teste' }).click();
+      await pv.locator('.pv-cmd', { hasText: 'npm test' }).waitFor();
+      assert.match(await pv.locator('.pv-out').textContent(), /12 passing/);
+      await pv.getByRole('tab', { name: 'Mudanças' }).click();
+      await pv.getByText('src/fisica.js').waitFor();
+      if (vp.width < 400) {
+        const box = await pv.boundingBox();
+        assert.ok(box.width <= 320 && box.x >= 0, 'a prova ocupa a tela no celular');
+      }
+      await page.keyboard.press('Escape');
+      await pv.waitFor({ state: 'detached' });
       await page.evaluate(() => { if (workspacePanel.inert || workspacePanel.hidden) toggleWs(); setWsTab('agents'); });
       const pane = page.locator('#ws-agents');
       await pane.locator('[data-agent="pv-ok"] .ag-proof').waitFor();

@@ -2625,6 +2625,8 @@ details.verify.warn summary svg { color: var(--warn); }
 .ss-proof.p-ok { background: var(--accent-soft); color: var(--accent-ink, var(--accent)); }
 .ss-proof.p-fail { background: var(--err-soft, #fdecec); color: var(--err, #b4232e); }
 .ss-proof.p-missing { background: var(--warn-soft); color: var(--text-2); font-weight: 500; }
+button.ss-proof { border: 0; font-family: inherit; cursor: pointer; }
+button.ss-proof:hover { filter: brightness(.97); }
 .ss-proof-enter-active, .ss-proof-leave-active { transition: opacity .18s ease, transform .18s ease; }
 .ss-proof-enter-from, .ss-proof-leave-to { opacity: 0; transform: scale(.92); }
 @media (prefers-reduced-motion: reduce) { .ss-proof-enter-active, .ss-proof-leave-active { transition: none; } }

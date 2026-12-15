@@ -1202,8 +1202,29 @@ function agentPending(report) {
 /* Prova (ideia 1): quem muda arquivos mostra que funciona. A prova vem das chamadas, não do texto: o último
    run_command depois da última mudança, com o código de saída. Mudou arquivos e não rodou nada depois: sem prova. */
 const AGENT_NO_PROOF = new Set(['explorar', 'pesquisar', 'revisar']);
+/* Capturas (ideia 1, parte 2): o que o agente fez no navegador interno depois da última mudança vira a gravação da
+   prova — os passos (abriu, clicou, digitou, apertou) e as capturas que tirou, cada uma com o passo que veio antes. */
+const AGENT_PROOF_BROWSER = new Set(['browser_navigate', 'browser_click', 'browser_type', 'browser_press', 'browser_back', 'browser_screenshot']);
+function agentProofShots(content) {
+  const text = String(content || '');
+  const one = /(?:Captura salva em|Screenshot saved to) (.+)$/m.exec(text);
+  if (one) return [one[1].trim()];
+  return [...text.matchAll(/^- (.+?\.(?:jpe?g|png|webp)) \(/gim)].map((m) => m[1].trim());
+}
+function agentProofStep(name, a, before) {
+  if (name === 'browser_navigate') return L('Abriu {0}', clipText(String(a.url || ''), 80));
+  if (name === 'browser_click' || name === 'browser_type') {
+    // o nome do elemento vem da última leitura da página ("[3] botão Jogar")
+    const label = new RegExp('^\\s*\\[' + Number(a.id) + '\\]\\s*(.+)$', 'm').exec(before || '')?.[1]?.trim();
+    const what = clipText(label || '[' + a.id + ']', 60);
+    return name === 'browser_click' ? L('Clicou em {0}', what) : L('Digitou "{0}" em {1}', clipText(String(a.text || ''), 40), what);
+  }
+  if (name === 'browser_press') return L('Apertou {0}', String(a.key || ''));
+  if (name === 'browser_back') return L('Voltou à página anterior');
+  return L('Capturou a tela');
+}
 function agentProofOf(c, wrote) {
-  let test = null, lastWrite = -1, i = 0;
+  let test = null, lastWrite = -1, i = 0, steps = [], shots = [], page = '', t0 = 0;
   const results = new Map();
   for (const m of c.messages || []) if (m.role === 'tool') results.set(m.tool_call_id, m);
   for (const m of c.messages || []) {
@@ -1211,10 +1232,23 @@ function agentProofOf(c, wrote) {
     for (const tc of m.tool_calls) {
       i++;
       const name = tc.function?.name, res = results.get(tc.id);
-      if (AGENT_WRITE_TOOLS.has(name) && res && !res.isError && res.status !== 'error') { lastWrite = i; test = null; continue; }
-      if (name !== 'run_command' || !res || res.status === 'running' || res.status === 'approval') continue;
+      if (AGENT_WRITE_TOOLS.has(name) && res && !res.isError && res.status !== 'error') { lastWrite = i; test = null; steps = []; shots = []; t0 = 0; continue; }
+      if (!res || res.status === 'running' || res.status === 'approval') continue;
       let a = {};
       try { a = JSON.parse(tc.function.arguments || '{}'); } catch { continue; }
+      if (name?.startsWith('browser_') && !res.isError) {
+        if (AGENT_PROOF_BROWSER.has(name)) {
+          const t = Number(res.ts || m.ts) || 0;
+          if (!t0) t0 = t;
+          const step = agentProofStep(name, a, page);
+          const at = t && t0 ? Math.max(0, Math.round((t - t0) / 1000)) : null;
+          if (name !== 'browser_screenshot') steps.push({ text: step, at });
+          for (const path of agentProofShots(res.content)) shots.push({ path, step: steps.at(-1)?.text || step, at });
+        }
+        if (/\[\d+\]/.test(String(res.content || ''))) page = String(res.content);
+        continue;
+      }
+      if (name !== 'run_command') continue;
       if (a.background || !a.command) continue;
       const code = /\[(?:exit code|código de saída) (\S+)/i.exec(String(res.content || ''))?.[1] ?? null;
       if (code === null && !res.isError) continue;
@@ -1223,7 +1257,10 @@ function agentProofOf(c, wrote) {
     }
   }
   const need = wrote && !AGENT_NO_PROOF.has(c.agentOf?.profile || '');
-  if (test && test.at > lastWrite) { delete test.at; return { test }; }
+  const p = {};
+  if (test && test.at > lastWrite) { delete test.at; p.test = test; }
+  if (shots.length) { p.shots = shots.slice(-12); p.steps = steps.slice(-12); }
+  if (p.test || p.shots) return p;
   return need ? { missing: true } : null;
 }
 function agentResult(c) {
@@ -1255,7 +1292,8 @@ function agentResultText(a, c) {
   const fields = [L('Arquivos alterados: {0}', r.files.length ? r.files.join(', ') : L('nenhum'))];
   if (r.limit) fields.push(L('Parou no limite de passos: o trabalho pode estar incompleto. Para continuar de onde parou, use agent_send com "continue".'));
   if (r.proof?.test) fields.push(L('Prova: `{0}` {1} (código {2})', r.proof.test.cmd, r.proof.test.ok ? L('passou') : L('falhou'), r.proof.test.code));
-  else if (r.proof?.missing) fields.push(L('Prova: nenhuma. Mudou arquivos sem rodar um teste ou comando depois; confira antes de confiar (ou peça com agent_send).'));
+  if (r.proof?.shots?.length) fields.push(L('Capturas da prova: {0}', r.proof.shots.map((s) => s.path + ' (' + s.step + ')').join('; ')));
+  if (r.proof?.missing) fields.push(L('Prova: nenhuma. Mudou arquivos sem rodar um teste ou comando depois; confira antes de confiar (ou peça com agent_send).'));
   if (r.pending) fields.push(L('Pendências: {0}', r.pending));
   return head + '\n' + fields.join('\n') + '\n\n' + clipText(agentReport(c) || L('(terminou sem relatório)'), 12000);
 }
@@ -1446,7 +1484,7 @@ function pendingHandoffs(parent, request) {
 const AGENT_PROFILES = {
   explorar: { level: 'eco', groups: ['read', 'todo', 'history'], api: 'explorer', note: 'Perfil Explorar: só leia e procure, sem alterar nada. No relatório, diga o que encontrou com caminhos e linhas.' },
   pesquisar: { level: 'eco', groups: ['read', 'web', 'todo', 'history'], api: 'explorer', note: 'Perfil Pesquisar: leia, procure e pesquise na web, sem alterar arquivos. Cite as fontes no relatório.' },
-  implementar: { groups: null, api: '', note: 'Perfil Implementar: faça a mudança e, depois da última alteração, rode o teste ou o comando que prova que funciona (com run_command); o resultado mostra essa saída como prova. Sem isso ele sai marcado "sem prova". Depois relate.' },
+  implementar: { groups: null, api: '', note: 'Perfil Implementar: faça a mudança e, depois da última alteração, rode o teste ou o comando que prova que funciona (com run_command); o resultado mostra essa saída como prova. Se a mudança aparece no navegador (página, app web, jogo), abra com browser_navigate, use como uma pessoa usaria e tire browser_screenshot do que funciona: as capturas viram a gravação da prova. Sem prova ele sai marcado "sem prova". Depois relate.' },
   testar: { groups: ['read', 'shell', 'code', 'todo'], api: '', note: 'Perfil Testar: rode os testes e comandos que conferem o trabalho, sem corrigir o código. Relate o que passou e o que falhou, com a saída.' },
   revisar: { level: 'high', groups: ['read', 'todo'], api: 'auditor', note: 'Perfil Revisar: revise o trabalho pedido sem alterar nada. Termine com VEREDITO: APROVADO ou VEREDITO: REPROVADO e o motivo.' },
 };
@@ -1706,13 +1744,40 @@ async function runAgentWait(tctx, args, tmsg) {
 function agentProofView(c, res) {
   const p = res?.proof;
   if (!c || !p || agentState(c) !== 'done') return null;
+  const P = agentConv(c.agentOf?.parent);
+  const shots = (p.shots || []).map((s) => agentProofShot(c, s));
+  const open = (p.test || shots.length) ? (tab) => { overlays().proof = agentProofViewer(c, res, tab); } : null;
+  const base = { shot: shots[0] || null, more: shots.length > 1 ? shots.length : 0, open, openLabel: L('Ver a prova') };
   if (p.test) {
     const cmd = clipText(p.test.cmd.split('\n')[0], 36);
-    return { kind: p.test.ok ? 'ok' : 'fail', icon: svg(p.test.ok ? 'check' : 'alert'), label: p.test.ok ? L('{0} passou', cmd) : L('{0} falhou', cmd), title: p.test.cmd + '\n\n' + p.test.out };
+    return { ...base, kind: p.test.ok ? 'ok' : 'fail', icon: svg(p.test.ok ? 'check' : 'alert'), label: p.test.ok ? L('{0} passou', cmd) : L('{0} falhou', cmd), title: p.test.cmd + '\n\n' + p.test.out };
   }
-  const P = agentConv(c.agentOf?.parent);
+  if (shots.length) return { ...base, kind: 'ok', icon: svg('check'), label: shots.length === 1 ? L('1 captura') : L('{0} capturas', shots.length), title: (p.steps || []).map((s) => s.text).join('\n') };
   return { kind: 'missing', icon: '', label: L('sem prova'), title: L('Mudou arquivos sem rodar um teste ou comando depois.'),
     ask: P ? () => agentAskProof(P, c.id) : null, askLabel: L('Pedir prova') };
+}
+/** Uma captura da prova: carrega a imagem da pasta do agente quando alguém for desenhá-la. */
+function agentProofShot(c, s) {
+  const ws = wsOf(c);
+  return { path: s.path, step: s.step, at: s.at, title: basename(s.path),
+    load: () => loadImg(s.path, ws).then((src) => src || '') };
+}
+/** O visualizador da prova (Gravação, Teste, Mudanças): dados prontos para o ProofViewer.vue. */
+function agentProofViewer(c, res, tab) {
+  const p = res.proof || {};
+  const shots = (p.shots || []).map((s) => agentProofShot(c, s));
+  const tabs = [shots.length && { id: 'shots', label: L('Gravação') }, p.test && { id: 'test', label: L('Teste') }, res.files?.length && { id: 'files', label: L('Mudanças') }].filter(Boolean);
+  const at = (n) => n == null ? '' : Math.floor(n / 60) + ':' + String(n % 60).padStart(2, '0');
+  return {
+    key: c.id + ':' + Date.now(), title: L('Prova · {0}', c.agentOf?.name || c.title), tabs, tab: tabs.some((t) => t.id === tab) ? tab : tabs[0]?.id,
+    test: p.test ? { ...p.test, label: p.test.ok ? L('passou') : L('falhou'), codeLabel: L('código {0}', p.test.code) } : null,
+    badge: p.test ? { ok: p.test.ok, text: clipText(p.test.cmd.split('\n')[0], 36) + ' ' + (p.test.ok ? L('passou') : L('falhou')) } : null,
+    shots: shots.map((s) => ({ ...s, time: at(s.at) })),
+    steps: (p.steps || []).map((s) => ({ ...s, time: at(s.at) })),
+    files: (res.files || []).map((f) => ({ path: f, name: basename(f) })),
+    openConv: () => { overlays().proof = null; selectConv(c.id); },
+    labels: { close: L('Fechar'), steps: L('Passos'), noSteps: L('Sem passos no navegador.'), prev: L('Anterior'), next: L('Próxima'), command: L('Comando'), output: L('Saída'), files: L('Arquivos alterados'), openConv: L('Abrir a conversa do agente'), shot: (i, n) => L('Captura {0} de {1}', i, n) },
+  };
 }
 /** "Pedir prova": o recado que pede ao agente para mostrar que funciona. */
 function agentProofAsk() { return L('Mostre que funciona: rode agora (com run_command) o teste ou o comando que prova a sua mudança e relate a saída. Se algo falhar, corrija e rode de novo.'); }
