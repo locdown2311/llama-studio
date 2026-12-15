@@ -1652,6 +1652,19 @@ async function run() {
         out.bump2Level = [B.think, B.thinkLen];
         await runAgentWait({ conv: P4, signal: ac.signal }, { ids: [B.id] }, {});
         S.convs = S.convs.filter((c) => c.id !== P4.id && c.id !== B.id);
+        // agent_wait não prende a conversa: com mensagem sua na fila ou numa segunda espera, volta na hora
+        const P5 = newConv(); P5.title = 'Espera curta';
+        const W = observeConversation({ id: 'wait1', title: 'w', bg: { state: 'running' }, agentOf: { parent: P5.id, name: 'lento', state: 'running', ts: Date.now() }, messages: [{ role: 'user', content: 'Tarefa longa' }] });
+        S.convs.push(W); P5.agents = [{ id: W.id, name: 'lento', files: [], ts: Date.now() }];
+        P5.queue = [{ id: 'q1', content: 'e aí?' }];
+        const w0 = Date.now();
+        const tw = { conv: P5, signal: ac.signal };
+        out.softWait = { text: (await runAgentWait(tw, {}, {})).content, ms: Date.now() - w0 };
+        P5.queue = [];
+        const w1 = Date.now();
+        out.softWait2 = { text: (await runAgentWait(tw, { timeout: 600 }, {})).content, ms: Date.now() - w1 };
+        out.softDelivered = P5.agents[0].delivered || false;
+        S.convs = S.convs.filter((c) => c.id !== P5.id && c.id !== W.id);
       } finally { streamRaw = keep.streamRaw; api = keep.api; S.info.apis = keep.apis; S.models.models = keep.models; S.settings.approval = keep.approval; delete S.settings.agentMax; }
       return out;
     });
@@ -1695,6 +1708,10 @@ async function run() {
     assert.deepEqual(agents.bumpLevel, ['on', 'long', 'med', 'high']);
     assert.doesNotMatch(agents.bump2, /Pensamento:/, 'sobe uma vez só');
     assert.deepEqual(agents.bump2Level, ['on', 'long']);
+    assert.ok(agents.softWait.ms < 3000, 'mensagem na fila: a espera termina na hora');
+    assert.match(agents.softWait.text, /lento .* — ainda rodando[\s\S]*o relatório chega sozinho[\s\S]*Encerre sua vez agora/);
+    assert.ok(agents.softWait2.ms < 3000, 'segunda espera na mesma resposta volta na hora');
+    assert.equal(agents.softDelivered, false, 'quem segue rodando é entregue depois, sozinho');
     // cartão: linha do agente com Abrir; Abrir leva à conversa dele (computador e celular)
     for (const vp of [{ width: 1280, height: 800, name: 'desk' }, { width: 390, height: 800, name: 'cel' }]) {
       const vpA = page.viewportSize();

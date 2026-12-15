@@ -4950,7 +4950,6 @@ const STUDIO_MESSAGES = {
   "Nenhum agente para esperar nesta conversa.": { "en": "No agent to wait for in this chat.", "zh-CN": "此对话中没有需要等待的代理。" },
   "ainda rodando": { "en": "still running", "zh-CN": "仍在运行" },
   "(terminou sem relatório)": { "en": "(finished without a report)", "zh-CN": "（结束但没有报告）" },
-  "Segue rodando; espere de novo com agent_wait ou mande instruções com agent_send.": { "en": "Still running; wait again with agent_wait or send instructions with agent_send.", "zh-CN": "仍在运行；用 agent_wait 再次等待，或用 agent_send 发送指示。" },
   "Mensagem entregue a \"{0}\": entra no próximo passo dele.": { "en": "Message delivered to \"{0}\": it goes in at its next step.", "zh-CN": "消息已送达“{0}”：会在它的下一步加入。" },
   "\"{0}\" voltou a trabalhar com a sua mensagem (com todo o contexto que já tinha). O relatório novo vem com agent_wait.": { "en": "\"{0}\" is back at work with your message (with all the context it already had). The new report comes with agent_wait.", "zh-CN": "“{0}”已带着你的消息继续工作（保留了它已有的全部上下文）。新报告通过 agent_wait 获取。" },
   "Parado(s): {0}.": { "en": "Stopped: {0}.", "zh-CN": "已停止：{0}。" },
@@ -5291,4 +5290,6 @@ const STUDIO_MESSAGES = {
   "{0} de {1} tarefas": { "en": "{0} of {1} tasks", "zh-CN": "{0}/{1} 项任务" },
   "Aprovar": { "en": "Approve", "zh-CN": "批准" },
   "Ver na aba Agentes": { "en": "View in the Agents tab", "zh-CN": "在代理标签页查看" },
+  "(Os agentes seguem trabalhando. Encerre sua vez agora com uma frase curta ao usuário dizendo o que eles estão fazendo; não chame agent_wait de novo. Os relatórios chegam sozinhos quando terminarem, e você continua a partir deles.)": { "en": "(The agents are still working. End your turn now with a short sentence telling the user what they are doing; do not call agent_wait again. The reports arrive on their own when they finish, and you continue from them.)", "zh-CN": "（代理仍在工作。现在用一句话告诉用户他们在做什么，然后结束你的回合；不要再次调用 agent_wait。他们完成后报告会自动送达，你再据此继续。）" },
+  "Segue trabalhando; o relatório chega sozinho quando terminar (para mudar o rumo, use agent_send).": { "en": "Still working; the report arrives on its own when it finishes (to change course, use agent_send).", "zh-CN": "仍在工作；完成后报告会自动送达（要调整方向，请用 agent_send）。" },
 };
