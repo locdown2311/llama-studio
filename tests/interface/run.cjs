@@ -1829,6 +1829,26 @@ async function run() {
         browser: agentResult(conv('implementar', [w, nav, click, shot, press, shots])).proof,
         browserStale: agentResult(conv('implementar', [nav, shot, w])).proof,
         browserText: agentResultText({ id: 'x', name: 'fisica' }, conv('implementar', [w, nav, click, shot])),
+        short: [agentCmdShort('npm test'), agentCmdShort("foreach ($t in 'fisica','nivel') { node --test tests/$t.test.mjs }"), agentCmdShort('npm test && npm run lint -- --max-warnings 0 --fix')],
+        // pedido de prova automático: mudou sem prova, ou mudou algo de tela sem capturas
+        ask: (() => {
+          const mk = (profile, steps, ask) => { const c = conv(profile, steps); c.messages[0].content = ask; c.agentOf.parent = 'none'; return c; };
+          const css = ['write_file', { path: 'src/style.css', content: 'a' }, 'ok'];
+          const need = (c) => agentNeedsProofAsk(c, agentResult(c));
+          const asked = mk('implementar', [w, ok], 'jogo'); asked.agentOf.proofAsked = true;
+          return {
+            missing: need(mk('implementar', [w], 'faça o parser')),
+            testOk: need(mk('implementar', [w, ok], 'faça o parser')),
+            game: need(mk('implementar', [w, ok], 'faça o pulo do personagem no jogo')),
+            css: need(mk('', [css, ok], 'arrume')),
+            shots: need(mk('implementar', [w, ok, nav, shot], 'faça o pulo do personagem no jogo')),
+            explorar: need(mk('explorar', [w], 'jogo')),
+            asked: need(asked),
+            text: agentProofAsk(mk('implementar', [w, ok], 'faça o pulo do personagem no jogo')),
+          };
+        })(),
+        // resultado guardado antes da prova existir: calcula de novo
+        old: (() => { const c = conv('implementar', [w, ok]); c.agentOf.result = { steps: 2, files: ['src/a.js'], limit: false, pending: '' }; return agentResultOf(c).proof?.test?.ok; })(),
       };
     });
     assert.deepEqual(proof.ok, { test: { cmd: 'npm test', ok: true, code: '0', out: '12 passing' } });
@@ -1844,6 +1864,10 @@ async function run() {
     assert.equal(proof.browser.test, undefined);
     assert.deepEqual(proof.browserStale, { missing: true }, 'capturas antes da mudança não provam nada');
     assert.match(proof.browserText, /Capturas da prova: C:\\p\\capturas\\navegador-1\.jpg \(Clicou em botão Jogar\)/);
+    assert.deepEqual(proof.short, ['npm test', 'o teste', 'o teste'], 'laço e comando comprido viram "o teste" no selo');
+    assert.deepEqual({ ...proof.ask, text: undefined }, { missing: true, testOk: false, game: true, css: true, shots: false, explorar: false, asked: false, text: undefined });
+    assert.match(proof.ask.text, /Mostre que funciona[\s\S]*browser_navigate[\s\S]*browser_screenshot/);
+    assert.equal(proof.old, true, 'resultado antigo, sem o campo da prova, mostra a prova');
     const proofConv = await page.evaluate(() => {
       window._wsHiddenBefore = store.get('wsHidden', false);
       const P = newConv(); P.title = 'Prova dos agentes';
@@ -1868,7 +1892,7 @@ async function run() {
       window._runAgentSendBefore = runAgentSend;
       window._apiBefore = api;
       window.api = (path, body, ...rest) => {
-        if (path === '/api/checkpoints' && body?.conv === 'pv-ok') return Promise.resolve({ ck1: { path: 'src/fisica.js', at: 1 } });
+        if (path === '/api/checkpoints' && body?.conv === 'pv-ok') return Promise.resolve({ ck1: { path: 'C:\\proj\\src\\fisica.js', at: '2026-12-15T10:00:00' } });
         if (path === '/api/checkpoints/diff' && body?.conv === 'pv-ok') return Promise.resolve({ before: { text: 'export function pular(p) {\n  p.vy = -18;\n}\n' }, after: { text: 'export function pular(p) {\n  if (!p.noChao) return;\n  p.vy = -FORCA_PULO;\n  p.noChao = false;\n}\n' } });
         return window._apiBefore(path, body, ...rest);
       };
@@ -1884,16 +1908,22 @@ async function run() {
       const head = page.locator('#messages .agc-head').first();
       await head.waitFor();
       if (await head.getAttribute('aria-expanded') === 'false') await head.click();
-      const chips = page.locator('#messages .ss-proof');
-      await chips.first().waitFor();
-      assert.deepEqual(await chips.allTextContents(), ['npm test passou', 'sem prova']);
-      await page.locator('#messages .substep', { hasText: 'nivel' }).getByRole('button', { name: 'Pedir prova' }).waitFor();
-      await page.locator('#messages .substep', { hasText: 'nivel' }).scrollIntoViewIfNeeded();
+      // o cartão do resultado (como no esboço): gravação, selo, passos, arquivos e pendências; sem prova, a faixa âmbar
+      const card = page.locator('#messages .pc');
+      await card.waitFor();
+      assert.equal((await card.locator('.pc-chip').textContent()).trim(), 'npm test passou');
+      assert.match(await card.locator('.pc-src').textContent(), /gravado no navegador do studio/);
+      assert.deepEqual(await card.locator('.pc-steps li').allTextContents(), ['Abriu index.html', 'Apertou Space']);
+      assert.match(await card.locator('.pc-rows').textContent(), /Arquivosfisica\.jsPendênciasnenhuma/);
+      const miss = page.locator('#messages .pc-miss');
+      assert.match(await miss.textContent(), /nivel terminou sem prova/);
+      await miss.getByRole('button', { name: 'Pedir prova' }).waitFor();
+      await card.scrollIntoViewIfNeeded();
       await page.waitForTimeout(300);
       await page.screenshot({ path: '/tmp/prova-chat-' + vp.name + '.png' });
       // a miniatura abre a prova: capturas com os passos, setas trocam, Teste e Mudanças, Esc fecha
-      await page.locator('#messages .substep', { hasText: 'fisica' }).locator('.proof-thumb img').waitFor();
-      await page.locator('#messages .substep', { hasText: 'fisica' }).locator('.proof-thumb').click();
+      await card.locator('.proof-thumb img').waitFor();
+      await card.locator('.proof-thumb').click();
       const pv = page.getByRole('dialog', { name: 'Prova · fisica' });
       await pv.locator('.pv-frame img').waitFor();
       assert.match(await pv.locator('.pv-cap').textContent(), /Captura 1 de 2 · Abriu index\.html/);

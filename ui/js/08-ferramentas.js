@@ -1748,14 +1748,27 @@ function agentProofView(c, res) {
   const shots = (p.shots || []).map((s) => agentProofShot(c, s));
   const open = (p.test || shots.length || res.files?.length || c.todos?.length) ? (tab) => { overlays().proof = agentProofViewer(c, res, tab); } : null;
   const queued = agentCommentList(c).length;
-  const base = { shot: shots[0] || null, more: shots.length > 1 ? shots.length : 0, open, openLabel: L('Ver a prova'), comment: open ? () => open(res.files?.length ? 'files' : 'shots') : null, commentLabel: queued ? L('Comentários ({0})', queued) : L('Comentar') };
+  // o cartão do resultado (como no esboço): passos, arquivos, pendências e de onde veio a prova
+  const names = (res.files || []).map((f) => basename(f));
+  const card = {
+    title: L('Prova'), steps: (p.steps || []).slice(-3).map((s) => s.text),
+    source: shots.length ? L('gravado no navegador do studio') : p.test ? L('saída do teste') : '',
+    rows: [names.length && { k: L('Arquivos'), v: names.slice(0, 4).join(', ') + (names.length > 4 ? ' +' + (names.length - 4) : '') }, { k: L('Pendências'), v: res.pending || L('nenhuma') }].filter(Boolean),
+    missing: L('{0} terminou sem prova: mudou arquivos, mas não mostrou que funciona.', c.agentOf?.name || ''),
+  };
+  const base = { card, shot: shots[0] || null, more: shots.length > 1 ? shots.length : 0, open, openLabel: L('Ver a prova'), comment: open ? () => open(res.files?.length ? 'files' : 'shots') : null, commentLabel: queued ? L('Comentários ({0})', queued) : L('Comentar') };
   if (p.test) {
-    const cmd = clipText(p.test.cmd.split('\n')[0], 36);
+    const cmd = agentCmdShort(p.test.cmd);
     return { ...base, kind: p.test.ok ? 'ok' : 'fail', icon: svg(p.test.ok ? 'check' : 'alert'), label: p.test.ok ? L('{0} passou', cmd) : L('{0} falhou', cmd), title: p.test.cmd + '\n\n' + p.test.out };
   }
   if (shots.length) return { ...base, kind: 'ok', icon: svg('check'), label: shots.length === 1 ? L('1 captura') : L('{0} capturas', shots.length), title: (p.steps || []).map((s) => s.text).join('\n') };
-  return { kind: 'missing', icon: '', label: L('sem prova'), title: L('Mudou arquivos sem rodar um teste ou comando depois.'),
+  return { card, kind: 'missing', icon: '', label: L('sem prova'), title: L('Mudou arquivos sem rodar um teste ou comando depois.'),
     ask: P ? () => agentAskProof(P, c.id) : null, askLabel: L('Pedir prova'), open: null, comment: open ? () => open('files') : null, commentLabel: queued ? L('Comentários ({0})', queued) : L('Comentar') };
+}
+/** O comando no selo: curto como está ("npm test"); laço, script ou várias linhas viram "o teste". */
+function agentCmdShort(cmd) {
+  const s = String(cmd || '').trim();
+  return !s.includes('\n') && s.length <= 30 && !/[{};|]|foreach|for\s*\(/i.test(s) ? s : L('o teste');
 }
 /** Uma captura da prova: carrega a imagem da pasta do agente quando alguém for desenhá-la. */
 function agentProofShot(c, s) {
@@ -1797,11 +1810,32 @@ async function agentSendComments(c) {
   return true;
 }
 /** As mudanças de um arquivo do agente, em trechos com 3 linhas de contexto e os números da linha. */
-async function agentFileDiff(c, path) {
+/** O primeiro ponto de restauração de um arquivo do agente: o da primeira chamada que o alterou (o ponto guarda o
+ *  caminho absoluto, a chamada o caminho como o modelo escreveu); sem ele, procura pelo fim do caminho. */
+async function agentFirstCheckpoint(c, path) {
+  const results = new Map();
+  for (const m of c.messages || []) if (m.role === 'tool') results.set(m.tool_call_id, m);
+  for (const m of c.messages || []) {
+    if (m.role !== 'assistant') continue;
+    for (const tc of m.tool_calls || []) {
+      if (!AGENT_WRITE_TOOLS.has(tc.function?.name)) continue;
+      let a = {};
+      try { a = JSON.parse(tc.function.arguments || '{}'); } catch { continue; }
+      const res = results.get(tc.id);
+      if (String(a.path) === path && res?.cps?.length && !res.undone) return res.cps[0];
+    }
+  }
+  const n = (p) => String(p || '').replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase();
+  const want = n(path);
   const list = await api('/api/checkpoints', { conv: c.id });
-  const items = Object.entries(list || {}).filter(([, v]) => String(v.path || '') === path).sort((x, y) => (x[1].at || 0) - (y[1].at || 0));
-  if (!items.length) return { note: L('A diferença deste arquivo não está mais guardada.') };
-  const r = await api('/api/checkpoints/diff', { conv: c.id, id: items[0][0] });
+  const items = Object.entries(list || {}).filter(([, v]) => { const p = n(v.path); return p === want || p.endsWith('/' + want); })
+    .sort((x, y) => String(x[1].at || '').localeCompare(String(y[1].at || '')));
+  return items[0]?.[0] || null;
+}
+async function agentFileDiff(c, path) {
+  const id = await agentFirstCheckpoint(c, path);
+  if (!id) return { note: L('A diferença deste arquivo não está mais guardada.') };
+  const r = await api('/api/checkpoints/diff', { conv: c.id, id });
   if (r.error) return { note: r.error };
   if (r.before?.tooBig || r.after?.tooBig) return { note: L('Arquivo grande demais para mostrar a diferença.') };
   if (r.before?.binary || r.after?.binary) return { note: L('Arquivo binário: a diferença não é mostrada.') };
@@ -1829,7 +1863,7 @@ function agentProofViewer(c, res, tab) {
   return {
     key: c.id + ':' + Date.now(), title: (p.test || shots.length ? L('Prova · {0}', name) : L('Resultado · {0}', name)), tabs, tab: tabs.some((t) => t.id === tab) ? tab : tabs[0]?.id,
     test: p.test ? { ...p.test, label: p.test.ok ? L('passou') : L('falhou'), codeLabel: L('código {0}', p.test.code) } : null,
-    badge: p.test ? { ok: p.test.ok, text: clipText(p.test.cmd.split('\n')[0], 36) + ' ' + (p.test.ok ? L('passou') : L('falhou')) } : null,
+    badge: p.test ? { ok: p.test.ok, text: agentCmdShort(p.test.cmd) + ' ' + (p.test.ok ? L('passou') : L('falhou')) } : null,
     shots: shots.map((s) => ({ ...s, time: at(s.at) })),
     steps: (p.steps || []).map((s) => ({ ...s, time: at(s.at) })),
     files: (res.files || []).map((f) => ({ path: f, name: basename(f) })),
@@ -1848,11 +1882,44 @@ function agentProofViewer(c, res, tab) {
   };
 }
 /** "Pedir prova": o recado que pede ao agente para mostrar que funciona. */
-function agentProofAsk() { return L('Mostre que funciona: rode agora (com run_command) o teste ou o comando que prova a sua mudança e relate a saída. Se algo falhar, corrija e rode de novo.'); }
-async function agentAskProof(P, id) {
-  const r = await runAgentSend({ conv: P }, { id, message: agentProofAsk() }, null);
-  toast(r.isError ? r.content : L('Pedido de prova enviado.'), r.isError ? 'err' : undefined);
-  saveConvs(); AGENTS_TICK.n++;
+function agentProofAsk(c) {
+  const visual = c && agentLooksVisual(c, agentResultOf(c)?.files || []);
+  return L('Mostre que funciona: rode agora (com run_command) o teste ou o comando que prova a sua mudança e relate a saída. Se algo falhar, corrija e rode de novo.')
+    + (visual ? ' ' + L('A mudança aparece no navegador: suba o projeto se precisar (servidor com run_command em segundo plano), abra com browser_navigate, use como uma pessoa usaria (clique, digite, aperte as teclas) e tire browser_screenshot de cada coisa funcionando. As capturas viram a gravação da prova.') : '');
+}
+/** O resultado guardado do agente; nos guardados antes da prova existir, só a prova é calculada de novo. */
+function agentResultOf(c) {
+  const stored = c?.agentOf?.result;
+  if (!stored) return agentResult(c);
+  return 'proof' in stored ? stored : { ...stored, proof: agentResult(c)?.proof ?? null };
+}
+/* A mudança tem cara de interface (página, jogo, tela)? Pela extensão do arquivo, ou por um .js/.ts num pedido que
+   fala de tela, página ou jogo. Os arquivos de teste não contam. */
+const AGENT_VISUAL_EXT = /\.(html?|css|scss|vue|jsx|tsx|svelte)$/i;
+function agentLooksVisual(c, files) {
+  const real = (files || []).filter((f) => !/(^|[\\/])(tests?|__tests__)[\\/]|\.(test|spec)\./i.test(f));
+  if (real.some((f) => AGENT_VISUAL_EXT.test(f))) return true;
+  if (!real.some((f) => /\.(m?js|ts)$/i.test(f))) return false;
+  const P = agentConv(c.agentOf?.parent);
+  const ask = [c.messages?.find((m) => m.role === 'user')?.content, P?.messages?.findLast((m) => m.role === 'user' && !m.hidden)?.content].join(' ');
+  return /\b(jogo|game|p[áa]gina|site|tela|navegador|browser|bot[ãa]o|interface|html|canvas|layout|visual|personagem|anima)/i.test(ask);
+}
+/** O agente terminou e o studio pede a prova uma vez antes de entregar: mudou arquivos sem prova, ou mudou algo que
+ *  aparece no navegador e não tirou capturas. */
+function agentNeedsProofAsk(c, r) {
+  if (!c?.agentOf || c.agentOf.proofAsked || r?.state !== 'done' || AGENT_NO_PROOF.has(c.agentOf.profile || '') || !r.files?.length) return false;
+  return !!(r.proof?.missing || (!r.proof?.shots?.length && agentLooksVisual(c, r.files)));
+}
+const AGENT_PROOF_PENDING = new Set();
+async function agentAskProof(P, id, auto) {
+  AGENT_PROOF_PENDING.add(id);
+  try {
+    const r = await runAgentSend({ conv: P }, { id, message: agentProofAsk(agentConv(id)) }, null);
+    if (!auto || r.isError) toast(r.isError ? r.content : L('Pedido de prova enviado.'), r.isError ? 'err' : undefined);
+  } finally {
+    AGENT_PROOF_PENDING.delete(id);
+    saveConvs(); AGENTS_TICK.n++;
+  }
 }
 async function runAgentSend(tctx, args, tmsg, route) {
   const P = tctx.conv;
@@ -1984,6 +2051,7 @@ function agentAfterRun(conv, aborted) {
   conv.agentOf = { ...conv.agentOf, state, checking: false, report: clipText(report, 20000), finished: Date.now() };
   const result = agentResult(conv);
   conv.agentOf.result = { steps: result.steps, files: result.files, limit: result.limit, pending: result.pending, level: result.level, proof: result.proof };
+  if (agentNeedsProofAsk(conv, result)) conv.agentOf.proofAsk = true;
   // a tarefa automática dele no quadro: se ele não marcou, o studio marca
   if (typeof teamAutoClose === 'function') teamAutoClose(conv, state);
 }
@@ -2006,7 +2074,15 @@ function agentWatch() {
       if (!list.length) continue;
       any = true;
       if (P.id === S.curId) scheduleRender();
-      if (list.some((a) => AGENT_LIVE.has(agentState(agentConv(a.id))))) continue;
+      // prova (etapa 1 da correção): antes de entregar, o studio pede uma vez a prova que faltou
+      for (const a of list) {
+        const c = agentConv(a.id);
+        if (!c?.agentOf?.proofAsk || AGENT_PROOF_PENDING.has(a.id) || agentState(c) !== 'done') continue;
+        c.agentOf.proofAsked = true;
+        delete c.agentOf.proofAsk;
+        agentAskProof(P, a.id, true);
+      }
+      if (list.some((a) => AGENT_PROOF_PENDING.has(a.id) || AGENT_LIVE.has(agentState(agentConv(a.id))))) continue;
       if (teamBusy || running(P) || P.bg) continue;
       for (const a of list) a.delivered = true;
       const body = L('Os agentes que você criou terminaram. Relatórios:') + '\n\n' + list.map((a) => agentResultText(a, agentConv(a.id))).join('\n\n') + '\n\n' + L('(Mensagem automática do studio. Confira o trabalho deles e continue a tarefa; se já estiver tudo pronto, responda ao usuário com o resultado.)');

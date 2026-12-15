@@ -2,7 +2,7 @@
 import { reactive } from 'vue';
 import RunOnChip from './RunOnChip.vue';
 import StepPerf from './StepPerf.vue';
-import ProofThumb from '../../overlays/ProofThumb.vue';
+import ProofCard from './ProofCard.vue';
 
 // Subagentes de uma pesquisa em paralelo (ou da coordenação): uma linha por agente, que abre os passos dele.
 // Agentes reais (agent_spawn) têm também Abrir, que leva à conversa do agente.
@@ -28,14 +28,10 @@ function toggle(a) {
         <span class="ss-name" :class="{ expanded: open.has(a.key) }" :title="a.task">{{ a.task }}</span>
         <span class="ss-sub">{{ a.sub }}</span>
         <span v-if="a.stepText" class="ss-steps">{{ a.stepText }}</span>
-        <ProofThumb v-if="a.proof?.shot" :shot="a.proof.shot" :more="a.proof.more" :label="a.proof.openLabel" @open="a.proof.open('shots')" />
-        <Transition name="ss-proof">
-          <component :is="a.proof.open ? 'button' : 'span'" v-if="a.proof" :type="a.proof.open ? 'button' : null" class="ss-proof" :class="['p-' + a.proof.kind, { open: a.proof.open }]" :title="a.proof.title" @click.stop="a.proof.open?.()"><span v-if="a.proof.icon" class="tw:contents" aria-hidden="true" v-html="a.proof.icon"></span>{{ a.proof.label }}</component>
-        </Transition>
-        <button v-if="a.proof?.ask" type="button" class="btn ghost sm ss-ask" @click.stop="a.proof.ask()">{{ a.proof.askLabel }}</button>
         <RunOnChip v-if="a.runOn" :chip="a.runOn" :icons="icons" />
         <button v-if="a.openConv" type="button" class="btn ghost sm ss-open" :class="{ 'tw:text-[var(--warn,#d97706)]': a.asking }" :title="a.openTitle" @click.stop="a.openConv()">{{ a.openLabel }}</button>
       </div>
+      <ProofCard v-if="a.proof?.card" :proof="a.proof" :name="a.task" />
       <div v-if="(a.steps.length || a.perf) && open.has(a.key)" class="substeps-nested">
         <StepPerf v-if="a.perf" :perf="a.perf" class="tw:mb-[4px]" />
         <div v-for="(st, i) in a.steps" :key="i" class="substep" :class="'s-' + st.status">

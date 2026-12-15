@@ -5361,4 +5361,10 @@ const STUDIO_MESSAGES = {
   "Toque na imagem para comentar um ponto": { "en": "Tap the image to comment on a spot", "zh-CN": "点按图片以评论某个位置" },
   "Comentar neste ponto": { "en": "Comment on this spot", "zh-CN": "评论此位置" },
   "Seus comentários": { "en": "Your comments", "zh-CN": "你的评论" },
+  "A mudança aparece no navegador: suba o projeto se precisar (servidor com run_command em segundo plano), abra com browser_navigate, use como uma pessoa usaria (clique, digite, aperte as teclas) e tire browser_screenshot de cada coisa funcionando. As capturas viram a gravação da prova.": { "en": "The change shows up in the browser: start the project if needed (server with run_command in the background), open it with browser_navigate, use it as a person would (click, type, press the keys) and take browser_screenshot of each thing working. The screenshots become the proof recording.", "zh-CN": "这个修改会显示在浏览器中：如有需要先启动项目（用 run_command 在后台运行服务器），用 browser_navigate 打开，像普通人一样使用（点击、输入、按键），并对每个正常工作的部分执行 browser_screenshot。这些截图会成为证明录制。" },
+  "o teste": { "en": "the test", "zh-CN": "测试" },
+  "gravado no navegador do studio": { "en": "recorded in the studio browser", "zh-CN": "在 Studio 浏览器中录制" },
+  "saída do teste": { "en": "test output", "zh-CN": "测试输出" },
+  "Prova": { "en": "Proof", "zh-CN": "证明" },
+  "{0} terminou sem prova: mudou arquivos, mas não mostrou que funciona.": { "en": "{0} finished without proof: it changed files but did not show that they work.", "zh-CN": "{0} 已完成但没有证明：修改了文件，却没有展示其有效。" },
 };
