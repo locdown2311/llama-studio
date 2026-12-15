@@ -1,13 +1,5 @@
 /* Traduções da interface por texto de origem. O texto em português é a chave. */
 const STUDIO_MESSAGES = {
-  "Esperando você": {"en":"Waiting on you","zh-CN":"等你处理"},
-  "Parados": {"en":"Stopped","zh-CN":"已停止"},
-  "Buscar agentes": {"en":"Search agents","zh-CN":"搜索智能体"},
-  "Ver o quadro": {"en":"Open the board","zh-CN":"查看任务板"},
-  "{0} esperando você": {"en":"{0} waiting on you","zh-CN":"{0} 个等你处理"},
-  "{0} de {1} tarefas feitas": {"en":"{0} of {1} tasks done","zh-CN":"已完成 {0}/{1} 个任务"},
-  "Nenhum agente com esse nome.": {"en":"No agent with that name.","zh-CN":"没有这个名字的智能体。"},
-  "O quadro aparece aqui quando o Llama dividir um pedido em tarefas.": {"en":"The board shows up here when Llama splits a request into tasks.","zh-CN":"当 Llama 把请求拆分成任务时，任务板会显示在这里。"},
   "Lendo": {"en":"Reading","zh-CN":"读取中"},
   "Editando": {"en":"Editing","zh-CN":"编辑中"},
   "Aguardando agentes": {"en":"Waiting for agents","zh-CN":"等待智能体"},

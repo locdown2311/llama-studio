@@ -1166,8 +1166,6 @@ function agentsPanelModel() {
     goal: L('Objetivo'), goalPlaceholder: L('Ex.: Login com Google funcionando, com testes passando'), leader: L('Quem lidera'),
     rounds: L('Rodadas'), check: L('Conferir com (opcional)'), checkPlaceholder: 'npm test', start: L('Começar'),
     pause: L('Pausar'), adjust: L('Ajustar'), end: L('Encerrar'), resume: L('Continuar'), fresh: L('Nova meta'), judge: L('Juiz'), childOf: L('Esta é a conversa de um agente.'), back: L('Voltar à conversa-mãe'),
-    groupWaiting: L('Esperando você'), groupWorking: L('Trabalhando'), groupStopped: L('Parados'), search: L('Buscar agentes'),
-    noMatch: L('Nenhum agente com esse nome.'), seeBoard: L('Ver o quadro'), tasksEmpty: L('O quadro aparece aqui quando o Llama dividir um pedido em tarefas.'),
   };
   if (!P) return null;
   if (P.agentOf) {
@@ -1180,7 +1178,6 @@ function agentsPanelModel() {
   const order = (r) => r.waiting ? 0 : r.state === 'running' ? 1 : r.state === 'queued' ? 2 : 3;
   rows.sort((x, y) => order(x) - order(y));
   const used = rows.filter((r) => r.live).length;
-  const team = teamBoardModelFor(P, true);
   return {
     key: P.id, mode, labels,
     modes: AGENT_PANEL_MODES.map((id) => ({ id, label: labels[id] })),
@@ -1188,14 +1185,8 @@ function agentsPanelModel() {
     setMode: (m) => { if (!AGENT_PANEL_MODES.includes(m)) return; P.agentMode = m; saveConvs(); AGENTS_TICK.n++; },
     slots: { used, max, label: L('{0} de {1} vagas em uso', used, max), pct: Math.min(100, Math.round(100 * used / max)) },
     rows, live: used,
-    // quem espera você (pergunta ou aprovação): a aba fica laranja com esse número no lugar dos que trabalham
-    waiting: rows.filter((r) => r.waiting).length,
-    waitingLabel: L('{0} esperando você', rows.filter((r) => r.waiting).length),
     call: () => { focusEditor(); document.execCommand('insertText', false, '@'); checkMention(); },
-    team,
-    // o quadro mora na aba Tarefas; na Equipe, a aba Agentes mostra um resumo que leva até ele
-    board: team ? { label: L('{0} de {1} tarefas feitas', team.done, team.total), open: () => setWsTab('tasks') } : null,
-    tasksOpen: team ? Math.max(0, team.total - team.done) : 0,
+    team: teamBoardModelFor(P, true),
     meta: agentPanelMeta(P, labels),
   };
 }
