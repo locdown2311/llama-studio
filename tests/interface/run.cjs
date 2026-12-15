@@ -2069,6 +2069,95 @@ async function run() {
     }, proofConv);
     console.log('Prova do agente: teste depois da última mudança, sem prova, Pedir prova, cartão e aba, computador e 320 px: ok.');
 
+    // Memória da página: imagens com teto, conversas salvas por impressão digital, imagens antigas só pelo caminho
+    const mem = await page.evaluate(async () => {
+      const out = {};
+      const cache = S.imgData, max = cache.max;
+      cache.max = 200;
+      const s = (ch, n) => ch.repeat(n);
+      cache.set('m/a', s('a', 80)); cache.set('m/b', s('b', 80));
+      cache.get('m/a'); // a fica mais recente que b
+      cache.set('m/c', s('c', 80));
+      out.lru = [cache.has('m/a'), cache.has('m/b'), cache.has('m/c'), cache.bytes <= 200];
+      cache.set('m/huge', s('h', 500));
+      out.huge = [cache.has('m/huge'), cache.has('m/a'), cache.has('m/c')];
+      cache.set('m/null', null);
+      out.nul = cache.get('m/null') === null && cache.has('m/null');
+      ['m/a', 'm/b', 'm/c', 'm/huge', 'm/null'].forEach((k) => cache.delete(k));
+      cache.max = max;
+      // impressão digital: curta, igual para o mesmo texto, diferente para outro
+      out.sig = [convSig('{"a":1}') === convSig('{"a":1}'), convSig('{"a":1}') !== convSig('{"a":2}'), convSig('x'.repeat(100000)).length < 30];
+      saveConvsNow(true);
+      out.saved = [...CONV_SAVED.values()].every((v) => typeof v === 'string' && v.length < 30);
+      // imagens nas mensagens
+      const c = { id: 'img-x', messages: [{ role: 'user', content: 'abra o jogo' }] };
+      for (let i = 0; i < 8; i++) {
+        c.messages.push({ role: 'assistant', content: '', tool_calls: [{ id: 's' + i, type: 'function', function: { name: 'browser_screenshot', arguments: '{}' } }] });
+        c.messages.push({ role: 'tool', tool_call_id: 's' + i, name: 'browser_screenshot', status: 'ok', content: 'Captura salva em C:\\p\\capturas\\n-' + i + '.jpg', _images: ['data:image/jpeg;base64,' + i] });
+        if (i === 2) c.messages.push({ role: 'user', hidden: true, content: '[Imagem devolvida pela ferramenta browser_screenshot]', _images: ['data:image/jpeg;base64,2'] });
+      }
+      c.messages.push({ role: 'assistant', content: '', tool_calls: [{ id: 'v', type: 'function', function: { name: 'video_frame', arguments: '{}' } }] },
+        { role: 'tool', tool_call_id: 'v', name: 'video_frame', status: 'ok', content: 'quadro', _images: ['data:image/png;base64,v'] });
+      c.messages.push({ role: 'assistant', content: 'pronto' });
+      out.trimmed = trimConvImages(c, 6);
+      const tools = c.messages.filter((m) => m.role === 'tool');
+      out.kept = tools.map((m) => m._images ? 'img' : m._imgPaths ? 'path' : '-');
+      out.paths = tools[0]._imgPaths;
+      out.hidden = c.messages.find((m) => m.hidden)._images === undefined;
+      // o cartão de uma mensagem só com o caminho busca a imagem no disco
+      S.imgData.set('C:\\p\\capturas\\n-0.jpg', 'data:image/png;base64,iVBORw0KGgo=');
+      const item = toolItem(c.messages[1].tool_calls[0], tools[0], false);
+      const sec = item.body.map((b) => b.sec).find((x) => x?.images);
+      out.lazy = [typeof sec.images[0] === 'object', await sec.images[0].load()];
+      S.imgData.delete('C:\\p\\capturas\\n-0.jpg');
+      return out;
+    });
+    assert.deepEqual(mem.lru, [true, false, true, true], 'sai a usada há mais tempo');
+    assert.deepEqual(mem.huge, [true, false, false], 'a nova fica mesmo sozinha passando do teto');
+    assert.equal(mem.nul, true);
+    assert.deepEqual(mem.sig, [true, true, true]);
+    assert.equal(mem.saved, true, 'nada de JSON inteiro guardado por conversa');
+    // as 6 mais recentes com imagem ficam (o quadro do vídeo conta entre elas); as 3 capturas mais antigas guardam só o caminho
+    assert.deepEqual(mem.kept, ['path', 'path', 'path', 'img', 'img', 'img', 'img', 'img', 'img']);
+    assert.equal(mem.trimmed, 4, 'três capturas antigas e a mensagem oculta já vista');
+    assert.deepEqual(mem.paths, ['C:\\p\\capturas\\n-0.jpg']);
+    assert.equal(mem.hidden, true);
+    assert.deepEqual(mem.lazy, [true, 'data:image/png;base64,iVBORw0KGgo=']);
+    console.log('Memória da página: imagens com teto (LRU), conversas por impressão digital, imagens antigas só pelo caminho e de volta do disco: ok.');
+
+    // Imagens para o modelo: reduzidas ao tamanho escolhido, em JPEG; a original e a prévia não mudam
+    const shrink = await page.evaluate(async () => {
+      const cv = document.createElement('canvas'); cv.width = 3840; cv.height = 2160;
+      const g = cv.getContext('2d');
+      // ruído para a imagem ficar pesada como uma captura de verdade
+      const d = g.createImageData(3840, 2160); for (let i = 0; i < d.data.length; i++) d.data[i] = (i * 2654435761) >>> 24; g.putImageData(d, 0, 0);
+      const big = cv.toDataURL('image/png');
+      S.imgData.set('anexos/tela-4k.png', big);
+      const size = (src) => new Promise((ok) => { const im = new Image(); im.onload = () => ok([im.naturalWidth, im.naturalHeight]); im.src = src; });
+      const keep = S.settings.imgMax;
+      const out = {};
+      delete S.settings.imgMax;
+      const std = await modelImg('anexos/tela-4k.png');
+      out.std = { dims: await size(std), jpeg: std.startsWith('data:image/jpeg'), smaller: std.length < big.length / 4, now: modelImgNow('anexos/tela-4k.png') === std, orig: S.imgData.get('anexos/tela-4k.png') === big };
+      S.settings.imgMax = 1024;
+      out.eco = await size(await modelImg('anexos/tela-4k.png'));
+      S.settings.imgMax = 0;
+      out.original = (await modelImg('anexos/tela-4k.png')) === big;
+      const sm = document.createElement('canvas'); sm.width = 64; sm.height = 64; sm.getContext('2d').fillRect(0, 0, 10, 10);
+      const small = sm.toDataURL('image/png');
+      S.imgData.set('anexos/icone.png', small);
+      S.settings.imgMax = 1568;
+      out.small = (await modelImg('anexos/icone.png')) === small;
+      if (keep === undefined) delete S.settings.imgMax; else S.settings.imgMax = keep;
+      S.imgData.delete('anexos/tela-4k.png'); S.imgData.delete('anexos/icone.png'); S.imgModel.clear();
+      return out;
+    });
+    assert.deepEqual(shrink.std, { dims: [1568, 882], jpeg: true, smaller: true, now: true, orig: true });
+    assert.deepEqual(shrink.eco, [1024, 576]);
+    assert.equal(shrink.original, true, 'Original manda a imagem como está');
+    assert.equal(shrink.small, true, 'imagem pequena e leve vai como está');
+    console.log('Imagens para o modelo: 4K reduzida a 1568 px (ou 1024) em JPEG, original intacta, pequena como está: ok.');
+
     // Meta unificada (etapa 6): /coordenar e /orquestrar são atalhos com líder; fases iguais para meta e orquestração
     const meta6 = await page.evaluate(() => {
       const out = {};

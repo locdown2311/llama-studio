@@ -3119,6 +3119,48 @@ function toolSummary(name, args) {
 }
 
 /** Uma chamada de ferramenta como dados para o ToolCard (Vue); o corpo do cartão ainda é DOM. */
+/* Imagens nas mensagens (capturas do navegador, analyze_image): cada uma é a imagem inteira em texto e ficava na
+   memória a sessão toda, em todas as conversas (as dos agentes também). Depois que o modelo já viu:
+   - a mensagem oculta que levou a imagem ao modelo perde a imagem (ela só vai no pedido seguinte a ela);
+   - nos cartões de ferramenta, ficam as IMG_KEEP mais recentes da conversa aberta (IMG_KEEP_OTHER nas outras); as
+     mais antigas guardam só o caminho do arquivo e voltam do disco quando o cartão aparece. Sem caminho conhecido,
+     a imagem fica (não some da conversa). */
+const IMG_KEEP = 6, IMG_KEEP_OTHER = 2;
+function toolImagePaths(name, args, content) {
+  if (name === "analyze_image") return (Array.isArray(args?.paths) && args.paths.length ? args.paths.slice(0, 12) : [args?.path]).map((p) => String(p || "").trim()).filter(Boolean);
+  if (name === "browser_screenshot") {
+    const one = /(?:Captura salva em|Screenshot saved to) (.+)$/m.exec(String(content || ""));
+    return one ? [one[1].trim()] : [];
+  }
+  return [];
+}
+function trimConvImages(c, keep) {
+  let n = 0;
+  const lastA = c.messages.findLastIndex((m) => m.role === "assistant");
+  const calls = new Map();
+  for (const m of c.messages) if (m.role === "assistant") for (const tc of m.tool_calls || []) calls.set(tc.id, tc);
+  let seen = 0;
+  for (let i = c.messages.length - 1; i >= 0; i--) {
+    const m = c.messages[i];
+    if (!m._images?.length) continue;
+    if (m.role === "user" && m.hidden) { if (i < lastA) { delete m._images; n++; } continue; }
+    if (m.role !== "tool" || m.status === "running" || ++seen <= keep) continue;
+    const tc = calls.get(m.tool_call_id);
+    const paths = tc ? toolImagePaths(tc.function?.name, parseArgs(tc.function?.arguments) || {}, m.content) : [];
+    if (paths.length !== m._images.length) continue;
+    m._imgPaths = paths;
+    delete m._images;
+    n++;
+  }
+  return n;
+}
+function trimImagesAll() {
+  let n = 0;
+  for (const c of S.convs) if (!running(c)) n += trimConvImages(c, c.id === S.curId ? IMG_KEEP : IMG_KEEP_OTHER);
+  return n;
+}
+setInterval(trimImagesAll, 30000);
+
 function toolItem(tc, res, live, group) {
   const name = tc.function?.name || "...";
 
@@ -3259,6 +3301,11 @@ function toolItem(tc, res, live, group) {
   }
 
   if (res?._images?.length) sec({ label: L("Imagem"), images: res._images, imageAlt: L("Captura"), openImage: (src) => window.open(src) });
+  else if (res?._imgPaths?.length) {
+    // imagem tirada da memória (trimConvImages): volta do disco quando o cartão aparece
+    const ws = wsOf(cur());
+    sec({ label: L("Imagem"), images: res._imgPaths.map((path) => ({ path, load: () => loadImg(path, ws).then((src) => src || "") })), imageAlt: L("Captura"), openImage: (src) => window.open(src) });
+  }
 
   if (res && res.content && status !== "approval" && !(name === "ask_user" && res.askA)) {
     const content = res.content;

@@ -941,7 +941,72 @@ function statRef(p) {
 // Imagem colada (Ctrl+V) vira um arquivo em anexos\ do espaço de trabalho e entra como etiqueta.
 // Etiquetas de imagem (coladas ou arrastadas) vão como imagem para modelos com visão.
 const IMG_RE = /\.(png|jpe?g|webp|gif|bmp)$/i;
-S.imgData = new Map();
+/* Imagens já carregadas (data URL por caminho), com teto: guardava toda imagem mostrada na sessão inteira (capturas
+   do navegador, provas, anexos) e a página passava de 1 GB num projeto com muitas capturas. Agora guarda as usadas
+   mais recentemente até IMG_CACHE_MAX caracteres (~1 byte cada); as mais antigas saem e voltam do disco
+   (/api/img) se alguém precisar de novo. Ler ou gravar uma conta como uso recente. */
+const IMG_CACHE_MAX = 60e6;
+class ImgCache extends Map {
+  constructor() { super(); this.size_ = 0; this.max = IMG_CACHE_MAX; }
+  get(k) {
+    if (!super.has(k)) return undefined;
+    const v = super.get(k);
+    super.delete(k); super.set(k, v);
+    return v;
+  }
+  set(k, v) {
+    if (super.has(k)) this.size_ -= String(super.get(k) || '').length;
+    super.delete(k); super.set(k, v);
+    this.size_ += String(v || '').length;
+    // a mais antiga sai primeiro; a que acabou de entrar fica, mesmo se sozinha passar do teto
+    for (const [old, ov] of super.entries()) {
+      if (this.size_ <= this.max || old === k) break;
+      super.delete(old); this.size_ -= String(ov || '').length;
+    }
+    return this;
+  }
+  delete(k) { if (super.has(k)) this.size_ -= String(super.get(k) || '').length; return super.delete(k); }
+  clear() { this.size_ = 0; super.clear(); }
+  get bytes() { return this.size_; }
+}
+S.imgData = new ImgCache();
+/* Imagem para o modelo: reduzida ao lado maior de imgMaxSide() e em JPEG (o arquivo e a prévia ficam como estão).
+   O custo de uma imagem no contexto cresce com a resolução (e o pedido leva o texto inteiro dela a cada passo do
+   turno): uma captura 4K de vários MB vira algumas centenas de KB a 1568 px, sem perder o que se lê nela. */
+S.imgModel = new ImgCache();
+S.imgModel.max = 25e6;
+function imgMaxSide() { const n = Number(S.settings?.imgMax ?? 1568); return [0, 1024, 1568].includes(n) ? n : 1568; }
+async function shrinkImage(src, max) {
+  if (!src || !max) return src;
+  const img = new Image();
+  img.src = src;
+  try { await img.decode(); } catch { return src; }
+  const w = img.naturalWidth, h = img.naturalHeight;
+  const scale = Math.min(1, max / Math.max(w, h));
+  // já pequena e leve: vai como está (PNG de ícone, por exemplo)
+  if (scale === 1 && src.length < 400e3) return src;
+  const cw = Math.max(1, Math.round(w * scale)), ch = Math.max(1, Math.round(h * scale));
+  const cv = document.createElement('canvas');
+  cv.width = cw; cv.height = ch;
+  const g = cv.getContext('2d');
+  // transparência vira branco (JPEG não tem canal alfa)
+  g.fillStyle = '#ffffff'; g.fillRect(0, 0, cw, ch);
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(img, 0, 0, cw, ch);
+  const out = cv.toDataURL('image/jpeg', 0.86);
+  return out.length < src.length ? out : src;
+}
+/** A versão para o modelo de uma imagem do projeto (carrega do disco se precisar). */
+async function modelImg(path, ws) {
+  const key = path + '|' + imgMaxSide();
+  if (S.imgModel.has(key)) return S.imgModel.get(key);
+  const src = await loadImg(path, ws);
+  if (!src) return null;
+  const out = await shrinkImage(src, imgMaxSide());
+  S.imgModel.set(key, out);
+  return out;
+}
+function modelImgNow(path) { return S.imgModel.get(path + '|' + imgMaxSide()) || S.imgData.get(path); }
 const imgLoading = new Set();
 function isImgRef(r) { return !!r?.path && !r.dir && IMG_RE.test(r.path); }
 async function loadImg(path, ws) {
@@ -1023,7 +1088,7 @@ async function describeImgs(conv, signal) {
   const except = mainApiForChat(conv)?.id;
   try {
     await Promise.all(todo.map(async (r) => {
-      const url = await loadImg(r.path, wsOf(conv));
+      const url = await modelImg(r.path, wsOf(conv));
       if (!url) return;
       const ask = DESCRIBE_IMG + (String(m.content || '').trim() ? '\n\n' + L('O pedido do usuário junto com a imagem (foque no que importa para ele): {0}', String(m.content).slice(0, 600)) : '');
       try {
@@ -1041,7 +1106,7 @@ async function describeImgs(conv, signal) {
 async function preloadImgs(conv) {
   if (!visionOn(conv)) return;
   const m = [...conv.messages].reverse().find((x) => x.role === 'user' && !x.hidden);
-  await Promise.all((m?.refs || []).filter(isImgRef).map((r) => loadImg(r.path, wsOf(conv))));
+  await Promise.all((m?.refs || []).filter(isImgRef).map((r) => modelImg(r.path, wsOf(conv))));
 }
 
 function handleDrop(dt) {
@@ -1504,7 +1569,7 @@ async function runAnalyzeImages(args, tctx, tmsg) {
   const conv = tctx?.conv || cur();
   const imgs = [];
   for (const [i, p] of use.entries()) {
-    const url = await loadImg(p, wsOf(conv));
+    const url = await modelImg(p, wsOf(conv));
     if (!url) return { content: L('Não consegui abrir a imagem {0}.', p), isError: true };
     imgs.push({ url, label: L('Imagem {0} de {1}: {2}', i + 1, use.length, p) });
   }
@@ -1535,7 +1600,7 @@ async function runAnalyzeImage(args, tctx, tmsg) {
   const path = String(args.path || '').trim();
   if (!IMG_RE.test(path)) return { content: L('Passe o caminho de uma imagem (png, jpg, gif, webp ou bmp).'), isError: true };
   const conv = tctx?.conv || cur();
-  const url = await loadImg(path, wsOf(conv));
+  const url = await modelImg(path, wsOf(conv));
   if (!url) return { content: L('Não consegui abrir a imagem {0}.', path), isError: true };
   if (tmsg) tmsg._images = [url];
   const q = String(args.question || '').trim();

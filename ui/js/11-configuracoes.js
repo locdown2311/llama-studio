@@ -45,7 +45,9 @@ function renderSettings() {
         label: L('Tamanho do raciocínio'), thinking: true, current: () => THINK_LEN_OPTIONS[chatHome?.thinkIndex]?.[0] ?? thinkLen(),
       }),
         L('Curto ≈ 1 mil tokens, médio ≈ 3 mil, longo ≈ 8 mil e extra longo ≈ 16 mil. No modelo local, o servidor corta o raciocínio ao atingir o limite. Nas APIs, o tamanho define o esforço de raciocínio. Extra longo requer suporte a xhigh ou um mapeamento personalizado do provedor. Se a API continuar pensando sem responder, o studio usa o limite para pedir a resposta direta. Sem limite usa o limite da página Servidor, se houver.')),
-      field(L('Enviar imagens ao modelo'), seg([['auto', L('Automático ({0})', S.vision ? L('tem visão') : L('sem visão'))], ['on', L('Sempre')], ['off', L('Nunca')]], st.vision, (v) => put({ vision: v })), L('Capturas de tela e imagens coladas na mensagem.'))));
+      field(L('Enviar imagens ao modelo'), seg([['auto', L('Automático ({0})', S.vision ? L('tem visão') : L('sem visão'))], ['on', L('Sempre')], ['off', L('Nunca')]], st.vision, (v) => put({ vision: v })), L('Capturas de tela e imagens coladas na mensagem.')),
+      field(L('Tamanho das imagens para o modelo'), select([['1024', L('Econômico (lado maior até 1024 px)')], ['1568', L('Padrão (até 1568 px)')], ['0', L('Original')]], String(imgMaxSide()), (x) => put({ imgMax: Number(x.value) })),
+        L('Imagens arrastadas, coladas e as de analyze_image vão ao modelo reduzidas a esse tamanho, em JPEG: uma captura de tela 4K cai de vários MB para algumas centenas de KB e gasta bem menos contexto. O arquivo original na pasta não muda.'))));
 
   // 2) Respostas: como o studio responde e conversa com você
   section('replies', L('Respostas'), 'chat', L('Como as respostas chegam e o que vem junto com elas.'),
