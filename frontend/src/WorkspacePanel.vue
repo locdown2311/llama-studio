@@ -8,7 +8,7 @@ import WorkspaceNotebook from './WorkspaceNotebook.vue';
 import WorkspacePreview from './WorkspacePreview.vue';
 import WorkspaceArtifact from './WorkspaceArtifact.vue';
 import WorkspaceAgents from './WorkspaceAgents.vue';
-import TeamBoard from './notices/TeamBoard.vue';
+import WorkspaceTasks from './WorkspaceTasks.vue';
 
 const props = defineProps({ state: Object, labels: Object, icons: Object, actions: Object, tabs: Array, modes: Array });
 // número da aba Agentes: quem espera você (laranja) vale mais que quem trabalha (verde)
@@ -102,7 +102,7 @@ watch([() => props.state.tab, () => props.state.explorer], ([tab, mode], [oldTab
   </div>
   <div id="ws-tasks" class="ws-activity ws-tasks" :hidden="state.tab !== 'tasks'">
     <template v-if="state.tab === 'tasks'">
-      <TeamBoard v-if="state.agents?.team" :key="'b-' + state.agents.key" :model="state.agents.team" :icons="icons" />
+      <WorkspaceTasks v-if="state.agents?.team" :key="'t-' + state.agents.key" :model="state.agents.team" :labels="state.agents.labels" :icons="icons" />
       <p v-else class="ws-tasks-empty">{{ state.agents?.labels?.tasksEmpty }}</p>
     </template>
   </div>

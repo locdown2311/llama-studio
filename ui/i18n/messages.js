@@ -1,5 +1,7 @@
 /* Traduções da interface por texto de origem. O texto em português é a chave. */
 const STUDIO_MESSAGES = {
+  "Bloqueadas": {"en":"Blocked","zh-CN":"已阻塞"},
+  "A fazer": {"en":"To do","zh-CN":"待办"},
   "Esperando você": {"en":"Waiting on you","zh-CN":"等你处理"},
   "Parados": {"en":"Stopped","zh-CN":"已停止"},
   "Buscar agentes": {"en":"Search agents","zh-CN":"搜索智能体"},

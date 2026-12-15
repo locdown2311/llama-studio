@@ -1167,7 +1167,8 @@ function agentsPanelModel() {
     rounds: L('Rodadas'), check: L('Conferir com (opcional)'), checkPlaceholder: 'npm test', start: L('Começar'),
     pause: L('Pausar'), adjust: L('Ajustar'), end: L('Encerrar'), resume: L('Continuar'), fresh: L('Nova meta'), judge: L('Juiz'), childOf: L('Esta é a conversa de um agente.'), back: L('Voltar à conversa-mãe'),
     groupWaiting: L('Esperando você'), groupWorking: L('Trabalhando'), groupStopped: L('Parados'), search: L('Buscar agentes'),
-    noMatch: L('Nenhum agente com esse nome.'), seeBoard: L('Ver o quadro'), tasksEmpty: L('O quadro aparece aqui quando o Llama dividir um pedido em tarefas.'),
+    noMatch: L('Nenhum agente com esse nome.'), tasksBlocked: L('Bloqueadas'), tasksClaimed: L('Em andamento'), tasksOpen: L('A fazer'), tasksDone: L('Feitas'),
+    more: L('Detalhes'), reply: L('Responder'), seeBoard: L('Ver o quadro'), tasksEmpty: L('O quadro aparece aqui quando o Llama dividir um pedido em tarefas.'),
   };
   if (!P) return null;
   if (P.agentOf) {
