@@ -1633,6 +1633,26 @@ async function run() {
         out.profile = { profile: ol.agentOf.profile, groups: ol.agentOf.groups, note: /Perfil Explorar: só leia/.test(ol.messages[0].content) };
         await runAgentWait(tctx, { ids: [ol.id] }, {});
         out.profileList = (await runAgentList(tctx)).content;
+        // etapa 7: nível de pensamento
+        out.olheiroThink = [ol.think, ol.thinkLen];
+        const Pm = { id: 'pm', think: 'on', thinkLen: 'max', modelId: 'api_A', messages: [] };
+        out.inherit = [agentThinkFor(Pm, null, null), agentThinkFor(Pm, { id: 'api_A' }, null), agentThinkFor(Pm, { id: 'outro' }, null), agentThinkFor(Pm, null, AGENT_PROFILES.revisar), agentThinkFor(Pm, null, AGENT_PROFILES.explorar)];
+        out.levels = [{ think: 'off' }, { think: 'eco' }, { think: 'sand' }, { think: 'on', thinkLen: 'short' }, { think: 'on', thinkLen: 'long' }, { think: 'on', thinkLen: 'max' }].map((c) => agentLevelOf({ id: 'l', messages: [], ...c }));
+        out.recoverOff = requestExtras({ id: 'r', messages: [], think: 'on', thinkLen: 'med' }, 'off')._think;
+        const P4 = newConv(); P4.modelId = 'api_A'; P4.title = 'Subida';
+        P4.messages.push({ role: 'user', content: 'Faça', ts: Date.now() });
+        const B = observeConversation({ id: 'bump1', title: 'b', workspace: wsOf(P4), projectId: P4.projectId || null, think: 'on', thinkLen: 'med', modelId: 'api_A',
+          agentOf: { parent: P4.id, name: 'teimoso', state: 'stopped', ts: Date.now(), report: 'parei' },
+          messages: [{ role: 'user', content: 'Tarefa' }, { role: 'assistant', content: 'trabalhando' }, { role: 'error', limit: true, content: 'Parei no limite' }] });
+        S.convs.push(B); P4.agents = [{ id: B.id, name: 'teimoso', files: [], ts: Date.now() }];
+        out.bump = (await runAgentSend({ conv: P4, signal: ac.signal }, { id: B.id, message: 'continue' }, {})).content;
+        out.bumpLevel = [B.think, B.thinkLen, B.agentOf.levelUp?.from, B.agentOf.levelUp?.to];
+        await runAgentWait({ conv: P4, signal: ac.signal }, { ids: [B.id] }, {});
+        B.messages.push({ role: 'error', limit: true, content: 'Parei de novo' });
+        out.bump2 = (await runAgentSend({ conv: P4, signal: ac.signal }, { id: B.id, message: 'continue' }, {})).content;
+        out.bump2Level = [B.think, B.thinkLen];
+        await runAgentWait({ conv: P4, signal: ac.signal }, { ids: [B.id] }, {});
+        S.convs = S.convs.filter((c) => c.id !== P4.id && c.id !== B.id);
       } finally { streamRaw = keep.streamRaw; api = keep.api; S.info.apis = keep.apis; S.models.models = keep.models; S.settings.approval = keep.approval; delete S.settings.agentMax; }
       return out;
     });
@@ -1657,8 +1677,8 @@ async function run() {
     assert.match(agents.list, /^Vagas: 0\/4 em uso\.\n- loader \(.+\) — concluído/);
     assert.match(agents.list, /- testes \(.+\) — concluído[\s\S]*arquivos: nenhum/);
     assert.match(agents.listEmpty, /Vagas: 0\/4 em uso\.\nNenhum agente nesta conversa ainda/);
-    assert.deepEqual(agents.result, { state: 'done', steps: 2, files: ['src/a.rs'], limit: true, pending: 'falta o caso de erro; revisar nomes' });
-    assert.match(agents.resultText, /^## escritor \(res1\) — concluído · 2 passos\nArquivos alterados: src\/a\.rs\nParou no limite de passos[^\n]*\nPendências: falta o caso de erro; revisar nomes\n\nResposta: escrevi o parser/);
+    assert.deepEqual({ ...agents.result, level: undefined }, { state: 'done', steps: 2, files: ['src/a.rs'], limit: true, pending: 'falta o caso de erro; revisar nomes', level: undefined, looped: false });
+    assert.match(agents.resultText, /^## escritor \(res1\) — concluído · 2 passos · pensamento \S+\nArquivos alterados: src\/a\.rs\nParou no limite de passos[^\n]*\nPendências: falta o caso de erro; revisar nomes\n\nResposta: escrevi o parser/);
     assert.equal(agents.noPending, '');
     assert.match(agents.limit2, /Já há 2 agentes rodando/);
     assert.equal(agents.vagas2, 'Vagas: 2/2 em uso.');
@@ -1668,6 +1688,14 @@ async function run() {
     assert.match(agents.badProfile, /Perfil "mágico" não existe\. Perfis: explorar, pesquisar, implementar, testar, revisar/);
     assert.deepEqual(agents.profile, { profile: 'explorar', groups: ['read', 'todo', 'history'], note: true });
     assert.match(agents.profileList, /- olheiro \(.+\) \[explorar\] — concluído/);
+    assert.deepEqual(agents.olheiroThink, ['eco', 'med'], 'explorar começa no Econômico');
+    assert.deepEqual(agents.inherit, [{ think: 'on', thinkLen: 'long' }, { think: 'on', thinkLen: 'long' }, {}, { think: 'on', thinkLen: 'long' }, { think: 'eco', thinkLen: 'med' }]);
+    assert.deepEqual(agents.levels, ['off', 'eco', 'eco', 'med', 'high', 'high']);
+    assert.equal(agents.recoverOff, 'off', 'laço num agente: a terceira tentativa vai sem pensamento');
+    assert.match(agents.bump, /Pensamento: Médio → Alto\./);
+    assert.deepEqual(agents.bumpLevel, ['on', 'long', 'med', 'high']);
+    assert.doesNotMatch(agents.bump2, /Pensamento:/, 'sobe uma vez só');
+    assert.deepEqual(agents.bump2Level, ['on', 'long']);
     // cartão: linha do agente com Abrir; Abrir leva à conversa dele (computador e celular)
     for (const vp of [{ width: 1280, height: 800, name: 'desk' }, { width: 390, height: 800, name: 'cel' }]) {
       const vpA = page.viewportSize();
@@ -1716,7 +1744,10 @@ async function run() {
       assert.match(await pane.locator('.ag-slots').textContent(), /1 de 4 vagas em uso/);
       assert.equal((await page.locator('.ws-tabs button[data-tab="agents"] .wt-badge').textContent()).trim(), '1');
       assert.match(await pane.locator('[data-agent="ag-done"]').textContent(), /Pendências: falta a chave OAuth/);
-      assert.match(await pane.locator('[data-agent="ag-run"] .ag-profile').textContent(), /implementar/);
+      assert.match(await pane.locator('[data-agent="ag-run"] .ag-text').textContent(), /^implementar · /);
+      await pane.locator('[data-agent="ag-done"] .ag-level select').selectOption('high');
+      assert.deepEqual(await page.evaluate(() => { const c = agentConv('ag-done'); return [c.think, c.thinkLen]; }), ['on', 'long'], 'o nível escolhido na aba vale para o agente');
+      assert.equal(await pane.locator('[data-agent="ag-done"] .ag-level select').inputValue(), 'high');
       await pane.locator('[data-agent="ag-lim"]').getByRole('button', { name: 'Continuar' }).waitFor();
       await pane.locator('[data-agent="ag-run"]').getByRole('button', { name: 'Mandar recado' }).click();
       await pane.locator('[data-agent="ag-run"] .ag-draft input').waitFor();

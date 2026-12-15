@@ -203,7 +203,7 @@ function requestExtras(conv, recoverLight = false) {
   // sessão estável por conversa (APIs como o OpenCode Go exigem; o servidor só repassa para elas)
   const x = { _session: conv.id };
   const mode = thinkNow(conv);
-  const t = recoverLight && mode !== 'off' ? 'eco' : mode;
+  const t = recoverLight === 'off' ? 'off' : recoverLight && mode !== 'off' ? 'eco' : mode;
   x._think = t;
   const localLight = t === 'eco' && !mainApiForChat(conv);
   if (t !== 'auto') x.chat_template_kwargs = { enable_thinking: t === 'on' || localLight };
