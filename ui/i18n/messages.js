@@ -5367,4 +5367,5 @@ const STUDIO_MESSAGES = {
   "saída do teste": { "en": "test output", "zh-CN": "测试输出" },
   "Prova": { "en": "Proof", "zh-CN": "证明" },
   "{0} terminou sem prova: mudou arquivos, mas não mostrou que funciona.": { "en": "{0} finished without proof: it changed files but did not show that they work.", "zh-CN": "{0} 已完成但没有证明：修改了文件，却没有展示其有效。" },
+  "o studio parou de responder no canal": { "en": "the studio stopped responding on the channel", "zh-CN": "Studio 在通道上停止了响应" },
 };

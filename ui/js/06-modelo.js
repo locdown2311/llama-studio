@@ -524,7 +524,28 @@ async function streamApi(messages, tools, msg, signal, onDelta, extra = {}) {
    navegador. O servidor faz o pedido a si mesmo e devolve os pedaços em lotes (~40 ms), então dezenas de
    trabalhadores ao mesmo tempo viram poucas mensagens por segundo. Para quem lê, é uma Response comum.
    Sem canal (celular pelo túnel, servidor antigo), volta ao HTTP com as vagas abaixo. */
-const CANAL = { ws: null, ready: null, down: 0, next: 1, reqs: new Map() };
+const CANAL = { ws: null, ready: null, down: 0, next: 1, reqs: new Map(), pingMs: 15000, deadMs: 25000, lastRx: 0, beat: 0 };
+/* Batimento: a cada pingMs a página pinga e o servidor responde. Sem nada chegar por deadMs, a conexão morreu sem
+   avisar (PC hibernou, rede trocou, servidor travado): o canal é derrubado na hora e quem esperava recebe "conexão
+   caiu" e tenta de novo, em vez de ficar pendurado para sempre. O servidor faz o mesmo do lado dele. */
+function canalKill(ws, why) {
+  if (CANAL.ws === ws) CANAL.ws = null;
+  clearInterval(CANAL.beat); CANAL.beat = 0;
+  for (const r of [...CANAL.reqs.values()]) r.fail(new TypeError(why || L('o canal com o studio fechou')));
+  CANAL.reqs.clear();
+  // reabre logo, mas não em laço se o servidor estiver mesmo fora
+  CANAL.down = Math.max(CANAL.down, Date.now() + 3000);
+  try { ws.close(); } catch { /* já fechou */ }
+}
+function canalBeat(ws) {
+  clearInterval(CANAL.beat);
+  CANAL.lastRx = Date.now();
+  CANAL.beat = setInterval(() => {
+    if (CANAL.ws !== ws) { clearInterval(CANAL.beat); return; }
+    if (Date.now() - CANAL.lastRx > CANAL.deadMs) return canalKill(ws, L('o studio parou de responder no canal'));
+    try { ws.send(JSON.stringify({ id: CANAL.next++, ping: true })); } catch { canalKill(ws); }
+  }, CANAL.pingMs);
+}
 const CANAL_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
 function canalWanted() {
   if (typeof WebSocket !== 'function' || S.settings.canal === false) return false;
@@ -540,11 +561,11 @@ function canalOpen() {
     const failOpen = () => { CANAL.down = Date.now() + 30000; CANAL.ready = null; ok(false); };
     try { ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/canal'); } catch { return failOpen(); }
     const t = setTimeout(() => { try { ws.close(); } catch { /* já fechou */ } }, 3000);
-    ws.onopen = () => { clearTimeout(t); opened = true; CANAL.ws = ws; CANAL.ready = null; ok(true); };
-    ws.onmessage = (e) => canalMessage(e.data);
+    ws.onopen = () => { clearTimeout(t); opened = true; CANAL.ws = ws; CANAL.ready = null; canalBeat(ws); ok(true); };
+    ws.onmessage = (e) => { if (CANAL.ws === ws) CANAL.lastRx = Date.now(); canalMessage(e.data); };
     ws.onclose = () => {
       clearTimeout(t);
-      if (CANAL.ws === ws) CANAL.ws = null;
+      if (CANAL.ws === ws) { CANAL.ws = null; clearInterval(CANAL.beat); CANAL.beat = 0; }
       // caiu no meio: quem estava recebendo vê "conexão caiu" e tenta de novo (pelo canal novo ou pelo HTTP)
       for (const r of [...CANAL.reqs.values()]) r.fail(new TypeError(L('o canal com o studio fechou')));
       CANAL.reqs.clear();
@@ -556,6 +577,7 @@ function canalOpen() {
 function canalMessage(data) {
   let j;
   try { j = JSON.parse(data); } catch { return; }
+  if (j.pong) return;
   const r = CANAL.reqs.get(j.id);
   if (!r) return;
   if (j.s != null) r.head(j);

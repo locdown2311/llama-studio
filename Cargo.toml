@@ -1,6 +1,6 @@
 [package]
 name = "llama-studio"
-version = "3.3.232"
+version = "3.3.233"
 license = "GPL-3.0-or-later"
 edition = "2021"
 description = "Interface local para o llama-server com pasta de trabalho, habilidades e conectores MCP"
@@ -11,7 +11,7 @@ desktop = ["dep:wry", "dep:tao", "dep:tray-icon"]
 
 [dependencies]
 sha2 = "0.10"
-tokio = { version = "1.54", features = ["rt", "macros", "net", "process", "io-util", "fs", "time", "sync"] }
+tokio = { version = "1.54", features = ["rt", "rt-multi-thread", "macros", "net", "process", "io-util", "fs", "time", "sync"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "ws"] }
 reqwest = { version = "0.13", default-features = false, features = ["native-tls", "stream", "http2"] }
 serde = { version = "1", features = ["derive"] }

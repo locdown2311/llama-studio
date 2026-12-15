@@ -365,6 +365,23 @@ impl App {
 // ---------------------------------------------------------------- utilitários
 
 /// Na primeira execução, traz a configuração da versão Node (pasta studio).
+/// O runtime do servidor. Várias threads: com uma só, qualquer trabalho que bloqueia dentro de um pedido (ler um
+/// arquivo grande, esperar um processo, uma trava disputada) parava TODOS os pedidos juntos — salvar, o Parar, as
+/// outras conversas — e o studio parecia não aceitar mais nada. Agora um pedido lento segura só a thread dele.
+pub fn server_runtime() -> std::io::Result<tokio::runtime::Runtime> {
+    let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(cores.clamp(4, 8))
+        .thread_name("studio-servidor")
+        .enable_all()
+        // No Windows cada pipe de processo filho (llama-server, conectores MCP) ocupa uma
+        // thread de bloqueio enquanto lê; com poucas, a escrita para o conector nunca saía.
+        .max_blocking_threads(128)
+        .thread_stack_size(2 * 1024 * 1024)
+        .thread_keep_alive(std::time::Duration::from_secs(10))
+        .build()
+}
+
 /// O NVIDIA NIM é sempre de rotação de chaves: a chave única que já existia vira a primeira da lista (o plano grátis
 /// dá 40 pedidos por minuto por chave, e a segunda chave entra sem trocar a API).
 pub fn nim_rotation(cfg: &mut Config) {
@@ -598,4 +615,38 @@ pub fn cloud() -> bool {
 pub fn hub_secret() -> Option<&'static str> {
     static S: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     S.get_or_init(|| std::env::var("STUDIO_HUB_SECRET").ok().filter(|s| s.len() >= 16)).as_deref()
+}
+
+#[cfg(test)]
+mod runtime_t {
+    use std::time::{Duration, Instant};
+
+    /// Um pedido que bloqueia a thread (arquivo grande, processo, trava) não pode segurar os outros pedidos.
+    #[test]
+    fn um_pedido_lento_nao_trava_os_outros() {
+        let rt = super::server_runtime().unwrap();
+        rt.block_on(async {
+            let t0 = Instant::now();
+            let slow = tokio::spawn(async { std::thread::sleep(Duration::from_millis(1500)) });
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let fast = tokio::spawn(async { 42 }).await.unwrap();
+            assert_eq!(fast, 42);
+            assert!(t0.elapsed() < Duration::from_millis(400), "o pedido rápido esperou o lento: {:?}", t0.elapsed());
+            slow.await.unwrap();
+        });
+    }
+
+    /// Com uma thread só (como era), o mesmo pedido rápido esperava o lento inteiro: a prova de que o teste pega a trava.
+    #[test]
+    fn com_uma_thread_so_o_rapido_esperava() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            let t0 = Instant::now();
+            let slow = tokio::spawn(async { std::thread::sleep(Duration::from_millis(600)) });
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            tokio::spawn(async {}).await.unwrap();
+            assert!(t0.elapsed() >= Duration::from_millis(500));
+            slow.await.unwrap();
+        });
+    }
 }
