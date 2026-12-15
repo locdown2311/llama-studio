@@ -835,20 +835,20 @@ async function run() {
     assert.equal(await spawn.locator('.agc-time').innerText(), await spawn.locator('.agc-time').innerText());
     await page.evaluate(() => renderChat());
     assert.equal(await page.locator('#messages .agc').first().locator('.agc-head').getAttribute('aria-expanded'), 'true');
-    // A faixa flutuante só acompanha grupos que saíram da área visível.
-    const dock = page.locator('#agents-strip.agents-dock .agc');
+    // A faixa só aparece quando os cartões saem da área visível: uma linha que resume todos (etapa 8).
+    const dock = page.locator('#agents-strip.agents-summary');
     await page.setViewportSize({ width: 1100, height: 1100 });
     await flow.scrollIntoViewIfNeeded();
-    await dock.first().waitFor({ state: 'detached' });
+    await dock.waitFor({ state: 'hidden' });
     await page.evaluate(() => {
       cur().messages.at(-1).content = 'Texto longo. '.repeat(2500);
       renderChat();
     });
     await page.locator('#messages').evaluate(el => el.scrollTop = el.scrollHeight);
-    await page.waitForFunction(() => document.querySelectorAll('#agents-strip.agents-dock .agc').length === 2);
-    await dock.nth(1).waitFor();
-    assert.equal(await dock.count(), 2);
-    assert.match(await dock.nth(1).locator('.agc-now').innerText(), /fault/);
+    await dock.waitFor();
+    assert.match(await dock.locator('.as-main b').innerText(), /2 agentes trabalhando/, 'o agente que roda e a coordenação numa linha só');
+    assert.match(await dock.locator('.as-main').getAttribute('title'), /fault/);
+    assert.equal(await page.locator('#composer-notices .agc').count(), 0, 'sem cartões presos acima da caixa');
     await page.evaluate(() => {
       const k = S.convs.find((x) => x.agentOf?.name === 'fault');
       k.messages.push({ role: 'assistant', content: '', tool_calls: [{ id: 'rf1', type: 'function', function: { name: 'read_file', arguments: '{"path":"docs/pontes.md"}' } }] },
@@ -856,7 +856,7 @@ async function run() {
       renderChat();
     });
     assert.match(await page.locator('#messages .agc').nth(1).locator('.agc-body .substep').first().innerText(), /Lendo arquivos.*pontes\.md/, 'sem cartão parado em "começando"');
-    assert.match(await dock.nth(1).locator('.agc-now').innerText(), /Lendo arquivos.*pontes\.md/);
+    await page.waitForFunction(() => /fault: Lendo arquivos.*pontes\.md/.test(document.querySelector('#agents-strip .as-main')?.title || ''));
     await page.setViewportSize({ width: 1100, height: 900 });
     await page.waitForTimeout(450);
     await page.locator('#composer-notices, #agents-strip').first().screenshot({ path: '/tmp/agentes-preso-pc.png' }).catch(() => page.locator('#agents-strip').screenshot({ path: '/tmp/agentes-preso-pc.png' }));
@@ -866,7 +866,6 @@ async function run() {
     await page.waitForTimeout(450);
     // A 320 px o cartão aberto pode ser maior que a área de mensagens. Posicione o cabeçalho visível.
     await flow.locator('.agc-head').evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
-    await dock.filter({ hasText: 'oth-postgame-plan' }).waitFor({ state: 'detached' });
     await flow.screenshot({ path: '/tmp/agentes-cartao-320.png' });
     await page.setViewportSize({ width: 1100, height: 900 });
     await page.waitForTimeout(450);
@@ -1877,10 +1876,8 @@ async function run() {
       await page.evaluate((id) => { selectConv(id); renderChat(); }, ag2.parentId);
       const strip = page.locator('#agents-strip');
       await strip.waitFor();
-      // preso acima da caixa: o mesmo cartão da resposta (fechado; abre com a lista e o Abrir de cada agente)
-      assert.match(await strip.textContent(), /agente/);
-      for (const h of await strip.locator('.agc-head[aria-expanded="false"]').all()) await h.click();
-      assert.equal(await strip.locator('.substep').count(), 2);
+      // preso acima da caixa: uma linha que resume os agentes e abre a aba Agentes (etapa 8)
+      assert.match(await strip.textContent(), /2 agentes trabalhando/);
       await page.waitForTimeout(450);
       await page.screenshot({ path: '/tmp/agentes-faixa-' + vp.name + '.png' });
       if (vp.name === 'desk') {
@@ -1889,7 +1886,11 @@ async function run() {
         await page.locator('#conv-list .conv', { hasText: 'Projeto ilha' }).first().scrollIntoViewIfNeeded();
         await page.screenshot({ path: '/tmp/agentes-lateral.png', clip: { x: 0, y: 0, width: 300, height: 800 } });
       }
-      await strip.getByRole('button', { name: 'Abrir' }).first().click();
+      await strip.locator('.as-main').click();
+      await page.locator('#ws-agents .ag-row').first().waitFor();
+      assert.equal(await page.locator('#ws-agents .ag-row').count(), 2, 'a faixa abre a aba com os dois agentes');
+      await page.locator('#ws-agents .ag-row .ag-name').first().click();
+      await page.evaluate(() => { if (S.wsDrawer) closeDrawers(); });
       // na conversa do agente: a faixa diz de quem ele é e volta (no celular o selo do cabeçalho fica escondido)
       const back = page.locator('#agents-strip.agent-child');
       await back.waitFor();
@@ -2569,8 +2570,9 @@ async function run() {
     };
     await page.setViewportSize({ width: 1100, height: 720 });
     const pill = page.locator('.agent-roster .roster-pill').first();
-    await pill.locator('.roster-task').waitFor();
+    await pill.locator('.activity.working').waitFor();
     assert.match(await pill.getAttribute('title'), /Documentar a\.js/);
+    assert.equal(await pill.locator('.roster-task').count(), 0, 'a atividade fica na faixa e na aba, não na pílula');
     assert.equal(await pill.locator('.activity.working').count(), 1);
     await page.waitForTimeout(450); // a barra e a tarefa terminam de entrar
     await barShot('/tmp/equipe-barra-trabalhando.png');
@@ -2580,7 +2582,6 @@ async function run() {
       P.team = { ...P.team, board: [{ id: 't3', title: 'Documentar a.js', status: 'done', owner: 'w1' }] };
       c.agentOf = { ...c.agentOf, state: 'done' };
     }, cycle.convId);
-    await pill.locator('.roster-task').waitFor({ state: 'detached' });
     await pill.locator('.activity.idle').waitFor();
     assert.match(await pill.locator('.activity').getAttribute('aria-label'), /Ocioso|Idle/);
     await page.waitForTimeout(450);
@@ -2606,7 +2607,9 @@ async function run() {
         { id: 't3', title: 'Atualizar a documentação', status: 'open' },
       ] };
     });
-    const tb = page.locator('#composer-notices .team-board, .team-board').first();
+    assert.equal(await page.locator('#composer-notices .team-board').count(), 0, 'o quadro não fica mais acima da caixa');
+    await page.evaluate(() => openAgentsTab('team'));
+    const tb = page.locator('#ws-agents .team-board');
     await tb.waitFor();
     await tb.locator('.tb-task.claimed').waitFor();
     assert.equal(await tb.locator('.tb-task').count(), 2);
@@ -2672,6 +2675,7 @@ async function run() {
     await tb.waitFor({ state: 'detached' });
     await page.evaluate(() => { renderMessages = window.__boardKeep; const P = cur(); delete P.orch; P.team = null; });
     await page.setViewportSize(boardView);
+    await page.evaluate(() => { setWsTab('files'); if (S.wsDrawer) closeDrawers(); });
     console.log('Equipe, etapa 3: quadro na conversa, reativo e animado (etiqueta, linha nova e saída), recolhe e cabe a 320 px: ok.');
 
     // Equipe, etapa 4: passar a vez (Swarm). O líder passa a vez ao Inkling, que assume a conversa com a personalidade

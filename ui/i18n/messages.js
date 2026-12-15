@@ -5287,4 +5287,8 @@ const STUDIO_MESSAGES = {
   "(Nota do studio: o raciocínio se repetiu três vezes. Agora sem pensar: faça a próxima ação concreta ou escreva o relatório com o que já tem.)": { "en": "(Studio note: the reasoning repeated three times. Now without thinking: take the next concrete action or write the report with what you have.)", "zh-CN": "（工作室提示：推理已重复三次。现在不要思考：执行下一个具体操作，或用已有内容写报告。）" },
   "O raciocínio se repetiu três vezes. Seguindo sem pensamento.": { "en": "The reasoning repeated three times. Continuing without thinking.", "zh-CN": "推理已重复三次。继续时不再思考。" },
   "O raciocínio continuou se repetindo mesmo sem pensamento. O agente parou; o relatório traz o que ele já tinha.": { "en": "The reasoning kept repeating even without thinking. The agent stopped; the report has what it already had.", "zh-CN": "即使不思考，推理仍在重复。代理已停止；报告包含它已有的内容。" },
+  "{0} agentes trabalhando": { "en": "{0} agents working", "zh-CN": "{0} 个代理正在工作" },
+  "{0} de {1} tarefas": { "en": "{0} of {1} tasks", "zh-CN": "{0}/{1} 项任务" },
+  "Aprovar": { "en": "Approve", "zh-CN": "批准" },
+  "Ver na aba Agentes": { "en": "View in the Agents tab", "zh-CN": "在代理标签页查看" },
 };

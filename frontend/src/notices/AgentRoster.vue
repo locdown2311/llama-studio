@@ -41,10 +41,6 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', outside));
         <b class="tw:truncate">{{ row.name }}</b>
         <span v-if="row.role && !row.working" class="role-name tw:truncate">{{ row.role }}</span>
         <small v-if="!row.working || row.turn">{{ row.status }}</small>
-        <!-- a tarefa do quadro com ele: entra e sai com transição quando ele pega a próxima -->
-        <Transition name="roster-task" mode="out-in">
-          <span v-if="row.working" :key="row.shortAction" class="roster-task tw:truncate">{{ row.shortAction }}</span>
-        </Transition>
         <span v-if="row.activity" class="activity" :data-state="row.state" :class="{ working: row.working, idle: row.idle }" role="img" :aria-label="row.activity"></span>
         <span class="tw:contents" aria-hidden="true" v-html="icons.down"></span>
       </button>
