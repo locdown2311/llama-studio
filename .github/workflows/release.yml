@@ -7,6 +7,11 @@ on:
     branches: [main]
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      beta:
+        description: 'Beta: publica como pré-lançamento (tag vX.Y.Z-beta.N), fora da atualização automática'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -34,6 +39,11 @@ jobs:
         run: |
           $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
           if ("${{ github.ref_type }}" -eq "tag") { $v = "${{ github.ref_name }}".TrimStart('v') }
+          # Beta: tag própria (não ocupa a vX.Y.Z da versão final) e pré-lançamento. O programa só procura
+          # atualizações em releases/latest, que o GitHub nunca aponta para um pré-lançamento.
+          $beta = "${{ inputs.beta }}" -eq "true"
+          if ($beta) { $v = "$v-beta.${{ github.run_number }}" }
+          "STUDIO_BETA=$($beta.ToString().ToLower())" | Out-File -FilePath $env:GITHUB_ENV -Append
           "STUDIO_VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append
           gh release view "v$v" --repo "${{ github.repository }}" *> $null
           $novo = if ($LASTEXITCODE -eq 0) { "false" } else { "true" }
@@ -82,7 +92,7 @@ jobs:
         run: |
           if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress | Out-Null }
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          & $iscc /Qp "/DAppVersion=$env:STUDIO_VERSION" installer/llama-studio.iss
+          & $iscc /Qp "/DAppVersion=$env:STUDIO_VERSION" "/DFileVersion=$(($env:STUDIO_VERSION -split '-')[0])" installer/llama-studio.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC falhou ($LASTEXITCODE)" }
           Get-FileHash dist/llama-studio-setup-*.exe | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } | Out-File dist/SHA256SUMS.txt -Encoding ascii -Append
 
@@ -91,15 +101,17 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.STUDIO_VERSION }}
-          name: llama studio ${{ env.STUDIO_VERSION }}
+          name: llama studio ${{ env.STUDIO_VERSION }}${{ env.STUDIO_BETA == 'true' && ' (beta)' || '' }}
           target_commitish: ${{ github.sha }}
+          prerelease: ${{ env.STUDIO_BETA == 'true' }}
+          make_latest: ${{ env.STUDIO_BETA == 'true' && 'false' || 'legacy' }}
           files: |
             dist/llama-studio-setup-*.exe
             dist/llama-studio.exe
             dist/ui.zip
             dist/SHA256SUMS.txt
           generate_release_notes: true
-          body: ${{ steps.setup.outcome == 'success' && format('**Instalar pela primeira vez:** baixe `llama-studio-setup-{0}.exe`. Não pede administrador; na primeira abertura o programa ajuda a instalar o motor do llama.cpp certo para a sua placa e a baixar um modelo.<br>**Já tem instalado:** o programa avisa e se atualiza sozinho (Procurar atualizações).', env.STUDIO_VERSION) || '' }}
+          body: ${{ env.STUDIO_BETA == 'true' && format('**Beta, fora da atualização automática.** Quem tem o programa instalado não recebe esta versão sozinho. Para testar, baixe `llama-studio.exe` (ou `llama-studio-setup-{0}.exe`) à mão. Branch `{1}`.', env.STUDIO_VERSION, github.ref_name) || steps.setup.outcome == 'success' && format('**Instalar pela primeira vez:** baixe `llama-studio-setup-{0}.exe`. Não pede administrador; na primeira abertura o programa ajuda a instalar o motor do llama.cpp certo para a sua placa e a baixar um modelo.<br>**Já tem instalado:** o programa avisa e se atualiza sozinho (Procurar atualizações).', env.STUDIO_VERSION) || '' }}
 
       - name: Guardar artefatos (sem versão nova)
         if: steps.ver.outputs.publicar != 'true'

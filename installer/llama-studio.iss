@@ -8,6 +8,10 @@
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif
+; versão só com números para o arquivo (uma beta como 3.3.237-beta.4 vira 3.3.237)
+#ifndef FileVersion
+  #define FileVersion AppVersion
+#endif
 #ifndef SourceDir
   #define SourceDir "..\dist"
 #endif
@@ -43,7 +47,7 @@ Compression=lzma2/ultra64
 SolidCompression=yes
 CloseApplications=force
 RestartApplications=no
-VersionInfoVersion={#AppVersion}
+VersionInfoVersion={#FileVersion}
 VersionInfoProductName={#AppName}
 VersionInfoDescription=Instalador do {#AppName}
 ChangesEnvironment=no
