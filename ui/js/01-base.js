@@ -258,7 +258,7 @@ async function uiPoll(force) {
         const id = k.slice(2);
         if (busy(id) || !it.v || !Array.isArray(it.v.messages)) continue;
         UI.srv[k] = it;
-        CONV_SAVED.set(id, JSON.stringify(it.v));
+        CONV_SAVED.set(id, convSig(JSON.stringify(it.v)));
         const i = S.convs.findIndex((c) => c.id === id);
         if (i >= 0) S.convs[i] = observeConversation(Object.assign(it.v, Object.fromEntries(Object.entries(S.convs[i]).filter(([f]) => f.startsWith('_')))));
         else S.convs.push(observeConversation(it.v));
@@ -638,7 +638,18 @@ document.addEventListener('click', (e) => {
 
 /* ============================================================ estado */
 const TOOL_GROUPS = ['read', 'write', 'edit', 'shell', 'code', 'web', 'browser', 'computer', 'history', 'toolsearch', 'explore', 'ask', 'todo', 'notebook', 'interface', 'video', 'kb', 'peers', 'memory', 'schedule', 'artifact', 'coord', 'email', 'monitor', 'image', 'image_ai'];
-const CONV_SAVED = new Map(); // id -> JSON da última versão gravada
+/* id -> impressão digital do JSON da última versão gravada. Antes guardava o JSON inteiro de cada conversa, o que
+   dobrava a memória de todas elas; a impressão (FNV-1a de 53 bits + o tamanho) basta para saber se mudou. */
+const CONV_SAVED = new Map();
+function convSig(js) {
+  let h1 = 0x811c9dc5, h2 = 0x01000193;
+  for (let i = 0; i < js.length; i++) {
+    const c = js.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 16777619);
+    h2 = Math.imul(h2 ^ c, 2246822519);
+  }
+  return js.length + ':' + (h1 >>> 0).toString(36) + ((h2 >>> 0) & 0x1fffff).toString(36);
+}
 const DEFAULT_SETTINGS = { systemPrompt: '', temperature: '', topP: '', maxTokens: '', maxSteps: 40, approval: 'writes', auditor: false, auditMax: 'baixo', auditMcp: false, auditPolicy: '', theme: 'light', showThinking: true, vision: 'auto', explorerSteps: 20, maxConcurrentExplorers: 0, performanceProfile: 'balanced', autoCompact: true, compactAt: 75, compactMode: 'meio', lazyLoad: true, autoRoute: true, autoLevel: 'equilibrado', autoSkill: 'ask', projMap: false, projSummary: false, tools: Object.fromEntries(TOOL_GROUPS.map((g) => [g, g !== 'interface' && g !== 'email' && g !== 'monitor' && g !== 'image' && g !== 'image_ai'])) };
 const observeState = window.StudioChat.observeState;
 const planPreferences = observeState({ collapsed: store.get('todosShut', {}) });
@@ -703,7 +714,7 @@ function loadConvs() {
     const seen = new Set(ids);
     for (const k of Object.keys(UI.srv)) if (k.startsWith('c-') && !UI.srv[k].del && !seen.has(k.slice(2))) { ids.push(k.slice(2)); seen.add(k.slice(2)); }
     list = ids.map((id) => store.get('c-' + id, null)).filter((c) => c && Array.isArray(c.messages));
-    for (const c of list) CONV_SAVED.set(c.id, JSON.stringify(c));
+    for (const c of list) CONV_SAVED.set(c.id, convSig(JSON.stringify(c)));
   } else {
     // formato antigo (todas numa chave só): passa para uma por conversa no primeiro salvamento
     list = store.get('convs', []);
@@ -731,8 +742,8 @@ function saveConvsNow(full) {
     // O ID sobrevive ao streaming e a edições sem depender da posição.
     for (const m of c.messages) if (!m.syncId && !restoredMessages.has(m)) m.syncId = uid();
     const obj = { ...strip(c), messages: c.messages.map(strip) };
-    const js = JSON.stringify(obj);
-    if (CONV_SAVED.get(c.id) !== js) { CONV_SAVED.set(c.id, js); store.set('c-' + c.id, obj); }
+    const sig = convSig(JSON.stringify(obj));
+    if (CONV_SAVED.get(c.id) !== sig) { CONV_SAVED.set(c.id, sig); store.set('c-' + c.id, obj); }
   }
   const keep = new Set(ids);
   for (const id of [...CONV_SAVED.keys()]) if (!keep.has(id)) { CONV_SAVED.delete(id); store.del('c-' + id); }

@@ -1,6 +1,7 @@
 <script setup>
 import SubagentList from './SubagentList.vue';
 import StepPerf from './StepPerf.vue';
+import ToolImage from './ToolImage.vue';
 
 // Uma seção do corpo do cartão: título (com o tamanho à direita, se grande) e o conteúdo, conforme o tipo:
 // código, markdown, diff, pares chave/valor, texto puro, passos, subagentes ou imagens.
@@ -30,7 +31,7 @@ defineProps({ sec: { type: Object, required: true }, icons: { type: Object, requ
     <SubagentList v-else-if="sec.agents" :agents="sec.agents" :icons="icons" />
     <StepPerf v-else-if="sec.perf" :perf="sec.perf" />
     <template v-else-if="sec.images">
-      <img v-for="src in sec.images" :key="src" class="tool-img" :src="src" :alt="sec.imageAlt" @click="sec.openImage(src)">
+      <ToolImage v-for="(im, i) in sec.images" :key="typeof im === 'string' ? i + ':' + im.length : im.path" :image="im" :alt="sec.imageAlt" @open="sec.openImage" />
     </template>
   </div>
 </template>

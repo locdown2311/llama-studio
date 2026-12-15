@@ -2069,6 +2069,62 @@ async function run() {
     }, proofConv);
     console.log('Prova do agente: teste depois da última mudança, sem prova, Pedir prova, cartão e aba, computador e 320 px: ok.');
 
+    // Memória da página: imagens com teto, conversas salvas por impressão digital, imagens antigas só pelo caminho
+    const mem = await page.evaluate(async () => {
+      const out = {};
+      const cache = S.imgData, max = cache.max;
+      cache.max = 200;
+      const s = (ch, n) => ch.repeat(n);
+      cache.set('m/a', s('a', 80)); cache.set('m/b', s('b', 80));
+      cache.get('m/a'); // a fica mais recente que b
+      cache.set('m/c', s('c', 80));
+      out.lru = [cache.has('m/a'), cache.has('m/b'), cache.has('m/c'), cache.bytes <= 200];
+      cache.set('m/huge', s('h', 500));
+      out.huge = [cache.has('m/huge'), cache.has('m/a'), cache.has('m/c')];
+      cache.set('m/null', null);
+      out.nul = cache.get('m/null') === null && cache.has('m/null');
+      ['m/a', 'm/b', 'm/c', 'm/huge', 'm/null'].forEach((k) => cache.delete(k));
+      cache.max = max;
+      // impressão digital: curta, igual para o mesmo texto, diferente para outro
+      out.sig = [convSig('{"a":1}') === convSig('{"a":1}'), convSig('{"a":1}') !== convSig('{"a":2}'), convSig('x'.repeat(100000)).length < 30];
+      saveConvsNow(true);
+      out.saved = [...CONV_SAVED.values()].every((v) => typeof v === 'string' && v.length < 30);
+      // imagens nas mensagens
+      const c = { id: 'img-x', messages: [{ role: 'user', content: 'abra o jogo' }] };
+      for (let i = 0; i < 8; i++) {
+        c.messages.push({ role: 'assistant', content: '', tool_calls: [{ id: 's' + i, type: 'function', function: { name: 'browser_screenshot', arguments: '{}' } }] });
+        c.messages.push({ role: 'tool', tool_call_id: 's' + i, name: 'browser_screenshot', status: 'ok', content: 'Captura salva em C:\\p\\capturas\\n-' + i + '.jpg', _images: ['data:image/jpeg;base64,' + i] });
+        if (i === 2) c.messages.push({ role: 'user', hidden: true, content: '[Imagem devolvida pela ferramenta browser_screenshot]', _images: ['data:image/jpeg;base64,2'] });
+      }
+      c.messages.push({ role: 'assistant', content: '', tool_calls: [{ id: 'v', type: 'function', function: { name: 'video_frame', arguments: '{}' } }] },
+        { role: 'tool', tool_call_id: 'v', name: 'video_frame', status: 'ok', content: 'quadro', _images: ['data:image/png;base64,v'] });
+      c.messages.push({ role: 'assistant', content: 'pronto' });
+      out.trimmed = trimConvImages(c, 6);
+      const tools = c.messages.filter((m) => m.role === 'tool');
+      out.kept = tools.map((m) => m._images ? 'img' : m._imgPaths ? 'path' : '-');
+      out.paths = tools[0]._imgPaths;
+      out.hidden = c.messages.find((m) => m.hidden)._images === undefined;
+      // o cartão de uma mensagem só com o caminho busca a imagem no disco
+      S.imgData.set('C:\\p\\capturas\\n-0.jpg', 'data:image/png;base64,iVBORw0KGgo=');
+      const item = toolItem(c.messages[1].tool_calls[0], tools[0], false);
+      const sec = item.body.map((b) => b.sec).find((x) => x?.images);
+      out.lazy = [typeof sec.images[0] === 'object', await sec.images[0].load()];
+      S.imgData.delete('C:\\p\\capturas\\n-0.jpg');
+      return out;
+    });
+    assert.deepEqual(mem.lru, [true, false, true, true], 'sai a usada há mais tempo');
+    assert.deepEqual(mem.huge, [true, false, false], 'a nova fica mesmo sozinha passando do teto');
+    assert.equal(mem.nul, true);
+    assert.deepEqual(mem.sig, [true, true, true]);
+    assert.equal(mem.saved, true, 'nada de JSON inteiro guardado por conversa');
+    // as 6 mais recentes com imagem ficam (o quadro do vídeo conta entre elas); as 3 capturas mais antigas guardam só o caminho
+    assert.deepEqual(mem.kept, ['path', 'path', 'path', 'img', 'img', 'img', 'img', 'img', 'img']);
+    assert.equal(mem.trimmed, 4, 'três capturas antigas e a mensagem oculta já vista');
+    assert.deepEqual(mem.paths, ['C:\\p\\capturas\\n-0.jpg']);
+    assert.equal(mem.hidden, true);
+    assert.deepEqual(mem.lazy, [true, 'data:image/png;base64,iVBORw0KGgo=']);
+    console.log('Memória da página: imagens com teto (LRU), conversas por impressão digital, imagens antigas só pelo caminho e de volta do disco: ok.');
+
     // Meta unificada (etapa 6): /coordenar e /orquestrar são atalhos com líder; fases iguais para meta e orquestração
     const meta6 = await page.evaluate(() => {
       const out = {};
