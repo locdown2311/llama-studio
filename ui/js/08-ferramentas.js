@@ -1199,6 +1199,33 @@ function agentPending(report) {
   const text = items.join('; ').replace(/\*\*/g, '').trim();
   return /^(nenhuma?|nada|none|nothing)\b\W*$/i.test(text) ? '' : clipText(text, 300);
 }
+/* Prova (ideia 1): quem muda arquivos mostra que funciona. A prova vem das chamadas, não do texto: o último
+   run_command depois da última mudança, com o código de saída. Mudou arquivos e não rodou nada depois: sem prova. */
+const AGENT_NO_PROOF = new Set(['explorar', 'pesquisar', 'revisar']);
+function agentProofOf(c, wrote) {
+  let test = null, lastWrite = -1, i = 0;
+  const results = new Map();
+  for (const m of c.messages || []) if (m.role === 'tool') results.set(m.tool_call_id, m);
+  for (const m of c.messages || []) {
+    if (m.role !== 'assistant' || !m.tool_calls?.length) continue;
+    for (const tc of m.tool_calls) {
+      i++;
+      const name = tc.function?.name, res = results.get(tc.id);
+      if (AGENT_WRITE_TOOLS.has(name) && res && !res.isError && res.status !== 'error') { lastWrite = i; test = null; continue; }
+      if (name !== 'run_command' || !res || res.status === 'running' || res.status === 'approval') continue;
+      let a = {};
+      try { a = JSON.parse(tc.function.arguments || '{}'); } catch { continue; }
+      if (a.background || !a.command) continue;
+      const code = /\[(?:exit code|código de saída) (\S+)/i.exec(String(res.content || ''))?.[1] ?? null;
+      if (code === null && !res.isError) continue;
+      const out = String(res.content || '').split('\n').slice(1).join('\n').trim();
+      test = { cmd: clipText(String(a.command).trim(), 200), ok: !res.isError && code === '0', code: code ?? '?', out: clipText(out.slice(-1500), 1500), at: i };
+    }
+  }
+  const need = wrote && !AGENT_NO_PROOF.has(c.agentOf?.profile || '');
+  if (test && test.at > lastWrite) { delete test.at; return { test }; }
+  return need ? { missing: true } : null;
+}
 function agentResult(c) {
   if (!c) return null;
   const files = new Set();
@@ -1216,7 +1243,7 @@ function agentResult(c) {
   }
   const looped = c.messages.some((m) => m.role === 'error' && m.reasoningLoop);
   const pending = [agentPending(agentReport(c)), looped ? L('parou por repetição do raciocínio') : ''].filter(Boolean).join('; ');
-  return { state: agentState(c), steps, files: [...files].slice(0, 30), limit: c.messages.some((m) => m.role === 'error' && m.limit), pending, level: agentLevelOf(c), looped };
+  return { state: agentState(c), steps, files: [...files].slice(0, 30), limit: c.messages.some((m) => m.role === 'error' && m.limit), pending, level: agentLevelOf(c), looped, proof: agentProofOf(c, files.size > 0) };
 }
 function agentStepsLabel(n) { return n === 1 ? L('1 passo') : L('{0} passos', n); }
 /** O bloco que volta para quem criou o agente: cabeçalho, campos fixos e o relatório. */
@@ -1227,6 +1254,8 @@ function agentResultText(a, c) {
   if (!r) return head + '\n\n' + agentReport(c);
   const fields = [L('Arquivos alterados: {0}', r.files.length ? r.files.join(', ') : L('nenhum'))];
   if (r.limit) fields.push(L('Parou no limite de passos: o trabalho pode estar incompleto. Para continuar de onde parou, use agent_send com "continue".'));
+  if (r.proof?.test) fields.push(L('Prova: `{0}` {1} (código {2})', r.proof.test.cmd, r.proof.test.ok ? L('passou') : L('falhou'), r.proof.test.code));
+  else if (r.proof?.missing) fields.push(L('Prova: nenhuma. Mudou arquivos sem rodar um teste ou comando depois; confira antes de confiar (ou peça com agent_send).'));
   if (r.pending) fields.push(L('Pendências: {0}', r.pending));
   return head + '\n' + fields.join('\n') + '\n\n' + clipText(agentReport(c) || L('(terminou sem relatório)'), 12000);
 }
@@ -1417,7 +1446,7 @@ function pendingHandoffs(parent, request) {
 const AGENT_PROFILES = {
   explorar: { level: 'eco', groups: ['read', 'todo', 'history'], api: 'explorer', note: 'Perfil Explorar: só leia e procure, sem alterar nada. No relatório, diga o que encontrou com caminhos e linhas.' },
   pesquisar: { level: 'eco', groups: ['read', 'web', 'todo', 'history'], api: 'explorer', note: 'Perfil Pesquisar: leia, procure e pesquise na web, sem alterar arquivos. Cite as fontes no relatório.' },
-  implementar: { groups: null, api: '', note: 'Perfil Implementar: faça a mudança, confira com o teste ou o comando que prova que funciona e relate.' },
+  implementar: { groups: null, api: '', note: 'Perfil Implementar: faça a mudança e, depois da última alteração, rode o teste ou o comando que prova que funciona (com run_command); o resultado mostra essa saída como prova. Sem isso ele sai marcado "sem prova". Depois relate.' },
   testar: { groups: ['read', 'shell', 'code', 'todo'], api: '', note: 'Perfil Testar: rode os testes e comandos que conferem o trabalho, sem corrigir o código. Relate o que passou e o que falhou, com a saída.' },
   revisar: { level: 'high', groups: ['read', 'todo'], api: 'auditor', note: 'Perfil Revisar: revise o trabalho pedido sem alterar nada. Termine com VEREDITO: APROVADO ou VEREDITO: REPROVADO e o motivo.' },
 };
@@ -1673,6 +1702,25 @@ async function runAgentWait(tctx, args, tmsg) {
   return { content: agentVagas(P) + '\n\n' + out.join('\n\n') + note };
 }
 
+/** A prova pronta para desenhar (cartão da conversa e aba Agentes): selo verde, vermelho ou o aviso sem prova. */
+function agentProofView(c, res) {
+  const p = res?.proof;
+  if (!c || !p || agentState(c) !== 'done') return null;
+  if (p.test) {
+    const cmd = clipText(p.test.cmd.split('\n')[0], 36);
+    return { kind: p.test.ok ? 'ok' : 'fail', icon: svg(p.test.ok ? 'check' : 'alert'), label: p.test.ok ? L('{0} passou', cmd) : L('{0} falhou', cmd), title: p.test.cmd + '\n\n' + p.test.out };
+  }
+  const P = agentConv(c.agentOf?.parent);
+  return { kind: 'missing', icon: '', label: L('sem prova'), title: L('Mudou arquivos sem rodar um teste ou comando depois.'),
+    ask: P ? () => agentAskProof(P, c.id) : null, askLabel: L('Pedir prova') };
+}
+/** "Pedir prova": o recado que pede ao agente para mostrar que funciona. */
+function agentProofAsk() { return L('Mostre que funciona: rode agora (com run_command) o teste ou o comando que prova a sua mudança e relate a saída. Se algo falhar, corrija e rode de novo.'); }
+async function agentAskProof(P, id) {
+  const r = await runAgentSend({ conv: P }, { id, message: agentProofAsk() }, null);
+  toast(r.isError ? r.content : L('Pedido de prova enviado.'), r.isError ? 'err' : undefined);
+  saveConvs(); AGENTS_TICK.n++;
+}
 async function runAgentSend(tctx, args, tmsg, route) {
   const P = tctx.conv;
   const a = (P.agents || []).find((x) => x.id === String(args.id || ''));
@@ -1802,7 +1850,7 @@ function agentAfterRun(conv, aborted) {
   if (state === 'done' && !agentLooksFinal(report)) report = L('(O agente terminou sem relatório final. Última mensagem dele:)') + '\n\n' + report;
   conv.agentOf = { ...conv.agentOf, state, checking: false, report: clipText(report, 20000), finished: Date.now() };
   const result = agentResult(conv);
-  conv.agentOf.result = { steps: result.steps, files: result.files, limit: result.limit, pending: result.pending, level: result.level };
+  conv.agentOf.result = { steps: result.steps, files: result.files, limit: result.limit, pending: result.pending, level: result.level, proof: result.proof };
   // a tarefa automática dele no quadro: se ele não marcou, o studio marca
   if (typeof teamAutoClose === 'function') teamAutoClose(conv, state);
 }

@@ -2620,6 +2620,14 @@ details.verify.warn summary svg { color: var(--warn); }
 .substep .ss-name { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .substep.expandable:has(+ .substeps-nested) .ss-name { -webkit-line-clamp: unset; }
 .ss-open { flex: none; padding: 1px 8px; font-size: 11.5px; }
+.ss-proof { flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; font-weight: 600; padding: 1px 7px; border-radius: 999px; white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.ss-proof svg { width: 11px; height: 11px; stroke-width: 2.8; flex: none; }
+.ss-proof.p-ok { background: var(--accent-soft); color: var(--accent-ink, var(--accent)); }
+.ss-proof.p-fail { background: var(--err-soft, #fdecec); color: var(--err, #b4232e); }
+.ss-proof.p-missing { background: var(--warn-soft); color: var(--text-2); font-weight: 500; }
+.ss-proof-enter-active, .ss-proof-leave-active { transition: opacity .18s ease, transform .18s ease; }
+.ss-proof-enter-from, .ss-proof-leave-to { opacity: 0; transform: scale(.92); }
+@media (prefers-reduced-motion: reduce) { .ss-proof-enter-active, .ss-proof-leave-active { transition: none; } }
 .ss-steps { flex: none; font-size: 11.5px; color: var(--muted); padding: 1px 7px; border-radius: 6px; background: var(--hover); white-space: nowrap; }
 
 /* turno recolhido: o rastro de ferramentas numa linha */
