@@ -143,11 +143,28 @@ const roundCells = computed(() => {
                 <span v-if="row.live && row.max" class="ag-progress" aria-hidden="true">
                   <i :style="{ transform: `scaleX(${Math.min(1, row.steps / row.max)})` }"></i>
                 </span>
+                <!-- a prova do agente (como no esboço): gravação, selo, passos e Ver a prova; sem prova, a faixa âmbar -->
+                <Transition name="ag-text">
+                  <div v-if="row.proof && row.proof.kind !== 'missing'" class="ag-result">
+                    <ProofThumb v-if="row.proof.shot" class="ag-thumb" :shot="row.proof.shot" :more="row.proof.more" :label="row.proof.openLabel" @open="row.proof.open('shots')" />
+                    <div class="ag-result-body">
+                      <span class="ag-proof" :class="'p-' + row.proof.kind" :title="row.proof.title"><span v-if="row.proof.icon" class="tw:contents" aria-hidden="true" v-html="row.proof.icon"></span><span class="tw:truncate">{{ row.proof.label }}</span></span>
+                      <small v-if="row.proof.card?.source" class="ag-src">{{ row.proof.card.source }}</small>
+                    </div>
+                    <ol v-if="row.proof.card?.steps?.length" class="ag-steps"><li v-for="(s, i) in row.proof.card.steps.slice(0, 2)" :key="i" class="tw:truncate">{{ s }}</li></ol>
+                    <div class="ag-result-act">
+                      <button v-if="row.proof.open" type="button" class="ag-link" @click="row.proof.open()">{{ row.proof.openLabel }}</button>
+                      <button v-if="row.proof.comment" type="button" class="ag-link" @click="row.proof.comment">{{ row.proof.commentLabel }}</button>
+                    </div>
+                  </div>
+                  <div v-else-if="row.proof" class="ag-result miss">
+                    <span class="ag-miss-dot" aria-hidden="true"></span>
+                    <span class="ag-miss-t" :title="row.proof.title">{{ row.proof.label }}</span>
+                    <button v-if="row.proof.ask" type="button" class="ag-link" @click="row.proof.ask">{{ row.proof.askLabel }}</button>
+                    <button v-if="row.proof.comment" type="button" class="ag-link" @click="row.proof.comment">{{ row.proof.commentLabel }}</button>
+                  </div>
+                </Transition>
                 <div class="ag-actions">
-                  <ProofThumb v-if="row.proof?.shot" class="ag-thumb" :shot="row.proof.shot" :more="row.proof.more" :label="row.proof.openLabel" @open="row.proof.open('shots')" />
-                  <component :is="row.proof.open ? 'button' : 'span'" v-if="row.proof" :type="row.proof.open ? 'button' : null" class="ag-proof" :class="['p-' + row.proof.kind, { open: row.proof.open }]" :title="row.proof.title" @click="row.proof.open?.()"><span v-if="row.proof.icon" class="tw:contents" aria-hidden="true" v-html="row.proof.icon"></span>{{ row.proof.label }}</component>
-                  <button v-if="row.proof?.ask" type="button" class="ag-link" @click="row.proof.ask">{{ row.proof.askLabel }}</button>
-                  <button v-if="row.proof?.comment" type="button" class="ag-link" @click="row.proof.comment">{{ row.proof.commentLabel }}</button>
                   <button v-if="row.cont" type="button" class="ag-link" @click="row.cont">{{ L.cont }}</button>
                   <button v-if="row.send" type="button" class="ag-link" :aria-expanded="draft.id === row.id" @click="openDraft(row)">{{ L.send }}</button>
                   <button v-if="row.stop" type="button" class="ag-link danger" @click="row.stop">{{ L.stop }}</button>
@@ -187,7 +204,17 @@ const roundCells = computed(() => {
 .ag-slotbar { width: 80px; }
 .ag-slotbar i, .ag-progress i { display: block; height: 100%; background: var(--accent); transform-origin: left; transition: transform .25s ease; }
 .ag-body { flex: 1; display: flex; flex-direction: column; gap: 8px; padding: 0 8px 8px; }
-.ag-thumb { margin-right: 6px; }
+.ag-result { margin: 4px 0 2px 16px; padding: 8px; border-radius: 10px; background: var(--bg); box-shadow: inset 0 0 0 1px var(--line); display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: flex-start; min-width: 0; }
+.ag-thumb.proof-thumb { width: 72px; height: 46px; }
+.ag-result-body { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
+.ag-src { font-size: 11.5px; color: var(--muted); }
+.ag-steps { margin: 0; padding-left: 18px; width: 100%; box-sizing: border-box; font-size: 12px; line-height: 1.5; color: var(--text-2); list-style: decimal; }
+.ag-steps li { max-width: 100%; }
+.ag-result-act { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 2px; width: 100%; margin-left: -6px; }
+.ag-result-act .ag-link, .ag-result.miss .ag-link { display: inline-flex; align-items: center; width: auto; flex: none; }
+.ag-result.miss { align-items: center; flex-wrap: wrap; gap: 2px 6px; padding: 4px 6px 4px 10px; background: var(--warn-soft); box-shadow: none; font-size: 12.5px; }
+.ag-miss-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
+.ag-miss-t { flex: 1; min-width: 60px; color: var(--text); font-weight: 600; }
 .ag-proof.open, .ag-proof.open:hover { border: 0; cursor: pointer; font-family: inherit; }
 .ag-proof.open:hover { filter: brightness(.97); }
 .ag-proof { margin-right: 6px; display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 999px; }

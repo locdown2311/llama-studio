@@ -1027,6 +1027,17 @@ async function runAgent(conv) {
             continue;
           }
         }
+        // agente que mudou arquivos e vai encerrar sem prova: pede uma vez (teste e, se for de tela, o navegador)
+        if (tools?.length && conv.agentOf && !g.proofNudged && step < g.limit - 3 && !/\?\s*$/.test(said.trim())) {
+          const gap = agentProofGap(conv, tools.map((t) => t.function?.name));
+          if (gap) {
+            g.proofNudged = true;
+            conv.agentOf.proofAsked = true;
+            conv.messages.push({ role: 'user', hidden: true, note: true, content: gap });
+            saveConvs(); scheduleRender();
+            continue;
+          }
+        }
         // agente Autônomo (fora de equipe) com cara de relatório: uma revisão antes de encerrar. Releia o pedido,
         // confira cada parte e diga como verificou (é o que faz o agente ir até o fim, e não só "executou e pronto")
         if (tools?.length && conv.agentOf && !conv.agentOf.team && policy === 'autonomous' && agentLooksFinal(said) && !g.reviewed && step < g.limit - 2) {

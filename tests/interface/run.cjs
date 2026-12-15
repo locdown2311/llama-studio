@@ -2045,7 +2045,13 @@ async function run() {
       const pane = page.locator('#ws-agents');
       await pane.locator('[data-agent="pv-ok"] .ag-proof').waitFor();
       assert.equal((await pane.locator('[data-agent="pv-ok"] .ag-proof').textContent()).trim(), 'npm test passou');
-      assert.equal((await pane.locator('[data-agent="pv-miss"] .ag-proof').textContent()).trim(), 'sem prova');
+      assert.match(await pane.locator('[data-agent="pv-miss"] .ag-result.miss').textContent(), /sem prova/);
+      // a prova no painel (como no esboço): gravação, selo, origem, passos e Ver a prova
+      const res = pane.locator('[data-agent="pv-ok"] .ag-result');
+      await res.locator('.proof-thumb img').waitFor();
+      assert.match(await res.locator('.ag-src').textContent(), /gravado no navegador do studio/);
+      assert.deepEqual(await res.locator('.ag-steps li').allTextContents(), ['Abriu index.html', 'Apertou Space']);
+      await res.locator('.ag-link', { hasText: 'Ver a prova' }).waitFor();
       await page.waitForTimeout(400);
       await page.screenshot({ path: '/tmp/prova-aba-' + vp.name + '.png' });
       await pane.locator('[data-agent="pv-miss"]').getByRole('button', { name: 'Pedir prova' }).click();
@@ -2068,6 +2074,59 @@ async function run() {
       store.set('wsHidden', window._wsHiddenBefore); applyLayout(); renderChat();
     }, proofConv);
     console.log('Prova do agente: teste depois da última mudança, sem prova, Pedir prova, cartão e aba, computador e 320 px: ok.');
+
+    // Prova dentro do agente: mudou arquivos e vai encerrar sem prova -> o studio pede uma vez, com o navegador
+    // quando é de tela (vale para agent_wait, Equipe e Orquestrador, que não passam pela entrega automática)
+    backend.toolsReply = () => ({ tools: ['read_file', 'write_file', 'run_command', 'browser_navigate', 'browser_screenshot'].map((name) => ({ type: 'function', function: { name, parameters: { type: 'object', properties: {} } } })), meta: { read_file: { source: 'builtin', mutating: false }, write_file: { source: 'builtin', mutating: true }, run_command: { source: 'builtin', mutating: true }, browser_navigate: { source: 'builtin', mutating: false }, browser_screenshot: { source: 'builtin', mutating: false } } });
+    const inAgent = await page.evaluate(async () => {
+      const prevConv = S.curId;
+      const keep = { streamRaw, apis: S.info.apis, models: S.models.models.slice(), approval: S.settings.approval, tools: { ...S.settings.tools } };
+      S.info.apis = [{ id: 'A', ready: true, model: 'modelo-a', name: 'API A', context: 128000 }];
+      S.models.models.push({ id: 'api_A', model: 'remote:A', name: 'API A' });
+      S.settings.approval = 'never'; Object.assign(S.settings.tools, { read: true, write: true, shell: true, browser: true });
+      const report = '## Relatório\n- O que fiz: o pulo do personagem.\n- Arquivos alterados: src/fisica.js\n- O que falta: nada.';
+      const run = async (profile, extra, ask) => {
+        const notes = [];
+        streamRaw = async (msgs, tools, m) => {
+          if (!tools?.length) { m.content = 'ok'; return {}; }
+          notes.push(String(msgs.filter((x) => x.role === 'user').at(-1)?.content || ''));
+          m.content = report; m.finish = 'stop';
+          return {};
+        };
+        const P = newConv(); P.title = 'Mãe';
+        const c = newConv(); c.modelId = 'api_A';
+        c.agentOf = { parent: P.id, name: 'pulo', profile, state: 'running', ts: Date.now() };
+        const call = (id, name, args) => ({ role: 'assistant', content: '', tool_calls: [{ id, type: 'function', function: { name, arguments: JSON.stringify(args) } }] });
+        c.messages.push({ role: 'user', content: ask, ts: Date.now() }, call('w1', 'write_file', { path: 'src/fisica.js', content: 'x' }), { role: 'tool', tool_call_id: 'w1', name: 'write_file', status: 'ok', content: 'ok' }, ...extra(call));
+        await runAgent(c);
+        const asked = c.messages.filter((m) => m.hidden && /mostre que funciona/.test(m.content));
+        S.convs = S.convs.filter((x) => x !== c && x !== P);
+        return { notes: asked.length, text: asked[0]?.content || '', flag: !!c.agentOf.proofAsked };
+      };
+      const tested = (call) => [call('r1', 'run_command', { command: 'npm test' }), { role: 'tool', tool_call_id: 'r1', name: 'run_command', status: 'ok', content: '[código de saída 0 em 1s, pasta x]\nok' }];
+      const shot = (call) => [...tested(call), call('n1', 'browser_navigate', { url: 'http://localhost:5173' }), { role: 'tool', tool_call_id: 'n1', name: 'browser_navigate', status: 'ok', content: 'Jogo' }, call('s1', 'browser_screenshot', {}), { role: 'tool', tool_call_id: 's1', name: 'browser_screenshot', status: 'ok', content: 'Captura salva em C:\\p\\capturas\\n.jpg' }];
+      const out = {};
+      try {
+        out.game = await run('implementar', () => [], 'Faça o pulo do personagem no jogo');
+        out.testedGame = await run('implementar', tested, 'Faça o pulo do personagem no jogo');
+        out.parser = await run('', () => [], 'Arrume o parser de datas');
+        out.done = await run('implementar', shot, 'Faça o pulo do personagem no jogo');
+        out.explorar = await run('explorar', () => [], 'Faça o pulo do personagem no jogo');
+      } finally { streamRaw = keep.streamRaw; S.info.apis = keep.apis; S.models.models = keep.models; S.settings.approval = keep.approval; S.settings.tools = keep.tools; S.curId = prevConv; renderChat(); }
+      return out;
+    });
+    backend.toolsReply = null;
+    assert.equal(inAgent.game.notes, 1, 'pede uma vez só');
+    assert.match(inAgent.game.text, /run_command[\s\S]*browser_navigate[\s\S]*browser_screenshot/);
+    assert.equal(inAgent.game.flag, true, 'a entrega não pede de novo');
+    assert.equal(inAgent.testedGame.notes, 1);
+    assert.doesNotMatch(inAgent.testedGame.text, /run_command\) o teste/, 'com o teste feito, pede só as capturas');
+    assert.match(inAgent.testedGame.text, /browser_screenshot/);
+    assert.equal(inAgent.parser.notes, 1);
+    assert.doesNotMatch(inAgent.parser.text, /browser_navigate/, 'mudança sem tela: só o teste');
+    assert.equal(inAgent.done.notes, 0, 'com teste e capturas, nada a pedir');
+    assert.equal(inAgent.explorar.notes, 0);
+    console.log('Prova dentro do agente: pede uma vez antes do relatório (teste e, se for de tela, navegador), nada quando já provou ou o perfil não altera: ok.');
 
     // Memória da página: imagens com teto, conversas salvas por impressão digital, imagens antigas só pelo caminho
     const mem = await page.evaluate(async () => {
