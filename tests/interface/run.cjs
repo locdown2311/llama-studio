@@ -2628,7 +2628,9 @@ async function run() {
           if (msgs.some((x) => x.role === 'user' && /Mensagens para você[\s\S]*achei o formato/.test(String(x.content)))) out.orchMail = true;
           if (last.role === 'tool' && /Orquestração encerrada/.test(String(last.content))) { m.content = 'Pronto.'; return {}; }
           if (last.role === 'user' && /Evento:/.test(String(last.content))) {
-            if (P.agents.every((a) => a.delivered)) { m.tool_calls = [call('f', 'orch_finish', { summary: 'Lista feita.' })]; return {}; }
+            // só encerra depois de ver o recado (com a máquina lenta ele pode chegar depois das entregas; se não chegar
+            // nunca, a orquestração não termina e o teste falha do mesmo jeito)
+            if (P.agents.every((a) => a.delivered) && out.orchMail) { m.tool_calls = [call('f', 'orch_finish', { summary: 'Lista feita.' })]; return {}; }
             m.content = 'Anotado.'; return {};
           }
           if (last.role === 'tool') { m.content = 'Lista montada e agentes criados; aguardo.'; return {}; }
