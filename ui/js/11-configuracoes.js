@@ -658,7 +658,8 @@ function apiSettings(put, saved) {
         API_OPEN.add(patch.id);
         saveOpen();
         if (preset === 'cloudflare') Object.assign(patch, { name: 'Cloudflare', model: CF_MODELS[0], context: 262144 });
-        if (preset === 'rotation') patch.rotate = true;
+        // NVIDIA NIM: sempre rotação de chaves (40 pedidos por minuto por chave; a segunda chave entra na mesma API)
+        if (preset === 'rotation' || preset === 'nvidia') patch.rotate = true;
         return { apiProvider: patch };
       });
     },

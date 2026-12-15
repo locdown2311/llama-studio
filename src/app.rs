@@ -262,6 +262,7 @@ impl App {
         config.api_base.clear();
         config.api_key.clear();
         config.api_model.clear();
+        nim_rotation(&mut config);
         crate::i18n::set(&config.lang);
         if let Ok(u) = std::env::var("STUDIO_LLAMA_URL") {
             config.llama_url = u.trim_end_matches('/').to_string();
@@ -364,6 +365,17 @@ impl App {
 // ---------------------------------------------------------------- utilitários
 
 /// Na primeira execução, traz a configuração da versão Node (pasta studio).
+/// O NVIDIA NIM é sempre de rotação de chaves: a chave única que já existia vira a primeira da lista (o plano grátis
+/// dá 40 pedidos por minuto por chave, e a segunda chave entra sem trocar a API).
+pub fn nim_rotation(cfg: &mut Config) {
+    for p in cfg.api_providers.iter_mut().filter(|p| crate::remote::is_nim(p)) {
+        p.rotate = true;
+        if p.keys.is_empty() && !p.key.trim().is_empty() {
+            p.keys.push(p.key.trim().to_string());
+        }
+    }
+}
+
 fn migrate_from_node(old: &Path, root: &Path) {
     if root.join("config.json").exists() || !old.join("config.json").is_file() {
         return;

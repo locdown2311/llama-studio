@@ -1088,6 +1088,8 @@ async fn set_config(State(app): S, b: Bytes) -> Res {
                 }
             }
         }
+        // uma API que passou a apontar para a NVIDIA vira rotação de chaves na hora
+        crate::app::nim_rotation(&mut c);
         if let Some(id) = v.get("apiProviderDelete").and_then(Value::as_str) {
             c.api_providers.retain(|x| x.id != id);
         }

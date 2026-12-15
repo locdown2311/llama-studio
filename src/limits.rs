@@ -391,6 +391,26 @@ mod t {
     }
 
     #[test]
+    fn nvidia_vira_rotacao_de_chaves() {
+        let mut cfg = Config {
+            api_providers: vec![
+                p("nvidia", "https://integrate.api.nvidia.com/v1", "nvapi-aaaa", 0, 0),
+                p("p2", "https://integrate.api.nvidia.com/v1/", "", 0, 0),
+                p("p3", "https://api.groq.com/openai/v1", "gsk-bbbb", 0, 0),
+            ],
+            ..Default::default()
+        };
+        crate::app::nim_rotation(&mut cfg);
+        let a = &cfg.api_providers;
+        // a chave única vira a primeira da lista; sem chave, a lista fica vazia esperando as chaves
+        assert_eq!((a[0].rotate, a[0].keys.clone()), (true, vec!["nvapi-aaaa".to_string()]));
+        assert_eq!((a[1].rotate, a[1].keys.len()), (true, 0));
+        assert_eq!((a[2].rotate, a[2].keys.len()), (false, 0), "outras APIs não mudam");
+        crate::app::nim_rotation(&mut cfg);
+        assert_eq!(cfg.api_providers[0].keys.len(), 1, "rodar de novo não repete a chave");
+    }
+
+    #[test]
     fn mesma_conta_divide_o_limite() {
         let cfg = Config {
             api_providers: vec![
