@@ -73,35 +73,50 @@ const fragments = Array.from({ length: 14 }, (_, i) => {
 
 const draft = ref(props.state.draft || '');
 const anchor = ref('');
+const selectedAgents = ref([]);
 const composer = ref(null);
-function onDraft() { props.actions.draft(draft.value); }
+function onDraft() { card.value = null; props.actions.draft(draft.value); }
 function point(result) {
   anchor.value = result.title;
   composer.value?.focus();
 }
 const card = ref(null);
 const drawer = ref(false);
-const keyChip = ref(false);
-const KEY_RE = /(sk-[\w-]{12,}|gh[pousr]_[\w]{12,}|AIza[\w-]{12,})/;
-watch(draft, (v) => { keyChip.value = KEY_RE.test(v); });
-function vaultKey() {
-  const m = draft.value.match(KEY_RE);
-  if (m) props.actions.vaultKey(m[0]);
-  draft.value = draft.value.replace(KEY_RE, props.labels.keyVaulted);
-  keyChip.value = false;
+const secrets = computed(() => props.actions.secrets(draft.value));
+const provider = ref('');
+const saving = ref(false);
+const failed = ref(false);
+const selected = computed(() => props.state.providers.find(p => p.id === provider.value));
+const savable = computed(() => secrets.value.length === 1 && /^(?:nvapi-|sk-|AIza)/.test(secrets.value[0]));
+watch(draft, () => { failed.value = false; provider.value = ''; });
+function removeKeys() {
+  draft.value = props.actions.clean(draft.value);
   onDraft();
+}
+async function saveKey() {
+  if (!selected.value || !savable.value || saving.value) return;
+  saving.value = true;
+  const { id, base } = selected.value;
+  const key = secrets.value[0];
+  try {
+    if (await props.actions.saveKey(id, base, key)) removeKeys();
+    else failed.value = true;
+  } finally { saving.value = false; }
 }
 function send() {
   const text = draft.value.trim();
   if (!text) return;
-  if (KEY_RE.test(text)) { keyChip.value = true; return; }
+  if (secrets.value.length) return;
   const intent = props.actions.interpret?.(text);
   if (intent) { card.value = intent; return; }
   const full = anchor.value ? `[${props.labels.changing}: ${anchor.value}] ${text}` : text;
+  if (!props.actions.send(full, selectedAgents.value)) return;
+  selectedAgents.value = [];
+  card.value = null;
   draft.value = '';
   anchor.value = '';
   props.actions.draft('');
-  props.actions.send(full);
+
 }
 // Fase 2: @ chama agente (menu a partir dos mencionáveis reais do Studio)
 const mentionQuery = computed(() => {
@@ -111,6 +126,8 @@ const mentionQuery = computed(() => {
 const mentionList = computed(() => mentionQuery.value === null ? []
   : (props.state.mentionables || []).filter((a) => a.name.toLowerCase().includes(mentionQuery.value)).slice(0, 6));
 function pickMention(agent) {
+  selectedAgents.value = [agent, ...selectedAgents.value.filter(a => a.name !== agent.name)]
+    .sort((a,b) => b.name.length - a.name.length);
   draft.value = draft.value.replace(/@[\wÀ-ÿ-]*$/, '@' + agent.name + ' ');
   onDraft();
   composer.value?.focus();
@@ -141,9 +158,11 @@ const elapsed = computed(() => props.state.progress?.since
 function quickReply(text) { props.actions.send(text); }
 function confirmCard() {
   const applied = props.actions.apply(card.value);
+  if (!applied) return;
   card.value = applied;
+  selectedAgents.value = [];
   draft.value = ''; props.actions.draft('');
-  if (applied.sendText) props.actions.send(applied.sendText);
+
 }
 function undoCard() { props.actions.undo(card.value); card.value = null; }
 function keydown(event) {
@@ -214,12 +233,20 @@ function keydown(event) {
       <div v-if="state.quickReplies?.length" class="tw:flex tw:gap-2">
         <button v-for="r in state.quickReplies" :key="r" type="button" class="mesa-quick" @click="quickReply(r)">{{ r }}</button>
       </div>
-      <CartaoConsequencia v-if="card" :card="card" :labels="labels"
+      <p v-if="card?.kind === 'invalid'" class="mesa-api-notice" role="alert">{{card.title}}</p>
+      <CartaoConsequencia v-else-if="card" :card="card" :labels="labels"
         @confirm="confirmCard" @cancel="card = null" @undo="undoCard" />
-      <div v-if="keyChip" class="mesa-keychip" role="alert">
-        <span>{{ labels.keyDetected }}</span>
-        <button type="button" class="mesa-quick" @click="vaultKey">{{ labels.confirm }}</button>
-        <button type="button" class="mesa-quick" @click="keyChip = false">{{ labels.cancel }}</button>
+      <div v-if="secrets.length" class="mesa-keychip" role="alert">
+        <span>{{ failed ? labels.keyError : labels.keyDetected }}</span>
+        <button type="button" class="mesa-quick" :disabled="saving" @click="removeKeys">{{labels.removeKeys}}</button>
+        <button type="button" class="mesa-quick" :disabled="saving" @click="removeKeys(); actions.configure()">{{labels.settings}}</button>
+        <template v-if="savable && state.providers.length">
+          <select v-model="provider" :aria-label="labels.chooseProvider" :disabled="saving">
+            <option value="">{{labels.chooseProvider}}</option>
+            <option v-for="p in state.providers" :key="p.id" :value="p.id">{{p.name}} · {{p.base}}</option>
+          </select>
+          <button v-if="selected" type="button" class="mesa-quick" :disabled="saving" @click="saveKey">{{labels.saveKey}}</button>
+        </template>
       </div>
       <div v-if="mentionList.length" class="mesa-mentions" role="listbox" :aria-label="labels.callAgent">
         <button v-for="a in mentionList" :key="a.id" type="button" class="mesa-mention" role="option"
@@ -230,11 +257,11 @@ function keydown(event) {
         <button type="button" class="mesa-anchor-x" :aria-label="labels.clearAnchor" @click="anchor = ''">×</button>
       </span>
       <div class="mesa-composer tw:flex tw:items-end tw:gap-2">
-        <textarea ref="composer" v-model="draft" rows="1" class="mesa-input"
+        <textarea ref="composer" v-model="draft" :readonly="saving" rows="1" autocomplete="off" spellcheck="false" class="mesa-input"
           :placeholder="labels.placeholder" :aria-label="labels.placeholder"
           @input="onDraft" @keydown="keydown"></textarea>
         <button type="button" class="mesa-send" :aria-label="labels.send" :title="labels.send"
-          :disabled="!draft.trim()" @click="send">↑</button>
+          :disabled="!draft.trim() || !!secrets.length" @click="send">↑</button>
       </div>
     </footer>
   </div>
@@ -496,7 +523,9 @@ function keydown(event) {
 .mesa-mention:hover, .mesa-quick:hover { border-color:#51d6ac; }
 @media (prefers-reduced-motion: reduce) { .mesa-progress-bar::after { animation:none; } }
 
-.mesa-keychip { display:flex; gap:8px; align-items:center; flex-wrap:wrap; justify-content:center; font-size:12.5px; color:#b45309; }
+.mesa-keychip select { max-width:100%; color:var(--text); background:var(--card); }
+.mesa-foot { max-height:70%; overflow-y:auto; }
+.mesa-keychip { display:flex; gap:8px; align-items:center; flex-wrap:wrap; justify-content:center; font-size:12.5px; color:var(--text); }
 
 .mesa-api-notice { font-size:12px; color:#92400e; background:#fef3c7; border:1px solid #f59e0b; border-radius:12px; padding:7px 12px; max-width:720px; text-align:center; }
 .mesa-chip { color:var(--text); }

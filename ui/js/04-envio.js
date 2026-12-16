@@ -369,20 +369,22 @@ function agentMentionCalls(request, conv, handoffs = []) {
 }
 
 /** Lê o editor como uma mensagem pronta para enviar (ou null). */
-function takeEditor() {
-  if (S.refs.some((r) => r.status === 'loading' && refPillEls(r).length)) { toast(L('Aguarde: ainda localizando os arquivos arrastados.')); return null; }
-  const parts = readEditor();
+function takeEditor(inputParts) {
+  if (!inputParts && S.refs.some((r) => r.status === 'loading' && refPillEls(r).length)) { toast(L('Aguarde: ainda localizando os arquivos arrastados.')); return null; }
+  const parts = inputParts || readEditor();
   if (!parts.length) return null;
   const problem = prepareAgentMentions(parts, cur());
   if (problem) { toast(problem, 'err'); return null; }
   const content = partsToContent(parts);
   const refs = parts.filter((p) => p.kind === 'file').map((p) => ({ name: p.name, path: p.path, dir: p.dir }));
-  if (S.refs.some((r) => r.status === 'missing' && refPillEls(r).length)) toast(L('Arquivos não localizados ficaram de fora.'));
+  if (!inputParts && S.refs.some((r) => r.status === 'missing' && refPillEls(r).length)) toast(L('Arquivos não localizados ficaram de fora.'));
   const item = { content, parts, refs };
   const issue = bindAgentRoster(cur(), item);
   if (issue) { toast(issue, 'err'); return null; }
-  editor().innerHTML = ''; S.refs = []; savedRange = null;
-  syncAgentDraft([]);
+  if (!inputParts) {
+    editor().innerHTML = ''; S.refs = []; savedRange = null;
+    syncAgentDraft([]);
+  }
   // @conversa: o resumo vai junto (fixo nesta mensagem, mesmo que a outra conversa mude depois)
   const convRefs = parts.filter((p) => p.kind === 'conv').map((p) => { const c = S.convs.find((x) => x.id === p.id); return c ? { id: c.id, title: c.title, text: convDigest(c) } : null; }).filter(Boolean);
   return { ...item, ...(convRefs.length ? { convRefs } : {}) };
@@ -394,18 +396,20 @@ function followUpNow(alt) {
   const later = S.settings.followUp === 'end';
   return alt ? later : !later;
 }
-async function send(alt) {
+async function send(alt, source) {
   let now = followUpNow(alt);
   const busy = running(cur());
-  if (busy && editorEmpty()) { stop(); return; }
-  if (!busy && !cur()?.bg && !editorEmpty() && chatReadiness()) {
+  if (!source && busy && editorEmpty()) { stop(); return; }
+  if (!busy && !cur()?.bg && (source || !editorEmpty()) && chatReadiness()) {
+    if (source) toast(L('Configure um modelo antes de enviar.'), 'err');
     drawChatReadiness();
     composerNotices.focusReadiness++;
     return;
   }
   if (!busy && cur()?.transfer) { toast(transferLabel(cur()), 'err'); return; }
-  let item = takeEditor();
+  let item = takeEditor(source?.parts);
   if (!item) return;
+  if (source) source.accepted = true;
   // Uma delegação precisa de um turno próprio, inclusive na fila do executor.
   if (item.parts.some(p => p.kind === 'agent')) now = false;
   followBottom = true; // mandou mensagem: acompanha a resposta

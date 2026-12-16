@@ -811,6 +811,7 @@ function setView(v) {
   const legacyCalendar = v === 'calendar';
   if (legacyCalendar) v = 'bots';
   const previous = S.view;
+  if (previous === 'mesa' && v !== 'mesa') unmountMesa();
   const active = $('.view.active');
   if (previous !== v && active?.id === 'view-settings') paneScroll.set(paneKey(previous), $('#view-settings').scrollTop);
   if (S.view === 'bots' && v !== 'bots') setBotFileTarget(null);

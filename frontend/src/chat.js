@@ -392,9 +392,16 @@ export function mountChatHistory(rail, { jumpTo, labels, onExpand, initialFilter
  *  de ui/js/20-mesa.js (estado existente do Studio); montar de novo a cada
  *  entrada refaz a animação de explosão/encaixe. */
 export function mountMesa(element, { model, ...props }) {
-  const derived = deriveLocalized(model);
+  const revision = ref(0);
+  const derived = deriveLocalized(() => { revision.value; return model(); });
   const state = shallowReactive({
     get title() { return derived().title; },
+    get providers() { return derived().providers; },
+    get mentionables() { return derived().mentionables; },
+    get progress() { return derived().progress; },
+    get apiNotice() { return derived().apiNotice; },
+    get quickReplies() { return derived().quickReplies; },
+    get backstage() { return derived().backstage; },
     get agents() { return derived().agents; },
     get result() { return derived().result; },
     get cards() { return derived().cards; },
@@ -404,5 +411,5 @@ export function mountMesa(element, { model, ...props }) {
   });
   const app = createApp(MesaRedonda, { ...props, state });
   app.mount(element);
-  return { state, unmount: () => app.unmount() };
+  return { state, refresh: () => revision.value++, unmount: () => app.unmount() };
 }
