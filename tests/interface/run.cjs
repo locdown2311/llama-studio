@@ -209,7 +209,8 @@ function testBackend() {
         case '/api/videos/media': return { files: this.videoMedia, whisperInstalled: true, whisperModels: ['base', 'small'] };
         case '/api/videos/speech': return { segments: [{ from: 0, to: 1, text: 'Primeira frase' }, { from: 1, to: 2, text: 'Segunda frase' }] };
         case '/api/videos/captions-save': this.captionEdits.push(...request.edits); return { changed: request.edits.length };
-        case '/api/limit-status': if (this.limitBusy?.[query.get('id')]) return { limited: true, max: 40, used: 40, wait_secs: this.limitBusy[query.get('id')] };
+        case '/api/limit-status': if (this.limitReply?.[query.get('id')]) return this.limitReply[query.get('id')];
+          if (this.limitBusy?.[query.get('id')]) return { limited: true, max: 40, used: 40, wait_secs: this.limitBusy[query.get('id')] };
           return query.get('id') === 'teste-secundario'
           ? { limited: true, max: 20, used: 3 }
           : { limited: true, max: 40, used: 12 };
@@ -1339,6 +1340,20 @@ async function run() {
       await page.setViewportSize(vw);
     }
     await page.evaluate(() => { $('#toasts').style.visibility = ''; });
+    // rotação com 3 chaves (contas distintas): o medidor soma as filas e mostra cada chave pelo fim
+    backend.limitReply = { 'teste-secundario': { limited: true, nim: true, max: 120, used: 57, budget: 114, free: 57, wait_secs: 0, rot: { cur: 2, n: 3 },
+      keys: [{ n: 1, tail: 'a1b2', cur: false, used: 31, max: 40, free: 7 }, { n: 2, tail: 'c3d4', cur: true, used: 26, max: 40, free: 12 }, { n: 3, tail: 'e5f6', cur: false, used: 0, max: 40, free: 38, wait: 25 }] } };
+    const rotMeter = await page.evaluate(async () => {
+      for (let i = 0; i < 60 && limitModel()?.max !== 120; i++) await new Promise((r) => setTimeout(r, 100));
+      const m = limitModel();
+      return { max: m?.max, used: m?.used, src: m?.src, rows: m?.rows.map((r) => r.k + ': ' + r.v), meter: requestMeter()?.text ?? null };
+    });
+    backend.limitReply = null;
+    assert.equal(rotMeter.meter, '57/120');
+    assert.equal(rotMeter.max, 120);
+    assert.equal(rotMeter.used, 57);
+    assert.ok(rotMeter.src.includes('NIM: 40 por minuto por chave (3 chaves)'), rotMeter.src.join(' | '));
+    assert.deepEqual(rotMeter.rows.filter((r) => r.startsWith('Chave')), ['Chave 1 (…a1b2): 31 de 40', 'Chave 2 (…c3d4): 26 de 40 · da vez', 'Chave 3 (…e5f6): 0 de 40 · de lado por 25 s']);
     await page.evaluate(({ id, context, compactAt }) => {
       S.curId = id;
       S.runs.delete(id);
