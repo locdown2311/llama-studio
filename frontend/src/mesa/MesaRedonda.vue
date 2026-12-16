@@ -204,6 +204,7 @@ function keydown(event) {
       @close="drawer = false" @open-conv="actions.openConv" @forget-rule="actions.forgetRule"
       @set-setting="actions.setSetting" />
     <footer class="mesa-foot tw:flex tw:flex-col tw:items-center tw:gap-1">
+      <p v-if="state.apiNotice" class="mesa-api-notice" role="status">{{ state.apiNotice }}</p>
       <div v-if="state.progress?.running" class="mesa-progress" role="status">
         <span class="mesa-progress-bar" aria-hidden="true"></span>
         <span>{{ labels.workingFor.replace('{0}', elapsed) }}</span>
@@ -496,4 +497,13 @@ function keydown(event) {
 @media (prefers-reduced-motion: reduce) { .mesa-progress-bar::after { animation:none; } }
 
 .mesa-keychip { display:flex; gap:8px; align-items:center; flex-wrap:wrap; justify-content:center; font-size:12.5px; color:#b45309; }
+
+.mesa-api-notice { font-size:12px; color:#92400e; background:#fef3c7; border:1px solid #f59e0b; border-radius:12px; padding:7px 12px; max-width:720px; text-align:center; }
+.mesa-chip { color:var(--text); }
+@media (max-width:760px) {
+  .mesa-head { padding:8px 10px; }
+  .mesa-foot { padding:6px 10px 12px; }
+  .mesa-progress { flex-wrap:wrap; justify-content:center; }
+  .mesa-card-cons { width:100%; }
+}
 </style>
