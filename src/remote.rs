@@ -381,7 +381,8 @@ pub async fn chat(app: &App, id: &str, body: Bytes, side: bool) -> Response {
     // rotação de chaves: tenta a chave da vez; se ela acabou, marca e passa na hora para a próxima
     let keys = pool(&c);
     if keys.len() > 1 {
-        let order = rot_order(&c, &keys);
+        // a chave com mais vagas livres primeiro (as 3 contas trabalham juntas, nenhuma fica no limite à toa)
+        let order = rot_order_by(&c, &keys, &|k| app.limits.free_now(app, &ApiProvider { key: k.to_string(), ..c.clone() }));
         let n = keys.len();
         let mut last_err: Option<Response> = None;
         for (pos, (i, key)) in order.iter().enumerate() {
@@ -678,6 +679,34 @@ fn rot_order(c: &ApiProvider, keys: &[String]) -> Vec<(usize, String)> {
     free
 }
 
+/// A ordem de tentativa pela folga: entre as chaves livres, a com mais vagas na fila de agora vem primeiro (empate:
+/// a ordem da rotação, a partir da da vez). Assim os pedidos se espalham pelas contas em vez de encher uma antes de
+/// passar para a próxima. As que estão de lado continuam no fim.
+fn rot_order_by(c: &ApiProvider, keys: &[String], free: &dyn Fn(&str) -> Option<u32>) -> Vec<(usize, String)> {
+    let order = rot_order(c, keys);
+    let blocked: std::collections::HashSet<usize> = {
+        let g = ROT.lock().unwrap_or_else(|e| e.into_inner());
+        let now = std::time::Instant::now();
+        g.as_ref().and_then(|m| m.get(&c.id)).map(|r| keys.iter().enumerate().filter(|(_, k)| r.blocked.get(&khash(k)).is_some_and(|(t, _)| *t > now)).map(|(i, _)| i).collect()).unwrap_or_default()
+    };
+    let (mut live, rest): (Vec<_>, Vec<_>) = order.into_iter().enumerate().partition(|(_, (i, _))| !blocked.contains(i));
+    // sort estável: empate mantém a ordem da rotação
+    live.sort_by_key(|(pos, (_, k))| (std::cmp::Reverse(free(k).unwrap_or(0)), *pos));
+    live.into_iter().chain(rest).map(|(_, x)| x).collect()
+}
+
+/// As chaves com a folga de cada uma, para o medidor (posição, chave, de lado por quantos segundos).
+pub fn rot_keys(c: &ApiProvider) -> Vec<(usize, String, u64)> {
+    let keys = pool(c);
+    let g = ROT.lock().unwrap_or_else(|e| e.into_inner());
+    let now = std::time::Instant::now();
+    let r = g.as_ref().and_then(|m| m.get(&c.id));
+    keys.iter().enumerate().map(|(i, k)| {
+        let wait = r.and_then(|r| r.blocked.get(&khash(k))).map(|(t, _)| t.saturating_duration_since(now).as_secs()).unwrap_or(0);
+        (i, k.clone(), wait)
+    }).collect()
+}
+
 fn rot_ok(c: &ApiProvider, i: usize) {
     let mut g = ROT.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(r) = g.get_or_insert_with(HashMap::new).get_mut(&c.id) {
@@ -855,6 +884,60 @@ pub async fn models(app: &App, id: &str) -> Result<Vec<String>, String> {
 #[cfg(test)]
 mod t {
     use super::*;
+
+    /// Rotação do NVIDIA NIM, peça por peça: cada chave tem a sua fila de 40/min; a fila cheia conta como chave
+    /// esgotada (passa na hora para a próxima, sem esperar); a chave esgotada vai para o fim e a próxima vira a da
+    /// vez; com todas de lado, tenta só a que volta antes.
+    #[test]
+    fn rotacao_nim_troca_de_chave_quando_a_fila_enche() {
+        let c = ApiProvider { id: "nvidia-rot-teste".into(), base: "https://integrate.api.nvidia.com/v1".into(), rotate: true, keys: vec!["nvapi-aaaa1111".into(), "nvapi-bbbb2222".into()], ..Default::default() };
+        let cfg = crate::app::Config { api_providers: vec![c.clone()], ..Default::default() };
+        let keys = pool(&c);
+        assert_eq!(keys.len(), 2);
+        // uma fila por chave, 40 por minuto cada
+        let ra = crate::limits::rule(&cfg, &ApiProvider { key: keys[0].clone(), ..c.clone() }).unwrap();
+        let rb = crate::limits::rule(&cfg, &ApiProvider { key: keys[1].clone(), ..c.clone() }).unwrap();
+        assert_ne!(ra.key, rb.key, "as duas chaves não podem dividir a fila");
+        assert_eq!((ra.rpm, rb.rpm), (40, 40));
+        // a fila da chave 1 enche; a da chave 2 continua livre
+        let (qa, qb) = (crate::nim::Nim::with_rpm(40), crate::nim::Nim::with_rpm(40));
+        let mut ok = 0;
+        while qa.try_now(false).is_ok() { ok += 1; assert!(ok <= 40); }
+        assert!(ok >= 30, "a chave 1 aceitou {ok} pedidos antes de encher");
+        assert!(qb.try_now(false).is_ok(), "a chave 2 tem a fila dela");
+        // fila cheia = chave esgotada: a rotação passa para a próxima em vez de esperar
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let spent = rt.block_on(exhausted(Err(SendErr::Limit(20, "NVIDIA NIM".into()))));
+        assert!(matches!(spent, Outcome::Spent(20, _, _)));
+        // a da vez é a chave 1; esgotada, a chave 2 vira a primeira e a 1 vai para o fim
+        assert_eq!(rot_order(&c, &keys).iter().map(|x| x.0).collect::<Vec<_>>(), vec![0, 1]);
+        rot_block(&c, &keys[0], 20, "fila cheia");
+        assert_eq!(rot_order(&c, &keys).iter().map(|x| x.0).collect::<Vec<_>>(), vec![1, 0]);
+        assert_eq!(current(&c).key, keys[1], "o medidor e a lista de modelos usam a chave 2");
+        // pela folga (contas diferentes trabalham juntas): a com mais vagas livres primeiro; empate, a da rotação
+        let c3 = ApiProvider { id: "nvidia-rot-folga".into(), keys: vec!["nvapi-k1".into(), "nvapi-k2".into(), "nvapi-k3".into()], ..c.clone() };
+        let k3 = pool(&c3);
+        let free = |m: [u32; 3]| { let k3 = k3.clone(); move |k: &str| Some(m[k3.iter().position(|x| x == k).unwrap()]) };
+        assert_eq!(rot_order_by(&c3, &k3, &free([12, 38, 25])).iter().map(|x| x.0).collect::<Vec<_>>(), vec![1, 2, 0]);
+        assert_eq!(rot_order_by(&c3, &k3, &free([40, 40, 40])).iter().map(|x| x.0).collect::<Vec<_>>(), vec![0, 1, 2], "empate: a ordem da rotação");
+        // depois de um pedido na chave 1, a próxima vai para outra (os pedidos se espalham)
+        rot_ok(&c3, 0);
+        assert_eq!(rot_order_by(&c3, &k3, &free([39, 40, 40]))[0].0, 1);
+        // de lado vai para o fim, mesmo com mais folga
+        rot_block(&c3, &k3[1], 30, "429");
+        assert_eq!(rot_order_by(&c3, &k3, &free([10, 40, 20])).iter().map(|x| x.0).collect::<Vec<_>>(), vec![2, 0, 1]);
+        assert_eq!(rot_keys(&c3).iter().map(|x| (x.0, x.2 > 20)).collect::<Vec<_>>(), vec![(0, false), (1, true), (2, false)]);
+        // as duas de lado: tenta só a que volta antes
+        rot_block(&c, &keys[1], 40, "fila cheia");
+        assert_eq!(rot_order(&c, &keys).iter().map(|x| x.0).collect::<Vec<_>>(), vec![0]);
+        // a interface vê as duas, mascaradas, com o tempo de espera
+        let pubv = rot_public(&c);
+        assert_eq!(pubv["list"].as_array().unwrap().len(), 2);
+        assert_eq!(pubv["list"][0]["tail"], "1111");
+        assert!(pubv["list"][1]["wait"].as_u64().unwrap() > 20);
+        assert!(!pubv.to_string().contains("nvapi-aaaa"), "a chave não aparece inteira");
+    }
+
     #[test]
     fn esforco_recusado() {
         // a escala única: nomes de cada provedor caem na mesma posição

@@ -318,6 +318,12 @@ impl Limits {
     }
 
     /// Para o medidor da conversa.
+    /// Vagas livres agora na fila desta chave (None: a API não tem limite por minuto que o studio segure).
+    pub fn free_now(&self, app: &App, c: &ApiProvider) -> Option<u32> {
+        let r = rule(&app.cfg(), c)?;
+        (r.rpm > 0).then(|| self.queue(&r).status().free)
+    }
+
     pub fn status(&self, app: &App, c: &ApiProvider) -> Value {
         let seen = self.seen_json(c);
         let Some(r) = rule(&app.cfg(), c) else { return json!({ "limited": false, "seen": seen }) };

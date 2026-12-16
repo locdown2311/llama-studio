@@ -1677,6 +1677,11 @@ async fn skills_get(State(app): S, Query(qs): Q) -> Res {
     ok(v)
 }
 
+/// O fim da chave (4 caracteres) para mostrar na tela.
+fn p_tail(k: &str) -> String {
+    k.chars().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect()
+}
+
 /// Medidor de limite da API (`id`); sem `id`, a primeira API do NIM (compatibilidade).
 async fn nim_status_handler(State(app): S, Query(q): Query<HashMap<String, String>>) -> Res {
     let cfg = app.cfg();
@@ -1685,7 +1690,8 @@ async fn nim_status_handler(State(app): S, Query(q): Query<HashMap<String, Strin
         None => cfg.api_providers.iter().find(|p| crate::remote::is_nim(p)),
     };
     ok(match p {
-        // com rotação, o medidor mostra a fila da chave da vez (cada chave tem a sua)
+        // com rotação, o medidor soma as chaves (cada uma tem a sua fila: 3 chaves de 40 = 120 por minuto) e lista
+        // cada uma; o resto (recusa da API, o que as respostas informam) vem da chave da vez
         Some(p) => {
             let cur = crate::remote::current(p);
             let mut v = app.limits.status(&app, &cur);
@@ -1696,6 +1702,26 @@ async fn nim_status_handler(State(app): S, Query(q): Query<HashMap<String, Strin
                 if v.get("limited").and_then(Value::as_bool) != Some(true) {
                     v["limited"] = json!(true);
                 }
+                let each: Vec<(usize, Value, u64)> = crate::remote::rot_keys(p).into_iter()
+                    .map(|(j, k, wait)| (j, app.limits.status(&app, &crate::app::ApiProvider { key: k, ..p.clone() }), wait)).collect();
+                let sum = |f: &str| each.iter().map(|(_, s, _)| s[f].as_u64().unwrap_or(0)).sum::<u64>();
+                if each.iter().any(|(_, s, _)| s["max"].as_u64().unwrap_or(0) > 0) {
+                    for f in ["used", "max", "budget", "reserve", "free", "waiting", "day"] {
+                        v[f] = json!(sum(f));
+                    }
+                    if v["rpd"].as_u64().unwrap_or(0) > 0 {
+                        v["rpd"] = json!(sum("rpd"));
+                    }
+                    // espera só quando nenhuma chave tem vaga: a menor espera entre elas
+                    let free_any = each.iter().any(|(_, s, w)| *w == 0 && s["free"].as_u64().unwrap_or(0) > 0);
+                    let min_of = |f: &str| each.iter().map(|(_, s, w)| s[f].as_u64().unwrap_or(0).max(*w)).min().unwrap_or(0);
+                    v["wait_secs"] = json!(if free_any { 0 } else { min_of("wait_secs") });
+                    v["next_secs"] = json!(if free_any { 0 } else { min_of("next_secs") });
+                }
+                v["keys"] = json!(each.iter().map(|(j, s, wait)| {
+                    let tail: String = p_tail(&crate::remote::pool(p)[*j]);
+                    json!({ "n": j + 1, "tail": tail, "cur": *j == i, "used": s["used"], "max": s["max"], "free": s["free"], "day": s["day"], "wait": wait })
+                }).collect::<Vec<_>>());
             }
             v
         }
