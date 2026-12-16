@@ -1,4 +1,4 @@
-/* llama studio - Mesa Redonda (Fases 1-4)
+/* llama studio - Mesa Redonda (Fases 1-5)
    Vista alternativa da conversa atual: mesmo estado, mesmos dados, sem
    backend novo. O modelo abaixo só lê o que o Studio já sabe (agentes da
    conversa via agentsPanelModel, última resposta como resultado no centro,
@@ -11,6 +11,7 @@ let mesaApp = null;
 let mesaTimer = null;
 let mesaDraft = '';
 let mesaRunSince = 0;
+let mesaLastApplied = null;
 
 function mesaModel() {
   const c = cur();
@@ -37,8 +38,8 @@ function mesaModel() {
   const isRunning = !!(c && running(c));
   if (isRunning && !mesaRunSince) mesaRunSince = Date.now();
   if (!isRunning) mesaRunSince = 0;
-  let costToday = 0;
-  try { const all = store.get('apiUse2', null); for (const u of Object.values(all?.by || {})) costToday += u.tokens || 0; } catch {}
+  let costToday = 0, apiFails = 0;
+  try { const all = store.get('apiUse2', null); for (const u of Object.values(all?.by || {})) { costToday += u.tokens || 0; apiFails += u.fails || 0; } } catch {}
   const mentionables = (typeof mentionItems === 'function' ? mentionItems('') : [])
     .filter((it) => it.kind === 'agent').map((it) => ({ id: it.id, name: it.name, desc: it.desc || '' }));
   return {
@@ -49,6 +50,7 @@ function mesaModel() {
       since: mesaRunSince,
       costLabel: costToday ? L('{0} tokens hoje', costToday.toLocaleString(LOCALE)) : '',
     },
+    apiNotice: apiFails ? L('A API falhou {0}× hoje e voltou para o modelo local. Confira a chave em Configurações ou continue no local.', apiFails) : '',
     quickReplies: !isRunning && /\?\s*$/.test(resultText) ? [L('Sim'), L('Não')] : [],
     agents,
     result: {
@@ -160,6 +162,18 @@ function renderMesa() {
 function mesaInterpret(text) {
   const t = String(text || '').trim();
   const low = t.toLowerCase();
+  if (/^(não era isso|nao era isso|desfaz|desfazer|cancela isso)/.test(low) && mesaLastApplied) {
+    return { kind: 'undo-last', title: L('Desfazer o último cartão'), change: mesaLastApplied.change || mesaLastApplied.title,
+      scope: L('Só o que o último cartão fez'), duration: L('Agora'), cost: L('Sem custo') };
+  }
+  const price = low.match(/pre[çc]o m[íi]nimo\s*(?:de\s*)?r?\$?\s*([\d.,]+)/);
+  if (price) {
+    const clash = (S.memory || []).find((m) => /pre[çc]o m[íi]nimo/i.test(m.text) && !m.text.includes(price[1]));
+    if (clash) return { kind: 'rule-conflict', title: L('Regra em conflito'),
+      change: L('Já existe: "{0}". Trocar por: "{1}"?', clash.text, t),
+      scope: L('Todas as conversas (memória do Studio)'), duration: L('Até você mandar esquecer'),
+      cost: L('Sem custo'), text: t, clashId: clash.id };
+  }
   if (/(toda manhã|todo dia|toda semana|a cada \d+\s*horas|agende|agendar|cria(r)? (uma )?(tarefa|robô)|robô que)/.test(low)) {
     const hours = low.match(/a cada (\d+)\s*horas/);
     const when = hours ? { kind: 'hours', every: Number(hours[1]) }
@@ -184,17 +198,27 @@ function mesaInterpret(text) {
   return null;
 }
 function mesaApply(card) {
+  if (card.kind === 'undo-last') { mesaUndo(mesaLastApplied); mesaLastApplied = null; return { ...card, done: true }; }
+  if (card.kind === 'rule-conflict') {
+    S.memory = S.memory.filter((m) => m.id !== card.clashId);
+    const id = 'mesa-' + Date.now();
+    S.memory.push({ id, text: card.text, scope: 'global', ts: Date.now(), conv: cur()?.id || null });
+    saveMemory();
+    const done = { ...card, kind: 'rule', done: true, undoId: id };
+    mesaLastApplied = done;
+    return done;
+  }
   if (card.kind === 'rule') {
     const id = 'mesa-' + Date.now();
     S.memory.push({ id, text: card.text, scope: 'global', ts: Date.now(), conv: cur()?.id || null });
     saveMemory();
-    return { ...card, done: true, undoId: id };
+    const done = { ...card, done: true, undoId: id }; mesaLastApplied = done; return done;
   }
   if (card.kind === 'task') {
     const id = 'mesa-' + Date.now();
     putSchedule({ id, name: card.text.slice(0, 60), prompt: card.text, on: true,
       created: Date.now(), when: card.when, reuse: false });
-    return { ...card, done: true, undoId: id };
+    const done = { ...card, done: true, undoId: id }; mesaLastApplied = done; return done;
   }
   if (card.kind === 'tool') {
     return { ...card, done: true, sendText: '@' + card.toolName + ' ' + card.text };
