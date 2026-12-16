@@ -368,6 +368,11 @@ async function run() {
     assert(await page.evaluate(() => !!document.activeElement.closest('[role=dialog]')));
     await dialog.getByRole('button', { name: 'Configurar depois' }).tap();
     await dialog.waitFor({ state: 'hidden' });
+    if (require('node:process').argv.includes('--mesa')) {
+      await require('./mesa.cjs')(page, backend);
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (require('node:process').argv.includes('--routing')) {
       await require('./routing.cjs')(page);
       assert.deepEqual(errors, []);

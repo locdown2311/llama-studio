@@ -204,7 +204,7 @@ async function init() {
       }
       if (running(cur()) && !mention) stop();
     }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    if (S.view !== 'mesa' && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault(); if (MQ_SIDE.matches && !S.sideDrawer) toggleSide(true);
       if (document.body.classList.contains('side-collapsed')) setSideCollapsed(false);
       navigation.commands = !simpleMode();

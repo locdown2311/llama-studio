@@ -19,7 +19,7 @@ const emit = defineEmits(['confirm', 'cancel', 'undo']);
       <div><dt>{{ labels.costPermission }}</dt><dd>{{ card.cost }}</dd></div>
     </dl>
     <div class="tw:flex tw:gap-2 tw:justify-end">
-      <button v-if="card.done" type="button" class="mesa-cons-btn undo" @click="emit('undo')">{{ labels.undo }}</button>
+      <button v-if="card.done && card.undoId" type="button" class="mesa-cons-btn undo" @click="emit('undo')">{{ labels.undo }}</button>
       <button type="button" class="mesa-cons-btn" @click="emit('cancel')">{{ card.done ? labels.close : labels.cancel }}</button>
       <button v-if="!card.done" type="button" class="mesa-cons-btn primary" @click="emit('confirm')">{{ labels.confirm }}</button>
     </div>

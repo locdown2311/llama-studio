@@ -43,7 +43,7 @@ const rules = computed(() => (props.data.rules || [])
       <select :value="data.settings.approval" @change="emit('setSetting', 'approval', $event.target.value)">
         <option value="writes">{{ labels.approvalWrites }}</option>
         <option value="all">{{ labels.approvalAll }}</option>
-        <option value="none">{{ labels.approvalNone }}</option>
+        <option value="never">{{ labels.approvalNone }}</option>
       </select>
     </label>
     <label class="mesa-drawer-set">
