@@ -9,8 +9,9 @@ const props = defineProps({
   y: { type: Number, required: true },
   delay: { type: Number, default: 0 },
   labels: { type: Object, required: true },
+  arriving: { type: Boolean, default: false },
 });
-const emit = defineEmits(['open']);
+const emit = defineEmits(['open', 'call']);
 const initial = computed(() => (props.agent?.name || '?').trim().charAt(0).toUpperCase());
 const style = computed(() => ({
   left: props.x + '%',
@@ -21,17 +22,17 @@ const style = computed(() => ({
 
 <template>
   <button v-if="agent" type="button" class="mesa-seat mesa-piece tw:flex tw:flex-col tw:items-center tw:gap-0.5"
-    :style="style" :title="agent.task || agent.name" @click="emit('open', agent)">
+    :style="style" :class="{ arriving }" :title="agent.task || agent.name" @click="emit('open', agent)">
     <span class="mesa-avatar" :class="{ live: agent.live, waiting: agent.waiting }">{{ initial }}</span>
     <span class="mesa-seat-name">{{ agent.name }}</span>
     <span class="mesa-seat-role">{{ agent.role || labels.agent }}</span>
     <span class="mesa-seat-state" :class="{ waiting: agent.waiting }">{{ agent.stateLabel }}</span>
   </button>
-  <div v-else class="mesa-seat mesa-piece mesa-seat-empty tw:flex tw:flex-col tw:items-center tw:gap-0.5"
-    :style="style" aria-hidden="true">
+  <button v-else type="button" class="mesa-seat mesa-piece mesa-seat-empty tw:flex tw:flex-col tw:items-center tw:gap-0.5"
+    :style="style" :title="labels.callAgent" :aria-label="labels.callAgent" @click="emit('call')">
     <span class="mesa-avatar empty">+</span>
     <span class="mesa-seat-role">{{ labels.emptySeat }}</span>
-  </div>
+  </button>
 </template>
 
 <style scoped>
@@ -100,4 +101,12 @@ const style = computed(() => ({
   .mesa-seat-name { font-size: 11px; }
   .mesa-seat-state { font-size: 10px; }
 }
+
+.mesa-seat.arriving { animation: mesa-arrive .8s cubic-bezier(.2,.9,.25,1.15) both; }
+@keyframes mesa-arrive {
+  from { opacity:0; translate:0 -52px; scale:.65; rotate:-8deg; }
+  70% { opacity:1; translate:0 3px; scale:1.05; rotate:1deg; }
+  to { opacity:1; translate:0 0; scale:1; rotate:0deg; }
+}
+@media (prefers-reduced-motion: reduce) { .mesa-seat.arriving { animation:none; } }
 </style>

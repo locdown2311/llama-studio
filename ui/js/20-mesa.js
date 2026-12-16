@@ -1,4 +1,4 @@
-/* llama studio - Mesa Redonda (Fase 1)
+/* llama studio - Mesa Redonda (Fases 1-2)
    Vista alternativa da conversa atual: mesmo estado, mesmos dados, sem
    backend novo. O modelo abaixo só lê o que o Studio já sabe (agentes da
    conversa via agentsPanelModel, última resposta como resultado no centro,
@@ -10,6 +10,7 @@
 let mesaApp = null;
 let mesaTimer = null;
 let mesaDraft = '';
+let mesaRunSince = 0;
 
 function mesaModel() {
   const c = cur();
@@ -33,8 +34,22 @@ function mesaModel() {
   const postits = [];
   const meta = typeof metaOf === 'function' && c ? metaOf(c) : null;
   if (meta?.text) postits.push(meta.text);
+  const isRunning = !!(c && running(c));
+  if (isRunning && !mesaRunSince) mesaRunSince = Date.now();
+  if (!isRunning) mesaRunSince = 0;
+  let costToday = 0;
+  try { const all = store.get('apiUse2', null); for (const u of Object.values(all?.by || {})) costToday += u.tokens || 0; } catch {}
+  const mentionables = (typeof mentionItems === 'function' ? mentionItems('') : [])
+    .filter((it) => it.kind === 'agent').map((it) => ({ id: it.id, name: it.name, desc: it.desc || '' }));
   return {
     title: c?.title || L('Mesa'),
+    mentionables,
+    progress: {
+      running: isRunning,
+      since: mesaRunSince,
+      costLabel: costToday ? L('{0} tokens hoje', costToday.toLocaleString(LOCALE)) : '',
+    },
+    quickReplies: !isRunning && /\?\s*$/.test(resultText) ? [L('Sim'), L('Não')] : [],
     agents,
     result: {
       title: c?.title || L('O que vamos fazer hoje?'),
@@ -74,6 +89,9 @@ function renderMesa() {
       you: L('Você'),
       youInitial: L('V'),
       extraTitle: L('Mais agentes na conversa'),
+      stop: L('Parar'),
+      callAgent: L('Chamar agente'),
+      workingFor: L('trabalhando há {0}s'),
     })),
     actions: {
       back: () => setView('chat'),
@@ -87,6 +105,7 @@ function renderMesa() {
         const sent = send();
         Promise.resolve(sent).finally(() => { if (!ed.textContent.trim()) ed.textContent = before; });
       },
+      stop: () => { if (typeof stop === 'function') stop(cur()); },
       openAgent: (agent) => {
         const row = (typeof agentsPanelModel === 'function' ? agentsPanelModel() : null)?.rows
           ?.find((r) => r.id === agent.id);
