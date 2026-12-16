@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import LugarAgente from './LugarAgente.vue';
 import ResultadoCentro from './ResultadoCentro.vue';
 import { durationFor } from '../motion.js';
@@ -80,6 +80,42 @@ function send() {
   props.actions.draft('');
   props.actions.send(full);
 }
+// Fase 2: @ chama agente (menu a partir dos mencionáveis reais do Studio)
+const mentionQuery = computed(() => {
+  const m = draft.value.match(/@([\wÀ-ÿ-]*)$/);
+  return m ? m[1].toLowerCase() : null;
+});
+const mentionList = computed(() => mentionQuery.value === null ? []
+  : (props.state.mentionables || []).filter((a) => a.name.toLowerCase().includes(mentionQuery.value)).slice(0, 6));
+function pickMention(agent) {
+  draft.value = draft.value.replace(/@[\wÀ-ÿ-]*$/, '@' + agent.name + ' ');
+  onDraft();
+  composer.value?.focus();
+}
+function callFromSeat() {
+  if (!draft.value.endsWith('@')) draft.value += (draft.value && !draft.value.endsWith(' ') ? ' ' : '') + '@';
+  onDraft();
+  composer.value?.focus();
+}
+// agente novo sentando: anima só quem chegou depois da montagem
+const knownIds = ref(new Set((props.state.agents || []).map((a) => a.id)));
+const arrivingIds = ref(new Set());
+watch(() => (props.state.agents || []).map((a) => a.id).join(','), () => {
+  for (const a of props.state.agents || []) {
+    if (!knownIds.value.has(a.id)) {
+      knownIds.value.add(a.id);
+      arrivingIds.value.add(a.id);
+      setTimeout(() => arrivingIds.value.delete(a.id), 900);
+    }
+  }
+});
+// progresso: tempo decorrido local + custo do dia + Parar
+const now = ref(Date.now());
+const tick = setInterval(() => { now.value = Date.now(); }, 1000);
+onBeforeUnmount(() => clearInterval(tick));
+const elapsed = computed(() => props.state.progress?.since
+  ? Math.max(0, Math.floor((now.value - props.state.progress.since) / 1000)) : 0);
+function quickReply(text) { props.actions.send(text); }
 function keydown(event) {
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
     event.preventDefault();
@@ -112,7 +148,8 @@ function keydown(event) {
         <div class="mesa-table mesa-piece" aria-hidden="true"></div>
         <ResultadoCentro :result="state.result" :labels="labels" @point="point" />
         <LugarAgente v-for="(seat, i) in seats" :key="i" :agent="seat.agent" :x="seat.x" :y="seat.y"
-          :delay="seat.delay" :labels="labels" @open="actions.openAgent" />
+          :delay="seat.delay" :labels="labels" :arriving="!!seat.agent && arrivingIds.has(seat.agent.id)"
+          @open="actions.openAgent" @call="callFromSeat" />
         <span v-if="extra" class="mesa-extra mesa-piece" :title="labels.extraTitle">+{{ extra }}</span>
 
         <div v-if="state.cards.length" class="mesa-cards mesa-piece tw:flex tw:gap-2" aria-label="cartas">
@@ -129,6 +166,19 @@ function keydown(event) {
     </div>
 
     <footer class="mesa-foot tw:flex tw:flex-col tw:items-center tw:gap-1">
+      <div v-if="state.progress?.running" class="mesa-progress" role="status">
+        <span class="mesa-progress-bar" aria-hidden="true"></span>
+        <span>{{ labels.workingFor.replace('{0}', elapsed) }}</span>
+        <span v-if="state.progress.costLabel">· {{ state.progress.costLabel }}</span>
+        <button type="button" class="mesa-stop" @click="actions.stop">{{ labels.stop }}</button>
+      </div>
+      <div v-if="state.quickReplies?.length" class="tw:flex tw:gap-2">
+        <button v-for="r in state.quickReplies" :key="r" type="button" class="mesa-quick" @click="quickReply(r)">{{ r }}</button>
+      </div>
+      <div v-if="mentionList.length" class="mesa-mentions" role="listbox" :aria-label="labels.callAgent">
+        <button v-for="a in mentionList" :key="a.id" type="button" class="mesa-mention" role="option"
+          @click="pickMention(a)">@{{ a.name }}<span v-if="a.desc"> · {{ a.desc }}</span></button>
+      </div>
       <span v-if="anchor" class="mesa-anchor">
         {{ labels.changing }}: {{ anchor }}
         <button type="button" class="mesa-anchor-x" :aria-label="labels.clearAnchor" @click="anchor = ''">×</button>
@@ -387,4 +437,15 @@ function keydown(event) {
   .mesa-cards, .mesa-postits { display: none; }
   .mesa-you-avatar { width: 32px; height: 32px; }
 }
+
+.mesa-progress { display:flex; align-items:center; gap:8px; font-size:12px; color:var(--muted); }
+.mesa-progress-bar { width:90px; height:4px; border-radius:99px; overflow:hidden; background:var(--line); position:relative; }
+.mesa-progress-bar::after { content:''; position:absolute; inset:0; width:40%; background:#007e60; border-radius:99px; animation:mesa-slide 1.1s ease-in-out infinite alternate; }
+@keyframes mesa-slide { from { transform:translateX(-60%);} to { transform:translateX(210%);} }
+.mesa-stop { border:1px solid #b91c1c; color:#b91c1c; background:var(--card); border-radius:999px; padding:3px 12px; font:inherit; font-size:12px; cursor:pointer; }
+.mesa-quick { border:1px solid #007e60; color:#007e60; background:var(--card); border-radius:999px; padding:5px 16px; font:inherit; cursor:pointer; }
+.mesa-mentions { display:flex; flex-wrap:wrap; gap:6px; justify-content:center; max-width:720px; }
+.mesa-mention { border:1px solid var(--line); background:var(--card); color:var(--text); border-radius:999px; padding:5px 12px; font:inherit; font-size:12.5px; cursor:pointer; }
+.mesa-mention:hover, .mesa-quick:hover { border-color:#51d6ac; }
+@media (prefers-reduced-motion: reduce) { .mesa-progress-bar::after { animation:none; } }
 </style>
