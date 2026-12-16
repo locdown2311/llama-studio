@@ -46,8 +46,7 @@ function initNavigation() {
     icons: { close: svg('x'), panel: svg('panel'), search: svg('search'), more: svg('more'),
       chevron: svg('chev'), settings: svg('gear'), check: svg('check'), download: svg('download'), play: svg('play') },
     items: liveLabels(() => ({
-      main: [['chat', 'newtask', L('Nova tarefa')], ['mesa', 'target', L('Mesa')],
-        ['bots', 'bot' in ICONS ? 'bot' : 'sparkles', L('Robôs')],
+      main: [['chat', 'newtask', L('Nova tarefa')], ['bots', 'bot' in ICONS ? 'bot' : 'sparkles', L('Robôs')],
         ['addons', 'puzzle', L('Plugins')], ['artifacts', 'layers', L('Artefatos')], ['coord', 'users', L('Equipes')]].map(makeItem),
       searchOnly: [
         ['model-stats', 'scale', L('Desempenho dos modelos')],
@@ -59,7 +58,7 @@ function initNavigation() {
         ['videos', 'film', L('Vídeos')]].map(makeItem),
     })),
     actions: {
-      favorites: () => [...new Set(store.get('navFavorites', ['mesa', 'bots', 'coord', 'artifacts', 'addons']).map(id => id === 'calendar' ? 'bots' : id))],
+      favorites: () => [...new Set(store.get('navFavorites', ['bots', 'coord', 'artifacts', 'addons']).map(id => id === 'calendar' ? 'bots' : id))],
       saveFavorites: (ids) => store.set('navFavorites', ids),
       update: openUpdate,
       startServer: startLlama,
@@ -204,7 +203,7 @@ async function init() {
       }
       if (running(cur()) && !mention) stop();
     }
-    if (S.view !== 'mesa' && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault(); if (MQ_SIDE.matches && !S.sideDrawer) toggleSide(true);
       if (document.body.classList.contains('side-collapsed')) setSideCollapsed(false);
       navigation.commands = !simpleMode();

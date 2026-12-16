@@ -811,7 +811,6 @@ function setView(v) {
   const legacyCalendar = v === 'calendar';
   if (legacyCalendar) v = 'bots';
   const previous = S.view;
-  if (previous === 'mesa' && v !== 'mesa') unmountMesa();
   const active = $('.view.active');
   if (previous !== v && active?.id === 'view-settings') paneScroll.set(paneKey(previous), $('#view-settings').scrollTop);
   if (S.view === 'bots' && v !== 'bots') setBotFileTarget(null);
@@ -843,7 +842,6 @@ function setView(v) {
   if (v === 'procs') renderProcsPage();
   if (v === 'coord') renderCoordPage();
   if (v === 'bots') { renderBotsPage(); showBotTab(legacyCalendar ? 'agenda' : 'mine'); }
-  if (v === 'mesa') renderMesa();
   if (v === 'publicar') renderPublicarPage();
   if (v === 'addons') renderAddonsPage();
   if (v === 'videos') renderVideos();
