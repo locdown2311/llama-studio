@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import LugarAgente from './LugarAgente.vue';
 import ResultadoCentro from './ResultadoCentro.vue';
+import CartaoConsequencia from './CartaoConsequencia.vue';
 import { durationFor } from '../motion.js';
 
 // Mesa Redonda (Fase 1): vista alternativa da conversa atual, mesmo estado.
@@ -71,9 +72,23 @@ function point(result) {
   anchor.value = result.title;
   composer.value?.focus();
 }
+const card = ref(null);
+const keyChip = ref(false);
+const KEY_RE = /(sk-[\w-]{12,}|gh[pousr]_[\w]{12,}|AIza[\w-]{12,})/;
+watch(draft, (v) => { keyChip.value = KEY_RE.test(v); });
+function vaultKey() {
+  const m = draft.value.match(KEY_RE);
+  if (m) props.actions.vaultKey(m[0]);
+  draft.value = draft.value.replace(KEY_RE, props.labels.keyVaulted);
+  keyChip.value = false;
+  onDraft();
+}
 function send() {
   const text = draft.value.trim();
   if (!text) return;
+  if (KEY_RE.test(text)) { keyChip.value = true; return; }
+  const intent = props.actions.interpret?.(text);
+  if (intent) { card.value = intent; return; }
   const full = anchor.value ? `[${props.labels.changing}: ${anchor.value}] ${text}` : text;
   draft.value = '';
   anchor.value = '';
@@ -116,6 +131,13 @@ onBeforeUnmount(() => clearInterval(tick));
 const elapsed = computed(() => props.state.progress?.since
   ? Math.max(0, Math.floor((now.value - props.state.progress.since) / 1000)) : 0);
 function quickReply(text) { props.actions.send(text); }
+function confirmCard() {
+  const applied = props.actions.apply(card.value);
+  card.value = applied;
+  draft.value = ''; props.actions.draft('');
+  if (applied.sendText) props.actions.send(applied.sendText);
+}
+function undoCard() { props.actions.undo(card.value); card.value = null; }
 function keydown(event) {
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
     event.preventDefault();
@@ -174,6 +196,13 @@ function keydown(event) {
       </div>
       <div v-if="state.quickReplies?.length" class="tw:flex tw:gap-2">
         <button v-for="r in state.quickReplies" :key="r" type="button" class="mesa-quick" @click="quickReply(r)">{{ r }}</button>
+      </div>
+      <CartaoConsequencia v-if="card" :card="card" :labels="labels"
+        @confirm="confirmCard" @cancel="card = null" @undo="undoCard" />
+      <div v-if="keyChip" class="mesa-keychip" role="alert">
+        <span>{{ labels.keyDetected }}</span>
+        <button type="button" class="mesa-quick" @click="vaultKey">{{ labels.confirm }}</button>
+        <button type="button" class="mesa-quick" @click="keyChip = false">{{ labels.cancel }}</button>
       </div>
       <div v-if="mentionList.length" class="mesa-mentions" role="listbox" :aria-label="labels.callAgent">
         <button v-for="a in mentionList" :key="a.id" type="button" class="mesa-mention" role="option"
@@ -448,4 +477,6 @@ function keydown(event) {
 .mesa-mention { border:1px solid var(--line); background:var(--card); color:var(--text); border-radius:999px; padding:5px 12px; font:inherit; font-size:12.5px; cursor:pointer; }
 .mesa-mention:hover, .mesa-quick:hover { border-color:#51d6ac; }
 @media (prefers-reduced-motion: reduce) { .mesa-progress-bar::after { animation:none; } }
+
+.mesa-keychip { display:flex; gap:8px; align-items:center; flex-wrap:wrap; justify-content:center; font-size:12.5px; color:#b45309; }
 </style>
