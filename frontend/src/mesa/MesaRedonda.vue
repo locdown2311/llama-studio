@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import LugarAgente from './LugarAgente.vue';
 import ResultadoCentro from './ResultadoCentro.vue';
 import CartaoConsequencia from './CartaoConsequencia.vue';
+import BastidorGaveta from './BastidorGaveta.vue';
 import { durationFor } from '../motion.js';
 
 // Mesa Redonda (Fase 1): vista alternativa da conversa atual, mesmo estado.
@@ -45,6 +46,12 @@ function play() {
   timers.push(setTimeout(() => { phase.value = 'settled'; }, durationFor(420 + 900)));
 }
 onMounted(play);
+function globalKey(e) {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); drawer.value = !drawer.value; }
+  if (e.key === 'Escape') drawer.value = false;
+}
+onMounted(() => window.addEventListener('keydown', globalKey));
+onBeforeUnmount(() => window.removeEventListener('keydown', globalKey));
 onBeforeUnmount(() => { for (const t of timers) clearTimeout(t); });
 
 // fragmentos do clássico explodindo (só transform/opacity, sem foco)
@@ -73,6 +80,7 @@ function point(result) {
   composer.value?.focus();
 }
 const card = ref(null);
+const drawer = ref(false);
 const keyChip = ref(false);
 const KEY_RE = /(sk-[\w-]{12,}|gh[pousr]_[\w]{12,}|AIza[\w-]{12,})/;
 watch(draft, (v) => { keyChip.value = KEY_RE.test(v); });
@@ -151,8 +159,13 @@ function keydown(event) {
     <header class="mesa-head tw:flex tw:items-center tw:gap-3">
       <button type="button" class="mesa-back" @click="actions.back">{{ labels.back }}</button>
       <h1 class="mesa-title">{{ state.title }}</h1>
+      <button type="button" class="mesa-back" @click="drawer = true">{{ labels.backstage }}</button>
       <div class="mesa-live tw:flex tw:items-center tw:gap-2" aria-live="polite">
-        <span v-if="state.live.waiting" class="mesa-chip waiting">{{ state.live.waitingLabel }}</span>
+        <button v-for="w in state.live.waitingItems || []" :key="w.id" type="button"
+          class="mesa-chip waiting" :title="labels.resolve" @click="actions.openAgent(w)">
+          {{ w.name }} · {{ labels.resolve }}
+        </button>
+        <span v-if="state.live.waiting && !(state.live.waitingItems || []).length" class="mesa-chip waiting">{{ state.live.waitingLabel }}</span>
         <span v-if="state.live.running" class="mesa-chip">{{ state.live.runningLabel }}</span>
         <span v-if="state.live.robots" class="mesa-chip">{{ state.live.robotsLabel }}</span>
         <span v-if="!state.live.waiting && !state.live.running && !state.live.robots" class="mesa-chip quiet">
@@ -187,6 +200,9 @@ function keydown(event) {
       </template>
     </div>
 
+    <BastidorGaveta v-if="drawer" :data="state.backstage" :labels="labels"
+      @close="drawer = false" @open-conv="actions.openConv" @forget-rule="actions.forgetRule"
+      @set-setting="actions.setSetting" />
     <footer class="mesa-foot tw:flex tw:flex-col tw:items-center tw:gap-1">
       <div v-if="state.progress?.running" class="mesa-progress" role="status">
         <span class="mesa-progress-bar" aria-hidden="true"></span>
@@ -225,6 +241,7 @@ function keydown(event) {
 
 <style scoped>
 .mesa-root {
+  position: relative;
   height: 100%;
   min-height: 0;
   overflow: hidden;

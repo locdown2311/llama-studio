@@ -1,4 +1,4 @@
-/* llama studio - Mesa Redonda (Fases 1-3)
+/* llama studio - Mesa Redonda (Fases 1-4)
    Vista alternativa da conversa atual: mesmo estado, mesmos dados, sem
    backend novo. O modelo abaixo só lê o que o Studio já sabe (agentes da
    conversa via agentsPanelModel, última resposta como resultado no centro,
@@ -62,10 +62,24 @@ function mesaModel() {
       waitingLabel: L('{0} esperando você', waiting),
       running: runningCount,
       runningLabel: L('{0} trabalhando', runningCount),
-      robots: 0,
-      robotsLabel: '',
+      robots: (S.bots || []).filter((b) => b.on !== false).length,
+      robotsLabel: L('{0} robôs hoje', (S.bots || []).filter((b) => b.on !== false).length),
+      waitingItems: rows.filter((r) => r.waiting).map((r) => ({ id: r.id, name: r.name })),
+      runningItems: rows.filter((r) => r.live).map((r) => ({ id: r.id, name: r.name, stateLabel: r.stateLabel })),
     },
     draft: mesaDraft,
+    backstage: {
+      convs: (S.convs || []).filter((x) => x.messages?.length)
+        .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, 30)
+        .map((x) => ({ id: x.id, title: String(x.title || L('Conversa')).slice(0, 70) })),
+      rules: (S.memory || []).map((m) => ({ id: m.id, text: m.text })),
+      costLabel: costToday ? L('{0} tokens hoje', costToday.toLocaleString(LOCALE)) : '',
+      settings: {
+        approval: S.settings.approval || 'writes',
+        maxSteps: S.settings.maxSteps || 40,
+        memory: S.settings.memory !== false,
+      },
+    },
   };
 }
 
@@ -97,6 +111,13 @@ function renderMesa() {
       undo: L('Desfazer'), close: L('Fechar'),
       keyDetected: L('Parece uma chave de API — guardar no cofre e remover da conversa?'),
       keyVaulted: L('[chave no cofre]'),
+      backstage: L('Bastidor'), search: L('Buscar conversas e regras…'),
+      history: L('Histórico'), rules: L('Regras'), forget: L('Esquecer'),
+      inherited: L('Já configurado como no llama-studio'),
+      approval: L('Aprovação'), approvalWrites: L('Pedir para escrever'),
+      approvalAll: L('Pedir sempre'), approvalNone: L('Não pedir'),
+      maxSteps: L('Passos máximos'), memory: L('Memória'),
+      resolve: L('Resolver'),
     })),
     actions: {
       back: () => setView('chat'),
@@ -105,6 +126,9 @@ function renderMesa() {
       interpret: (text) => mesaInterpret(text),
       apply: (card) => mesaApply(card),
       undo: (card) => mesaUndo(card),
+      openConv: (conv) => { selectConv(conv.id); },
+      forgetRule: (rule) => { S.memory = S.memory.filter((m) => m.id !== rule.id); saveMemory(); },
+      setSetting: (key, value) => { S.settings[key] = value; store.set('settings', S.settings); },
       vaultKey: (key) => { const v = store.get('mesaVault', []); v.push({ key, ts: Date.now() }); store.set('mesaVault', v); },
       draft: (text) => { mesaDraft = text; },
       send: (text) => {
