@@ -34,6 +34,7 @@ import CoordinationBoard from './CoordinationBoard.vue';
 import ServerPage from './ServerPage.vue';
 import BotsPage from './BotsPage.vue';
 import VideosPage from './VideosPage.vue';
+import MesaRedonda from './mesa/MesaRedonda.vue';
 import './chat.css';
 
 const localeRevision = ref(0);
@@ -385,4 +386,23 @@ export function mountChatHistory(rail, { jumpTo, labels, onExpand, initialFilter
       state.activity = null;
     },
   };
+}
+
+/** Mesa Redonda (Fase 1): vista alternativa da conversa atual. O modelo vem
+ *  de ui/js/20-mesa.js (estado existente do Studio); montar de novo a cada
+ *  entrada refaz a animação de explosão/encaixe. */
+export function mountMesa(element, { model, ...props }) {
+  const derived = deriveLocalized(model);
+  const state = shallowReactive({
+    get title() { return derived().title; },
+    get agents() { return derived().agents; },
+    get result() { return derived().result; },
+    get cards() { return derived().cards; },
+    get postits() { return derived().postits; },
+    get live() { return derived().live; },
+    get draft() { return derived().draft; },
+  });
+  const app = createApp(MesaRedonda, { ...props, state });
+  app.mount(element);
+  return { state, unmount: () => app.unmount() };
 }
