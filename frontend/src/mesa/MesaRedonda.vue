@@ -1,0 +1,390 @@
+<script setup>
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import LugarAgente from './LugarAgente.vue';
+import ResultadoCentro from './ResultadoCentro.vue';
+import { durationFor } from '../motion.js';
+
+// Mesa Redonda (Fase 1): vista alternativa da conversa atual, mesmo estado.
+// Entrar explode o clássico para limpar a tela e as peças encaixam formando
+// a roda (transform/opacity apenas, cancelável, reduced-motion = fade).
+// Sem ação nova de backend: agentes, resultado, cartas e estado vivo vêm do
+// modelo que ui/js/20-mesa.js monta a partir do estado existente do Studio.
+const props = defineProps({
+  state: { type: Object, required: true },
+  labels: { type: Object, required: true },
+  actions: { type: Object, required: true },
+});
+
+// até 6 lugares ao redor; a frente (embaixo, centro) é do usuário
+const ANGLES = [-165, -115, -65, -15, 35, 145];
+const seats = computed(() => ANGLES.map((deg, i) => {
+  const rad = (deg * Math.PI) / 180;
+  return {
+    agent: props.state.agents[i] || null,
+    x: 50 + 44 * Math.cos(rad),
+    y: 50 + 41 * Math.sin(rad),
+    delay: 120 + i * 90,
+  };
+}));
+const extra = computed(() => Math.max(0, (props.state.agents?.length || 0) - ANGLES.length));
+
+// fases: explode -> assemble -> settled. Clicar durante assenta na hora.
+const phase = ref('explode');
+let timers = [];
+function settle() {
+  for (const t of timers) clearTimeout(t);
+  timers = [];
+  phase.value = 'settled';
+}
+function play() {
+  settle();
+  if (!durationFor(1)) { phase.value = 'settled'; return; }
+  phase.value = 'explode';
+  timers.push(setTimeout(() => { phase.value = 'assemble'; }, durationFor(420)));
+  timers.push(setTimeout(() => { phase.value = 'settled'; }, durationFor(420 + 900)));
+}
+onMounted(play);
+onBeforeUnmount(() => { for (const t of timers) clearTimeout(t); });
+
+// fragmentos do clássico explodindo (só transform/opacity, sem foco)
+const fragments = Array.from({ length: 14 }, (_, i) => {
+  const rad = (i / 14) * Math.PI * 2;
+  return {
+    id: i,
+    style: {
+      left: (50 + 18 * Math.cos(rad)) + '%',
+      top: (50 + 16 * Math.sin(rad)) + '%',
+      '--fx': Math.round(46 * Math.cos(rad)) + 'vw',
+      '--fy': Math.round(42 * Math.sin(rad)) + 'vh',
+      '--fr': ((i * 47) % 160 - 80) + 'deg',
+      width: (34 + (i * 13) % 70) + 'px',
+      height: (10 + (i * 7) % 26) + 'px',
+    },
+  };
+});
+
+const draft = ref(props.state.draft || '');
+const anchor = ref('');
+const composer = ref(null);
+function onDraft() { props.actions.draft(draft.value); }
+function point(result) {
+  anchor.value = result.title;
+  composer.value?.focus();
+}
+function send() {
+  const text = draft.value.trim();
+  if (!text) return;
+  const full = anchor.value ? `[${props.labels.changing}: ${anchor.value}] ${text}` : text;
+  draft.value = '';
+  anchor.value = '';
+  props.actions.draft('');
+  props.actions.send(full);
+}
+function keydown(event) {
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    send();
+  }
+}
+</script>
+
+<template>
+  <div class="mesa-root tw:flex tw:flex-col" :class="'phase-' + phase" @pointerdown="phase !== 'settled' && settle()">
+    <header class="mesa-head tw:flex tw:items-center tw:gap-3">
+      <button type="button" class="mesa-back" @click="actions.back">{{ labels.back }}</button>
+      <h1 class="mesa-title">{{ state.title }}</h1>
+      <div class="mesa-live tw:flex tw:items-center tw:gap-2" aria-live="polite">
+        <span v-if="state.live.waiting" class="mesa-chip waiting">{{ state.live.waitingLabel }}</span>
+        <span v-if="state.live.running" class="mesa-chip">{{ state.live.runningLabel }}</span>
+        <span v-if="state.live.robots" class="mesa-chip">{{ state.live.robotsLabel }}</span>
+        <span v-if="!state.live.waiting && !state.live.running && !state.live.robots" class="mesa-chip quiet">
+          {{ labels.nothingWaiting }}
+        </span>
+      </div>
+    </header>
+
+    <div class="mesa-stage">
+      <div v-if="phase === 'explode'" class="mesa-fragments" aria-hidden="true">
+        <span v-for="f in fragments" :key="f.id" class="mesa-fragment" :style="f.style"></span>
+      </div>
+
+      <template v-if="phase !== 'explode'">
+        <div class="mesa-table mesa-piece" aria-hidden="true"></div>
+        <ResultadoCentro :result="state.result" :labels="labels" @point="point" />
+        <LugarAgente v-for="(seat, i) in seats" :key="i" :agent="seat.agent" :x="seat.x" :y="seat.y"
+          :delay="seat.delay" :labels="labels" @open="actions.openAgent" />
+        <span v-if="extra" class="mesa-extra mesa-piece" :title="labels.extraTitle">+{{ extra }}</span>
+
+        <div v-if="state.cards.length" class="mesa-cards mesa-piece tw:flex tw:gap-2" aria-label="cartas">
+          <span v-for="card in state.cards" :key="card" class="mesa-card" :title="card">{{ card }}</span>
+        </div>
+        <div v-if="state.postits.length" class="mesa-postits mesa-piece tw:flex tw:gap-2">
+          <span v-for="note in state.postits" :key="note" class="mesa-postit">{{ note }}</span>
+        </div>
+        <div class="mesa-you mesa-piece" aria-hidden="true">
+          <span class="mesa-you-avatar">{{ labels.youInitial }}</span>
+          <span class="mesa-you-name">{{ labels.you }}</span>
+        </div>
+      </template>
+    </div>
+
+    <footer class="mesa-foot tw:flex tw:flex-col tw:items-center tw:gap-1">
+      <span v-if="anchor" class="mesa-anchor">
+        {{ labels.changing }}: {{ anchor }}
+        <button type="button" class="mesa-anchor-x" :aria-label="labels.clearAnchor" @click="anchor = ''">×</button>
+      </span>
+      <div class="mesa-composer tw:flex tw:items-end tw:gap-2">
+        <textarea ref="composer" v-model="draft" rows="1" class="mesa-input"
+          :placeholder="labels.placeholder" :aria-label="labels.placeholder"
+          @input="onDraft" @keydown="keydown"></textarea>
+        <button type="button" class="mesa-send" :aria-label="labels.send" :title="labels.send"
+          :disabled="!draft.trim()" @click="send">↑</button>
+      </div>
+    </footer>
+  </div>
+</template>
+
+<style scoped>
+.mesa-root {
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+}
+.mesa-head {
+  padding: 10px 16px;
+  flex-wrap: wrap;
+}
+.mesa-back {
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 5px 12px;
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.mesa-back:hover { border-color: #007e60; }
+.mesa-back:focus-visible, .mesa-send:focus-visible, .mesa-input:focus-visible {
+  outline: 2px solid #007e60;
+  outline-offset: 2px;
+}
+.mesa-title {
+  font-size: 15px;
+  font-weight: 700;
+  margin: 0;
+  max-width: 42vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mesa-live { margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
+.mesa-chip {
+  font-size: 11.5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--muted);
+}
+.mesa-chip.waiting { color: #b45309; border-color: #b45309; font-weight: 600; }
+.mesa-chip.quiet { border-color: transparent; background: transparent; }
+
+.mesa-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  margin: 4px 18px;
+}
+.mesa-table {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: min(88%, 980px);
+  height: 86%;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, #007e60 34%, var(--line));
+  background:
+    radial-gradient(ellipse at center, color-mix(in srgb, #51d6ac 10%, var(--card)) 0%, var(--card) 72%);
+  box-shadow: inset 0 0 0 10px color-mix(in srgb, #007e60 6%, transparent), 0 18px 44px rgb(0 0 0 / .10);
+}
+.mesa-extra {
+  position: absolute;
+  right: 4%;
+  bottom: 8%;
+  z-index: 3;
+  font-size: 12px;
+  font-weight: 700;
+  color: #007e60;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 3px 10px;
+}
+.mesa-cards {
+  position: absolute;
+  left: 3%;
+  bottom: 6%;
+  z-index: 3;
+  max-width: 34%;
+  flex-wrap: wrap;
+}
+.mesa-card {
+  font-size: 11px;
+  padding: 4px 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--muted);
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mesa-postits {
+  position: absolute;
+  right: 3%;
+  top: 5%;
+  z-index: 3;
+  max-width: 30%;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.mesa-postit {
+  font-size: 11.5px;
+  padding: 7px 10px;
+  border-radius: 3px;
+  background: #fef08a;
+  color: #713f12;
+  box-shadow: 0 3px 10px rgb(0 0 0 / .14);
+  transform: rotate(-1.5deg);
+  max-width: 190px;
+}
+.mesa-you {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  transform: translateX(-50%);
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+.mesa-you-avatar {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--text);
+  color: var(--bg);
+  font-weight: 700;
+  border: 2px solid var(--card);
+}
+.mesa-you-name { font-size: 11.5px; color: var(--muted); font-weight: 600; }
+
+.mesa-foot { padding: 8px 16px 16px; }
+.mesa-anchor {
+  font-size: 12px;
+  color: #007e60;
+  font-weight: 600;
+}
+.mesa-anchor-x {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  padding: 0 2px;
+}
+.mesa-composer { width: min(720px, 100%); }
+.mesa-input {
+  flex: 1;
+  min-width: 0;
+  resize: none;
+  border: 1px solid var(--line);
+  border-radius: 17px;
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+  padding: 11px 16px;
+  max-height: 110px;
+}
+.mesa-send {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border: 0;
+  border-radius: 50%;
+  background: #007e60;
+  color: #fff;
+  font-size: 17px;
+  cursor: pointer;
+}
+.mesa-send:disabled { opacity: .38; cursor: default; }
+
+/* explosão do clássico: fragmentos voando para fora, tela limpa */
+.mesa-fragments { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.mesa-fragment {
+  position: absolute;
+  border-radius: 8px;
+  background: color-mix(in srgb, #007e60 26%, var(--card));
+  border: 1px solid var(--line);
+  animation: mesa-explode .42s cubic-bezier(.2,.7,.3,1) forwards;
+}
+@keyframes mesa-explode {
+  from { transform: translate(-50%, -50%) rotate(0deg) scale(1); opacity: 1; }
+  to { transform: translate(calc(-50% + var(--fx)), calc(-50% + var(--fy))) rotate(var(--fr)) scale(.6); opacity: 0; }
+}
+
+/* encaixe Transformers: cada peça chega de fora e assenta no lugar.
+   Só transform/opacity; o translate de posição de cada peça é preservado
+   via variáveis para não brigar com o layout absoluto. */
+.phase-assemble .mesa-piece {
+  animation: mesa-assemble .55s cubic-bezier(.2,.9,.25,1.15) both;
+  animation-delay: var(--mesa-delay, 0ms);
+}
+.phase-assemble .mesa-table { --mesa-delay: 0ms; }
+.phase-assemble .mesa-result { --mesa-delay: 260ms; }
+.phase-assemble .mesa-cards, .phase-assemble .mesa-postits { --mesa-delay: 620ms; }
+.phase-assemble .mesa-you, .phase-assemble .mesa-extra { --mesa-delay: 700ms; }
+@keyframes mesa-assemble {
+  from { opacity: 0; filter: none; }
+  60% { opacity: 1; }
+  to { opacity: 1; }
+}
+/* o deslocamento de chegada usa a propriedade translate (separada do
+   transform de posicionamento), então nenhuma peça sai do lugar final */
+.phase-assemble .mesa-seat { animation-name: mesa-seat-in; }
+.phase-assemble .mesa-result { animation-name: mesa-result-in; }
+.phase-assemble .mesa-table { animation-name: mesa-table-in; }
+@keyframes mesa-seat-in {
+  from { opacity: 0; translate: 0 -46px; scale: .7; rotate: -7deg; }
+  70% { opacity: 1; translate: 0 3px; scale: 1.04; rotate: 1deg; }
+  to { opacity: 1; translate: 0 0; scale: 1; rotate: 0deg; }
+}
+@keyframes mesa-result-in {
+  from { opacity: 0; translate: 0 38px; scale: .86; }
+  70% { opacity: 1; translate: 0 -3px; scale: 1.015; }
+  to { opacity: 1; translate: 0 0; scale: 1; }
+}
+@keyframes mesa-table-in {
+  from { opacity: 0; scale: .82; rotate: -2.5deg; }
+  to { opacity: 1; scale: 1; rotate: 0deg; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mesa-fragment, .phase-assemble .mesa-piece { animation: none; }
+}
+@media (max-width: 760px) {
+  .mesa-stage { margin: 2px 4px; }
+  .mesa-table { width: 97%; height: 88%; }
+  .mesa-title { max-width: 34vw; }
+  .mesa-cards, .mesa-postits { display: none; }
+  .mesa-you-avatar { width: 32px; height: 32px; }
+}
+</style>

@@ -842,6 +842,7 @@ function setView(v) {
   if (v === 'procs') renderProcsPage();
   if (v === 'coord') renderCoordPage();
   if (v === 'bots') { renderBotsPage(); showBotTab(legacyCalendar ? 'agenda' : 'mine'); }
+  if (v === 'mesa') renderMesa();
   if (v === 'publicar') renderPublicarPage();
   if (v === 'addons') renderAddonsPage();
   if (v === 'videos') renderVideos();

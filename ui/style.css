@@ -162,6 +162,7 @@ svg { display: block; flex: none; width: 16px; height: 16px; }
 /* ------------------------------------------------------------ geral */
 .view { display: none; flex: 1; min-width: 0; }
 .view.active { display: flex; }
+#mesa-page { flex: 1; min-width: 0; min-height: 0; }
 #view-skills.active, #view-mcp.active, #view-settings.active, #view-server.active, #view-personas.active, #view-tools.active, #view-procs.active, #view-artifacts.active, #view-coord.active, #view-bots.active, #view-addons.active, #view-publicar.active { overflow-y: auto; }
 
 .btn {
