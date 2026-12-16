@@ -5397,4 +5397,8 @@ const STUDIO_MESSAGES = {
   "Fale com a mesa…": { "en": "Talk to the table…", "zh-CN": "和圆桌对话…" },
   "V": { "en": "Y", "zh-CN": "你" },
   "Mais agentes na conversa": { "en": "More agents in the conversation", "zh-CN": "对话中还有更多智能体" },
+  "NIM: 40 por minuto por chave ({0} chaves)": { "en": "NIM: 40 per minute per key ({0} keys)", "zh-CN": "NIM：每个密钥每分钟 40 次（{0} 个密钥）" },
+  "Chave {0} (…{1})": { "en": "Key {0} (…{1})", "zh-CN": "密钥 {0}（…{1}）" },
+  "de lado por {0}": { "en": "set aside for {0}", "zh-CN": "暂停 {0}" },
+  "da vez": { "en": "current", "zh-CN": "当前" },
 };

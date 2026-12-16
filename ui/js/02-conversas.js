@@ -1661,7 +1661,7 @@ const limitModel = window.StudioChat.deriveLocalized(() => {
     m.used = d.used || 0; m.max = d.max; m.wait = left(d.wait_secs); m.win = 'min';
     m.pct = Math.min(100, (m.used / (d.budget || d.max)) * 100);
     m.rows.push({ k: L("Por minuto"), v: m.wait ? L("{0} de {1} · vaga em {2} s", m.used, m.max, m.wait) : L("{0} de {1}", m.used, m.max), pct: m.pct });
-    m.src.push(d.nim ? L("NIM: 40 por minuto") : L("configurado por você"));
+    m.src.push(d.nim ? (d.keys?.length > 1 ? L("NIM: 40 por minuto por chave ({0} chaves)", d.keys.length) : L("NIM: 40 por minuto")) : L("configurado por você"));
   }
   if (hdr && hdr.req_limit) {
     const used = Math.max(0, hdr.req_limit - (hdr.req_rem ?? hdr.req_limit));
@@ -1682,7 +1682,14 @@ const limitModel = window.StudioChat.deriveLocalized(() => {
     if (!m.max) { m.used = d.day; m.max = d.rpd; m.pct = Math.min(100, (d.day / d.rpd) * 100); m.win = 'day'; }
   }
   if (!m.rows.length) m.rows.push({ k: L("Último minuto"), v: L("{0} pedidos (a API não informou o limite)", m.min) });
-  if (d.rot) m.rows.push({ k: L("Chave"), v: L("{0} de {1} (rotação)", d.rot.cur, d.rot.n) });
+  // rotação: uma linha por chave (a soma já está no por minuto); a chave aparece só pelo fim
+  if (d.keys?.length > 1) {
+    for (const k of d.keys) {
+      const w = left(k.wait);
+      const v = k.max ? L("{0} de {1}", k.used || 0, k.max) : L("{0} hoje", k.day || 0);
+      m.rows.push({ k: L("Chave {0} (…{1})", k.n, k.tail), v: v + (w ? " · " + L("de lado por {0}", limWait(w)) : k.cur ? " · " + L("da vez") : ""), pct: k.max ? Math.min(100, ((k.used || 0) / k.max) * 100) : undefined, bad: !!w });
+    }
+  } else if (d.rot) m.rows.push({ k: L("Chave"), v: L("{0} de {1} (rotação)", d.rot.cur, d.rot.n) });
   const rf = d.refused || (seen.r429 ? { ago: seen.r429.ago, wait: seen.r429.wait } : null);
   if (rf) { m.refused = { ago: rf.ago, wait: left(rf.wait), why: rf.why || "", model: rf.model || "" }; m.rows.push({ k: L("Recusa da API"), v: L("erro 429 há {0}", limWait(rf.ago)) + (m.refused.wait ? " · " + L("espera {0}", limWait(m.refused.wait)) : ""), bad: true }); }
   m.waiting = d.waiting || 0;
