@@ -1,4 +1,4 @@
-/* llama studio - Mesa Redonda (Fases 1-2)
+/* llama studio - Mesa Redonda (Fases 1-3)
    Vista alternativa da conversa atual: mesmo estado, mesmos dados, sem
    backend novo. O modelo abaixo só lê o que o Studio já sabe (agentes da
    conversa via agentsPanelModel, última resposta como resultado no centro,
@@ -92,9 +92,20 @@ function renderMesa() {
       stop: L('Parar'),
       callAgent: L('Chamar agente'),
       workingFor: L('trabalhando há {0}s'),
+      whatChanges: L('O que muda'), scope: L('Escopo'), duration: L('Duração'),
+      costPermission: L('Custo/permissão'), confirm: L('Confirmar'), cancel: L('Cancelar'),
+      undo: L('Desfazer'), close: L('Fechar'),
+      keyDetected: L('Parece uma chave de API — guardar no cofre e remover da conversa?'),
+      keyVaulted: L('[chave no cofre]'),
     })),
     actions: {
       back: () => setView('chat'),
+      // Fase 3: configurar falando. Interpretar é determinístico e local;
+      // nada executa sem o cartão de consequência ser confirmado.
+      interpret: (text) => mesaInterpret(text),
+      apply: (card) => mesaApply(card),
+      undo: (card) => mesaUndo(card),
+      vaultKey: (key) => { const v = store.get('mesaVault', []); v.push({ key, ts: Date.now() }); store.set('mesaVault', v); },
       draft: (text) => { mesaDraft = text; },
       send: (text) => {
         // reusa o envio clássico: mesma conversa, mesmo agente, mesma fila.
@@ -119,4 +130,54 @@ function renderMesa() {
     if (S.view !== 'mesa') { clearInterval(mesaTimer); mesaTimer = null; return; }
     window.StudioChat.refreshLocale();
   }, 1500);
+}
+
+/* ---- Fase 3: intenções faladas -> cartão de consequência -> ação real ---- */
+function mesaInterpret(text) {
+  const t = String(text || '').trim();
+  const low = t.toLowerCase();
+  if (/(toda manhã|todo dia|toda semana|a cada \d+\s*horas|agende|agendar|cria(r)? (uma )?(tarefa|robô)|robô que)/.test(low)) {
+    const hours = low.match(/a cada (\d+)\s*horas/);
+    const when = hours ? { kind: 'hours', every: Number(hours[1]) }
+      : /toda semana/.test(low) ? { kind: 'weekly', days: [1], time: '08:00' }
+      : { kind: 'daily', time: /manhã/.test(low) ? '08:00' : '09:00' };
+    return { kind: 'task', title: L('Criar tarefa agendada'), change: t,
+      scope: L('Roda sozinha neste PC, mesmo sem a Mesa aberta'),
+      duration: describeWhen(when), cost: L('Usa o modelo padrão a cada execução'), when, text: t };
+  }
+  const tool = [...(S.mcp || []), ...(S.skills || [])]
+    .find((x) => x.name && low.includes(x.name.toLowerCase()));
+  if (tool && /(liga|ativa|usa|conecta|habilita)/.test(low)) {
+    return { kind: 'tool', title: L('Ligar ferramenta'), change: L('Usar {0} nesta conversa', tool.name),
+      scope: L('Só esta conversa'), duration: L('Até você desligar'),
+      cost: L('Permissões atuais do Studio, sem ampliar'), toolName: tool.name, text: t };
+  }
+  if (/^(regra|lembra|lembre|nunca|sempre|preço mínimo|preco minimo)\b/.test(low)) {
+    return { kind: 'rule', title: L('Guardar regra'), change: t,
+      scope: L('Todas as conversas (memória do Studio)'), duration: L('Até você mandar esquecer'),
+      cost: L('Sem custo; entra no contexto das conversas'), text: t };
+  }
+  return null;
+}
+function mesaApply(card) {
+  if (card.kind === 'rule') {
+    const id = 'mesa-' + Date.now();
+    S.memory.push({ id, text: card.text, scope: 'global', ts: Date.now(), conv: cur()?.id || null });
+    saveMemory();
+    return { ...card, done: true, undoId: id };
+  }
+  if (card.kind === 'task') {
+    const id = 'mesa-' + Date.now();
+    putSchedule({ id, name: card.text.slice(0, 60), prompt: card.text, on: true,
+      created: Date.now(), when: card.when, reuse: false });
+    return { ...card, done: true, undoId: id };
+  }
+  if (card.kind === 'tool') {
+    return { ...card, done: true, sendText: '@' + card.toolName + ' ' + card.text };
+  }
+  return card;
+}
+function mesaUndo(card) {
+  if (card.kind === 'rule') { S.memory = S.memory.filter((m) => m.id !== card.undoId); saveMemory(); }
+  if (card.kind === 'task') { S.schedules = S.schedules.filter((x) => x.id !== card.undoId); saveSchedules(); }
 }
